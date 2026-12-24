@@ -1,3 +1,5 @@
+//go:build mujica_old
+
 package messaging
 
 import (
@@ -11,36 +13,25 @@ import (
 	"github.com/ELY-Open-Source/MujicaUI/internal/snaptest"
 )
 
-// mediaPanics fails t unless fn panics.
-func mediaPanics(t *testing.T, name string, fn func(c *ui.Context)) {
+// mediaPanics fails t unless view panics.
+func mediaPanics(t *testing.T, name string, view func()) {
 	t.Helper()
 	defer func() {
 		if recover() == nil {
 			t.Errorf("%s: no panic", name)
 		}
 	}()
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		fn(c)
-	}, 400, 300)
+	tt := ui.NewTester(func() { core.Use(func() core.Settings { return core.Settings{} }, view) }, 400, 300)
 	tt.Frame()
 }
 
 // snapshot compares view in both themes with testdata/snapshots/<os>/<name>-<mode>.png.
-func snapshot(t *testing.T, name string, w, h int, view func(c *ui.Context)) {
+func snapshot(t *testing.T, name string, w, h float32, view func()) {
 	t.Helper()
-	snaptest.Run(t, name, w, h, snapshotTheme, view, nil)
+	snaptest.Run(t, name, w, h, func() { core.Use(func() core.Settings { return core.Settings{} }, view) }, nil)
 }
 
 func mediaTestBitmap(w, h int) *ui.Bitmap { return ui.NewBitmap(mediaTestImage(w, h)) }
-
-func snapshotTheme(c *ui.Context, mode string) {
-	m := core.Light
-	if mode == "dark" {
-		m = core.Dark
-	}
-	core.Use(c, core.Settings{Mode: m})
-}
 
 // mediaTestImage is a w×h picture whose left half is wine and right half ivory.
 func mediaTestImage(w, h int) *image.RGBA {

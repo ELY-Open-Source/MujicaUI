@@ -2,13 +2,12 @@ package core
 
 import (
 	"fmt"
-	"log/slog"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/icons"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
@@ -82,99 +81,148 @@ func DatetimeCheckBounds(name string, lo, hi Date) {
 	}
 }
 
-// DatetimeToday returns today, or the caller's fixed day when set.
-func DatetimeToday(c *ui.Context, fixed Date) Date {
+// DatetimeToday returns today, which follows the window's clock past midnight, or the caller's fixed day when set.
+func DatetimeToday(fixed Date) func() Date {
 	if !fixed.IsZero() {
-		DatetimeCheckDate("Today", fixed)
-		return fixed
+		if !fixed.Valid() {
+			panic(fmt.Sprintf("mujica: DatetimeToday invalid date %v (real day or zero)", fixed))
+		}
+		return func() Date { return fixed }
 	}
-	return DateOf(c.Now())
+	c := ui.Current()
+	today := ui.NewSignal(DateOf(c.Now()))
+	look := func() { today.Set(DateOf(c.Now())) }
+	var stop func()
+	var wait func()
+	wait = func() {
+		stop = c.After(datetimeWait(c.Now()), func() {
+			look()
+			wait()
+		})
+	}
+	wait()
+	// The timer stands still while the computer sleeps.
+	ui.AfterFrame(look)
+	ui.OnCleanup(func() { stop() })
+	return today.Get
+}
+
+// datetimeWait is how long today may stand from now on: to midnight at the present UTC offset, which a zone change moves, so an hour at most, and a second at least, as a timer due at once can spin.
+func datetimeWait(now time.Time) time.Duration {
+	y, m, d := now.Date()
+	_, offset := now.Zone()
+	midnight := time.Date(y, m, d+1, 0, 0, 0, 0, time.FixedZone("", offset))
+	return min(max(midnight.Sub(now), time.Second), time.Hour)
 }
 
 // DatetimeMonthName returns the localized name of m.
-func DatetimeMonthName(c *ui.Context, m time.Month) string {
-	return Msg(c, fmt.Sprintf("calendar.month_%d", int(m)))
+func DatetimeMonthName(m time.Month) string {
+	return Msg(fmt.Sprintf("calendar.month_%d", int(m)))
 }
 
 // DatetimeMonthTitle returns the localized title of a month, as "October 2026".
-func DatetimeMonthTitle(c *ui.Context, y int, m time.Month) string {
-	return fmt.Sprintf(Msg(c, "calendar.title"), DatetimeMonthName(c, m), y)
+func DatetimeMonthTitle(y int, m time.Month) string {
+	return fmt.Sprintf(Msg("calendar.title"), DatetimeMonthName(m), y)
 }
 
 // DatetimeDayLabel returns the localized spoken name of d.
-func DatetimeDayLabel(c *ui.Context, d Date) string {
-	wd := Msg(c, fmt.Sprintf("calendar.weekday_long_%d", int(d.Weekday())))
-	return fmt.Sprintf(Msg(c, "calendar.day_label"), wd, DatetimeMonthName(c, d.Month), d.Day, d.Year)
+func DatetimeDayLabel(d Date) string {
+	if !d.Valid() {
+		panic(fmt.Sprintf("mujica: DatetimeDayLabel invalid date %v (must be a real day)", d))
+	}
+	wd := Msg(fmt.Sprintf("calendar.weekday_long_%d", int(d.Weekday())))
+	return fmt.Sprintf(Msg("calendar.day_label"), wd, DatetimeMonthName(d.Month), d.Day, d.Year)
 }
 
-// DatetimeField styles row as a single-line field: solid fill and fine border.
-func DatetimeField(c *ui.Context, row ui.Element, invalid, readOnly bool) ui.Element {
-	k := Tokens(c)
-	d := Density(c)
-	bg, border := k.Surface, k.ControlBorder
-	switch {
-	case invalid:
-		border = k.Danger
-	case readOnly:
-		bg, border = k.Background, k.Border
-	case row.FocusWithin():
-		border = k.Focus
-	case row.Hovered():
-		border = k.Text
+// DatetimeField styles row as a single-line field: solid fill and fine border; invalid and readOnly are followed, nil is false.
+func DatetimeField(row ui.Element, invalid, readOnly func() bool) ui.Element {
+	if !row.Valid() {
+		panic("mujica: DatetimeField requires live row element")
 	}
-	return row.MinHeight(d.ControlHeight()).Padding(0, d.Unit()).PaddingX(d.Unit()*3).Gap(d.Unit()).
-		AlignItems(ui.Center).Radius(theme.ControlRadius).Background(bg).Border(theme.BorderWidth, border)
+	k, d := Tokens(), Density()
+	return row.Style(s.MinHeight(d.ControlHeight()), s.Padding(0, d.Unit()*3), s.Gap(d.Unit()), s.Align(s.Center),
+		s.Radius(theme.ControlRadius), s.BorderWidth(theme.BorderWidth),
+		s.Dynamic(func() s.Attr {
+			switch {
+			case holds(invalid):
+				return s.Of(s.Background(k.Surface), s.BorderColor(k.Danger))
+			case holds(readOnly):
+				return s.Of(s.Background(k.Background), s.BorderColor(k.Border))
+			case row.FocusWithin(): // s.Hover would go over s.FocusWithin
+				return s.Of(s.Background(k.Surface), s.BorderColor(k.Focus))
+			}
+			return s.Of(s.Background(k.Surface), s.BorderColor(k.ControlBorder), s.Hover(s.BorderColor(k.Text)))
+		}))
 }
 
-// DatetimeTrigger is the popup button inside a field; Cmd+C copies its text.
-func DatetimeTrigger(c *ui.Context, text, placeholder, icon string) ui.Element {
-	k := Tokens(c)
-	b := ui.ButtonBase(c).Grow(1).Shrink(1).Justify(ui.Start).Gap(Density(c).Unit() * 2).
-		MinHeight(theme.MinHitSize).Radius(theme.ControlRadius).Role(ui.RolePopUpButton)
-	internal.Ring(b, k.Focus, theme.ControlRadius)
-	if b.Shortcut(ui.Cmd, ui.KeyC) && text != "" {
-		c.WriteClipboard(text)
+// DatetimeTrigger is the popup button inside a field; Cmd+C copies its text, and a click runs onClick.
+func DatetimeTrigger[T ui.StringValue](text T, placeholder, icon string, onClick func()) ui.Element {
+	if missing(text) {
+		panic(fmt.Sprintf("mujica: DatetimeTrigger %s requires non-nil text", placeholder))
 	}
-	b.Children(func() {
-		ui.Icon(c, icons.Must(icon)).Size(16, 16).TextColor(k.TextMuted)
-		if text == "" {
-			ui.Text(c, placeholder).TextColor(k.TextMuted).SingleLine()
-		} else {
-			ui.Text(c, text).TextColor(k.Text).SingleLine().FontFeatures("tnum")
-		}
-	})
-	return b
+	mark, ok := icons.Get(icon)
+	if !ok {
+		panic(fmt.Sprintf("mujica: DatetimeTrigger %s unknown icon %q", placeholder, icon))
+	}
+	if onClick == nil {
+		panic("mujica: DatetimeTrigger " + placeholder + " requires non-nil onClick")
+	}
+	c, d, read := ui.Current(), Density(), Str(text)
+	return ui.ButtonBase().Style(s.Grow(1), s.Shrink(1), s.Justify(s.Start), s.Gap(d.Unit()*2), s.MinHeight(theme.MinHitSize), s.Radius(theme.ControlRadius)).
+		Role(ui.RolePopUpButton).OnClick(onClick).
+		OnShortcut(ui.Cmd, ui.KeyC, func() {
+			if v := read(); v != "" {
+				c.WriteClipboard(v)
+			}
+		}).
+		Children(func() {
+			ui.Icon(mark).Style(s.Size(16, 16), s.TextColor(s.Palette.TextMuted))
+			ui.Show(func() bool { return read() == "" },
+				func() { ui.Text(placeholder).Style(s.TextColor(s.Palette.TextMuted), s.SingleLine(true)) },
+				func() { ui.Text(read).Style(s.TextColor(s.Palette.Text), s.SingleLine(true), s.FontFeatures("tnum")) })
+		})
 }
 
-// DatetimePopup shows fn below anchor while *open; a disabled or read-only anchor closes it.
-func DatetimePopup(c *ui.Context, anchor ui.Element, open *bool, readOnly bool, fn func()) ui.Element {
-	d := Density(c)
-	if *open && (readOnly || anchor.IsDisabled()) {
-		slog.Debug("mujica: datetime popup closed by state", "readOnly", readOnly)
-		*open = false
+// DatetimePopup shows fn below anchor while open is true; a disabled or read-only anchor closes it. fn runs at each opening.
+func DatetimePopup(anchor ui.Element, open *ui.Signal[bool], readOnly func() bool, fn func()) {
+	if !anchor.Valid() {
+		panic("mujica: DatetimePopup requires live anchor element")
 	}
-	return ui.PopoverBase(c, anchor, open, func(panel ui.Element) {
-		OverlayStyle(c, panel, OverlayEnter(c, panel))
-		panel.MaxWidth(d.ControlHeight()*7+d.Unit()*6+2*theme.BorderWidth).Margin(d.Unit(), 0, 0, 0).Padding(d.Unit() * 3).Gap(d.Unit() * 3)
-		fn()
+	if open == nil {
+		panic("mujica: DatetimePopup requires non-nil open signal")
+	}
+	if fn == nil {
+		panic("mujica: DatetimePopup requires non-nil fn")
+	}
+	d := Density()
+	CloseBlocked(anchor, open, readOnly, func() {
+		ui.PopoverBase(anchor, open, func(panel ui.Element) {
+			panel.Style(OverlayStyle(), s.MaxWidth(d.ControlHeight()*7+d.Unit()*6+2*theme.BorderWidth), s.Padding(d.Unit()*3), s.Gap(d.Unit()*3))
+			fn()
+		}, ui.Placement{Offset: d.Unit()})
 	})
 }
 
 // DatetimeSelectedMark strokes the 1 DIP inset frame that marks a chosen cell.
-func DatetimeSelectedMark(p *ui.Painter, r ui.Rect, c ui.Color) {
+func DatetimeSelectedMark(p *ui.Painter, r ui.Rect, c s.Color) {
 	const inset = 2
-	p.Stroke(ui.Rect{X: r.X + inset, Y: r.Y + inset, W: r.W - 2*inset, H: r.H - 2*inset}, c, theme.ControlRadius/2, theme.BorderWidth)
+	p.Border(ui.Rect{X: r.X + inset, Y: r.Y + inset, W: r.W - 2*inset, H: r.H - 2*inset}, c, theme.BorderWidth, theme.ControlRadius/2)
 }
 
-// DatetimeError shows a field error in Danger beneath a control.
-func DatetimeError(c *ui.Context, text string) {
-	if text == "" {
-		return
+// DatetimeError shows a field error in Danger beneath a control, and nothing while text is empty; give it to the control's ErrorMessage.
+func DatetimeError[T ui.StringValue](text T) ui.Element {
+	if missing(text) {
+		panic("mujica: DatetimeError requires non-nil text")
 	}
-	ui.Text(c, text).FontSize(FontSize(c, theme.CaptionSize)).TextColor(Tokens(c).Danger).Role(ui.RoleStatus)
+	read := Str(text)
+	return ui.Text(text).Style(s.FontSize(FontSize(theme.CaptionSize)), s.TextColor(s.Palette.Danger)).Role(ui.RoleStatus).
+		Hidden(func() bool { return read() == "" })
 }
 
 // DatetimeFooter lays out popup actions at the end of a row.
-func DatetimeFooter(c *ui.Context, fn func()) {
-	ui.Row(c).Gap(Density(c).Unit() * 2).Justify(ui.End).AlignItems(ui.Center).FillWidth().Children(fn)
+func DatetimeFooter(fn func()) {
+	if fn == nil {
+		panic("mujica: DatetimeFooter requires non-nil fn")
+	}
+	ui.Row().Style(s.Gap(Density().Unit()*2), s.Justify(s.End), s.Align(s.Center), s.Width(s.Fill)).Children(fn)
 }

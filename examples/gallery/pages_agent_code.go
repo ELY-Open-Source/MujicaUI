@@ -1,3 +1,5 @@
+//go:build mujica_old
+
 package main
 
 // Code snippets of the Agent pages, the same as their compiled Examples.

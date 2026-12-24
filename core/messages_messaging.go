@@ -4,8 +4,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/egoist/mygo/ui"
 )
 
 func init() {
@@ -250,7 +248,7 @@ func init() {
 	})
 }
 
-func MessagingDate(c *ui.Context, date time.Time, key string) string {
-	weekday := Msg(c, "calendar.weekday_long_"+strconv.Itoa(int(date.Weekday())))
-	return strings.ReplaceAll(date.Format(Msg(c, key)), "{weekday}", weekday)
+func MessagingDate(date time.Time, key string) string {
+	weekday := Msg("calendar.weekday_long_" + strconv.Itoa(int(date.Weekday())))
+	return strings.ReplaceAll(date.Format(Msg(key)), "{weekday}", weekday)
 }

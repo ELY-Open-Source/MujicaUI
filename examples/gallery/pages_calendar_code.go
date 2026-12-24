@@ -1,6 +1,8 @@
+//go:build mujica_old
+
 package main
 
-// Code snippets mirror example_calendar_test.go.
+// Code snippets mirror the Examples of package datetime.
 const (
 	calCalendarMonthViewCode = `func exampleEvents(loc *time.Location) []datetime.CalendarEvent {
 	start := time.Date(2026, time.October, 14, 9, 0, 0, 0, loc)

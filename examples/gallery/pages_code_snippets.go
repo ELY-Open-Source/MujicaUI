@@ -1,6 +1,8 @@
+//go:build mujica_old
+
 package main
 
-// Snippets are the bodies of the Example functions in example_code_test.go.
+// Snippets are the bodies of the Examples of package code.
 
 const codeTerminalCode = `var term code.TerminalState
 term.Write("\x1b[1m~/court\x1b[0m $ ls\r\n\x1b[34mdecrees\x1b[0m  ledger.txt\r\n$ ")

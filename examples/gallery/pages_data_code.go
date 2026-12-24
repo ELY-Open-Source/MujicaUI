@@ -1,6 +1,8 @@
+//go:build mujica_old
+
 package main
 
-// Snippets are the bodies of the Example functions in example_data_test.go.
+// Snippets are the bodies of the Examples of package data.
 
 const dataCardCode = `view := func(c *ui.Context) {
 	core.Use(c, core.Settings{})

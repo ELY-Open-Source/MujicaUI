@@ -1,3 +1,5 @@
+//go:build mujica_old
+
 // Gallery tours MujicaUI natively, or mirrored to a browser with -web.
 package main
 

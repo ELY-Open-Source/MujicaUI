@@ -66,8 +66,7 @@ type Markdown struct {
 	starts []int
 }
 
-// Update parses src and returns the index of the first block parsed anew.
-// When src extends the last source, blocks before the last stay as they are.
+// Update parses src and returns the index of the first block parsed anew. When src extends the last source, blocks before the last stay as they are.
 func (m *Markdown) Update(src string) int {
 	if src == m.src && m.starts != nil {
 		return len(m.Blocks)

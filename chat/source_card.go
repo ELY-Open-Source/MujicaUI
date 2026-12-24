@@ -1,3 +1,5 @@
+//go:build mujica_old
+
 package chat
 
 import (
@@ -11,8 +13,7 @@ import (
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
-// SourceCard displays source metadata; Clicked requests opening.
-// Selection and an edge mark identify active or hovered sources.
+// SourceCard displays source metadata; Clicked requests opening. Selection and an edge mark identify active or hovered sources.
 func SourceCard(c *ui.Context, n int, src Source, st *CitationState) ui.Element {
 	if n < 1 || st == nil || src.Title == "" || src.URL == "" {
 		panic("mujica: SourceCard needs n >= 1, a state and a Source with Title and URL")

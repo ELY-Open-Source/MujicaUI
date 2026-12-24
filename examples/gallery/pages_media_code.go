@@ -1,3 +1,5 @@
+//go:build mujica_old
+
 package main
 
 // Media page snippets, each its compiled Example's body.

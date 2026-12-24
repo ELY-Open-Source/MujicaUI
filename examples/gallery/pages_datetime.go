@@ -1,3 +1,5 @@
+//go:build mujica_old
+
 package main
 
 import (
@@ -333,7 +335,7 @@ func dtYearDemo(c *ui.Context, log func(string)) {
 	})
 }
 
-// Code snippets mirror example_datetime_test.go.
+// Code snippets mirror the Examples of package datetime.
 const (
 	dtCalendarCode = `day := core.Date{Year: 2026, Month: time.October, Day: 5}
 view := func(c *ui.Context) {

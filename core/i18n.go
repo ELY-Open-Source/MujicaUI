@@ -1,9 +1,5 @@
 package core
 
-import (
-	"github.com/egoist/mygo/ui"
-)
-
 // Locale picks the built-in copy. The zero value is English.
 type Locale string
 
@@ -25,8 +21,8 @@ func addMessages(m map[string][2]string) {
 }
 
 // Msg returns the window's copy for key.
-func Msg(c *ui.Context, key string) string {
-	w := current(c)
+func Msg(key string) string {
+	w := current()
 	if s, ok := w.messages[key]; ok {
 		return s
 	}
@@ -41,8 +37,8 @@ func Msg(c *ui.Context, key string) string {
 }
 
 // CurrentLocale returns the window's locale.
-func CurrentLocale(c *ui.Context) Locale {
-	if l := current(c).locale; l != "" {
+func CurrentLocale() Locale {
+	if l := current().locale; l != "" {
 		return l
 	}
 	return EnUS

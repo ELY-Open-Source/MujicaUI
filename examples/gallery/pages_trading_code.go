@@ -1,3 +1,5 @@
+//go:build mujica_old
+
 package main
 
 // tradingCode holds each page's copyable snippet, the same as its doc and Example.

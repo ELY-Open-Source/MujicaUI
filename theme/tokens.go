@@ -4,59 +4,59 @@ package theme
 import (
 	"time"
 
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 )
 
 // Tokens are the colors of one appearance.
 type Tokens struct {
 	Dark          bool
-	Background    ui.Color
-	Surface       ui.Color
-	SurfaceHover  ui.Color
-	Text          ui.Color
-	TextMuted     ui.Color
-	Border        ui.Color
-	ControlBorder ui.Color
-	Accent        ui.Color
-	AccentHover   ui.Color
-	AccentPressed ui.Color
-	OnAccent      ui.Color
-	AccentText    ui.Color
-	Selection     ui.Color
-	Focus         ui.Color
-	Ornament      ui.Color
-	Success       ui.Color
-	Warning       ui.Color
-	Danger        ui.Color
-	Info          ui.Color
-	DangerFill    ui.Color
-	OnDanger      ui.Color
+	Background    s.Color
+	Surface       s.Color
+	SurfaceHover  s.Color
+	Text          s.Color
+	TextMuted     s.Color
+	Border        s.Color
+	ControlBorder s.Color
+	Accent        s.Color
+	AccentHover   s.Color
+	AccentPressed s.Color
+	OnAccent      s.Color
+	AccentText    s.Color
+	Selection     s.Color
+	Focus         s.Color
+	Ornament      s.Color
+	Success       s.Color
+	Warning       s.Color
+	Danger        s.Color
+	Info          s.Color
+	DangerFill    s.Color
+	OnDanger      s.Color
 }
 
 // Light returns the ivory appearance.
 func Light() Tokens {
 	return Tokens{
-		Background:    ui.Hex("#F2EBDD"),
-		Surface:       ui.Hex("#FBF7EF"),
-		SurfaceHover:  ui.Hex("#E8DFD0"),
-		Text:          ui.Hex("#211C1D"),
-		TextMuted:     ui.Hex("#6A5B55"),
-		Border:        ui.Hex("#D2C3AF"),
-		ControlBorder: ui.Hex("#877662"),
-		Accent:        ui.Hex("#7D2034"),
-		AccentHover:   ui.Hex("#651729"),
-		AccentPressed: ui.Hex("#511020"),
-		OnAccent:      ui.Hex("#FFF8EE"),
-		AccentText:    ui.Hex("#7D2034"),
-		Selection:     ui.Hex("#EAD7D9"),
-		Focus:         ui.Hex("#7D2034"),
-		Ornament:      ui.Hex("#AD9164"),
-		Success:       ui.Hex("#326247"),
-		Warning:       ui.Hex("#805714"),
-		Danger:        ui.Hex("#A12635"),
-		Info:          ui.Hex("#355E80"),
-		DangerFill:    ui.Hex("#A12635"),
-		OnDanger:      ui.Hex("#FFF8EE"),
+		Background:    s.Hex("#F2EBDD"),
+		Surface:       s.Hex("#FBF7EF"),
+		SurfaceHover:  s.Hex("#E8DFD0"),
+		Text:          s.Hex("#211C1D"),
+		TextMuted:     s.Hex("#6A5B55"),
+		Border:        s.Hex("#D2C3AF"),
+		ControlBorder: s.Hex("#877662"),
+		Accent:        s.Hex("#7D2034"),
+		AccentHover:   s.Hex("#651729"),
+		AccentPressed: s.Hex("#511020"),
+		OnAccent:      s.Hex("#FFF8EE"),
+		AccentText:    s.Hex("#7D2034"),
+		Selection:     s.Hex("#EAD7D9"),
+		Focus:         s.Hex("#7D2034"),
+		Ornament:      s.Hex("#AD9164"),
+		Success:       s.Hex("#326247"),
+		Warning:       s.Hex("#805714"),
+		Danger:        s.Hex("#A12635"),
+		Info:          s.Hex("#355E80"),
+		DangerFill:    s.Hex("#A12635"),
+		OnDanger:      s.Hex("#FFF8EE"),
 	}
 }
 
@@ -64,27 +64,27 @@ func Light() Tokens {
 func Dark() Tokens {
 	return Tokens{
 		Dark:          true,
-		Background:    ui.Hex("#191618"),
-		Surface:       ui.Hex("#242024"),
-		SurfaceHover:  ui.Hex("#342C32"),
-		Text:          ui.Hex("#F2EBDD"),
-		TextMuted:     ui.Hex("#BCAEAA"),
-		Border:        ui.Hex("#51424A"),
-		ControlBorder: ui.Hex("#968278"),
-		Accent:        ui.Hex("#9C3C53"),
-		AccentHover:   ui.Hex("#AA425C"),
-		AccentPressed: ui.Hex("#813047"),
-		OnAccent:      ui.Hex("#FFF8EE"),
-		AccentText:    ui.Hex("#E4A0AE"),
-		Selection:     ui.Hex("#492A36"),
-		Focus:         ui.Hex("#E4A0AE"),
-		Ornament:      ui.Hex("#BDA172"),
-		Success:       ui.Hex("#94C6A4"),
-		Warning:       ui.Hex("#DFC080"),
-		Danger:        ui.Hex("#F0A1AA"),
-		Info:          ui.Hex("#9DBDDA"),
-		DangerFill:    ui.Hex("#A12635"),
-		OnDanger:      ui.Hex("#FFF8EE"),
+		Background:    s.Hex("#191618"),
+		Surface:       s.Hex("#242024"),
+		SurfaceHover:  s.Hex("#342C32"),
+		Text:          s.Hex("#F2EBDD"),
+		TextMuted:     s.Hex("#BCAEAA"),
+		Border:        s.Hex("#51424A"),
+		ControlBorder: s.Hex("#968278"),
+		Accent:        s.Hex("#9C3C53"),
+		AccentHover:   s.Hex("#AA425C"),
+		AccentPressed: s.Hex("#813047"),
+		OnAccent:      s.Hex("#FFF8EE"),
+		AccentText:    s.Hex("#E4A0AE"),
+		Selection:     s.Hex("#492A36"),
+		Focus:         s.Hex("#E4A0AE"),
+		Ornament:      s.Hex("#BDA172"),
+		Success:       s.Hex("#94C6A4"),
+		Warning:       s.Hex("#DFC080"),
+		Danger:        s.Hex("#F0A1AA"),
+		Info:          s.Hex("#9DBDDA"),
+		DangerFill:    s.Hex("#A12635"),
+		OnDanger:      s.Hex("#FFF8EE"),
 	}
 }
 

@@ -1,6 +1,8 @@
+//go:build mujica_old
+
 package main
 
-// Snippets are the bodies of the Examples in example_charts1_test.go.
+// Snippets are the bodies of the Examples of package chart.
 
 const c1LineCode = `series := []chart.ChartSeries{
 	{Name: "Pews", Values: []float64{3, 5, math.NaN(), 4, 8}},

@@ -3,6 +3,7 @@ package core
 import (
 	"fmt"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/icons"
@@ -34,7 +35,7 @@ func (s Severity) String() string {
 }
 
 // SeverityLook returns the color and icon that, with text, mark s.
-func SeverityLook(k theme.Tokens, s Severity) (ui.Color, *ui.SVG) {
+func SeverityLook(k theme.Tokens, s Severity) (style.Color, *ui.SVG) {
 	switch s {
 	case SeveritySuccess:
 		return k.Success, icons.Must("circle-check")
@@ -46,14 +47,4 @@ func SeverityLook(k theme.Tokens, s Severity) (ui.Color, *ui.SVG) {
 		return k.Info, icons.Must("info")
 	}
 	panic(fmt.Sprintf("mujica: unknown Severity %d", int(s)))
-}
-
-// AlertResult is what an Alert built and reported this frame.
-type AlertResult struct {
-	// Element is nil while the alert is closed.
-	Element ui.Element
-	// Action reports a click on the action button.
-	Action bool
-	// Closed reports the user dismissing the alert.
-	Closed bool
 }

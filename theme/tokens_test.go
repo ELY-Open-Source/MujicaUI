@@ -3,7 +3,7 @@ package theme
 import (
 	"testing"
 
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 )
 
 func TestContrastFloors(t *testing.T) {
@@ -12,7 +12,7 @@ func TestContrastFloors(t *testing.T) {
 		tokens Tokens
 	}{{"light", Light()}, {"dark", Dark()}} {
 		k := tc.tokens
-		text := map[string][2]ui.Color{
+		text := map[string][2]s.Color{
 			"Text/Background":      {k.Text, k.Background},
 			"Text/Surface":         {k.Text, k.Surface},
 			"Text/SurfaceHover":    {k.Text, k.SurfaceHover},
@@ -34,7 +34,7 @@ func TestContrastFloors(t *testing.T) {
 				t.Errorf("%s %s = %.2f, want >= 4.5", tc.name, pair, r)
 			}
 		}
-		graphic := map[string][2]ui.Color{
+		graphic := map[string][2]s.Color{
 			"ControlBorder/Background": {k.ControlBorder, k.Background},
 			"ControlBorder/Surface":    {k.ControlBorder, k.Surface},
 			"Focus/Background":         {k.Focus, k.Background},
@@ -55,5 +55,37 @@ func TestDensity(t *testing.T) {
 		if tc.d.Unit() != tc.unit || tc.d.ControlHeight() != tc.height {
 			t.Errorf("%v: unit %v height %v", tc.d, tc.d.Unit(), tc.d.ControlHeight())
 		}
+	}
+}
+
+func TestContrastRefusesTranslucent(t *testing.T) {
+	plain := Light().Surface
+	for want, c := range map[string][2]s.Color{
+		"theme: Contrast requires opaque colors (got alpha 10, want 255)":  {s.RGB(0, 0, 0).Alpha(10. / 255), plain},
+		"theme: Contrast requires opaque colors (got alpha 254, want 255)": {plain, plain.Alpha(254. / 255)},
+		"theme: Contrast requires opaque colors (got alpha 0, want 255)":   {s.Color{}, plain.Alpha(0.5)},
+	} {
+		func() {
+			defer func() {
+				if got := recover(); got != want {
+					t.Errorf("panic %v, want %q", got, want)
+				}
+			}()
+			Contrast(c[0], c[1])
+		}()
+	}
+}
+
+func TestContrastRefusesAPair(t *testing.T) {
+	pair, plain := s.LightDark(Light().Text, Dark().Text), Light().Surface
+	for name, c := range map[string][2]s.Color{"first": {pair, plain}, "second": {plain, pair}, "symbol": {s.Palette.Text, plain}} {
+		func() {
+			defer func() {
+				if got, want := recover(), "theme: Contrast of a color the theme decides"; got != want {
+					t.Errorf("%s: panic %v, want %q", name, got, want)
+				}
+			}()
+			Contrast(c[0], c[1])
+		}()
 	}
 }

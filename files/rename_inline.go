@@ -1,3 +1,5 @@
+//go:build mujica_old
+
 package files
 
 import (
@@ -52,8 +54,7 @@ func renameStem(name string, folder bool) string {
 	return strings.TrimSuffix(name, ext)
 }
 
-// RenameInline edits names with validation and initial stem replacement.
-// Enter validates; Escape cancels; blur confirms valid names.
+// RenameInline edits names with validation and initial stem replacement. Enter validates; Escape cancels; blur confirms valid names.
 func RenameInline(c *ui.Context, name *string, editing *bool, opts RenameInlineOptions) RenameInlineResult {
 	if name == nil || editing == nil {
 		panic("mujica: RenameInline needs a name and editing")

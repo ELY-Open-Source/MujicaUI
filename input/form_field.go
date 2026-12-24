@@ -1,3 +1,5 @@
+//go:build mujica_old
+
 package input
 
 import (
@@ -35,8 +37,7 @@ func formFieldGrid(c *ui.Context, fields func()) ui.Element {
 		AlignItems(ui.Start).Children(fields)
 }
 
-// formFieldBuild builds the label and the control column; beside makes them two grid cells.
-// formFieldBuild keys its cells by key when set, so focus follows a reordered field.
+// formFieldBuild builds the label and the control column, two grid cells with beside; key, when set, keys the cells, so focus follows a reordered field.
 func formFieldBuild(c *ui.Context, key, label string, opts FormFieldOptions, beside bool, control func() ui.Element) ui.Element {
 	if label == "" {
 		panic("mujica: FormField needs a label")

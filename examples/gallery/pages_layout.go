@@ -1,3 +1,5 @@
+//go:build mujica_old
+
 package main
 
 import (
@@ -258,9 +260,7 @@ func layoutStackDemo(c *ui.Context, log func(string)) {
 		horizontal, wrap, hide bool
 		gap, align, justify    string
 	}
-	s := ui.Local(c.Root(), "005", func() state {
-		return state{horizontal: true, gap: "Default", align: "Auto", justify: "Start"}
-	})
+	s := ui.Local(c.Root(), "005", func() state { return state{horizontal: true, gap: "Default", align: "Auto", justify: "Start"} })
 	aligns := []string{"Auto", "Start", "Center", "End", "Stretch"}
 	justifies := map[string]ui.Align{"Start": ui.Start, "Center": ui.Center, "End": ui.End, "SpaceBetween": ui.SpaceBetween}
 	layoutControls(c, func() {

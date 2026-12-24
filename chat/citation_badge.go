@@ -1,3 +1,5 @@
+//go:build mujica_old
+
 package chat
 
 import (
@@ -99,8 +101,7 @@ func CitationBadge(c *ui.Context, n int, src Source, st *CitationState) core.Cho
 // citationPreviewDelay sets the hover and focus wait.
 const citationPreviewDelay = 500 * time.Millisecond
 
-// citationPreview displays a source after resting hover or focus.
-// Pass-through preserves badge clicks; Escape dismisses the preview.
+// citationPreview displays a source after resting hover or focus. Pass-through preserves badge clicks; Escape dismisses the preview.
 func citationPreview(c *ui.Context, b ui.Element, n int, src Source) {
 	st := ui.Local(b, "mujica.citation", func() overlay.TooltipState { return overlay.TooltipState{} })
 	size := ui.Local(b, "mujica.citation.size", func() ui.Rect { return ui.Rect{} })

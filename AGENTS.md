@@ -21,7 +21,7 @@ Read MyGo source before using an API: `go env GOMODCACHE`/github.com/egoist/mygo
 core/                Use, Tokens, Density, FontSize, Msg and helpers categories share;
                      messages_<group>.go built-in copy (en-US, zh-CN) via addMessages; docs tests
 <category>/          one component per file, package = folder name
-<category>/*_test.go tests beside the component; example_<group>_test.go compiled doc examples
+<category>/*_test.go tests beside the component; example_<unit>_test.go compiled doc examples
 theme/               tokens, density, type, motion, contrast
 icons/               embedded Lucide icons: icons.Must("check")
 internal/            ornaments, chart math, diff, highlight, markdown, ansi; internal/snaptest runs snapshot goldens
@@ -41,27 +41,27 @@ API:
 - A view runs once: read what changes in a binding, and change structure through `Show`, `For`, `DynamicOn`, `List` and overlays.
 - The caller owns the edited signal; for slices and maps it makes `ui.NewSignalFunc`. An edit sets the signal, then calls `root.SetChanged()` once, not when the value is unchanged. A click that ends a mixed state is an edit even if the signal already held the result. `OnChange` does not bubble: around a MyGo input, forward with `inner.OnChange(func() { root.SetChanged() })`. A root that is itself a MyGo base or input reports its own edits: no `SetChanged` beside it.
 - The component owns `OnClick`, `OnHover` and `OnPress` of every element it returns: each holds one func, so a caller's would replace it. The action is a required func parameter when it is the component's purpose, else `OnX func(...)` in Options. A test holds gallery, docs and examples to it.
-- Return the root, and another element after it only when the caller needs it for layout or focus, never one made inside `Show`, `For` or `Dynamic`. No polled results. A component whose root is a dialog returns nothing: it reports through `OnAction func(id string)` and `OnClose func()`.
+- Return the root, and another element after it only when the caller needs it for layout or focus, never one made inside `Show`, `For` or `Dynamic`. No polled results. A component whose root is a dialog or a `ui.ToastViewportBase` returns nothing: it reports through `OnAction func(id string)` and `OnClose func()`.
 - Options state (`Loading`, `Open`, `Error`, `ReadOnly`, ...) is `func() T`, nil is the zero. Leave out `Disabled` for the whole root: callers chain `.Disabled(v)`. A component never calls `.Disabled` on the root it returns: `Loading` and `Busy` guard the handler and set `.Busy(v)`. A parameter whose change the v0.8.3 component showed takes `ui.StringValue`, `ui.FloatValue`, another constraint of `ui/reactive.go`, or `ui.ListValue[T]`, else `func() T`. Names, variants, sizes, icons and fixed choices are plain, read once. Unsure: follow it.
 - Lists take items and a key, as `ui.For` does. No index-only APIs, fixed lists included.
-- Fail fast: panic on programmer errors, with component name and caller label; never swallow errors. Fixed input is checked in the body, a followed value inside its binding.
+- Fail fast: panic on programmer errors, with component name and caller label; never swallow errors. Checked first in the body: a nil signal, a nil required func or pointer, an invalid required element, an empty required slice, a fixed value outside its domain. Checked in the binding: a followed value, and a caller func's result that feeds an index or a range. A helper that would hang or draw wrong in silence checks too. Never a panic: an option whose nil or zero has a meaning, and runtime data.
 
 Look:
-- `core.Use` wraps the view and remakes it with `DynamicOn` on density, locale, contrast and text scale. That closes popups and resets private state, which README must state.
+- `core.Use(settings func() Settings, view func())` wraps the view once (nil settings are the zero) and remakes it with `DynamicOn` on density, locale, messages, contrast and text scale, and when a caller's own token set changes a token `ui.Theme` lacks. That closes popups and resets private state, which README must state.
 - So metrics are plain values in `Style`: `theme.*` consts, `core.Density().Unit()` / `.ControlHeight()`, `core.FontSize(theme.CaptionSize)` (applies the desktop text scale). Never `BaseStyle`: MyGo scales it by `Spacing` again.
-- Light and dark do not remake the view. Colors are `s.Palette` symbols, their `Alpha`, or `s.LightDark` pairs made once per package: `k := core.Tokens()`. Never `Mix` a palette symbol, it blends as black. Contrast and ramps take resolved colors. A test counts the pairs of the full Gallery against MyGo's limit of 224.
-- Never branch on `Tokens.Dark` in a body, it freezes: use a pair, or `p.Theme().Dark` in `Draw`.
+- Light and dark do not remake the view. Colors are `s.Palette` symbols, their `Alpha`, or `s.LightDark` pairs made once per package: `k := core.Tokens()`. Never `Mix` a palette symbol, it blends as black. Contrast and ramps take `core.Resolved()`: a pair's own channels are 0. A test counts the pairs of the full Gallery against MyGo's limit of 224.
+- Never branch on `Tokens().Dark`, which is always false: use a pair, `core.Resolved().Dark` in a binding, or `p.Theme().Dark` in `Draw`.
 - `s.Palette.Border` is the token `ControlBorder` and `s.Palette.AccentText` is `OnAccent`. The tokens `Border` and `AccentText` are other colors.
 - State marks (checked, selected, progress) use `OnAccent` on `Accent`, or `AccentText`, never `Accent` alone on dark surfaces (2.44:1).
 - Ornament color only for dividers, corners, panel titles. No gradients, glow, glass or texture.
 - The 2 DIP focus ring with 2 DIP gap is MyGo's, set in the theme by `core.Use`. A part that shows the focus itself takes `FocusRing(false)` and draws `p.FocusRing(r, radius)`.
 - MyGo dims disabled elements and blocks their input; do not add opacity.
-- Shared helpers: `core.IconAction` (borderless icon button), `internal.RuleDiamond` / `internal.Frame` (ornaments).
+- Shared helpers: `core.IconAction` (borderless icon button; icon and label follow), `core.Str` and `core.Num` (read a generic value), `core.OverlayStyle` and `core.OverlaySite` (popup look and place), `core.CloseBlocked(anchor, open, blocked, layer)` (makes a popup in `layer` and keeps it closed while its anchor is off or `blocked` holds; the anchor cannot be a `Text` or `RichText`; what turns the anchor off is a signal, a memo or a `Watch` beside the call, never a `Watch` in a `Show`, `For` or `Dynamic` below it), `core.UseTrend(trend, view)` (rise and fall colors, one value per window: call it once, inside `core.Use` and around everything that shows a trend), `internal.RuleDiamond` / `internal.Frame` (ornaments).
 
 Behavior:
 - Build on MyGo Bases (`ui.ButtonBase`, `ui.CheckboxBase`, `ui.SelectBase`, ...) or restyled MyGo widgets; split panes, tables, trees and menus on `Split`, `Table`, `TreeBase`, `MenuBase`. Never reach into MyGo internals.
 - Every field, button and plot has an accessible name.
-- One `ui.Animate` per element, with `theme.StateDuration`, or `theme.PopupDuration` for popups. MyGo applies Reduce Motion; only a `Draw` with its own clock asks `p.ReduceMotion()`.
+- One `ui.Animate` per element, with `theme.StateDuration`, or `theme.PopupDuration` for popups. Under Reduce Motion MyGo stops only pose, position and size: `core.Ease()` for state colors and `core.Motion(t)` for other fades switch at once, `core.ColorFade` fades either way. Only a `Draw` with its own clock asks `p.ReduceMotion()`.
 - `Draw` peeks; an `Effect` reads the same signals and calls `Repaint`.
 - Cancel `c.After` in `ui.OnCleanup`. Time is `c.Now()` or `p.Now()`, never `time.Now`. Randomness is seeded. Demos too.
 - `DialogBase` and `PopoverBase` close on Escape and an outside press and give the focus back to the opener; content takes it with `.AutoFocus()`. Content is made anew on each opening: state that must last lives outside.
@@ -79,8 +79,10 @@ Diagram:
 ## Tests
 
 - `ui.NewTester` drives click, keys, typing. Assert values, not existence. The clock is virtual and starts in 1970: `tt.Advance(d)` and `tt.Now()`, never `time.Sleep`. After a test sets a signal it calls `tt.Frame()`.
+- Output with `[no tests to run]` is a failure, though Go exits 0: run one package a call. A table test with `t.Run` counts the cases that ran and fails at zero.
 - Every value-bound component: one test edits as a user and asserts the caller's `OnChange`; one sets the signal from outside and asserts the new look.
-- `tt.Untracked`, `OwnedWrites`, `StaticEffects` and `StoreWrites` stay empty.
+- `tt.Untracked`, `OwnedWrites`, `StaticEffects` and `StoreWrites` stay empty: `snaptest.Clean(t, tt)` checks them.
+- Until V34 a file not ported waits behind the tag `mujica_old`: delete the tag line and the blank line after it once it is ported.
 - Every component: one `snapshot(t, name, w, h, view)` call (light and dark; each package wraps `internal/snaptest`). Refresh with `go test -run <Name> ./<category> -update`: the flag is the test's own, so it goes after the package.
 - `tt.Click(label)` returns an error when something covers the label's center: click it with `tt.Find` and `tt.ClickAt`. On a disabled element it returns nil and does nothing.
 - A snapshot is taken 400 ms after its input (`settle` in `internal/snaptest`): MyGo fades colors under Reduce Motion too, and the caret blinks off at 530 ms.
@@ -89,7 +91,7 @@ Diagram:
 
 ## Gallery page
 
-Each component adds one `page` to its group slice in `examples/gallery/pages_<group>.go`: ID, Name, ZhName, Category, Demo, Code, Keys. `go run ./tools/site` (docs site) reads the first four by regular expression: write string literals, or a constant for Category. Demo state is signals made in the demo. Demos call `log` for every event. The first Go block of a docs page stays, in order, inside a compiled Example.
+Each component adds one `page` to its group slice in `examples/gallery/pages_<group>.go`: ID, Name, ZhName, Category, Demo, Code, Keys. `go run ./tools/site` (docs site) reads the first four by regular expression: write string literals, or a constant for Category. Demo state is signals made in the demo. Demos call `log` for every event. The first Go block of a docs page holds code and stays, line by line and in order, comments aside, inside a compiled Example.
 
 ## Review
 

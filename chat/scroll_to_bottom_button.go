@@ -1,3 +1,5 @@
+//go:build mujica_old
+
 package chat
 
 import (
@@ -11,8 +13,7 @@ import (
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
-// ScrollToBottomButton shows while away is true, with the unread count; click it to return to the end.
-// While hidden it returns an empty element whose Clicked is false.
+// ScrollToBottomButton shows while away is true, with the unread count; click it to return to the end. While hidden it returns an empty element whose Clicked is false.
 func ScrollToBottomButton(c *ui.Context, away bool, unread int) ui.Element {
 	if unread < 0 {
 		panic("mujica: ScrollToBottomButton unread must not be negative")

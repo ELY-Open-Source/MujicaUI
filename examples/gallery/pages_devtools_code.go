@@ -1,3 +1,5 @@
+//go:build mujica_old
+
 package main
 
 const devStatCardCode = `value := "12,480"

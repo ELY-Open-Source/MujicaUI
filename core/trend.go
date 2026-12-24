@@ -3,7 +3,9 @@ package core
 import (
 	"fmt"
 	"math"
+	"strconv"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/icons"
@@ -12,21 +14,34 @@ import (
 // Trend picks the rise color: green, or red (China).
 type Trend int
 
-type trendKey struct{}
-
-// UseTrend sets the window's rise and fall colors.
-func UseTrend(c *ui.Context, t Trend) {
-	if t != GreenUp && t != RedUp {
-		panic(fmt.Sprintf("mujica: unknown Trend %d", t))
+// UseTrend makes view with the window's rise and fall colors: call it once per window, around everything that shows a trend, inside Use. trend is followed: another one makes view anew.
+func UseTrend(trend func() Trend, view func()) {
+	if trend == nil {
+		panic("mujica: UseTrend requires non-nil trend")
 	}
-	*ui.Local(c.Root(), trendKey{}, func() Trend { return GreenUp }) = t
+	if view == nil {
+		panic("mujica: UseTrend requires non-nil view")
+	}
+	c, in := ui.Current(), *current()
+	ui.DynamicOn(func() Trend {
+		t := trend()
+		if t != GreenUp && t != RedUp {
+			panic(fmt.Sprintf("mujica: UseTrend invalid Trend %d (0 or 1)", t))
+		}
+		return t
+	}, func(t Trend) {
+		w := in
+		w.trend = t
+		w.enter(c)
+		view()
+	})
 }
 
-// TrendColor colors a rise (sign > 0), fall or flat.
-func TrendColor(c *ui.Context, sign int) ui.Color {
-	k := Tokens(c)
+// TrendColor colors a rise (sign > 0), fall or flat. It follows the theme at paint, as Tokens do.
+func TrendColor(sign int) style.Color {
+	k := Tokens()
 	up, down := k.Success, k.Danger
-	if *ui.Local(c.Root(), trendKey{}, func() Trend { return GreenUp }) == RedUp {
+	if current().trend == RedUp {
 		up, down = k.Danger, k.Success
 	}
 	switch {
@@ -50,14 +65,14 @@ func TrendIcon(sign int) *ui.SVG {
 }
 
 // TrendWord names the direction for assistive technology.
-func TrendWord(c *ui.Context, sign int) string {
+func TrendWord(sign int) string {
 	switch {
 	case sign > 0:
-		return Msg(c, "price_text.up")
+		return Msg("price_text.up")
 	case sign < 0:
-		return Msg(c, "price_text.down")
+		return Msg("price_text.down")
 	}
-	return Msg(c, "price_text.flat")
+	return Msg("price_text.flat")
 }
 
 func TrendSign(v float64) int {
@@ -83,8 +98,11 @@ func PriceDecimals(name string, d int) int {
 
 // PriceUngrouped writes v with dec decimals and no separators.
 func PriceUngrouped(v float64, dec int) string {
-	s := fmt.Sprintf("%.*f", dec, math.Abs(v))
-	if v < 0 && s != fmt.Sprintf("%.*f", dec, 0.0) {
+	if dec < 0 {
+		panic(fmt.Sprintf("mujica: PriceUngrouped invalid decimals %d (>=0)", dec))
+	}
+	s := strconv.FormatFloat(math.Abs(v), 'f', dec, 64)
+	if v < 0 && s != strconv.FormatFloat(0, 'f', dec, 64) {
 		return "−" + s
 	}
 	return s

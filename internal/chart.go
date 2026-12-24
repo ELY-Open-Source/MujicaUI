@@ -1,10 +1,12 @@
 package internal
 
 import (
+	"fmt"
 	"math"
 	"strconv"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/theme"
@@ -14,52 +16,82 @@ import (
 type Linear struct{ D0, D1, R0, R1 float64 }
 
 // Map returns the pixel of v.
-func (s Linear) Map(v float64) float32 {
-	if s.D1 == s.D0 {
-		return float32((s.R0 + s.R1) / 2)
+func (l Linear) Map(v float64) float32 {
+	if l.D1 == l.D0 {
+		return float32((l.R0 + l.R1) / 2)
 	}
-	return float32(s.R0 + (v-s.D0)/(s.D1-s.D0)*(s.R1-s.R0))
+	return float32(l.R0 + (v-l.D0)/(l.D1-l.D0)*(l.R1-l.R0))
 }
 
 // Invert returns the value at pixel px.
-func (s Linear) Invert(px float32) float64 {
-	if s.R1 == s.R0 {
-		return s.D0
+func (l Linear) Invert(px float32) float64 {
+	if l.R1 == l.R0 {
+		return l.D0
 	}
-	return s.D0 + (float64(px)-s.R0)/(s.R1-s.R0)*(s.D1-s.D0)
+	return l.D0 + (float64(px)-l.R0)/(l.R1-l.R0)*(l.D1-l.D0)
 }
 
 // Nice widens lo..hi to round steps of about n ticks.
 func Nice(lo, hi float64, n int) (nlo, nhi, step float64) {
-	if n < 1 || math.IsNaN(lo) || math.IsNaN(hi) || lo > hi {
+	if n < 1 || !finite(hi-lo) || lo > hi {
 		panic("internal: bad Nice domain")
 	}
-	if lo == hi {
-		lo, hi = lo-1, hi+1
+	size := max(math.Abs(lo), math.Abs(hi))
+	grain := 4 * (size - math.Nextafter(size, 0)) // a finer step gives equal ticks
+	if hi-lo <= grain {
+		pad := max(1, grain)
+		lo, hi = max(lo-pad, -math.MaxFloat64), min(hi+pad, math.MaxFloat64)
 	}
-	raw := (hi - lo) / float64(n)
+	raw := max((hi-lo)/float64(n), grain)
 	mag := math.Pow(10, math.Floor(math.Log10(raw)))
-	step = 10 * mag
-	for _, m := range []float64{1, 2, 5} {
-		if m*mag >= raw {
-			step = m * mag
+	step = mag
+	for _, m := range []float64{2, 5, 10} {
+		if step >= raw || !finite(m*mag) {
 			break
 		}
+		step = m * mag
 	}
-	return math.Floor(lo/step) * step, math.Ceil(hi/step) * step, step
+	nlo, nhi = min(lo, math.Floor(lo/step)*step), max(hi, math.Ceil(hi/step)*step) // the products are rounded
+	if !finite(nlo) {
+		nlo = lo
+	}
+	if !finite(nhi) {
+		nhi = hi
+	}
+	if !finite(nhi - nlo) {
+		return lo, hi, step
+	}
+	return nlo, nhi, step
 }
+
+func finite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
 
 // Ticks lists the multiples of step from lo to hi.
 func Ticks(lo, hi, step float64) []float64 {
+	if !finite(lo) || !finite(hi) || !finite(step) || step <= 0 {
+		panic(fmt.Sprintf("internal: Ticks invalid domain %v..%v step %v (finite; step > 0)", lo, hi, step))
+	}
 	var out []float64
-	for i := math.Ceil(lo/step - 1e-9); i*step <= hi+step*1e-9; i++ {
-		out = append(out, i*step+0) // +0 turns -0 into 0
+	slack := step * 1e-9
+	first, last := math.Floor(lo/step)-1, math.Ceil(hi/step)+1 // the quotients are rounded
+	fits := last-first <= 10003                                // 10000 ticks with both ends
+	for k := 0.0; fits && k <= last-first; k++ {               // first+1 can equal first
+		v := (first+k)*step + 0 // +0 turns -0 into 0
+		if lo-v <= slack && v-hi <= slack && (len(out) == 0 || v > out[len(out)-1]) {
+			out = append(out, v)
+		}
+	}
+	if !fits || len(out) > 10000 {
+		panic(fmt.Sprintf("internal: Ticks too many ticks for %v..%v step %v (max 10000)", lo, hi, step))
 	}
 	return out
 }
 
 // FormatTick writes v with as many decimals as step needs.
 func FormatTick(v, step float64) string {
+	if !finite(step) || step <= 0 {
+		panic(fmt.Sprintf("internal: FormatTick invalid step %v (must be finite > 0)", step))
+	}
 	d := max(0, int(-math.Floor(math.Log10(step)+1e-9)))
 	if math.Abs(v) < step*1e-9 {
 		v = 0
@@ -85,9 +117,9 @@ func TimeTicks(lo, hi time.Time, n int) ([]time.Time, string) {
 	}
 	span := hi.Sub(lo) / time.Duration(n)
 	step := timeSteps[len(timeSteps)-1]
-	for _, s := range timeSteps {
-		if s.d >= span {
-			step = s
+	for _, ts := range timeSteps {
+		if ts.d >= span {
+			step = ts
 			break
 		}
 	}
@@ -119,9 +151,12 @@ func (b Band) Start(i int) float32 { return b.R0 + b.Step()*float32(i) + b.Step(
 // Center is the middle of band i.
 func (b Band) Center(i int) float32 { return b.R0 + b.Step()*(float32(i)+0.5) }
 
-// Palette returns six series colors at 3:1 against Surface.
-func Palette(k theme.Tokens) []ui.Color {
-	out := []ui.Color{k.AccentText, k.Info, k.Success, k.Warning, k.Ornament, k.TextMuted}
+// Palette returns six series colors at 3:1 against Surface, from resolved tokens.
+func Palette(k theme.Tokens) []s.Color {
+	if c := theme.Contrast(k.Text, k.Surface); c < 3 {
+		panic(fmt.Sprintf("internal: Palette Text/Surface contrast %.2f (<3; must be >=3)", c))
+	}
+	out := []s.Color{k.AccentText, k.Info, k.Success, k.Warning, k.Ornament, k.TextMuted}
 	for i, col := range out {
 		for t := float32(0.1); theme.Contrast(col, k.Surface) < 3; t += 0.1 {
 			col = out[i].Mix(k.Text, t)
@@ -131,14 +166,16 @@ func Palette(k theme.Tokens) []ui.Color {
 	return out
 }
 
-// Ramp is the sequential color for t in 0..1.
-func Ramp(k theme.Tokens, t float64) ui.Color {
+// Ramp is the sequential color for t in 0..1, from resolved tokens.
+func Ramp(k theme.Tokens, t float64) s.Color {
+	if k.Surface.Themed() || k.AccentText.Themed() {
+		panic("internal: Ramp of colors the theme decides")
+	}
 	return k.Surface.Mix(k.AccentText, float32(0.12+0.88*max(0, min(t, 1))))
 }
 
 // Marker draws series shape i centered at (cx, cy).
-func Marker(p *ui.Painter, i int, cx, cy, size float32, col ui.Color) {
-	cx, cy = Snap(p, cx), Snap(p, cy)
+func Marker(p *ui.Painter, i int, cx, cy, size float32, col s.Color) {
 	h := size / 2
 	var path ui.Path
 	switch i % 5 {
@@ -159,13 +196,17 @@ func Marker(p *ui.Painter, i int, cx, cy, size float32, col ui.Color) {
 }
 
 // Arc appends a polyline from a0 to a1, clockwise radians.
-func Arc(path *ui.Path, cx, cy, r float32, a0, a1 float64, move bool, painters ...*ui.Painter) {
-	n := max(2, int(math.Ceil(math.Abs(a1-a0)/(math.Pi/48))))
+func Arc(path *ui.Path, cx, cy, r float32, a0, a1 float64, move bool) {
+	if !finite(a0) || !finite(a1) {
+		panic(fmt.Sprintf("internal: Arc invalid angles %v..%v (must be finite radians)", a0, a1))
+	}
+	sweep := a1 - a0
+	if math.Abs(sweep) > 2*math.Pi {
+		sweep = 2*math.Mod(a1/2-a0/2, math.Pi) + math.Copysign(2*math.Pi, sweep) // more turns draw over the first
+	}
+	n := max(2, int(math.Ceil(math.Abs(sweep)/(math.Pi/48))))
 	for i := 0; i <= n; i++ {
-		x, y := Polar(cx, cy, r, a0+(a1-a0)*float64(i)/float64(n))
-		if len(painters) > 0 {
-			x, y = Snap(painters[0], x), Snap(painters[0], y)
-		}
+		x, y := Polar(cx, cy, r, a0+sweep*float64(i)/float64(n))
 		if i == 0 && move {
 			path.MoveTo(x, y)
 		} else {
@@ -180,11 +221,11 @@ func Polar(cx, cy, r float32, a float64) (float32, float32) {
 }
 
 // Sector returns a ring slice; zero r0 makes a wedge.
-func Sector(cx, cy, r0, r1 float32, a0, a1 float64, painters ...*ui.Painter) *ui.Path {
+func Sector(cx, cy, r0, r1 float32, a0, a1 float64) *ui.Path {
 	var path ui.Path
-	Arc(&path, cx, cy, r1, a0, a1, true, painters...)
+	Arc(&path, cx, cy, r1, a0, a1, true)
 	if r0 > 0 {
-		Arc(&path, cx, cy, r0, a1, a0, false, painters...)
+		Arc(&path, cx, cy, r0, a1, a0, false)
 	} else {
 		path.LineTo(cx, cy)
 	}
@@ -193,11 +234,14 @@ func Sector(cx, cy, r0, r1 float32, a0, a1 float64, painters ...*ui.Painter) *ui
 }
 
 // AxisY draws grid lines and tick labels left of plot.
-func AxisY(p *ui.Painter, plot ui.Rect, s Linear, ticks []float64, label func(float64) string, size float32, k theme.Tokens) {
+func AxisY(p *ui.Painter, plot ui.Rect, l Linear, ticks []float64, label func(float64) string, size float32, k theme.Tokens) {
+	if label == nil {
+		panic("internal: AxisY requires non-nil label func")
+	}
 	ys := make([]float32, len(ticks))
 	labels := make([]string, len(ticks))
 	for i, t := range ticks {
-		ys[i], labels[i] = s.Map(t), label(t)
+		ys[i], labels[i] = l.Map(t), label(t)
 		Rule(p, plot.X, plot.X+plot.W, ys[i], k.Border)
 	}
 	LabelsY(p, plot.X-6, ys, labels, false, size, k)
@@ -210,28 +254,42 @@ func AxisX(p *ui.Painter, plot ui.Rect, xs []float32, labels []string, size floa
 }
 
 // RuleV draws a pixel-aligned 1 DIP vertical line at x.
-func RuleV(p *ui.Painter, x, y0, y1 float32, c ui.Color) {
+func RuleV(p *ui.Painter, x, y0, y1 float32, c s.Color) {
 	xx := ruleY(p, x)
 	p.Line(xx, y0, xx, y1, 1, c)
 }
 
+// labelSize measures text as a rich text's line, no lower than one of the theme's size.
+func labelSize(p *ui.Painter, text string, size float32) (w, h float32) {
+	l := p.ShapeRichText([]ui.Span{{Text: text, Style: s.FontSize(size)}}, s.Attr{}, 0)
+	return l.Width, l.Height
+}
+
+func checkLabels(name string, labels []string, at []float32) {
+	if len(labels) != len(at) {
+		panic(fmt.Sprintf("internal: %s label count %d != position count %d", name, len(labels), len(at)))
+	}
+}
+
 // LabelsY writes labels centered on ys, ending at x, or starting there if after.
 func LabelsY(p *ui.Painter, x float32, ys []float32, labels []string, after bool, size float32, k theme.Tokens) {
+	checkLabels("LabelsY", labels, ys)
 	for i, y := range ys {
-		w, h := p.MeasureText(0, ui.Span{Text: labels[i], Size: size})
+		w, h := labelSize(p, labels[i], size)
 		at := x - w
 		if after {
 			at = x
 		}
-		p.Text(at, y-h/2, labels[i], size, k.TextMuted)
+		p.Text(p.ShapeText(labels[i], s.FontSize(size), 0), at, y-h/2, k.TextMuted)
 	}
 }
 
 // LabelsX writes labels centered at xs from y, or ending at y if above; overlaps are skipped.
 func LabelsX(p *ui.Painter, plot ui.Rect, y float32, xs []float32, labels []string, above bool, size float32, k theme.Tokens) {
+	checkLabels("LabelsX", labels, xs)
 	right := float32(math.Inf(-1))
 	for i, x := range xs {
-		w, h := p.MeasureText(0, ui.Span{Text: labels[i], Size: size})
+		w, h := labelSize(p, labels[i], size)
 		at := min(max(x-w/2, plot.X-12), plot.X+plot.W+12-w)
 		if at < right+6 {
 			continue
@@ -240,7 +298,7 @@ func LabelsX(p *ui.Painter, plot ui.Rect, y float32, xs []float32, labels []stri
 		if above {
 			top = y - h
 		}
-		p.Text(at, top, labels[i], size, k.TextMuted)
+		p.Text(p.ShapeText(labels[i], s.FontSize(size), 0), at, top, k.TextMuted)
 		right = at + w
 	}
 }
@@ -261,18 +319,32 @@ func Nearest(n int, at func(i int) (float32, float32), x, y, reach float32, byX 
 	return best
 }
 
-// Columns keeps first, lowest, highest and last per pixel column.
+// Columns keeps first, lowest, highest and last per pixel column; a NaN y is neither lowest nor highest.
 func Columns(n int, x func(i int) float32, y func(i int) float64) []int {
-	var out []int
-	for i := 0; i < n; {
+	if n < 1 {
+		return nil
+	}
+	column := func(i int) float64 {
 		col := math.Floor(float64(x(i)))
-		lo, hi, j := i, i, i
-		for ; j < n && math.Floor(float64(x(j))) == col; j++ {
-			if y(j) < y(lo) {
-				lo = j
+		if math.IsNaN(col) {
+			panic(fmt.Sprintf("internal: Columns x(%d) is NaN", i))
+		}
+		return col
+	}
+	var out []int
+	for i, col := 0, column(0); i < n; {
+		lo, hi, low, high := i, i, y(i), y(i)
+		j, next := i+1, col
+		for ; j < n; j++ {
+			if next = column(j); next != col {
+				break
 			}
-			if y(j) > y(hi) {
-				hi = j
+			v := y(j)
+			if v < low || math.IsNaN(low) {
+				lo, low = j, v
+			}
+			if v > high || math.IsNaN(high) {
+				hi, high = j, v
 			}
 		}
 		out = append(out, i)
@@ -281,7 +353,7 @@ func Columns(n int, x func(i int) float32, y func(i int) float64) []int {
 				out = append(out, k)
 			}
 		}
-		i = j
+		i, col = j, next
 	}
 	return out
 }

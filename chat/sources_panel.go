@@ -1,3 +1,5 @@
+//go:build mujica_old
+
 package chat
 
 import (
@@ -19,8 +21,7 @@ type OpenResult struct {
 // Opened returns the number of the source opened.
 func (r OpenResult) Opened() (int, bool) { return r.opened, r.opened > 0 }
 
-// SourcesPanel lists citations and scrolls to activated sources.
-// It grows to fill its container, which needs a height.
+// SourcesPanel lists citations and scrolls to activated sources. It grows to fill its container, which needs a height.
 func SourcesPanel(c *ui.Context, sources []Source, st *CitationState) OpenResult {
 	if st == nil || st.Active < 0 || st.Active > len(sources) {
 		panic("mujica: SourcesPanel needs a state whose Active is 0 or a listed source")

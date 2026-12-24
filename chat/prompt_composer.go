@@ -1,3 +1,5 @@
+//go:build mujica_old
+
 package chat
 
 import (
@@ -33,8 +35,7 @@ type promptHooks struct{ list []func(ui.InputEvent) bool }
 
 type promptHooksKey struct{}
 
-// PromptComposer edits prompts with configurable send shortcuts.
-// Submitted never fires for blank text.
+// PromptComposer edits prompts with configurable send shortcuts. Submitted never fires for blank text.
 func PromptComposer(c *ui.Context, value *string, opts PromptComposerOptions) input.InputResult {
 	if value == nil {
 		panic("mujica: PromptComposer needs a value")

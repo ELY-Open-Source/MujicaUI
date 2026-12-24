@@ -1,3 +1,5 @@
+//go:build mujica_old
+
 package main
 
 // accountCode contains the compiled Example bodies.

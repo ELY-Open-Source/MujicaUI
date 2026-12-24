@@ -13,3 +13,15 @@ func TestIconsParse(t *testing.T) {
 		t.Fatal("unknown name found")
 	}
 }
+
+func TestMustNamesTheMissingIcon(t *testing.T) {
+	if check, _ := Get("check"); Must("check") != check {
+		t.Error("Must gives another icon than Get")
+	}
+	defer func() {
+		if got, want := recover(), "icons: no icon nope"; got != want {
+			t.Errorf("panic %v, want %q", got, want)
+		}
+	}()
+	Must("nope")
+}

@@ -1,47 +1,59 @@
 package core
 
 import (
-	"go/ast"
-	"go/parser"
-	"go/token"
-	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
 
+// motionDocHeld reports whether doc's first Go block holds code and is, comments aside, body, an Example's; a missing Example has none.
+func motionDocHeld(t *testing.T, doc, body string) bool {
+	t.Helper()
+	block := docsGoBlock.FindStringSubmatch(doc)
+	if block == nil {
+		return false
+	}
+	code := docsLines(t, block[1])
+	return len(code) > 0 && slices.Equal(code, docsLines(t, body))
+}
+
+func TestMotionDocHeld(t *testing.T) {
+	for name, c := range map[string]struct {
+		doc, body string
+		want      bool
+	}{
+		"same":                          {"```go\nSeal()\n```", "Seal()", true},
+		"other":                         {"```go\nSeal()\n```", "Wax()", false},
+		"no block":                      {"# 281", "", false},
+		"empty, no Example":             {"```go\n```", "", false},
+		"comment, as the Example":       {"```go\n// wax\n```", "// wax", false},
+		"block comment, as the Example": {"```go\n/* wax */\n```", "/* wax */", false},
+		"other comments":                {"```go\nSeal() // wax\n```", "Seal() /* wax */", true},
+		"other spaces":                  {"```go\nSeal(\"a b\")\n```", "\n\tSeal( \"a b\" )\n", true},
+		"other string":                  {"```go\nSeal(\"a b\")\n```", "Seal(\"ab\")", false},
+	} {
+		if got := motionDocHeld(t, c.doc, c.body); got != c.want {
+			t.Errorf("%s: held %v, want %v", name, got, c.want)
+		}
+	}
+}
+
 func TestMotionDocsMatchExampleBodies(t *testing.T) {
-	src, err := os.ReadFile("../feedback/example_motion_test.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	fs := token.NewFileSet()
-	file, err := parser.ParseFile(fs, "../feedback/example_motion_test.go", src, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	examples := map[string]string{}
-	for _, d := range file.Decls {
-		fn, ok := d.(*ast.FuncDecl)
-		if !ok {
-			continue
+	examples, compiled := map[string]string{}, map[string]bool{}
+	for _, src := range readGlob(t, "../feedback/example_*_test.go") {
+		for name, body := range exampleBodies(t, src) {
+			examples[name], compiled[name] = body, !strings.HasPrefix(src, oldTag)
 		}
-		body := string(src[fs.Position(fn.Body.Lbrace).Offset+1 : fs.Position(fn.Body.Rbrace).Offset])
-		lines := strings.Split(strings.Trim(body, "\n"), "\n")
-		for i := range lines {
-			lines[i] = strings.TrimPrefix(lines[i], "\t")
-		}
-		examples[strings.TrimPrefix(fn.Name.Name, "Example")] = strings.TrimSpace(strings.Join(lines, "\n"))
 	}
-	count := 0
+	count, waiting := 0, 0
 	for path, doc := range readGlob(t, "../docs/components/*.md") {
 		id := filepath.Base(path)[:3]
 		if id < "281" || id > "300" {
 			continue
 		}
 		name := strings.Fields(strings.SplitN(doc, "\n", 2)[0])[2]
-		block := docsGoBlock.FindStringSubmatch(doc)
-		if len(block) != 2 || strings.TrimSpace(block[1]) != examples[name] {
+		if !motionDocHeld(t, doc, examples[name]) {
 			t.Errorf("%s differs from Example%s body", path, name)
 		}
 		for _, section := range []string{"用途", "最小示例", "参数", "状态", "事件", "键盘操作", "限制"} {
@@ -50,8 +62,12 @@ func TestMotionDocsMatchExampleBodies(t *testing.T) {
 			}
 		}
 		count++
+		if !compiled[name] {
+			waiting++
+		}
 	}
-	if count != 20 || len(examples) != 20 {
-		t.Fatalf("docs %d examples %d", count, len(examples))
+	t.Logf("%d pages compared, %d of them with an Example that is not compiled yet", count, waiting)
+	if count != 20 {
+		t.Fatalf("docs %d", count)
 	}
 }

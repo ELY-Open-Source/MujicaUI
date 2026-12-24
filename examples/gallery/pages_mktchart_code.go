@@ -1,3 +1,5 @@
+//go:build mujica_old
+
 package main
 
 const mktCode141 = `	at := time.Date(2026, 10, 5, 9, 0, 0, 0, time.UTC)

@@ -5,8 +5,7 @@ import "strings"
 // mdStyle is the inline style in effect.
 type mdStyle struct{ strong, em, strike bool }
 
-// ParseInline splits text into styled spans: emphasis, code, strikethrough and links.
-// An opener without its closer stays literal, as while a message streams in.
+// ParseInline splits text into styled spans: emphasis, code, strikethrough and links. An opener without its closer stays literal, as while a message streams in.
 func ParseInline(s string) []MdSpan {
 	var out []MdSpan
 	parseInline(s, mdStyle{}, &out)

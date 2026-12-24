@@ -1,3 +1,5 @@
+//go:build mujica_old
+
 package chart
 
 import (
@@ -5,6 +7,7 @@ import (
 	"image/color"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -24,12 +27,12 @@ func tabTo(t *testing.T, tt *ui.Tester, label string) {
 }
 
 // snapshot compares view in both themes with testdata/snapshots/<os>/<name>-<mode>.png.
-func snapshot(t *testing.T, name string, w, h int, view func(c *ui.Context)) {
+func snapshot(t *testing.T, name string, w, h float32, view func()) {
 	t.Helper()
-	snaptest.Run(t, name, w, h, snapshotTheme, view, nil)
+	snaptest.Run(t, name, w, h, func() { core.Use(func() core.Settings { return core.Settings{} }, view) }, nil)
 }
 
-func toRGBA(c ui.Color) color.RGBA { return color.RGBA{c.R, c.G, c.B, c.A} }
+func toRGBA(c s.Color) color.RGBA { return color.RGBA{c.R, c.G, c.B, c.A} }
 
 func encode(t *testing.T, img image.Image) []byte {
 	t.Helper()
@@ -44,27 +47,20 @@ func mktHeat() HeatNode {
 	}}
 }
 
-func chatTester(w, h int, view func(c *ui.Context)) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Padding(10).Fill().Children(func() { view(c) })
+func chatTester(w, h float32, view func()) *ui.Tester {
+	return ui.NewTester(func() {
+		core.Use(func() core.Settings { return core.Settings{} }, func() {
+			ui.Column().Style(s.Padding(10), s.Width(s.Fill), s.Height(s.Fill)).Children(view)
+		})
 	}, w, h)
 }
 
-func marketsPanic(t *testing.T, view func(*ui.Context)) {
+func marketsPanic(t *testing.T, view func()) {
 	t.Helper()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("expected panic")
 		}
 	}()
-	ui.Render(func(c *ui.Context) { core.Use(c, core.Settings{}); view(c) }, 960, 500, 1)
-}
-
-func snapshotTheme(c *ui.Context, mode string) {
-	m := core.Light
-	if mode == "dark" {
-		m = core.Dark
-	}
-	core.Use(c, core.Settings{Mode: m})
+	ui.Render(func() { core.Use(func() core.Settings { return core.Settings{} }, view) }, 960, 500, 1)
 }

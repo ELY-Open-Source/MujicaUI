@@ -1,3 +1,5 @@
+//go:build mujica_old
+
 package chat
 
 import (
@@ -31,8 +33,7 @@ type SlashCommandResult struct {
 // Chosen returns the command picked by Enter or a click.
 func (r SlashCommandResult) Chosen() (SlashCommand, bool) { return r.chosen, r.ok }
 
-// SlashCommandMenu filters commands after a slash trigger.
-// Arrows navigate; Enter chooses; Tab completes; Escape dismisses.
+// SlashCommandMenu filters commands after a slash trigger. Arrows navigate; Enter chooses; Tab completes; Escape dismisses.
 func SlashCommandMenu(c *ui.Context, composer input.InputResult, value *string, commands []SlashCommand) SlashCommandResult {
 	if !composer.Element.Valid() || !composer.Input.Valid() || value == nil {
 		panic("mujica: SlashCommandMenu needs composer and value")

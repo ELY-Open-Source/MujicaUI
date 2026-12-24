@@ -1,3 +1,5 @@
+//go:build mujica_old
+
 package input
 
 // qrCodeGrid is a symbol under construction; fixed marks function modules.

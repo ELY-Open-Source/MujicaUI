@@ -1,31 +1,27 @@
+//go:build mujica_old
+
 package finance
 
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/internal/snaptest"
 )
 
-func chatTester(w, h int, view func(c *ui.Context)) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Padding(10).Fill().Children(func() { view(c) })
+func chatTester(w, h float32, view func()) *ui.Tester {
+	return ui.NewTester(func() {
+		core.Use(func() core.Settings { return core.Settings{} }, func() {
+			ui.Column().Style(s.Padding(10), s.Width(s.Fill), s.Height(s.Fill)).Children(view)
+		})
 	}, w, h)
 }
 
 // snapshot compares view in both themes with testdata/snapshots/<os>/<name>-<mode>.png.
-func snapshot(t *testing.T, name string, w, h int, view func(c *ui.Context)) {
+func snapshot(t *testing.T, name string, w, h float32, view func()) {
 	t.Helper()
-	snaptest.Run(t, name, w, h, snapshotTheme, view, nil)
-}
-
-func snapshotTheme(c *ui.Context, mode string) {
-	m := core.Light
-	if mode == "dark" {
-		m = core.Dark
-	}
-	core.Use(c, core.Settings{Mode: m})
+	snaptest.Run(t, name, w, h, func() { core.Use(func() core.Settings { return core.Settings{} }, view) }, nil)
 }

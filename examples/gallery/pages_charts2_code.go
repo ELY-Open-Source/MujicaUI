@@ -1,3 +1,5 @@
+//go:build mujica_old
+
 package main
 
 const c2ChartLegendCode = `hidden := map[string]bool{}

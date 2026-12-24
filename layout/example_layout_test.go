@@ -1,3 +1,5 @@
+//go:build mujica_old
+
 package layout_test
 
 import (

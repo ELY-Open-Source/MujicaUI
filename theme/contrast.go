@@ -1,13 +1,22 @@
 package theme
 
 import (
+	"fmt"
 	"math"
 
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 )
 
-// Contrast returns the WCAG contrast ratio of two opaque colors.
-func Contrast(a, b ui.Color) float64 {
+// Contrast returns the WCAG contrast ratio of two opaque, resolved colors.
+func Contrast(a, b s.Color) float64 {
+	if a.Themed() || b.Themed() {
+		panic("theme: Contrast of a color the theme decides")
+	}
+	for _, c := range []s.Color{a, b} {
+		if c.A != 255 {
+			panic(fmt.Sprintf("theme: Contrast requires opaque colors (got alpha %d, want 255)", c.A))
+		}
+	}
 	la, lb := luminance(a), luminance(b)
 	if la < lb {
 		la, lb = lb, la
@@ -15,14 +24,14 @@ func Contrast(a, b ui.Color) float64 {
 	return (la + 0.05) / (lb + 0.05)
 }
 
-func luminance(c ui.Color) float64 {
+func luminance(c s.Color) float64 {
 	return 0.2126*channel(c.R) + 0.7152*channel(c.G) + 0.0722*channel(c.B)
 }
 
 func channel(v uint8) float64 {
-	s := float64(v) / 255
-	if s <= 0.04045 {
-		return s / 12.92
+	x := float64(v) / 255
+	if x <= 0.04045 {
+		return x / 12.92
 	}
-	return math.Pow((s+0.055)/1.055, 2.4)
+	return math.Pow((x+0.055)/1.055, 2.4)
 }

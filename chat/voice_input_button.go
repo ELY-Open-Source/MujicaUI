@@ -1,3 +1,5 @@
+//go:build mujica_old
+
 package chat
 
 import (
@@ -23,8 +25,7 @@ type VoiceInputOptions struct {
 	Disabled bool
 }
 
-// VoiceInputButton requests recording changes and displays elapsed time.
-// Clicked requests recording start or stop for the current state.
+// VoiceInputButton requests recording changes and displays elapsed time. Clicked requests recording start or stop for the current state.
 func VoiceInputButton(c *ui.Context, opts VoiceInputOptions) core.ChoiceResult {
 	if opts.Recording && (opts.Started.IsZero() || opts.Denied) {
 		panic("mujica: VoiceInputButton recording needs Started and no Denied")

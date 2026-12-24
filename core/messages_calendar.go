@@ -1,17 +1,13 @@
 package core
 
-import (
-	"fmt"
-
-	"github.com/egoist/mygo/ui"
-)
+import "fmt"
 
 // CalendarCount formats a count, using "_one" for one.
-func CalendarCount(c *ui.Context, key string, n int) string {
+func CalendarCount(key string, n int) string {
 	if n == 1 {
 		key += "_one"
 	}
-	return fmt.Sprintf(Msg(c, key), n)
+	return fmt.Sprintf(Msg(key), n)
 }
 
 func init() {

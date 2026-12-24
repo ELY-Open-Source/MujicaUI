@@ -7,9 +7,10 @@ import (
 )
 
 func ExampleSpinner() {
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		core.Spinner(c, core.SpinnerOptions{Size: 20, Label: "Syncing", ShowLabel: true})
+	view := func() {
+		core.Use(nil, func() {
+			core.Spinner(core.SpinnerOptions{Size: 20, Label: func() string { return "Syncing" }, ShowLabel: true})
+		})
 	}
 	ui.Render(view, 400, 300, 1)
 }

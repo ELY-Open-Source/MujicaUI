@@ -1,3 +1,5 @@
+//go:build mujica_old
+
 package chat
 
 import (
@@ -67,8 +69,7 @@ func (r ContextMentionResult) QueryChanged() bool { return r.queryChanged }
 // Chosen returns the selected item and consumes its trigger.
 func (r ContextMentionResult) Chosen() (ContextItem, bool) { return r.chosen, r.ok }
 
-// ContextMentionMenu groups results for the active mention query.
-// The caller filters results synchronously or asynchronously.
+// ContextMentionMenu groups results for the active mention query. The caller filters results synchronously or asynchronously.
 func ContextMentionMenu(c *ui.Context, composer input.InputResult, value *string, items []ContextItem, opts ContextMentionOptions) ContextMentionResult {
 	if !composer.Element.Valid() || !composer.Input.Valid() || value == nil {
 		panic("mujica: ContextMentionMenu needs composer and value")
