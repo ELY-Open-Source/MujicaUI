@@ -1,25 +1,18 @@
-//go:build mujica_old
-
 package chat
 
 import (
-	"testing"
-
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
+	"testing"
 )
 
 func TestQuoteReplyJumpsAndFlattensExcerpt(t *testing.T) {
-	jumps, off := 0, false
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Disabled(off).Children(func() {
-			if QuoteReply(c, "Marie", "Let them\n  eat cake.").Clicked() {
-				jumps++
-			}
+	jumps, off := 0, ui.NewSignal(false)
+	tt := open(t, 400, 200, func() {
+		ui.Column().Disabled(off).Children(func() {
+			QuoteReply("Marie", "Let them\n  eat cake.", func() { jumps++ })
 		})
-	}, 400, 200)
+	})
 	if !tt.HasText("Let them eat cake.") {
 		t.Fatalf("excerpt %q", tt.Texts())
 	}
@@ -29,7 +22,8 @@ func TestQuoteReplyJumpsAndFlattensExcerpt(t *testing.T) {
 	if jumps != 2 {
 		t.Fatalf("jumps %d", jumps)
 	}
-	off = true
+	off.Set(true)
+	tt.Frame()
 	_ = tt.Click("Reply to Marie: Let them eat cake.")
 	if jumps != 2 {
 		t.Fatal("disabled quote jumped")
@@ -37,21 +31,18 @@ func TestQuoteReplyJumpsAndFlattensExcerpt(t *testing.T) {
 }
 
 func TestQuoteReplyNeedsAuthor(t *testing.T) {
-	defer func() {
-		if recover() == nil {
-			t.Fatal("no panic without an author")
-		}
-	}()
-	ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		QuoteReply(c, "", "x")
-	}, 100, 100)
+	mustPanic(t, "mujica: QuoteReply needs an author", func() {
+		render(func() { QuoteReply("", "x", func() {}) })
+	})
+	mustPanic(t, `mujica: QuoteReply "Marie" requires non-nil onJump`, func() {
+		render(func() { QuoteReply("Marie", "x", nil) })
+	})
 }
 
 func TestQuoteReplySnapshot(t *testing.T) {
-	snapshot(t, "quote_reply", 420, 70, func(c *ui.Context) {
-		ui.Column(c).Padding(16).Children(func() {
-			QuoteReply(c, "Herald", "The ball begins at nine in the Hall of Mirrors, and every guest must arrive by the east door.")
+	snapshot(t, "quote_reply", 420, 70, func() {
+		ui.Column().Style(s.Padding(16)).Children(func() {
+			QuoteReply("Herald", "The ball begins at nine in the Hall of Mirrors, and every guest must arrive by the east door.", func() {})
 		})
 	})
 }

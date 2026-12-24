@@ -7,11 +7,10 @@
 ## 最小示例
 
 ```go
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		chart.CandleCountdown(c, "1h", chart.CandleCountdownOptions{Location: time.UTC})
-	}
-	ui.Render(view, 640, 400, 1)
+view := func() {
+	chart.CandleCountdown("1h", chart.CandleCountdownOptions{Location: time.UTC})
+}
+ui.Render(func() { core.Use(nil, view) }, 640, 400, 1)
 ```
 
 ## 参数

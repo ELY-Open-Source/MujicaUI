@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package main
 
 import (
@@ -9,6 +7,7 @@ import (
 	"math"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -62,20 +61,21 @@ var mediaPages = []page{
 }
 
 // mediaSection titles a part of a demo.
-func mediaSection(c *ui.Context, title string, fn func()) {
-	ui.Column(c).Gap(8).FillWidth().Children(func() {
-		ui.Text(c, title).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(core.Tokens(c).TextMuted)
+func mediaSection(title string, fn func()) {
+	ui.Column().Style(s.Gap(8), s.Width(s.Fill)).Children(func() {
+		ui.Text(title).Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(core.Tokens().TextMuted))
 		fn()
 	})
 }
 
 // mediaCheck is a parameter checkbox that logs its changes.
-func mediaCheck(c *ui.Context, log func(string), v *bool, label string) {
-	before := *v
-	input.Checkbox(c, v, label, input.CheckboxOptions{})
-	if *v != before {
-		log(fmt.Sprintf("%s = %v", label, *v))
-	}
+func mediaCheck(log func(string), v *ui.Signal[bool], label string) {
+	input.Checkbox(v, label, input.CheckboxOptions{}).OnChange(func() { log(fmt.Sprintf("%s = %v", label, v.Peek())) })
+}
+
+// mediaRow is a centered row of parameters.
+func mediaRow(fn func()) {
+	ui.Row().Style(s.Gap(16), s.Align(s.Center)).Children(fn)
 }
 
 // mediaPicture draws a w×h court scene in variant hues.

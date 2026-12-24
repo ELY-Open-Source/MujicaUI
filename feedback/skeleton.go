@@ -1,11 +1,10 @@
-//go:build mujica_old
-
 package feedback
 
 import (
 	"fmt"
 	"math"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -32,34 +31,37 @@ type SkeletonOptions struct {
 	Lines int
 }
 
+// placeholderFill is a loading block's color, picked per appearance.
+func placeholderFill(p *ui.Painter, k theme.Tokens) s.Color {
+	if p.Theme().Dark {
+		return k.Border
+	}
+	return k.SurfaceHover
+}
+
 // Skeleton stands in for loading content; it pulses while painted, static under reduced motion.
-func Skeleton(c *ui.Context, opts SkeletonOptions) ui.Element {
+func Skeleton(opts SkeletonOptions) ui.Element {
 	if opts.Shape != SkeletonText && opts.Shape != SkeletonCircle && opts.Shape != SkeletonRect {
 		panic(fmt.Sprintf("mujica: unknown SkeletonShape %d", int(opts.Shape)))
 	}
 	if !(opts.Width >= 0) || !(opts.Height >= 0) || opts.Lines < 0 || math.IsInf(float64(opts.Width+opts.Height), 1) {
 		panic(fmt.Sprintf("mujica: Skeleton size %vx%v, %d lines invalid", opts.Width, opts.Height, opts.Lines))
 	}
-	k := core.Tokens(c)
-	still := c.Preferences().ReduceMotion
-	fill := k.SurfaceHover
-	if k.Dark {
-		fill = k.Border
-	}
+	k := core.Tokens()
 	paint := func(p *ui.Painter, r ui.Rect, radius float32) {
 		a := float32(1)
-		if !still {
+		if !p.ReduceMotion() {
 			p.AnimationFrame()
 			t := float64(p.Now().UnixMilli()%1600) / 1600
 			a = 0.55 + 0.45*float32(0.5+0.5*math.Cos(2*math.Pi*t))
 		}
-		p.Fill(r, fill.Alpha(a), radius)
+		p.Fill(r, placeholderFill(p, k).Alpha(a), radius)
 	}
-	e := ui.Box(c).Role(ui.RoleNone)
+	e := ui.Box().Role(ui.RoleNone)
 	if opts.Width > 0 {
-		e.Width(opts.Width)
+		e.Style(s.Width(s.Length(opts.Width)))
 	} else if opts.Shape != SkeletonCircle {
-		e.FillWidth()
+		e.Style(s.Width(s.Fill))
 	}
 	switch opts.Shape {
 	case SkeletonCircle:
@@ -67,18 +69,18 @@ func Skeleton(c *ui.Context, opts SkeletonOptions) ui.Element {
 		if d == 0 {
 			d = 40
 		}
-		e.Size(d, d).Shrink(0).Draw(func(p *ui.Painter, r ui.Rect) { paint(p, r, r.W/2) })
+		e.Style(s.Size(s.Length(d), s.Length(d)), s.Shrink(0)).Draw(func(p *ui.Painter, r ui.Rect) { paint(p, r, r.W/2) })
 	case SkeletonRect:
 		h := opts.Height
 		if h == 0 {
-			h = core.Density(c).ControlHeight()
+			h = core.Density().ControlHeight()
 		}
-		e.Height(h).Draw(func(p *ui.Painter, r ui.Rect) { paint(p, r, theme.CardRadius) })
+		e.Style(s.Height(s.Length(h))).Draw(func(p *ui.Painter, r ui.Rect) { paint(p, r, theme.CardRadius) })
 	default:
 		lines := max(opts.Lines, 1)
-		size := core.FontSize(c, theme.BodySize)
+		size := core.FontSize(theme.BodySize)
 		line := size * theme.LineHeight
-		e.Height(line * float32(lines)).Draw(func(p *ui.Painter, r ui.Rect) {
+		e.Style(s.Height(s.Length(line * float32(lines)))).Draw(func(p *ui.Painter, r ui.Rect) {
 			bar := size * 0.8
 			for i := range lines {
 				w := r.W

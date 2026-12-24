@@ -1,14 +1,14 @@
-//go:build mujica_old
-
 package chart
 
 import (
 	"fmt"
 	"log/slog"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -129,7 +129,11 @@ func indicatorSeries(k IndicatorKind, params []float64, candles []Candle) []Char
 func mktOverlayLines(ch *chart, m *mktCore, candles []Candle) []mktLine {
 	pal := internal.Palette(m.k)
 	var out []mktLine
-	for i, o := range m.opts.Overlays {
+	var overlays []IndicatorOverlay
+	if m.opts.Overlays != nil {
+		overlays = m.opts.Overlays()
+	}
+	for i, o := range overlays {
 		if _ = o.Kind.String(); !indicatorInfo[o.Kind].overlay {
 			panic(fmt.Sprintf("mujica: %v is not an overlay indicator", o.Kind))
 		}
@@ -150,38 +154,45 @@ func mktOverlayLines(ch *chart, m *mktCore, candles []Candle) []mktLine {
 	return out
 }
 
-// IndicatorParamsField edits validated indicator parameters in place.
-func IndicatorParamsField(c *ui.Context, kind IndicatorKind, params *[]float64) core.ChoiceResult {
+// IndicatorParamsField edits validated indicator parameters; nil takes the defaults.
+func IndicatorParamsField(kind IndicatorKind, params *ui.Signal[[]float64]) ui.Element {
 	if params == nil {
 		panic("mujica: IndicatorParamsField needs params")
 	}
-	row := ui.Row(c).Gap(core.Density(c).Unit() * 2).AlignItems(ui.Center).Role(ui.RoleGroup).Label(kind.String())
-	if row.IsDisabled() {
-		copy := append([]float64(nil), (*params)...)
-		params = &copy
-	}
-	if *params == nil {
-		*params = kind.DefaultParams()
-	}
-	changed := false
-	indicatorParams(kind, *params)
-	row.Children(func() {
-		for i := range *params {
-			v := (*params)[i]
+	defaults := kind.DefaultParams()
+	row := ui.Row().Style(s.Gap(core.Density().Unit()*2), s.Align(s.Center)).Role(ui.RoleGroup).Label(kind.String())
+	current := func() []float64 { return indicatorParams(kind, params.Get()) }
+	ui.Effect(func() { current() })
+	off := core.Disabled(row)
+	ui.Watch(func() bool { return params.Get() == nil && len(defaults) > 0 }, func(empty, _ bool) {
+		if empty && !off() {
+			params.Set(kind.DefaultParams())
+		}
+	})
+	return row.Children(func() {
+		for i := range defaults {
 			step, prec := 1.0, 0
 			if kind == IndicatorBOLL && i == 1 {
 				step, prec = 0.1, 1
 			}
-			if input.NumberInput(c, &v, input.NumberInputOptions{Min: step, Max: 500, Step: step, Precision: prec, Label: fmt.Sprintf("%v %d", kind, i+1)}).Element.Width(110).Key(i).Changed() || v != (*params)[i] {
-				if kind == IndicatorMACD && (i == 0 && v >= (*params)[1] || i == 1 && v <= (*params)[0]) {
-					continue
+			v := ui.NewSignal(ui.Untrack(current)[i])
+			ui.Watch(func() float64 { return current()[i] }, func(x, _ float64) { v.Set(x) })
+			field, _ := input.NumberInput(v, input.NumberInputOptions{Min: step, Max: 500, Step: step, Precision: prec, Label: fmt.Sprintf("%v %d", kind, i+1)})
+			field.Style(s.Width(110)).OnChange(func() {
+				now, x := indicatorParams(kind, params.Peek()), v.Peek()
+				if x == now[i] {
+					return
 				}
-				(*params)[i], changed = v, true
-			}
+				if kind == IndicatorMACD && (i == 0 && x >= now[1] || i == 1 && x <= now[0]) {
+					v.Set(now[i])
+					return
+				}
+				next := slices.Clone(now)
+				next[i] = x
+				params.Set(next)
+				slog.Debug("mujica: indicator_overlay params", "kind", kind)
+				row.SetChanged()
+			})
 		}
 	})
-	if changed {
-		slog.Debug("mujica: indicator_overlay params", "kind", kind)
-	}
-	return core.NewChoiceResult(row, changed)
 }

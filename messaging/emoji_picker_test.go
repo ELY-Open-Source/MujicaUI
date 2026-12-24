@@ -1,26 +1,28 @@
-//go:build mujica_old
-
 package messaging
 
 import (
 	"slices"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
+	"github.com/ELY-Open-Source/MujicaUI/internal/snaptest"
 )
 
+func emojiRecent(v ...string) *ui.Signal[[]string] {
+	return ui.NewSignalFunc(v, slices.Equal[[]string])
+}
+
 func TestEmojiPickerPickSearchToneRecent(t *testing.T) {
-	var recent []string
-	tone := 0
+	recent, tone := emojiRecent(), ui.NewSignal(0)
 	var picked []string
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if r := EmojiPicker(c, EmojiPickerOptions{Recent: &recent, Tone: &tone}); r.Picked != "" {
-			picked = append(picked, r.Picked)
-		}
-	}, 400, 500)
+	changes := 0
+	tt := mediaOpen(t, 400, 500, func() {
+		EmojiPicker(func(v string) { picked = append(picked, v) }, EmojiPickerOptions{Recent: recent, Tone: tone}).
+			OnChange(func() { changes++ })
+	})
 	if err := tt.Click("People"); err != nil {
 		t.Fatal(err)
 	}
@@ -30,8 +32,8 @@ func TestEmojiPickerPickSearchToneRecent(t *testing.T) {
 	if err := tt.Click("thumbs up"); err != nil {
 		t.Fatal(err)
 	}
-	if len(picked) != 1 || picked[0] != "👍\U0001F3FD" || tone != 3 {
-		t.Fatalf("picked %q tone %d", picked, tone)
+	if len(picked) != 1 || picked[0] != "👍\U0001F3FD" || tone.Peek() != 3 || changes != 2 {
+		t.Fatalf("picked %q tone %d changes %d", picked, tone.Peek(), changes)
 	}
 	if err := tt.Click("Search emoji"); err != nil {
 		t.Fatal(err)
@@ -40,8 +42,8 @@ func TestEmojiPickerPickSearchToneRecent(t *testing.T) {
 	if err := tt.Click("wine glass"); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(recent, []string{"🍷", "👍\U0001F3FD"}) {
-		t.Fatalf("recent %q", recent)
+	if !slices.Equal(recent.Peek(), []string{"🍷", "👍\U0001F3FD"}) {
+		t.Fatalf("recent %q", recent.Peek())
 	}
 	if err := tt.Click("Search emoji"); err != nil {
 		t.Fatal(err)
@@ -52,14 +54,27 @@ func TestEmojiPickerPickSearchToneRecent(t *testing.T) {
 	}
 }
 
+func TestEmojiPickerFollowsOutside(t *testing.T) {
+	recent, tone := emojiRecent(), ui.NewSignal(0)
+	tt := mediaOpen(t, 400, 500, func() { EmojiPicker(func(string) {}, EmojiPickerOptions{Recent: recent, Tone: tone}) })
+	tone.Set(2)
+	recent.Set([]string{"🦇"})
+	tt.Frame()
+	if _, ok := tt.Find("Recent"); !ok {
+		t.Fatal("history set outside shows no Recent tab")
+	}
+	if err := tt.Click("People"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasText("👍\U0001F3FC") {
+		t.Fatalf("tone set outside not shown: %q", tt.Texts())
+	}
+}
+
 func TestEmojiPickerKeyboardAndDisabled(t *testing.T) {
 	var got string
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if r := EmojiPicker(c, EmojiPickerOptions{}); r.Picked != "" {
-			got = r.Picked
-		}
-	}, 400, 500)
+	pick := func(v string) { got = v }
+	tt := mediaOpen(t, 400, 500, func() { EmojiPicker(pick, EmojiPickerOptions{}) })
 	if err := tt.Click("grinning face"); err != nil {
 		t.Fatal(err)
 	}
@@ -69,34 +84,24 @@ func TestEmojiPickerKeyboardAndDisabled(t *testing.T) {
 		t.Fatalf("Right, Enter picked %q", got)
 	}
 	got = ""
-	off := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if r := EmojiPicker(c, EmojiPickerOptions{Disabled: true}); r.Picked != "" {
-			got = r.Picked
-		}
-	}, 400, 500)
+	off := mediaOpen(t, 400, 500, func() { EmojiPicker(pick, EmojiPickerOptions{}).Disabled(true) })
 	_ = off.Click("grinning face")
 	if got != "" {
 		t.Fatal("disabled picker picked")
 	}
-	bad := 9
-	mediaPanics(t, "tone", func(c *ui.Context) { EmojiPicker(c, EmojiPickerOptions{Tone: &bad}) })
+	mediaPanics(t, "mujica: EmojiPicker Tone outside 0..5", func() { EmojiPicker(pick, EmojiPickerOptions{Tone: ui.NewSignal(9)}) })
 }
 
 func TestEmojiPickerSnapshot(t *testing.T) {
-	recent := []string{"🌹", "🍷"}
-	tone := 0
-	snapshot(t, "emoji_picker", 360, 400, func(c *ui.Context) {
-		ui.Column(c).Padding(20).Children(func() { EmojiPicker(c, EmojiPickerOptions{Recent: &recent, Tone: &tone}) })
+	recent, tone := emojiRecent("🌹", "🍷"), ui.NewSignal(0)
+	snapshot(t, "emoji_picker", 360, 400, func() {
+		ui.Column().Style(s.Padding(20)).Children(func() { EmojiPicker(func(string) {}, EmojiPickerOptions{Recent: recent, Tone: tone}) })
 	})
 }
 
 func TestEmojiPickerKeepsCategoryAfterFirstPick(t *testing.T) {
-	var recent []string
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		EmojiPicker(c, EmojiPickerOptions{Recent: &recent})
-	}, 400, 400)
+	recent := emojiRecent()
+	tt := mediaOpen(t, 400, 400, func() { EmojiPicker(func(string) {}, EmojiPickerOptions{Recent: recent}) })
 	if err := tt.Click("People"); err != nil {
 		t.Fatal(err)
 	}
@@ -116,12 +121,9 @@ func TestEmojiPickerKeepsCategoryAfterFirstPick(t *testing.T) {
 
 func TestEmojiPickerChineseSearch(t *testing.T) {
 	picked := ""
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{Locale: core.ZhCN})
-		if r := EmojiPicker(c, EmojiPickerOptions{}); r.Picked != "" {
-			picked = r.Picked
-		}
-	}, 400, 400)
+	tt := snaptest.Open(t, 400, 400, core.Settings{Locale: core.ZhCN}, ui.TesterOptions{}, func() {
+		EmojiPicker(func(v string) { picked = v }, EmojiPickerOptions{})
+	})
 	if err := tt.Click("搜索表情"); err != nil {
 		t.Fatal(err)
 	}
@@ -135,12 +137,9 @@ func TestEmojiPickerChineseSearch(t *testing.T) {
 }
 
 func TestEmojiPickerInitialHistory(t *testing.T) {
-	recent := []string{"🌹", "🍷"}
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		EmojiPicker(c, EmojiPickerOptions{Recent: &recent})
-	}, 400, 400)
-	if got := mediaTextCount(tt, "🌹"); got != 3 {
-		t.Fatalf("initial history rose occurrences=%d, want 3", got)
+	recent := emojiRecent("🌹", "🍷")
+	tt := mediaOpen(t, 400, 400, func() { EmojiPicker(func(string) {}, EmojiPickerOptions{Recent: recent}) })
+	if got := mediaTextCount(tt, "🌹"); got != 2 {
+		t.Fatalf("initial history rose occurrences=%d, want 2", got)
 	}
 }

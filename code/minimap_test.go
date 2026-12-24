@@ -1,14 +1,14 @@
-//go:build mujica_old
-
 package code
 
 import (
+	"bytes"
 	"fmt"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/ELY-Open-Source/MujicaUI/core"
+	"github.com/ELY-Open-Source/MujicaUI/internal/snaptest"
 )
 
 func minimapLines(n int) []string {
@@ -19,56 +19,53 @@ func minimapLines(n int) []string {
 	return lines
 }
 
-func minimapTester(lines []string, v *MinimapView, disabled bool, moves *int) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		r := Minimap(c, lines, v, MinimapOptions{Language: "go", Disabled: disabled})
-		r.Element.Height(200)
-		if r.Changed() {
-			*moves++
-		}
-	}, 200, 220)
+func minimapTester(t *testing.T, lines []string, v *ui.Signal[MinimapView], disabled bool, moves *int) *ui.Tester {
+	t.Helper()
+	return open(t, 200, 220, func() {
+		m := Minimap(lines, v, MinimapOptions{Language: "go"})
+		m.Style(s.Height(200)).Disabled(disabled).OnChange(func() { *moves++ })
+	})
 }
 
 func TestMinimapClickAndDragJump(t *testing.T) {
-	v := &MinimapView{Visible: 20}
+	v := ui.NewSignal(MinimapView{Visible: 20})
 	moves := 0
-	tt := minimapTester(minimapLines(80), v, false, &moves)
+	tt := minimapTester(t, minimapLines(80), v, false, &moves)
 	// y=100 is line 50; centered, top is 40.
-	tt.Press(40, 100)
-	if v.Top != 40 {
-		t.Fatalf("press moved top to %d, want 40", v.Top)
+	tt.Press(ui.Point{X: 40, Y: 100}, 0)
+	if v.Peek().Top != 40 {
+		t.Fatalf("press moved top to %d, want 40", v.Peek().Top)
 	}
-	tt.Move(40, 150)
-	tt.Release(40, 150)
-	if v.Top != 60 {
-		t.Fatalf("drag clamped top to %d, want 60 (80-20)", v.Top)
+	tt.MoveTo(ui.Point{X: 40, Y: 150})
+	tt.Release(ui.Point{X: 40, Y: 150})
+	if v.Peek().Top != 60 {
+		t.Fatalf("drag clamped top to %d, want 60 (80-20)", v.Peek().Top)
 	}
 	if moves < 2 {
-		t.Fatalf("Changed reported %d times", moves)
+		t.Fatalf("OnChange ran %d times", moves)
 	}
 }
 
 func TestMinimapKeys(t *testing.T) {
-	v := &MinimapView{Visible: 20}
+	v := ui.NewSignal(MinimapView{Visible: 20})
 	moves := 0
-	tt := minimapTester(minimapLines(500), v, false, &moves)
+	tt := minimapTester(t, minimapLines(500), v, false, &moves)
 	tt.Key(0, ui.KeyTab)
 	if !tt.Focused("Minimap") {
 		t.Fatal("Tab did not focus the minimap")
 	}
 	tt.Key(0, ui.KeyPageDown)
 	tt.Key(0, ui.KeyDown)
-	if v.Top != 21 {
-		t.Fatalf("PageDown+Down gave %d", v.Top)
+	if v.Peek().Top != 21 {
+		t.Fatalf("PageDown+Down gave %d", v.Peek().Top)
 	}
 	tt.Key(0, ui.KeyEnd)
-	if v.Top != 480 {
-		t.Fatalf("End gave %d", v.Top)
+	if v.Peek().Top != 480 {
+		t.Fatalf("End gave %d", v.Peek().Top)
 	}
 	tt.Key(0, ui.KeyHome)
-	if v.Top != 0 {
-		t.Fatalf("Home gave %d", v.Top)
+	if v.Peek().Top != 0 {
+		t.Fatalf("Home gave %d", v.Peek().Top)
 	}
 }
 
@@ -82,13 +79,13 @@ func TestMinimapScrollsWhenTaller(t *testing.T) {
 }
 
 func TestMinimapDisabled(t *testing.T) {
-	v := &MinimapView{Visible: 20}
+	v := ui.NewSignal(MinimapView{Visible: 20})
 	moves := 0
-	tt := minimapTester(minimapLines(80), v, true, &moves)
-	tt.Press(40, 100)
-	tt.Release(40, 100)
-	if v.Top != 0 || moves != 0 {
-		t.Fatalf("disabled minimap moved to %d", v.Top)
+	tt := minimapTester(t, minimapLines(80), v, true, &moves)
+	tt.Press(ui.Point{X: 40, Y: 100}, 0)
+	tt.Release(ui.Point{X: 40, Y: 100})
+	if v.Peek().Top != 0 || moves != 0 {
+		t.Fatalf("disabled minimap moved to %d", v.Peek().Top)
 	}
 }
 
@@ -98,14 +95,26 @@ func TestMinimapNegativePanics(t *testing.T) {
 			t.Fatal("negative Visible did not panic")
 		}
 	}()
-	minimapTester(nil, &MinimapView{Visible: -1}, false, new(int))
+	minimapTester(t, nil, ui.NewSignal(MinimapView{Visible: -1}), false, new(int))
+}
+
+func TestMinimapFollowsTheApp(t *testing.T) {
+	v := ui.NewSignal(MinimapView{Visible: 20})
+	moves := 0
+	tt := minimapTester(t, minimapLines(80), v, false, &moves)
+	before := snaptest.Encode(t, tt.Image())
+	v.Set(MinimapView{Top: 30, Visible: 20})
+	tt.Frame()
+	if moves != 0 || bytes.Equal(before, snaptest.Encode(t, tt.Image())) {
+		t.Fatalf("the frame did not follow the app, %d changes", moves)
+	}
 }
 
 func TestMinimapSnapshot(t *testing.T) {
-	snapshot(t, "minimap", 140, 220, func(c *ui.Context) {
-		v := ui.Local(c.Root(), "snap", func() *MinimapView { return &MinimapView{Top: 12, Visible: 24} })
-		ui.Column(c).Padding(12).Children(func() {
-			Minimap(c, codeMinimapSnapshotLines(), *v, MinimapOptions{Language: "go"}).Element.Height(196)
+	v := ui.NewSignal(MinimapView{Top: 12, Visible: 24})
+	snapshot(t, "minimap", 140, 220, func() {
+		ui.Column().Style(s.Padding(12)).Children(func() {
+			Minimap(codeMinimapSnapshotLines(), v, MinimapOptions{Language: "go"}).Style(s.Height(196))
 		})
 	})
 }

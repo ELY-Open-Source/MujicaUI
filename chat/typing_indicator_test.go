@@ -1,53 +1,43 @@
-//go:build mujica_old
-
 package chat
 
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
+	"github.com/ELY-Open-Source/MujicaUI/internal/snaptest"
 )
 
 func TestTypingIndicatorMotionAndStatic(t *testing.T) {
+	ran := 0
 	for _, reduce := range []bool{false, true} {
-		tt := ui.NewTester(func(c *ui.Context) {
-			core.Use(c, core.Settings{})
-			TypingIndicator(c, "Herald")
-		}, 300, 100)
-		tt.SetPreferences(ui.Preferences{ReduceMotion: reduce, TextScale: 1})
+		ran++
+		tt := snaptest.Open(t, 300, 100, core.Settings{}, ui.TesterOptions{ReduceMotion: reduce}, func() { TypingIndicator("Herald") })
 		tt.Frame()
-		if _, ok := tt.Find("Herald is typing…"); !ok {
+		row, ok := tt.Find("Herald is typing…")
+		if !ok {
 			t.Fatalf("reduce %v: not named", reduce)
 		}
-		shown := 0
-		for _, s := range tt.Texts() {
-			if s == "Herald is typing…" {
-				shown++
-			}
+		// The dots are narrow; under reduced motion the text stands in their place.
+		if wide := row.W > 100; wide != reduce {
+			t.Errorf("reduce %v: indicator %v wide", reduce, row.W)
 		}
-		// The status label always; the static text only under reduced motion.
-		if want := map[bool]int{false: 1, true: 2}[reduce]; shown != want {
-			t.Errorf("reduce %v: %d labels, want %d", reduce, shown, want)
-		}
+	}
+	if ran == 0 {
+		t.Fatal("no case ran")
 	}
 }
 
 func TestTypingIndicatorNeedsName(t *testing.T) {
-	defer func() {
-		if recover() == nil {
-			t.Fatal("no panic without a name")
-		}
-	}()
-	ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		TypingIndicator(c, "")
-	}, 100, 100)
+	mustPanic(t, "mujica: TypingIndicator needs a name", func() {
+		render(func() { TypingIndicator("") })
+	})
 }
 
 func TestTypingIndicatorSnapshot(t *testing.T) {
-	snapshot(t, "typing_indicator", 240, 60, func(c *ui.Context) {
-		ui.Column(c).Padding(12).Children(func() { TypingIndicator(c, "Herald") })
+	snapshot(t, "typing_indicator", 240, 60, func() {
+		ui.Column().Style(s.Padding(12)).Children(func() { TypingIndicator("Herald") })
 	})
 }

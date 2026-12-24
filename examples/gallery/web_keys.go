@@ -1,8 +1,7 @@
-//go:build mujica_old
-
 package main
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -93,53 +92,53 @@ var keyCodes = map[string]ui.Key{
 }
 
 // cursorCSS names a MyGo cursor in CSS.
-func cursorCSS(c ui.Cursor) string {
+func cursorCSS(c s.CursorShape) string {
 	switch c {
-	case ui.CursorDefault:
+	case 0, s.CursorDefault:
 		return "default"
-	case ui.CursorPointer:
+	case s.CursorPointer:
 		return "pointer"
-	case ui.CursorText:
+	case s.CursorText:
 		return "text"
-	case ui.CursorMove:
+	case s.CursorMove:
 		return "move"
-	case ui.CursorResizeEW:
+	case s.CursorResizeEW:
 		return "ew-resize"
-	case ui.CursorResizeNS:
+	case s.CursorResizeNS:
 		return "ns-resize"
-	case ui.CursorResizeNWSE:
+	case s.CursorResizeNWSE:
 		return "nwse-resize"
-	case ui.CursorResizeNESW:
+	case s.CursorResizeNESW:
 		return "nesw-resize"
-	case ui.CursorNotAllowed:
+	case s.CursorNotAllowed:
 		return "not-allowed"
-	case ui.CursorCrosshair:
+	case s.CursorCrosshair:
 		return "crosshair"
-	case ui.CursorGrab:
+	case s.CursorGrab:
 		return "grab"
-	case ui.CursorGrabbing:
+	case s.CursorGrabbing:
 		return "grabbing"
-	case ui.CursorResizeN:
+	case s.CursorResizeN:
 		return "n-resize"
-	case ui.CursorResizeE:
+	case s.CursorResizeE:
 		return "e-resize"
-	case ui.CursorResizeS:
+	case s.CursorResizeS:
 		return "s-resize"
-	case ui.CursorResizeW:
+	case s.CursorResizeW:
 		return "w-resize"
-	case ui.CursorResizeColumn:
+	case s.CursorResizeColumn:
 		return "col-resize"
-	case ui.CursorResizeRow:
+	case s.CursorResizeRow:
 		return "row-resize"
-	case ui.CursorVerticalText:
+	case s.CursorVerticalText:
 		return "vertical-text"
-	case ui.CursorCopy:
+	case s.CursorCopy:
 		return "copy"
-	case ui.CursorAlias:
+	case s.CursorAlias:
 		return "alias"
-	case ui.CursorContextMenu:
+	case s.CursorContextMenu:
 		return "context-menu"
-	case ui.CursorNone:
+	case s.CursorNone:
 		return "none"
 	}
 	panic("gallery: unmapped cursor")

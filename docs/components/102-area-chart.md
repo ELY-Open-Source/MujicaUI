@@ -11,11 +11,10 @@ series := []chart.ChartSeries{
 	{Name: "Matins", Values: []float64{3, 4, 6, 5}},
 	{Name: "Vespers", Values: []float64{2, 3, 2, 4}},
 }
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	chart.AreaChart(c, series, chart.AreaChartOptions{Frame: chart.ChartFrame{Label: "Attendance"}, Stacked: true})
+view := func() {
+	chart.AreaChart(series, chart.AreaChartOptions{Frame: chart.ChartFrame{Label: "Attendance"}, Stacked: true})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

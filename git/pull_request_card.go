@@ -1,17 +1,15 @@
-//go:build mujica_old
-
 package git
 
 import (
 	"fmt"
 	"log/slog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/display"
 	"github.com/ELY-Open-Source/MujicaUI/icons"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
@@ -55,69 +53,75 @@ type PullRequest struct {
 
 // PullRequestCardOptions configure a PullRequestCard.
 type PullRequestCardOptions struct {
-	Disabled bool
+	// OnOpen runs on a click on the title.
+	OnOpen func()
 }
 
-// PullRequestCard summarizes a pull request; Changed reports opening.
-func PullRequestCard(c *ui.Context, pr PullRequest, opts PullRequestCardOptions) core.ChoiceResult {
-	if pr.Number <= 0 || pr.Title == "" {
-		panic("mujica: PullRequest needs a positive Number and a Title")
+// PullRequestCard summarizes a pull request.
+func PullRequestCard(pr func() PullRequest, opts PullRequestCardOptions) ui.Element {
+	if pr == nil {
+		panic("mujica: PullRequestCard requires non-nil pr")
 	}
-	if pr.ChecksPassed < 0 || pr.ChecksFailed < 0 || pr.ChecksPending < 0 || pr.Files < 0 {
-		panic("mujica: PullRequest counts must not be negative")
+	get := func() PullRequest {
+		p := pr()
+		if p.Number <= 0 || p.Title == "" {
+			panic("mujica: PullRequest needs a positive Number and a Title")
+		}
+		if p.ChecksPassed < 0 || p.ChecksFailed < 0 || p.ChecksPending < 0 || p.Files < 0 {
+			panic("mujica: PullRequest counts must not be negative")
+		}
+		return p
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	small := core.FontSize(c, theme.CaptionSize)
-	card := ui.Column(c).AlignItems(ui.Stretch).Gap(u*2).Padding(u*4).Background(k.Surface).
-		Border(theme.BorderWidth, k.Border).Radius(theme.CardRadius).Disabled(opts.Disabled)
-	res := core.ChoiceResult{Element: card}
-	card.Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(u * 2).Children(func() {
-			pullRequestStateBadge(c, pr.State)
-			title := ui.ButtonBase(c).Justify(ui.Start).Gap(u*2).Padding(u, u).Radius(theme.ControlRadius).
-				Role(ui.RoleLink).Label(fmt.Sprintf("#%d %s", pr.Number, pr.Title)).Shrink(1).MinWidth(0).Cursor(ui.CursorPointer)
-			internal.Ring(title, k.Focus, theme.ControlRadius)
-			if title.Hovered() {
-				title.Background(k.SurfaceHover)
-			}
-			title.Transition(core.ColorFade)
-			title.Children(func() {
-				ui.Text(c, pr.Title).FontWeight(600).SingleLine().MinWidth(0)
-				ui.Text(c, fmt.Sprintf("#%d", pr.Number)).TextColor(k.TextMuted).FontFeatures("tnum").Shrink(0)
+	ui.Untrack(get)
+	k := core.Tokens()
+	u := core.Density().Unit()
+	small := core.FontSize(theme.CaptionSize)
+	card := ui.Column().Style(s.Align(s.Stretch), s.Gap(u*2), s.Padding(u*4), s.Background(k.Surface),
+		s.BorderWidth(theme.BorderWidth), s.BorderColor(k.Border), s.Radius(theme.CardRadius))
+	return card.Children(func() {
+		ui.Row().Style(s.Align(s.Center), s.Gap(u*2)).Children(func() {
+			ui.DynamicOn(func() PullRequestState { return get().State }, pullRequestStateBadge)
+			ui.ButtonBase().OnClick(func() {
+				slog.Debug("mujica: pull request card open", "number", get().Number)
+				if opts.OnOpen != nil {
+					opts.OnOpen()
+				}
+			}).Role(ui.RoleLink).Label(func() string { p := get(); return fmt.Sprintf("#%d %s", p.Number, p.Title) }).
+				Style(s.Justify(s.Start), s.Gap(u*2), s.Padding(u, u), s.Radius(theme.ControlRadius), s.Shrink(1), s.MinWidth(0),
+					s.Cursor(s.CursorPointer), s.Hover(s.Background(k.SurfaceHover)), core.ColorFade).Children(func() {
+				ui.Text(func() string { return get().Title }).Style(s.FontWeight(600), s.SingleLine(true), s.MinWidth(0))
+				ui.Text(func() string { return fmt.Sprintf("#%d", get().Number) }).Style(s.TextColor(k.TextMuted), s.FontFeatures("tnum"), s.NoShrink(true))
 			})
-			if title.Clicked() && !title.IsDisabled() {
-				res = core.NewChoiceResult(res.Element, true)
-				slog.Debug("mujica: pull request card open", "number", pr.Number)
-			}
 		})
-		ui.Row(c).AlignItems(ui.Center).Gap(u * 2).FontSize(small).TextColor(k.TextMuted).Wrap().Children(func() {
-			ui.Text(c, pr.Author).FontWeight(600).TextColor(k.Text)
-			if pr.Head != "" && pr.Base != "" {
-				ui.Icon(c, icons.Must("git-pull-request")).Size(12, 12)
-				ui.Text(c, pr.Head+" → "+pr.Base).Font(theme.MonoFont).SingleLine().MaxWidth(320)
-			}
-		})
-		ui.Row(c).AlignItems(ui.Center).Gap(u * 4).Wrap().FontSize(small).Children(func() {
-			pullRequestChecks(c, pr)
-			if len(pr.Reviewers) > 0 {
-				ui.Row(c).AlignItems(ui.Center).Gap(u * 2).Children(func() {
-					for _, r := range pr.Reviewers {
-						pullRequestReviewer(c, r)
-					}
-				})
-			}
-			ui.Spacer(c)
-			ui.Text(c, fmt.Sprintf(core.Msg(c, "pull_request_card.files"), pr.Files)).TextColor(k.TextMuted).FontFeatures("tnum")
-			DiffStat(c, pr.Added, pr.Deleted, DiffStatOptions{})
+		ui.Dynamic(func() {
+			p := get()
+			ui.Row().Style(s.Align(s.Center), s.Gap(u*2), s.FontSize(small), s.TextColor(k.TextMuted), s.Wrap(true)).Children(func() {
+				ui.Text(p.Author).Style(s.FontWeight(600), s.TextColor(k.Text))
+				if p.Head != "" && p.Base != "" {
+					ui.Icon(icons.Must("git-pull-request")).Style(s.Size(12, 12))
+					ui.Text(p.Head+" → "+p.Base).Style(s.Font(theme.MonoFont), s.SingleLine(true), s.MaxWidth(320))
+				}
+			})
+			ui.Row().Style(s.Align(s.Center), s.Gap(u*4), s.Wrap(true), s.FontSize(small)).Children(func() {
+				pullRequestChecks(p)
+				if len(p.Reviewers) > 0 {
+					ui.Row().Style(s.Align(s.Center), s.Gap(u*2)).Children(func() {
+						for _, r := range p.Reviewers {
+							pullRequestReviewer(r)
+						}
+					})
+				}
+				ui.Spacer()
+				ui.Text(fmt.Sprintf(core.Msg("pull_request_card.files"), p.Files)).Style(s.TextColor(k.TextMuted), s.FontFeatures("tnum"))
+				DiffStat(func() int { return p.Added }, func() int { return p.Deleted }, DiffStatOptions{})
+			})
 		})
 	})
-	return res
 }
 
-func pullRequestStateBadge(c *ui.Context, st PullRequestState) {
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
+func pullRequestStateBadge(st PullRequestState) {
+	k := core.Tokens()
+	u := core.Density().Unit()
 	icon, col, key := "git-pull-request", k.Success, "open"
 	switch st {
 	case PullRequestOpen:
@@ -130,21 +134,21 @@ func pullRequestStateBadge(c *ui.Context, st PullRequestState) {
 	default:
 		panic("mujica: unknown PullRequestState")
 	}
-	ui.Row(c).AlignItems(ui.Center).Gap(u).Padding(2, u*2).Radius(theme.ControlRadius).Border(theme.BorderWidth, col).
-		TextColor(col).Shrink(0).Children(func() {
-		ui.Icon(c, icons.Must(icon)).Size(14, 14)
-		ui.Text(c, core.Msg(c, "pull_request_card."+key)).FontSize(core.FontSize(c, theme.CaptionSize)).FontWeight(600).SingleLine()
+	ui.Row().Style(s.Align(s.Center), s.Gap(u), s.Padding(2, u*2), s.Radius(theme.ControlRadius), s.BorderWidth(theme.BorderWidth),
+		s.BorderColor(col), s.TextColor(col), s.NoShrink(true)).Children(func() {
+		ui.Icon(icons.Must(icon)).Style(s.Size(14, 14))
+		ui.Text(core.Msg("pull_request_card."+key)).Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.FontWeight(600), s.SingleLine(true))
 	})
 }
 
-func pullRequestChecks(c *ui.Context, pr PullRequest) {
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	ui.Row(c).AlignItems(ui.Center).Gap(u * 3).Children(func() {
+func pullRequestChecks(pr PullRequest) {
+	k := core.Tokens()
+	u := core.Density().Unit()
+	ui.Row().Style(s.Align(s.Center), s.Gap(u*3)).Children(func() {
 		for _, ch := range []struct {
 			n         int
 			icon, key string
-			col       ui.Color
+			col       s.Color
 		}{
 			{pr.ChecksPassed, "circle-check", "pull_request_card.passed", k.Success},
 			{pr.ChecksFailed, "circle-x", "pull_request_card.failed", k.Danger},
@@ -153,17 +157,17 @@ func pullRequestChecks(c *ui.Context, pr PullRequest) {
 			if ch.n == 0 {
 				continue
 			}
-			name := fmt.Sprintf(core.Msg(c, ch.key), ch.n)
-			ui.Row(c).AlignItems(ui.Center).Gap(u).TextColor(ch.col).Label(name).Tooltip(name).Children(func() {
-				ui.Icon(c, icons.Must(ch.icon)).Size(14, 14)
-				ui.Text(c, fmt.Sprint(ch.n)).FontFeatures("tnum")
+			name := fmt.Sprintf(core.Msg(ch.key), ch.n)
+			ui.Row().Style(s.Align(s.Center), s.Gap(u), s.TextColor(ch.col)).Label(name).Tooltip(name).Children(func() {
+				ui.Icon(icons.Must(ch.icon)).Style(s.Size(14, 14))
+				ui.Text(fmt.Sprint(ch.n)).Style(s.FontFeatures("tnum"))
 			})
 		}
 	})
 }
 
-func pullRequestReviewer(c *ui.Context, r Reviewer) {
-	k := core.Tokens(c)
+func pullRequestReviewer(r Reviewer) {
+	k := core.Tokens()
 	key, icon, col := "pull_request_card.review_pending", "clock", k.TextMuted
 	switch r.State {
 	case ReviewPending:
@@ -174,10 +178,10 @@ func pullRequestReviewer(c *ui.Context, r Reviewer) {
 	default:
 		panic("mujica: unknown ReviewState")
 	}
-	name := r.Name + ": " + core.Msg(c, key)
-	ui.Box(c).Size(28, 28).Shrink(0).Label(name).Tooltip(name).Children(func() {
-		display.Avatar(c, r.Name, display.AvatarOptions{Size: 24}).Absolute().Left(0).Top(0)
-		ui.Box(c).Size(14, 14).Radius(7).Background(k.Surface).Center().Absolute().Right(0).Bottom(0).TextColor(col).
-			Children(func() { ui.Icon(c, icons.Must(icon)).Size(10, 10) })
+	name := r.Name + ": " + core.Msg(key)
+	ui.Box().Style(s.Size(28, 28), s.NoShrink(true)).Label(name).Tooltip(name).Children(func() {
+		display.Avatar(r.Name, display.AvatarOptions{Size: 24}).Style(s.Position(s.Absolute), s.Left(0), s.Top(0))
+		ui.Box().Style(s.Size(14, 14), s.Radius(7), s.Background(k.Surface), s.Align(s.Center), s.Justify(s.Center), s.Position(s.Absolute),
+			s.Right(0), s.Bottom(0), s.TextColor(col)).Children(func() { ui.Icon(icons.Must(icon)).Style(s.Size(10, 10)) })
 	})
 }

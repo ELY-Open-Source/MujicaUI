@@ -7,14 +7,13 @@
 ## 最小示例
 
 ```go
-var state finance.OptionChainState
+state := ui.NewSignal(finance.OptionChainState{})
 rows := []finance.OptionStrike{{Strike: 100, Call: finance.OptionQuote{Bid: 3, Ask: 3.2, Last: 3.1}, Put: finance.OptionQuote{Bid: 2, Ask: 2.2, Last: 2.1}}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := finance.OptionChain(c, &state, []string{"Oct 17", "Nov 21"}, rows, finance.OptionChainOptions{Spot: 100.4})
-	if r.Changed || r.Submitted || r.ExpiryChanged {
-		fmt.Println(state.Expiry, state.Strike, state.Side)
-	}
+view := func() {
+	core.Use(nil, func() {
+		finance.OptionChain(state, []string{"Oct 17", "Nov 21"}, rows, finance.OptionChainOptions{Spot: func() float64 { return 100.4 },
+			OnSubmit: func() { fmt.Println(state.Peek()) }})
+	})
 }
 ui.Render(view, 960, 440, 1)
 ```

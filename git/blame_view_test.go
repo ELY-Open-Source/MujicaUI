@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package git
 
 import (
@@ -7,9 +5,8 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 func blameSample() []BlameLine {
@@ -29,11 +26,9 @@ func blameSample() []BlameLine {
 }
 
 func TestBlameViewGroupsCommits(t *testing.T) {
-	var s BlameViewState
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		BlameView(c, &s, blameSample(), BlameViewOptions{Language: "go"}).Height(300)
-	}, 700, 340)
+	tt := show(t, 700, 340, func() {
+		BlameView(blameSample(), BlameViewOptions{Language: "go"}).Style(s.Height(300))
+	})
 	count := 0
 	for _, txt := range tt.Texts() {
 		if txt == "Sakiko" || txt == "Uika" {
@@ -47,21 +42,19 @@ func TestBlameViewGroupsCommits(t *testing.T) {
 	if _, ok := tt.Find(fmt.Sprintf("Line 4, Uika, %s", gitShortHash(gitTestHash(2)))); !ok {
 		t.Fatal("line 4 gutter not named")
 	}
-	if !s.blocks[3] || s.blocks[4] {
-		t.Fatalf("block comment state %v", s.blocks)
+	if blocks := blameViewBlocks(blameSample(), "go"); !blocks[3] || blocks[4] {
+		t.Fatalf("block comment state %v", blocks)
 	}
 }
 
 func TestBlameViewHoverDetails(t *testing.T) {
-	var s BlameViewState
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		BlameView(c, &s, blameSample(), BlameViewOptions{}).Height(300)
-	}, 700, 340)
+	tt := show(t, 700, 340, func() {
+		BlameView(blameSample(), BlameViewOptions{}).Style(s.Height(300))
+	})
 	r, _ := tt.Find("Uika")
-	tt.Move(r.X+2, r.Y+2)
+	tt.MoveTo(ui.Point{X: r.X + 2, Y: r.Y + 2})
 	tt.Advance(650 * time.Millisecond)
-	tt.Move(r.X+3, r.Y+2)
+	tt.MoveTo(ui.Point{X: r.X + 3, Y: r.Y + 2})
 	tt.Frame()
 	if tt.HasText(gitTestHash(2) + "\nUika · 2026-10-05\nComment the lanes") {
 		return
@@ -74,27 +67,24 @@ func TestBlameViewVirtualized(t *testing.T) {
 	for i := range lines {
 		lines[i] = BlameLine{Hash: gitTestHash(i / 3), Author: "Sakiko", When: gitTestTime, Text: fmt.Sprintf("line %d", i)}
 	}
-	var s BlameViewState
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		BlameView(c, &s, lines, BlameViewOptions{}).Height(400)
-	}, 700, 440)
+	indexed := countLogs(t, "mujica: blame view index")
+	tt := show(t, 700, 440, func() {
+		BlameView(lines, BlameViewOptions{}).Style(s.Height(400))
+	})
 	if n := len(tt.Texts()); n > 400 {
 		t.Fatalf("%d texts for 100,000 lines", n)
 	}
-	blocks := &s.blocks[0]
 	tt.Frame()
-	if &s.blocks[0] != blocks {
+	if *indexed != 1 {
 		t.Fatal("highlight state recomputed without a data change")
 	}
 }
 
 func TestBlameViewSnapshot(t *testing.T) {
 	lines := blameSample()
-	snapshot(t, "blame_view", 640, 300, func(c *ui.Context) {
-		s := ui.Local(c.Root(), "blame", func() *BlameViewState { return &BlameViewState{} })
-		ui.Column(c).Padding(16).Children(func() {
-			BlameView(c, *s, lines, BlameViewOptions{Language: "go"}).Height(260)
+	snapshot(t, "blame_view", 640, 300, func() {
+		ui.Column().Style(s.Padding(16)).Children(func() {
+			BlameView(lines, BlameViewOptions{Language: "go"}).Style(s.Height(260))
 		})
 	})
 }

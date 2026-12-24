@@ -1,13 +1,11 @@
-//go:build mujica_old
-
 package code
 
 import (
+	"slices"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 func processListSample() []Process {
@@ -18,41 +16,62 @@ func processListSample() []Process {
 	}
 }
 
-func processListTester(procs []Process, s *ProcessListState, disabled bool, ended *[]int) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		r := ProcessList(c, procs, s, ProcessListOptions{Disabled: disabled})
-		r.Element.Height(300)
-		if r.End != nil {
-			*ended = append(*ended, r.End.PID)
-		}
-	}, 560, 340)
+type processProbe struct {
+	procs    *ui.Signal[[]Process]
+	sort     *ui.Signal[ui.SortOrder]
+	disabled bool
+	ended    []int
+	changed  int
 }
 
-func processListOrder(procs []Process, s *ProcessListState) []int {
-	var out []int
-	for _, i := range s.order {
-		out = append(out, procs[i].PID)
+func newProcessProbe(procs []Process) *processProbe {
+	return &processProbe{procs: ui.NewSignalFunc(procs, nil), sort: ui.NewSignal(ui.SortOrder{})}
+}
+
+func (p *processProbe) view() {
+	ProcessList(p.procs, p.sort, ProcessListOptions{OnEnd: func(x Process) { p.ended = append(p.ended, x.PID) }}).
+		OnChange(func() { p.changed++ }).Disabled(p.disabled).Style(s.Height(300))
+}
+
+func (p *processProbe) order() []int {
+	return processListSort(p.procs.Peek(), processListBy(p.sort.Peek()))
+}
+
+// processRows returns the names as the table shows them, top first.
+func processRows(t *testing.T, tt *ui.Tester) []string {
+	t.Helper()
+	names := []string{"chancellor", "archivist", "Herald"}
+	y := map[string]float32{}
+	for _, n := range names {
+		node, ok := tt.Find(n)
+		if !ok {
+			t.Fatalf("no row %s: %q", n, tt.Texts())
+		}
+		y[n] = node.Y
 	}
-	return out
+	slices.SortFunc(names, func(a, b string) int { return int(y[a] - y[b]) })
+	return names
 }
 
 func TestProcessListSortsByCPUThenMemory(t *testing.T) {
-	procs := processListSample()
-	s := &ProcessListState{}
-	var ended []int
-	tt := processListTester(procs, s, false, &ended)
-	if got := processListOrder(procs, s); got[0] != 7 || got[2] != 330 {
+	p := newProcessProbe(processListSample())
+	tt := open(t, 560, 340, p.view)
+	if got := p.order(); got[0] != 7 || got[2] != 330 {
 		t.Fatalf("default CPU order %v", got)
+	}
+	if got := processRows(t, tt); got[0] != "archivist" || got[2] != "Herald" {
+		t.Fatalf("default rows %v", got)
 	}
 	if err := tt.Click("Memory"); err != nil {
 		t.Fatal(err)
 	}
-	if got := processListOrder(procs, s); got[0] != 7 || got[2] != 330 || s.Sort.Descending {
-		t.Fatalf("memory ascending %v", got)
+	if got := processRows(t, tt); got[0] != "archivist" || got[2] != "Herald" || p.sort.Peek() != (ui.SortOrder{Column: "memory"}) || p.changed != 1 {
+		t.Fatalf("memory ascending %v changed %d", got, p.changed)
 	}
-	_ = tt.Click("Memory")
-	if got := processListOrder(procs, s); got[0] != 330 {
+	if err := tt.Click("Memory"); err != nil {
+		t.Fatal(err)
+	}
+	if got := processRows(t, tt); got[0] != "Herald" || p.changed != 2 {
 		t.Fatalf("memory descending %v", got)
 	}
 	if !tt.HasText("2.0 GB") || !tt.HasText("42.1%") {
@@ -60,50 +79,70 @@ func TestProcessListSortsByCPUThenMemory(t *testing.T) {
 	}
 }
 
+func TestProcessListFollowsOutside(t *testing.T) {
+	p := newProcessProbe(processListSample())
+	tt := open(t, 560, 340, p.view)
+	p.sort.Set(ui.SortOrder{Column: "name"})
+	tt.Frame()
+	if got := processRows(t, tt); got[0] != "archivist" || got[2] != "Herald" || got[1] != "chancellor" || p.changed != 0 {
+		t.Fatalf("rows %v changed %d", got, p.changed)
+	}
+	all := processListSample()
+	all[0].CPU = 99.9
+	p.procs.Set(all)
+	tt.Frame()
+	if !tt.HasText("99.9%") {
+		t.Fatalf("texts %q", tt.Texts())
+	}
+}
+
 func TestProcessListEndAsksFirst(t *testing.T) {
-	procs := processListSample()
-	s := &ProcessListState{}
-	var ended []int
-	tt := processListTester(procs, s, false, &ended)
+	p := newProcessProbe(processListSample())
+	tt := open(t, 560, 340, p.view)
 	if err := tt.Click("End Herald"); err != nil {
 		t.Fatal(err)
 	}
-	if len(ended) != 0 || !tt.HasText("End “Herald” (PID 330)?") {
-		t.Fatalf("ended %v before confirmation", ended)
+	if len(p.ended) != 0 || !tt.HasText("End “Herald” (PID 330)?") {
+		t.Fatalf("ended %v before confirmation", p.ended)
 	}
 	if err := tt.Click("End process"); err != nil {
 		t.Fatal(err)
 	}
-	if len(ended) != 1 || ended[0] != 330 {
-		t.Fatalf("ended %v", ended)
+	if len(p.ended) != 1 || p.ended[0] != 330 {
+		t.Fatalf("ended %v", p.ended)
 	}
 }
 
 func TestProcessListKeyboardEnd(t *testing.T) {
-	procs := processListSample()
-	s := &ProcessListState{}
-	var ended []int
-	tt := processListTester(procs, s, false, &ended)
-	tt.Key(0, ui.KeyTab)
+	p := newProcessProbe(processListSample())
+	tt := open(t, 560, 340, p.view)
+	// The headers stop Tab before the rows do.
+	for range 8 {
+		tt.Key(0, ui.KeyTab)
+		if a, ok := tt.AccessByRole(ui.RoleTable, ""); ok && a.Focused {
+			break
+		}
+	}
 	tt.Key(0, ui.KeyDown)
 	tt.Key(0, ui.KeyDelete)
 	if !tt.HasText("End “archivist” (PID 7)?") {
 		t.Fatalf("Delete did not ask for the chosen row: %q", tt.Texts())
 	}
 	tt.Key(0, ui.KeyEscape)
-	if len(ended) != 0 {
+	if len(p.ended) != 0 || tt.HasText("End process") {
 		t.Fatal("Escape ended the process")
 	}
 }
 
 func TestProcessListDisabledAndEmpty(t *testing.T) {
-	var ended []int
-	tt := processListTester(processListSample(), &ProcessListState{}, true, &ended)
+	p := newProcessProbe(processListSample())
+	p.disabled = true
+	tt := open(t, 560, 340, p.view)
 	_ = tt.Click("End Herald")
 	if tt.HasText("End process") {
 		t.Fatal("disabled list asked to end a process")
 	}
-	tt = processListTester(nil, &ProcessListState{}, false, &ended)
+	tt = open(t, 560, 340, newProcessProbe(nil).view)
 	if !tt.HasText("No processes") {
 		t.Fatalf("texts %q", tt.Texts())
 	}
@@ -115,14 +154,14 @@ func TestProcessListBadSortPanics(t *testing.T) {
 			t.Fatal("unknown sort column did not panic")
 		}
 	}()
-	processListSort(processListSample(), &ProcessListState{Sort: ui.SortOrder{Column: "owner"}})
+	processListSort(processListSample(), ui.SortOrder{Column: "owner"})
 }
 
 func TestProcessListSnapshot(t *testing.T) {
-	snapshot(t, "process_list", 560, 220, func(c *ui.Context) {
-		s := ui.Local(c.Root(), "snap", func() *ProcessListState { return &ProcessListState{} })
-		ui.Column(c).Padding(12).Children(func() {
-			ProcessList(c, processListSample(), *s, ProcessListOptions{}).Element.Height(196)
+	snapshot(t, "process_list", 560, 220, func() {
+		p := newProcessProbe(processListSample())
+		ui.Column().Style(s.Padding(12)).Children(func() {
+			ProcessList(p.procs, p.sort, ProcessListOptions{}).Style(s.Height(196))
 		})
 	})
 }

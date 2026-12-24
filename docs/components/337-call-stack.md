@@ -11,16 +11,13 @@ threads := []code.DebugThread{{ID: "t1", Name: "main", Frames: []code.StackFrame
 	{ID: "f1", Name: "court.Seal", File: "court/seal.go", Line: 14},
 	{ID: "f2", Name: "main.main", File: "main.go", Line: 9},
 }}}
-state := code.CallStackState{Current: "f1"}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := code.CallStack(c, threads, &state, code.CallStackOptions{})
-	r.Element.Height(200)
-	if r.Changed() {
-		fmt.Println("show frame", state.Current)
-	}
+current, collapsed := ui.NewSignal("f1"), ui.NewSet[string]()
+view := func() {
+	code.CallStack(threads, current, collapsed).Style(s.Height(200)).OnChange(func() {
+		fmt.Println("show frame", current.Peek())
+	})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

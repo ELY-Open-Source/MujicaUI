@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package devtools
 
 import (
@@ -7,6 +5,7 @@ import (
 	"log/slog"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/agent"
@@ -39,95 +38,91 @@ type AlertItem struct {
 type AlertListOptions struct {
 	// MaxHeight caps the scrolling list; zero means 360.
 	MaxHeight float32
-	Disabled  bool
-}
-
-// AlertListResult reports this frame's request.
-type AlertListResult struct {
-	Element ui.Element
-	// Ack and Silence report requested alert IDs; empty means idle.
-	Ack, Silence string
+	// OnAck and OnSilence receive the ID of the alert to act on.
+	OnAck, OnSilence func(id string)
 }
 
 // AlertList shows alerts with acknowledge and silence actions.
-func AlertList(c *ui.Context, alerts []AlertItem, opts AlertListOptions) AlertListResult {
+func AlertList[V ui.ListValue[AlertItem]](alerts V, opts AlertListOptions) ui.Element {
 	if opts.MaxHeight < 0 {
 		panic("mujica: AlertList MaxHeight is negative")
 	}
-	seen := map[string]bool{}
-	for i, a := range alerts {
-		if a.ID == "" || a.Title == "" || seen[a.ID] || a.Level < AlertInfo || a.Level > AlertCritical {
-			panic(fmt.Sprintf("mujica: AlertList alert %d needs a unique ID, a Title and a known Level", i))
-		}
-		seen[a.ID] = true
+	read := core.List[AlertItem](alerts)
+	if read == nil {
+		panic("mujica: AlertList requires non-nil alerts")
 	}
+	all := ui.NewMemoFunc(func() []AlertItem {
+		v := read()
+		seen := map[string]bool{}
+		for i, a := range v {
+			if a.ID == "" || a.Title == "" || seen[a.ID] || a.Level < AlertInfo || a.Level > AlertCritical {
+				panic(fmt.Sprintf("mujica: AlertList alert %d needs a unique ID, a Title and a known Level", i))
+			}
+			seen[a.ID] = true
+		}
+		return v
+	}, nil)
+	ui.Effect(func() { all.Get() })
 	maxH := opts.MaxHeight
 	if maxH == 0 {
 		maxH = 360
 	}
-	k := core.Tokens(c)
-	var r AlertListResult
-	r.Element = ui.Column(c).Shrink(0).Disabled(opts.Disabled)
-	locked := r.Element.IsDisabled()
-	r.Element.Children(func() {
-		if len(alerts) == 0 {
-			agent.AgentCaption(c, core.Msg(c, "alert_list.empty"))
-			return
-		}
-		agent.AgentRows(c, len(alerts), func(i int) {
-			ack, silence := alertRow(c, alerts[i], locked)
-			if ack && !locked {
-				r.Ack = alerts[i].ID
-			}
-			if silence && !locked {
-				r.Silence = alerts[i].ID
-			}
-		}).Shrink(1).MaxHeight(maxH).Background(k.Surface).Border(theme.BorderWidth, k.Border).
-			Radius(theme.CardRadius).Dividers(theme.BorderWidth, k.Border)
+	now := devtoolsClock()
+	k := core.Tokens()
+	id := func(a AlertItem) string { return a.ID }
+	return ui.Column().Style(s.NoShrink(true)).Children(func() {
+		ui.Show(func() bool { return len(all.Get()) == 0 }, func() {
+			agent.AgentCaption(core.Msg("alert_list.empty"))
+		}, func() {
+			agent.AgentRows(all.Get, id, func(a AlertItem) { alertRow(a, now, opts) }).
+				Style(s.Shrink(1), s.MaxHeight(maxH), s.Background(k.Surface), s.BorderWidth(theme.BorderWidth), s.BorderColor(k.Border),
+					s.Radius(theme.CardRadius)).Dividers(s.Rule{Width: theme.BorderWidth, Color: k.Border})
+		})
 	})
-	if r.Ack != "" || r.Silence != "" {
-		slog.Debug("mujica: alert_list action", "ack", r.Ack, "silence", r.Silence)
-	}
-	return r
 }
 
 // alertRow shows an alert with acknowledge and silence buttons.
-func alertRow(c *ui.Context, a AlertItem, locked bool) (ack, silence bool) {
-	k := core.Tokens(c)
-	d := core.Density(c)
+func alertRow(a AlertItem, now func() time.Time, opts AlertListOptions) {
+	k := core.Tokens()
+	d := core.Density()
 	u := d.Unit()
 	sev := [...]core.Severity{core.SeverityInfo, core.SeverityWarning, core.SeverityError}[a.Level]
-	word := core.Msg(c, [...]string{"alert_list.info", "alert_list.warning", "alert_list.critical"}[a.Level])
-	silenced := a.Silence.After(c.Now())
-	row := ui.Row(c.Key(a.ID)).Gap(u*3).AlignItems(ui.Center).MinHeight(d.ControlHeight()+u*2).Padding(u*2, u*3).
+	word := core.Msg([...]string{"alert_list.info", "alert_list.warning", "alert_list.critical"}[a.Level])
+	silenced := ui.NewMemo(func() bool { return a.Silence.After(now()) })
+	row := ui.Row().Style(s.Gap(u*3), s.Align(s.Center), s.MinHeight(d.ControlHeight()+u*2), s.Padding(u*2, u*3)).
 		Label(word + ", " + a.Title)
 	if tone, _ := core.SeverityLook(k, sev); a.Level == AlertCritical && !a.Acked {
 		row.DrawOver(func(p *ui.Painter, r ui.Rect) { p.Fill(ui.Rect{X: r.X, Y: r.Y, W: 3, H: r.H}, tone, 0) })
 	}
+	act := func(fn func(string), ack, silence string) {
+		slog.Debug("mujica: alert_list action", "ack", ack, "silence", silence)
+		if fn != nil {
+			fn(a.ID)
+		}
+	}
 	row.Children(func() {
-		ui.Box(c).Width(96).Shrink(0).Children(func() { devtoolsSeverity(c, sev, word) })
-		ui.Column(c).Grow(1).Shrink(1).Gap(u / 2).Children(func() {
-			t := ui.Text(c, a.Title).FontWeight(600)
-			if a.Acked || silenced {
-				t.TextColor(k.TextMuted)
-			}
-			line := a.Source
-			if !a.At.IsZero() {
-				line += " · " + devtoolsAgo(c, a.At)
-			}
-			agent.AgentCaption(c, line)
+		ui.Box().Style(s.Width(96), s.NoShrink(true)).Children(func() { devtoolsSeverity(sev, word) })
+		ui.Column().Style(s.Grow(1), s.Shrink(1), s.Gap(u/2)).Children(func() {
+			ui.Text(a.Title).Style(s.FontWeight(600), s.When(func() bool { return a.Acked || silenced.Get() }, s.TextColor(k.TextMuted)))
+			agent.AgentCaption(func() string {
+				now()
+				line := a.Source
+				if !a.At.IsZero() {
+					line += " · " + devtoolsAgo(a.At)
+				}
+				return line
+			})
 		})
-		switch {
-		case silenced:
-			agent.AgentCaption(c, fmt.Sprintf(core.Msg(c, "alert_list.silenced"), a.Silence.Format("15:04")))
-		case a.Acked:
-			agent.AgentCaption(c, core.Msg(c, "alert_list.acked"))
-		default:
-			ack = input.Button(c, core.Msg(c, "alert_list.ack"), input.ButtonOptions{Variant: input.Secondary, Disabled: locked}).Clicked()
-		}
-		if !silenced {
-			silence = agent.AgentToggle(c, core.Msg(c, "alert_list.silence"), "bell", locked)
-		}
+		ui.Show(silenced.Get, func() {
+			agent.AgentCaption(fmt.Sprintf(core.Msg("alert_list.silenced"), a.Silence.Format("15:04")))
+		}, func() {
+			if a.Acked {
+				agent.AgentCaption(core.Msg("alert_list.acked"))
+			} else {
+				input.Button(core.Msg("alert_list.ack"), func() { act(opts.OnAck, a.ID, "") },
+					input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Secondary }})
+			}
+			agent.AgentToggle(core.Msg("alert_list.silence"), "bell", func() { act(opts.OnSilence, "", a.ID) })
+		})
 	})
-	return ack, silence
 }

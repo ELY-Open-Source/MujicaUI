@@ -1,13 +1,10 @@
-//go:build mujica_old
-
 package git
 
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 const (
@@ -38,47 +35,54 @@ func TestMergeChunks(t *testing.T) {
 }
 
 func TestThreeWayMergeTakeSides(t *testing.T) {
-	var s ThreeWayMergeState
+	var state ThreeWayMergeState
 	changes := 0
-	disabled := false
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		r := ThreeWayMerge(c, &s, mergeBase, mergeOurs, mergeTheirs, ThreeWayMergeOptions{Disabled: disabled})
-		r.Element.Height(560)
-		if r.Changed() {
-			changes++
-		}
-	}, 900, 600)
+	disabled := ui.NewSignal(false)
+	tt := show(t, 900, 600, func() {
+		ThreeWayMerge(&state, mergeBase, mergeOurs, mergeTheirs).Disabled(disabled.Get).Style(s.Height(560)).OnChange(func() { changes++ })
+	})
 	if !tt.HasText("0 of 1 conflicts resolved") || !tt.HasText("Unresolved") {
 		t.Fatalf("start: %q", tt.Texts())
 	}
-	if got := s.Result(); got != "a\n<<<<<<< ours\nB1\n=======\nB2\n>>>>>>> theirs\nc\nD\ne\nf\ng" {
+	if got := state.Result(); got != "a\n<<<<<<< ours\nB1\n=======\nB2\n>>>>>>> theirs\nc\nD\ne\nf\ng" {
 		t.Fatalf("unresolved result %q", got)
 	}
 	if err := tt.Click("Take remote"); err != nil {
 		t.Fatal(err)
 	}
-	if s.Result() != "a\nB2\nc\nD\ne\nf\ng" || changes != 1 || !tt.HasText("1 of 1 conflicts resolved") {
-		t.Fatalf("take remote: %q changes %d", s.Result(), changes)
+	if state.Result() != "a\nB2\nc\nD\ne\nf\ng" || changes != 1 || !tt.HasText("1 of 1 conflicts resolved") {
+		t.Fatalf("take remote: %q changes %d", state.Result(), changes)
 	}
 	tt.Key(0, ui.KeyTab)
 	_ = tt.Click("Take both")
-	if s.Result() != "a\nB1\nB2\nc\nD\ne\nf\ng" {
-		t.Fatalf("take both: %q", s.Result())
+	if state.Result() != "a\nB1\nB2\nc\nD\ne\nf\ng" {
+		t.Fatalf("take both: %q", state.Result())
 	}
-	disabled = true
+	disabled.Set(true)
 	tt.Frame()
 	_ = tt.Click("Keep base")
-	if s.Result() != "a\nB1\nB2\nc\nD\ne\nf\ng" || changes != 2 {
-		t.Fatalf("disabled merge changed: %q", s.Result())
+	if state.Result() != "a\nB1\nB2\nc\nD\ne\nf\ng" || changes != 2 {
+		t.Fatalf("disabled merge changed: %q", state.Result())
+	}
+}
+
+func TestThreeWayMergeFollowsTexts(t *testing.T) {
+	var state ThreeWayMergeState
+	ours := ui.NewSignal(mergeBase)
+	tt := show(t, 900, 600, func() {
+		ThreeWayMerge(&state, mergeBase, ours, mergeTheirs).Style(s.Height(560))
+	})
+	ours.Set(mergeOurs)
+	tt.Frame()
+	if !tt.HasText("0 of 1 conflicts resolved") {
+		t.Fatalf("texts %q", tt.Texts())
 	}
 }
 
 func TestThreeWayMergeSnapshot(t *testing.T) {
-	snapshot(t, "three_way_merge", 860, 420, func(c *ui.Context) {
-		s := ui.Local(c.Root(), "m", func() *ThreeWayMergeState { return &ThreeWayMergeState{} })
-		ui.Column(c).Padding(16).Children(func() {
-			ThreeWayMerge(c, *s, mergeBase, mergeOurs, mergeTheirs, ThreeWayMergeOptions{}).Element.Height(380)
+	snapshot(t, "three_way_merge", 860, 420, func() {
+		ui.Column().Style(s.Padding(16)).Children(func() {
+			ThreeWayMerge(&ThreeWayMergeState{}, mergeBase, mergeOurs, mergeTheirs).Style(s.Height(380))
 		})
 	})
 }

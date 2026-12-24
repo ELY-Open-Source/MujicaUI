@@ -7,14 +7,12 @@
 ## 最小示例
 
 ```go
-var week core.Date
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if datetime.WeekPicker(c, &week, datetime.WeekPickerOptions{WeekStart: datetime.WeekStartMonday, Clearable: true}).Changed() {
-		fmt.Println("week of", week)
-	}
+week := ui.NewSignal(core.Date{})
+view := func() {
+	monday := func() datetime.WeekStart { return datetime.WeekStartMonday }
+	datetime.WeekPicker(week, datetime.WeekPickerOptions{WeekStart: monday, Clearable: true}).
+		OnChange(func() { fmt.Println("week of", week.Peek()) })
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

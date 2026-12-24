@@ -1,14 +1,10 @@
-//go:build mujica_old
-
 package git
 
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
-	"github.com/ELY-Open-Source/MujicaUI/data"
 )
 
 func tagSample() []GitTag {
@@ -19,23 +15,23 @@ func tagSample() []GitTag {
 }
 
 func TestTagListJumpAndSelect(t *testing.T) {
-	var s data.ListState[string]
+	selected := ui.NewSignal("")
 	jump := ""
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		r := TagList(c, &s, tagSample(), TagListOptions{})
-		r.Element.Height(200)
-		if a, item, ok := r.Action(); ok && a == "jump" {
-			jump = item
-		}
-	}, 600, 240)
+	changed := 0
+	tt := show(t, 600, 240, func() {
+		TagList(selected, tagSample(), TagListOptions{OnAction: func(a, item string) {
+			if a == "jump" {
+				jump = item
+			}
+		}}).Style(s.Height(200)).OnChange(func() { changed++ })
+	})
 	if !tt.HasText("Five hundred components") || !tt.HasText(gitShortHash(gitTestHash(42))) {
 		t.Fatalf("row: %q", tt.Texts())
 	}
 	if err := tt.Click("v1.0.0"); err != nil {
 		t.Fatal(err)
 	}
-	if key, _ := s.Selected(); key != "v1.0.0" {
+	if key := selected.Peek(); key != "v1.0.0" || changed != 1 {
 		t.Fatalf("selected %q", key)
 	}
 	if err := tt.Click("Go to commit"); err != nil {
@@ -52,18 +48,15 @@ func TestTagListInvalid(t *testing.T) {
 			t.Fatal("no panic")
 		}
 	}()
-	ui.Render(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		var s data.ListState[string]
-		TagList(c, &s, []GitTag{{Name: "v1"}}, TagListOptions{}).Element.Height(100)
-	}, 300, 120, 1)
+	render(func() {
+		TagList(ui.NewSignal(""), []GitTag{{Name: "v1"}}, TagListOptions{}).Style(s.Height(100))
+	})
 }
 
 func TestTagListSnapshot(t *testing.T) {
-	snapshot(t, "tag_list", 600, 140, func(c *ui.Context) {
-		s := ui.Local(c.Root(), "list", func() *data.ListState[string] { return &data.ListState[string]{} })
-		ui.Column(c).Padding(16).Children(func() {
-			TagList(c, *s, tagSample(), TagListOptions{}).Element.Height(100)
+	snapshot(t, "tag_list", 600, 140, func() {
+		ui.Column().Style(s.Padding(16)).Children(func() {
+			TagList(ui.NewSignal(""), tagSample(), TagListOptions{}).Style(s.Height(100))
 		})
 	})
 }

@@ -1,38 +1,42 @@
-//go:build mujica_old
-
 package project
 
 import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 type pomodoroProbe struct {
-	s        PomodoroState
+	s        *ui.Signal[PomodoroState]
+	clock    *ui.Signal[time.Time]
 	now      time.Time
 	opts     PomodoroTimerOptions
+	disabled bool
 	finished []PomodoroPhase
 	changes  int
 }
 
 func (p *pomodoroProbe) tester() *ui.Tester {
 	p.now = time.Date(2026, time.October, 5, 9, 0, 0, 0, time.UTC)
-	return ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		o := p.opts
-		o.Now = p.now
-		r := PomodoroTimer(c, &p.s, o)
-		if ph, ok := r.Finished(); ok {
-			p.finished = append(p.finished, ph)
-		}
-		if r.Changed() {
-			p.changes++
-		}
+	p.s, p.clock = ui.NewSignal(PomodoroState{}), ui.NewSignal(p.now)
+	return ui.NewTester(func() {
+		core.Use(nil, func() {
+			o := p.opts
+			o.Now = p.clock.Get
+			o.OnFinish = func(ph PomodoroPhase) { p.finished = append(p.finished, ph) }
+			PomodoroTimer(p.s, o).Disabled(p.disabled).OnChange(func() { p.changes++ })
+		})
 	}, 400, 400)
+}
+
+// pass moves the fixed clock.
+func (p *pomodoroProbe) pass(d time.Duration) {
+	p.now = p.now.Add(d)
+	p.clock.Set(p.now)
 }
 
 func TestPomodoroTimerCycle(t *testing.T) {
@@ -42,51 +46,51 @@ func TestPomodoroTimerCycle(t *testing.T) {
 		t.Fatalf("start %v", tt.Texts())
 	}
 	_ = tt.Click("Start")
-	p.now = p.now.Add(900 * time.Millisecond)
+	p.pass(900 * time.Millisecond)
 	tt.Frame()
 	if !tt.HasText("Focus, 2 s left") {
 		t.Fatal("seconds round up")
 	}
 	_ = tt.Click("Pause")
-	p.now = p.now.Add(time.Hour)
+	p.pass(time.Hour)
 	tt.Frame()
-	if !tt.HasText("Focus, 2 s left") || p.s.Running() {
+	if !tt.HasText("Focus, 2 s left") || p.s.Peek().Running() {
 		t.Fatal("pause should hold the clock")
 	}
 	_ = tt.Click("Start")
-	p.now = p.now.Add(1100 * time.Millisecond)
+	p.pass(1100 * time.Millisecond)
 	tt.Frame()
-	if len(p.finished) != 1 || p.finished[0] != PomodoroFocus || p.s.Phase() != PomodoroBreak || p.s.Running() || p.s.Sessions() != 1 {
-		t.Fatalf("focus end: %v %v", p.finished, p.s.Phase())
+	if len(p.finished) != 1 || p.finished[0] != PomodoroFocus || p.s.Peek().Phase() != PomodoroBreak || p.s.Peek().Running() || p.s.Peek().Sessions() != 1 {
+		t.Fatalf("focus end: %v %v", p.finished, p.s.Peek().Phase())
 	}
 	if a := tt.Announcements(); len(a) == 0 || a[len(a)-1] != "Focus finished." {
 		t.Fatalf("announce %q", a)
 	}
 	_ = tt.Click("Skip")
 	_ = tt.Click("Skip")
-	if p.s.Phase() != PomodoroLongBreak || p.s.Sessions() != 2 {
-		t.Fatalf("second focus should earn a long break: %v", p.s.Phase())
+	if p.s.Peek().Phase() != PomodoroLongBreak || p.s.Peek().Sessions() != 2 {
+		t.Fatalf("second focus should earn a long break: %v", p.s.Peek().Phase())
 	}
 	_ = tt.Click("Reset")
-	if p.s.Phase() != PomodoroFocus || p.s.Sessions() != 0 || p.changes != 6 {
-		t.Fatalf("reset %v (%d)", p.s.Phase(), p.changes)
+	if p.s.Peek().Phase() != PomodoroFocus || p.s.Peek().Sessions() != 0 || p.changes != 6 {
+		t.Fatalf("reset %v (%d)", p.s.Peek().Phase(), p.changes)
 	}
 }
 
 func TestPomodoroTimerKeyboardDisabledInvalid(t *testing.T) {
-	p := &pomodoroProbe{opts: PomodoroTimerOptions{Disabled: true}}
+	p := &pomodoroProbe{disabled: true}
 	tt := p.tester()
 	_ = tt.Click("Start")
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyEnter)
-	if p.s.Running() || p.changes != 0 || !tt.HasText("Focus, 25 min left") {
+	if p.s.Peek().Running() || p.changes != 0 || !tt.HasText("Focus, 25 min left") {
 		t.Fatal("disabled timer started")
 	}
 	q := &pomodoroProbe{}
 	tt = q.tester()
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyEnter)
-	if !q.s.Running() {
+	if !q.s.Peek().Running() {
 		t.Fatal("Enter should start")
 	}
 	defer func() {
@@ -100,35 +104,32 @@ func TestPomodoroTimerKeyboardDisabledInvalid(t *testing.T) {
 
 func TestPomodoroTimerSnapshot(t *testing.T) {
 	now := time.Date(2026, time.October, 5, 9, 0, 0, 0, time.UTC)
-	s := PomodoroState{spent: 10 * time.Minute}
-	snapshot(t, "pomodoro_timer", 360, 300, func(c *ui.Context) {
-		ui.Column(c).Padding(16).Children(func() { PomodoroTimer(c, &s, PomodoroTimerOptions{Now: now}) })
+	state := ui.NewSignal(PomodoroState{spent: 10 * time.Minute})
+	snapshot(t, "pomodoro_timer", 360, 300, func() {
+		ui.Column().Style(s.Padding(16)).Children(func() { PomodoroTimer(state, PomodoroTimerOptions{Now: func() time.Time { return now }}) })
 	})
 }
 
 func TestPomodoroTimerIdleAndHidden(t *testing.T) {
-	s, shown, builds := PomodoroState{}, true, 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		builds++
-		core.Use(c, core.Settings{})
-		if shown {
-			PomodoroTimer(c, &s, PomodoroTimerOptions{})
-		}
+	s, shown := ui.NewSignal(PomodoroState{}), ui.NewSignal(true)
+	tt := ui.NewTester(func() {
+		core.Use(nil, func() {
+			ui.Show(shown, func() { PomodoroTimer(s, PomodoroTimerOptions{}) })
+		})
 	}, 400, 400)
-	if builds > 2 {
-		t.Fatalf("idle built %d frames", builds)
+	if tt.Timers() != 0 || tt.Animating() {
+		t.Fatalf("idle timer holds %d timers", tt.Timers())
 	}
 	if err := tt.Click("Start"); err != nil {
 		t.Fatal(err)
 	}
-	shown = false
+	shown.Set(false)
 	tt.Frame()
-	before := builds
-	time.Sleep(1100 * time.Millisecond)
-	if builds != before || !s.Running() {
-		t.Fatalf("hidden timer: builds %d, running %v", builds, s.Running())
+	tt.Advance(1100 * time.Millisecond)
+	if tt.Timers() != 0 || !s.Peek().Running() {
+		t.Fatalf("hidden timer: timers %d, running %v", tt.Timers(), s.Peek().Running())
 	}
-	shown = true
+	shown.Set(true)
 	tt.Frame()
 	if !tt.HasText("Pause") {
 		t.Fatal("visible timer did not retain its clock")

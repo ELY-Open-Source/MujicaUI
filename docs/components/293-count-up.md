@@ -7,11 +7,10 @@
 ## 最小示例
 
 ```go
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	feedback.CountUp(c, 12840, feedback.CountUpOptions{Duration: 800 * time.Millisecond})
+view := func() {
+	feedback.CountUp(12840, feedback.CountUpOptions{Duration: 800 * time.Millisecond})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 签名：`func CountUp(c *ui.Context, value float64, opts CountUpOptions) ui.Element`

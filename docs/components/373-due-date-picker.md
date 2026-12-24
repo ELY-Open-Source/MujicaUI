@@ -7,12 +7,12 @@
 ## 最小示例
 
 ```go
-var due core.Date
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if project.DueDatePicker(c, &due, project.DueDatePickerOptions{}).Changed() {
-		log.Println("due", due)
-	}
+due := ui.NewSignal(core.Date{})
+view := func() {
+	core.Use(nil, func() {
+		picker, _ := project.DueDatePicker(due, project.DueDatePickerOptions{})
+		picker.OnChange(func() { log.Println("due", due.Peek()) })
+	})
 }
 ui.Render(view, 1000, 700, 1)
 ```

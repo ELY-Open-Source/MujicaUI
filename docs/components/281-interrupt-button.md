@@ -7,15 +7,13 @@
 ## 最小示例
 
 ```go
-running, stopping := true, false
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := feedback.InterruptButton(c, running, feedback.InterruptButtonOptions{Confirm: true, Interrupting: stopping})
-	if r.Changed() {
-		stopping = true // cancel the run, then clear running and stopping
-	}
+running, stopping := ui.NewSignal(true), ui.NewSignal(false)
+view := func() {
+	feedback.InterruptButton(running, func() {
+		stopping.Set(true) // cancel the run, then clear running and stopping
+	}, feedback.InterruptButtonOptions{Confirm: true, Interrupting: stopping.Get})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 签名：`func InterruptButton(c *ui.Context, running bool, opts InterruptButtonOptions) ChoiceResult`

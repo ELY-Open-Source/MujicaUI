@@ -7,17 +7,18 @@
 ## 最小示例
 
 ```go
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
+view := func() {
 	images := func(path string) bool { return strings.HasSuffix(path, ".png") }
-	r := chat.DragDropOverlay(c, chat.DragDropOverlayOptions{Accept: images}, func() {
-		ui.Text(c, "Drag images into the chat")
-	})
-	for _, path := range r.Accepted() {
-		fmt.Println("attach", path)
+	attach := func(accepted, _ []string) {
+		for _, path := range accepted {
+			fmt.Println("attach", path)
+		}
 	}
+	chat.DragDropOverlay(attach, chat.DragDropOverlayOptions{Accept: images}, func() {
+		ui.Text("Drag images into the chat")
+	})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

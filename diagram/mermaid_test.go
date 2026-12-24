@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package diagram
 
 import (
@@ -14,9 +12,11 @@ import (
 	"time"
 
 	pele "github.com/Broderick-Westrope/pele-go"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
+	"github.com/ELY-Open-Source/MujicaUI/internal/snaptest"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
@@ -30,14 +30,14 @@ const flow = "flowchart LR\n  accTitle: Order flow\n  Cart[Cart] --> Pay{Paid?}\
 	"  Pay -- no --> Cart\n  style Ship fill:#0a7,stroke:#064,color:#fff"
 
 // show opens a window holding one Mermaid of *src.
-func show(src *string, o MermaidOptions, w int, seen *look) *ui.Tester {
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
+func show(t *testing.T, src *ui.Signal[string], o MermaidOptions, w float32, seen *look) *ui.Tester {
+	t.Helper()
+	tt := snaptest.Open(t, w, 400, core.Settings{}, ui.TesterOptions{}, func() {
 		if seen != nil {
-			*seen = look{core.Tokens(c), core.FontSize(c, theme.BodySize)}
+			ui.Effect(func() { *seen = look{core.Resolved(), core.FontSize(theme.BodySize)} })
 		}
-		Mermaid(c, *src, o)
-	}, w, 400)
+		Mermaid(src, o)
+	})
 	tt.Advance(time.Second)
 	return tt
 }
@@ -61,9 +61,9 @@ func picture(t *testing.T, tt *ui.Tester, name string) ui.Rect {
 	return info.Bounds
 }
 
-func at(img *image.RGBA, x, y float32) ui.Color {
+func at(img *image.RGBA, x, y float32) s.Color {
 	c := img.RGBAAt(int(x), int(y))
-	return ui.Color{R: c.R, G: c.G, B: c.B, A: c.A}
+	return tint(c.R, c.G, c.B, c.A)
 }
 
 // spots finds where Pele's SVG puts each node and arrowhead.
@@ -96,14 +96,14 @@ func spots(t *testing.T, seen *look) (nodes map[string][2]float32, heads [][2]fl
 }
 
 func TestMermaidDrawsWherePeleDraws(t *testing.T) {
-	src, seen := flow, look{}
-	tt := show(&src, MermaidOptions{}, 700, &seen)
+	src, seen := ui.NewSignal(flow), look{}
+	tt := show(t, src, MermaidOptions{}, 700, &seen)
 	nodes, heads, w := spots(t, &seen)
 	if box := picture(t, tt, "Order flow"); box.X != 0 || box.Y != 0 || box.W != w {
 		t.Fatalf("picture %+v, want Pele's width %v at the corner", box, w)
 	}
 	img := tt.Image()
-	for id, fill := range map[string]ui.Color{"Cart": seen.k.Surface, "Pay": seen.k.Surface, "Ship": ui.Hex("#00aa77")} {
+	for id, fill := range map[string]s.Color{"Cart": seen.k.Surface, "Pay": seen.k.Surface, "Ship": s.Hex("#00aa77")} {
 		spot := nodes[id]
 		if got := at(img, spot[0], spot[1]-14); got != fill {
 			t.Errorf("node %s draws %+v, want %+v", id, got, fill)
@@ -140,8 +140,8 @@ func ink(img *image.RGBA, x, y, w, h float32) int {
 }
 
 func TestMermaidFitsItsWidth(t *testing.T) {
-	src, seen := flow, look{}
-	tt := show(&src, MermaidOptions{}, 260, &seen)
+	src, seen := ui.NewSignal(flow), look{}
+	tt := show(t, src, MermaidOptions{}, 260, &seen)
 	nodes, _, w := spots(t, &seen)
 	sc, err := render(flow, tokens(seen.k), seen.size, "")
 	if err != nil {
@@ -152,15 +152,15 @@ func TestMermaidFitsItsWidth(t *testing.T) {
 		t.Fatalf("picture %+v, want 260 x %v of a scene %v wide", box, want, w)
 	}
 	k := 260 / w
-	if got := at(tt.Image(), nodes["Ship"][0]*k, (nodes["Ship"][1]-14)*k); got != ui.Hex("#00aa77") {
+	if got := at(tt.Image(), nodes["Ship"][0]*k, (nodes["Ship"][1]-14)*k); got != s.Hex("#00aa77") {
 		t.Errorf("shrunk node draws %+v", got)
 	}
 }
 
 func TestMermaidFollowsThemeAndTextScale(t *testing.T) {
 	count := logged(t)
-	src, seen := flow, look{}
-	tt := show(&src, MermaidOptions{}, 900, &seen)
+	src, seen := ui.NewSignal(flow), look{}
+	tt := show(t, src, MermaidOptions{}, 900, &seen)
 	for range 5 {
 		tt.Frame()
 	}
@@ -182,15 +182,15 @@ func TestMermaidFollowsThemeAndTextScale(t *testing.T) {
 	if grown := picture(t, tt, "Order flow"); grown.W <= size.W || count("mermaid drew") != 3 {
 		t.Errorf("text scale 1.5: width %v from %v, drew %d", grown.W, size.W, count("mermaid drew"))
 	}
-	if tt.FramePending() {
+	if tt.FrameRequested() || tt.Animating() {
 		t.Error("still moving")
 	}
 }
 
 func TestMermaidShowsPelesError(t *testing.T) {
 	count := logged(t)
-	src := "flowchart LR\n  Cart -->"
-	tt := show(&src, MermaidOptions{}, 500, nil)
+	src := ui.NewSignal("flowchart LR\n  Cart -->")
+	tt := show(t, src, MermaidOptions{}, 500, nil)
 	for range 3 {
 		tt.Frame()
 	}
@@ -210,14 +210,14 @@ func TestMermaidShowsPelesError(t *testing.T) {
 	if _, ok := tt.AccessByRole(ui.RoleImage, "Diagram"); ok {
 		t.Error("a failed diagram still draws")
 	}
-	src = "flowchart LR\n  Cart --> Pay"
+	src.Set("flowchart LR\n  Cart --> Pay")
 	tt.Frame()
 	tt.Advance(time.Second)
 	picture(t, tt, "Diagram")
 	if tt.HasText("Diagram failed") || count("mermaid drew") != 1 {
 		t.Errorf("after the fix: texts %q, drew %d", tt.Texts(), count("mermaid drew"))
 	}
-	src = "no such diagram"
+	src.Set("no such diagram")
 	tt.Frame()
 	if !tt.HasText("No diagram type detected for the given text.") {
 		t.Errorf("texts %q", tt.Texts())
@@ -225,46 +225,60 @@ func TestMermaidShowsPelesError(t *testing.T) {
 }
 
 func TestMermaidLabels(t *testing.T) {
-	src := flow
-	picture(t, show(&src, MermaidOptions{Label: "Checkout"}, 500, nil), "Checkout")
-	src = "pie\n  \"Tea\" : 3\n  \"Coffee\" : 5"
-	picture(t, show(&src, MermaidOptions{}, 500, nil), "Diagram")
-	src = "not a diagram"
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{Locale: core.ZhCN})
-		Mermaid(c, src, MermaidOptions{})
-	}, 500, 400)
+	src := ui.NewSignal(flow)
+	picture(t, show(t, src, MermaidOptions{Label: "Checkout"}, 500, nil), "Checkout")
+	src.Set("pie\n  \"Tea\" : 3\n  \"Coffee\" : 5")
+	picture(t, show(t, src, MermaidOptions{}, 500, nil), "Diagram")
+	tt := snaptest.Open(t, 500, 400, core.Settings{Locale: core.ZhCN}, ui.TesterOptions{}, func() {
+		Mermaid("not a diagram", MermaidOptions{})
+	})
 	if !tt.HasText("图表出错") {
 		t.Errorf("texts %q", tt.Texts())
 	}
 }
 
 func TestMermaidSnapshot(t *testing.T) {
-	snapshot(t, "mermaid", 520, 560, func(c *ui.Context) {
-		ui.Column(c).Padding(16).Gap(16).Children(func() {
-			Mermaid(c, flow, MermaidOptions{})
-			Mermaid(c, "pie title Set list by tempo\n  \"Slow\" : 4\n  \"Mid\" : 6\n  \"Fast\" : 3", MermaidOptions{})
-			Mermaid(c, "flowchart LR\n  Score -->", MermaidOptions{})
+	snapshot(t, "mermaid", 520, 560, func() {
+		ui.Column().Style(s.Padding(16), s.Gap(16)).Children(func() {
+			Mermaid(flow, MermaidOptions{})
+			Mermaid("pie title Set list by tempo\n  \"Slow\" : 4\n  \"Mid\" : 6\n  \"Fast\" : 3", MermaidOptions{})
+			Mermaid("flowchart LR\n  Score -->", MermaidOptions{})
 		})
 	})
 }
 
 func TestMermaidPaintsInsideItsBox(t *testing.T) {
 	var k theme.Tokens
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		k = core.Tokens(c)
-		ui.Column(c).Padding(60).Children(func() {
-			Mermaid(c, "flowchart LR\n  Cart[Cart] --> Pay[Pay]\n  style Cart stroke:#f00,stroke-width:40px", MermaidOptions{Label: "Wide stroke"})
+	tt := snaptest.Open(t, 700, 300, core.Settings{}, ui.TesterOptions{}, func() {
+		ui.Effect(func() { k = core.Resolved() })
+		ui.Column().Style(s.Padding(60)).Children(func() {
+			Mermaid("flowchart LR\n  Cart[Cart] --> Pay[Pay]\n  style Cart stroke:#f00,stroke-width:40px", MermaidOptions{Label: "Wide stroke"})
 		})
-	}, 700, 300)
+	})
 	tt.Advance(time.Second)
 	box := picture(t, tt, "Wide stroke")
 	img := tt.Image()
-	if got := at(img, box.X+2, box.Y+box.H/2); got != ui.Hex("#ff0000") {
+	if got := at(img, box.X+2, box.Y+box.H/2); got != s.Hex("#ff0000") {
 		t.Fatalf("inside the left edge %+v, want the wide red stroke", got)
 	}
 	if got := at(img, box.X-3, box.Y+box.H/2); got != k.Background {
 		t.Errorf("outside the left edge %+v, want the background", got)
+	}
+}
+
+func TestMermaidRequiresASource(t *testing.T) {
+	for want, o := range map[string]MermaidOptions{
+		"mujica: Mermaid requires non-nil source":        {},
+		`mujica: Mermaid "Plan" requires non-nil source`: {Label: "Plan"},
+	} {
+		func() {
+			defer func() {
+				if got := recover(); got != want {
+					t.Errorf("panic %v, want %q", got, want)
+				}
+			}()
+			var none func() string
+			snaptest.Open(t, 100, 100, core.Settings{}, ui.TesterOptions{}, func() { Mermaid(none, o) })
+		}()
 	}
 }

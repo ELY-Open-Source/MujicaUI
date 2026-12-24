@@ -1,17 +1,15 @@
-//go:build mujica_old
-
 package diagram
 
 import (
 	"strings"
 
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 )
 
 // named holds CSS's 148 color keywords.
-var named = func() map[string]ui.Color {
+var named = func() map[string]s.Color {
 	f := strings.Fields(keywords)
-	m := make(map[string]ui.Color, len(f)/2)
+	m := make(map[string]s.Color, len(f)/2)
 	for i := 0; i < len(f); i += 2 {
 		m[f[i]], _ = hex(f[i+1])
 	}

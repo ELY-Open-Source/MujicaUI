@@ -7,9 +7,8 @@
 ## 最小示例
 
 ```go
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	input.CopyButton(c, "https://example.com/invite/42", input.CopyButtonOptions{Label: "Copy link"})
+view := func() {
+	input.CopyButton("https://example.com/invite/42", input.CopyButtonOptions{Label: "Copy link"})
 }
 ```
 

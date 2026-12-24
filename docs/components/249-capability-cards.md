@@ -7,14 +7,11 @@
 ## 最小示例
 
 ```go
-cards := []chat.CapabilityCard{{Title: "Plan", Icon: icons.Must("calendar"), Examples: []string{"Plan a ball"}}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if v := chat.CapabilityCards(c, cards, chat.CapabilityCardsOptions{}); v.Example != "" {
-		log.Println("ask", v.Example)
-	}
+cards := []chat.CapabilityCard{{ID: "plan", Title: "Plan", Icon: icons.Must("calendar"), Examples: []string{"Plan a ball"}}}
+view := func() {
+	chat.CapabilityCards(cards, func(text string) { log.Println("ask", text) }, chat.CapabilityCardsOptions{})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

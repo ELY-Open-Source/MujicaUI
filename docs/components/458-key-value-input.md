@@ -7,14 +7,11 @@
 ## 最小示例
 
 ```go
-rows := []devtools.KeyValue{{Key: "Accept", Value: "application/json", Enabled: true}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if devtools.KeyValueInput(c, &rows, devtools.KeyValueInputOptions{}).Changed() {
-		fmt.Println("rows", len(rows))
-	}
+view := func() {
+	rows := ui.NewSignalFunc([]devtools.KeyValue{{ID: "accept", Key: "Accept", Value: "application/json", Enabled: true}}, nil)
+	devtools.KeyValueInput(rows, devtools.KeyValueInputOptions{}).OnChange(func() { fmt.Println("rows", len(rows.Peek())) })
 }
-ui.Render(view, 720, 480, 1)
+ui.Render(func() { core.Use(nil, view) }, 720, 480, 1)
 ```
 
 ## 参数

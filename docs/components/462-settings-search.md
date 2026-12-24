@@ -9,16 +9,14 @@
 ## 最小示例
 
 ```go
-query, page := "", "general"
+query, page := ui.NewSignal(""), ui.NewSignal("general")
 entries := []account.SettingEntry{{ID: "sound", Page: "general", Label: "Sound", Keywords: []string{"audio"}}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if e, ok := account.SettingsSearch(c, &query, entries, account.SettingsSearchOptions{}).Chosen(); ok {
-		page = e.Page
-	}
-	fmt.Println("page", page)
-}
-ui.Render(view, 400, 300, 1)
+render(func() {
+	account.SettingsSearch(query, entries, account.SettingsSearchOptions{OnChoose: func(e account.SettingEntry) {
+		page.Set(e.Page)
+	}})
+	fmt.Println("page", page.Peek())
+})
 ```
 
 ## 参数

@@ -9,12 +9,8 @@
 ## 最小示例
 
 ```go
-accent := ui.Hex("#7D2034")
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	account.AccentColorPicker(c, &accent, account.AccentColorPickerOptions{})
-}
-ui.Render(view, 400, 300, 1)
+accent := ui.NewSignal(s.Hex("#7D2034"))
+render(func() { account.AccentColorPicker(accent, account.AccentColorPickerOptions{}) })
 ```
 
 ## 参数

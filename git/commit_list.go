@@ -1,11 +1,10 @@
-//go:build mujica_old
-
 package git
 
 import (
 	"log/slog"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -24,65 +23,64 @@ type Commit struct {
 	Refs []string
 }
 
-// GitListResult is a built version-control list and its events.
-type GitListResult struct {
-	Element            ui.Element
-	changed, submitted bool
-	action, item       string
-}
-
-// Changed reports a new selection.
-func (r GitListResult) Changed() bool { return r.changed }
-
-// Submitted reports Enter or a double click on a row.
-func (r GitListResult) Submitted() bool { return r.submitted }
-
-// Action returns this frame's action ID and its item.
-func (r GitListResult) Action() (action, item string, ok bool) {
-	return r.action, r.item, r.action != ""
-}
-
 // CommitListOptions configure a CommitList.
 type CommitListOptions struct {
 	// TimeFormat lays out commit times; empty means "2006-01-02 15:04".
 	TimeFormat string
-	Status     data.DataStatus
-	Error      string
+	// Status and Error follow and show the load state.
+	Status func() data.DataStatus
+	Error  func() string
+	// OnSubmit runs on Enter or a double click on a commit.
+	OnSubmit func(Commit)
 }
 
 // CommitList shows commits to choose from; give it a height.
-func CommitList(c *ui.Context, s *data.ListState[string], commits []Commit, opts CommitListOptions) GitListResult {
+func CommitList[V ui.ListValue[Commit]](selected *ui.Signal[string], commits V, opts CommitListOptions) ui.Element {
+	gitListCheck("CommitList", selected, commits, "commits")
 	layout := gitTimeLayout(opts.TimeFormat)
-	v := data.List(c, s, len(commits), data.ListOptions[string]{
-		Key:    func(i int) string { return gitCommitHash(commits[i]) },
-		Label:  func(i int) string { return commits[i].Subject },
-		Status: opts.Status, Error: opts.Error, Empty: core.Msg(c, "commit_list.empty"),
-	}, func(i int) { commitListRow(c, commits[i], layout) })
-	r := GitListResult{Element: v.Element, changed: v.Changed(), submitted: v.Submitted()}
-	if r.changed || r.submitted {
-		key, _ := s.Selected()
-		slog.Debug("mujica: commit list choose", "hash", key, "open", r.submitted)
-	}
-	return r
+	empty := core.Msg("commit_list.empty")
+	e := data.List(selected, commits, data.ListOptions[Commit, string]{
+		Key:    gitCommitHash,
+		Label:  func(cm Commit) string { return cm.Subject },
+		Status: opts.Status, Error: opts.Error, Empty: func() string { return empty },
+		OnSubmit: func(cm Commit) {
+			slog.Debug("mujica: commit list choose", "hash", cm.Hash, "open", true)
+			if opts.OnSubmit != nil {
+				opts.OnSubmit(cm)
+			}
+		},
+	}, func(cm Commit) { commitListRow(cm, layout) })
+	return e.OnChange(func() { slog.Debug("mujica: commit list choose", "hash", selected.Peek(), "open", false) })
 }
 
-func commitListRow(c *ui.Context, cm Commit, layout string) {
-	k := core.Tokens(c)
-	gitRefs(c, cm.Refs)
-	ui.Text(c, cm.Subject).SingleLine().Grow(1).MinWidth(0)
-	small := core.FontSize(c, theme.CaptionSize)
-	ui.Text(c, cm.Author).FontSize(small).TextColor(k.TextMuted).SingleLine().MaxWidth(140).Shrink(0)
-	ui.Text(c, gitShortHash(cm.Hash)).Font(theme.MonoFont).FontSize(small).TextColor(k.AccentText).Shrink(0)
-	ui.Text(c, cm.When.Format(layout)).FontSize(small).FontFeatures("tnum").TextColor(k.TextMuted).Shrink(0)
+// gitListCheck panics on a nil selection or items.
+func gitListCheck(name string, selected *ui.Signal[string], items any, what string) {
+	if selected == nil {
+		panic("mujica: " + name + " requires non-nil selected")
+	}
+	if core.IsNil(items) {
+		panic("mujica: " + name + " requires non-nil " + what)
+	}
+}
+
+func commitListRow(cm Commit, layout string) {
+	k := core.Tokens()
+	gitRefs(cm.Refs)
+	ui.Text(cm.Subject).Style(s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+	small := core.FontSize(theme.CaptionSize)
+	ui.Text(cm.Author).Style(s.FontSize(small), s.TextColor(k.TextMuted), s.SingleLine(true), s.MaxWidth(140), s.NoShrink(true))
+	ui.Text(gitShortHash(cm.Hash)).Style(s.Font(theme.MonoFont), s.FontSize(small), s.TextColor(k.AccentText), s.NoShrink(true))
+	ui.Text(cm.When.Format(layout)).Style(s.FontSize(small), s.FontFeatures("tnum"), s.TextColor(k.TextMuted), s.NoShrink(true))
 }
 
 // gitRefs shows branch and tag names as small outlined pills.
-func gitRefs(c *ui.Context, refs []string) {
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
+func gitRefs(refs []string) {
+	k := core.Tokens()
+	u := core.Density().Unit()
 	for _, ref := range refs {
-		ui.Text(c, ref).FontSize(core.FontSize(c, theme.CaptionSize)).FontWeight(600).TextColor(k.AccentText).SingleLine().
-			Padding(0, u*1.5).Radius(theme.ControlRadius).Border(theme.BorderWidth, k.AccentText).Shrink(0).MaxWidth(160)
+		ui.Text(ref).Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.FontWeight(600), s.TextColor(k.AccentText), s.SingleLine(true),
+			s.Padding(0, u*1.5), s.Radius(theme.ControlRadius), s.BorderWidth(theme.BorderWidth), s.BorderColor(k.AccentText),
+			s.NoShrink(true), s.MaxWidth(160))
 	}
 }
 

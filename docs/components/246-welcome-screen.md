@@ -7,14 +7,12 @@
 ## 最小示例
 
 ```go
-cards := []chat.CapabilityCard{{Title: "Write", Examples: []string{"Draft a decree"}}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if v := chat.WelcomeScreen(c, chat.WelcomeScreenOptions{Greeting: "Good evening", Cards: cards}); v.Example != "" {
-		log.Println("ask", v.Example)
-	}
+cards := []chat.CapabilityCard{{ID: "write", Title: "Write", Examples: []string{"Draft a decree"}}}
+view := func() {
+	chat.WelcomeScreen(chat.WelcomeScreenOptions{Greeting: "Good evening", Cards: cards,
+		OnExample: func(text string) { log.Println("ask", text) }})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

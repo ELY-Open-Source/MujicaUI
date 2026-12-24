@@ -8,16 +8,15 @@
 
 ```go
 loc := time.Local
-events := exampleEvents(loc)
-week := core.Date{Year: 2026, Month: time.October, Day: 14}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := datetime.CalendarWeekView(c, &week, events, datetime.CalendarWeekViewOptions{Location: loc, SlotMinutes: 15})
-	if ch, ok := r.Changed(); ok && ch.Kind == datetime.CalendarCreate {
-		fmt.Println("new event", ch.Start, ch.End)
-	}
+events := ui.NewSignalFunc(exampleEvents(loc), nil)
+week := ui.NewSignal(core.Date{Year: 2026, Month: time.October, Day: 14})
+view := func() {
+	datetime.CalendarWeekView(week, events, datetime.CalendarWeekViewOptions{Location: loc, SlotMinutes: 15, OnEventChange: func(ch datetime.CalendarChange) {
+		if ch.Kind == datetime.CalendarCreate {
+			fmt.Println("new event", ch.Start, ch.End)
+		}
+	}})
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

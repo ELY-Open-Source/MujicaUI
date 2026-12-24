@@ -1,10 +1,9 @@
-//go:build mujica_old
-
 package agent
 
 import (
 	"fmt"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -28,103 +27,110 @@ const (
 	FileRejected
 )
 
-// agentDiffCache holds a change's line diff until its text changes.
-type agentDiffCache struct {
-	old, new  string
-	lines     []internal.DiffLine
-	add, del  int
-	firstEdit int
-	done      bool
+// agentDiff is a change's line diff.
+type agentDiff struct {
+	lines               []internal.DiffLine
+	add, del, firstEdit int
 }
 
-func (dc *agentDiffCache) update(ch FileChange) {
-	if dc.done && dc.old == ch.Old && dc.new == ch.New {
-		return
-	}
-	dc.old, dc.new, dc.done = ch.Old, ch.New, true
-	dc.lines = internal.LineDiff(internal.SplitLines(ch.Old), internal.SplitLines(ch.New))
-	dc.add, dc.del = internal.DiffStats(dc.lines)
-	dc.firstEdit = 0
-	for i, l := range dc.lines {
-		if l.Op != internal.DiffEqual {
-			dc.firstEdit = i
-			break
+// agentDiffOf follows the diff of change, computed anew only as its text changes.
+func agentDiffOf(change func() FileChange) *ui.Memo[*agentDiff] {
+	text := ui.NewMemo(func() [2]string {
+		ch := change()
+		return [2]string{ch.Old, ch.New}
+	})
+	return ui.NewMemo(func() *agentDiff {
+		v := text.Get()
+		d := &agentDiff{lines: internal.LineDiff(internal.SplitLines(v[0]), internal.SplitLines(v[1]))}
+		d.add, d.del = internal.DiffStats(d.lines)
+		for i, l := range d.lines {
+			if l.Op != internal.DiffEqual {
+				d.firstEdit = i
+				break
+			}
 		}
-	}
-}
-
-// agentDiffOf returns the cached diff of ch kept on holder.
-func agentDiffOf(holder ui.Element, ch FileChange) *agentDiffCache {
-	dc := ui.Local(holder, "mujica.agent.diff", func() *agentDiffCache { return &agentDiffCache{} })
-	(*dc).update(ch)
-	return *dc
+		return d
+	})
 }
 
 // agentDiffStats shows signed added and removed counts.
-func agentDiffStats(c *ui.Context, add, del int) {
-	k := core.Tokens(c)
-	size := core.FontSize(c, theme.CaptionSize+1)
-	ui.Row(c).Gap(core.Density(c).Unit() * 1.5).Shrink(0).Label(fmt.Sprintf(core.Msg(c, "file_change_card.stats"), add, del)).Children(func() {
-		ui.Text(c, fmt.Sprintf("+%d", add)).TextColor(k.Success).FontSize(size).Font(theme.MonoFont)
-		ui.Text(c, fmt.Sprintf("−%d", del)).TextColor(k.Danger).FontSize(size).Font(theme.MonoFont)
+func agentDiffStats(diff *ui.Memo[*agentDiff]) {
+	k := core.Tokens()
+	size := core.FontSize(theme.CaptionSize + 1)
+	format := core.Msg("file_change_card.stats")
+	ui.Row().Style(s.Gap(core.Density().Unit()*1.5), s.NoShrink(true)).
+		Label(func() string { return fmt.Sprintf(format, diff.Get().add, diff.Get().del) }).Children(func() {
+		ui.Text(func() string { return fmt.Sprintf("+%d", diff.Get().add) }).Style(s.TextColor(k.Success), s.FontSize(size), s.Font(theme.MonoFont))
+		ui.Text(func() string { return fmt.Sprintf("−%d", diff.Get().del) }).Style(s.TextColor(k.Danger), s.FontSize(size), s.Font(theme.MonoFont))
 	})
 }
 
 // agentDiffRow draws one numbered, signed, tinted diff line.
-func agentDiffRow(c *ui.Context, l internal.DiffLine) {
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	sign, bg, fg := " ", ui.Transparent, k.TextMuted
+func agentDiffRow(l internal.DiffLine) {
+	k := core.Tokens()
+	u := core.Density().Unit()
+	sign, bg, fg := " ", s.Transparent, k.TextMuted
 	switch l.Op {
 	case internal.DiffInsert:
 		sign, bg, fg = "+", k.Success.Alpha(0.14), k.Success
 	case internal.DiffDelete:
 		sign, bg, fg = "−", k.Danger.Alpha(0.14), k.Danger
 	}
-	num := func(n int) string {
-		if n == 0 {
-			return ""
+	num := func(n int) {
+		text := ""
+		if n != 0 {
+			text = fmt.Sprint(n)
 		}
-		return fmt.Sprint(n)
+		ui.Text(text).Style(s.Width(36), s.TextAlign(s.End), s.TextColor(k.TextMuted), s.NoShrink(true))
 	}
-	ui.Row(c).Gap(u*2).Background(bg).Padding(0, u).Children(func() {
-		ui.Text(c, num(l.Old)).Width(36).TextAlign(ui.End).TextColor(k.TextMuted).Shrink(0)
-		ui.Text(c, num(l.New)).Width(36).TextAlign(ui.End).TextColor(k.TextMuted).Shrink(0)
-		ui.Text(c, sign).TextColor(fg).Width(10).Shrink(0)
+	ui.Row().Style(s.Gap(u*2), s.Background(bg), s.Padding(0, u)).Children(func() {
+		num(l.Old)
+		num(l.New)
+		ui.Text(sign).Style(s.TextColor(fg), s.Width(10), s.NoShrink(true))
 		text := l.Text
 		if text == "" {
 			text = " "
 		}
-		ui.Text(c, text).Grow(1).Shrink(1)
+		ui.Text(text).Style(s.Grow(1), s.Shrink(1))
 	})
 }
 
-// agentDiffView shows lines[from:to] in a capped well, virtualized when long.
-func agentDiffView(c *ui.Context, lines []internal.DiffLine, maxHeight float32) ui.Element {
-	w := AgentWellRows(c, len(lines), func(i int) { agentDiffRow(c, lines[i]) }, maxHeight)
-	return w.Padding(core.Density(c).Unit(), 0)
+// agentDiffView shows lines in a capped well, only those in view.
+func agentDiffView(lines func() []internal.DiffLine, maxHeight float32) ui.Element {
+	rows := func() []agentNumbered[internal.DiffLine] { return agentNumber(lines()) }
+	w := AgentWellRows(rows, agentPlace[internal.DiffLine], func(l agentNumbered[internal.DiffLine]) { agentDiffRow(l.v) }, maxHeight)
+	return w.Style(s.Padding(core.Density().Unit(), 0))
 }
 
 // agentDecisionMark shows a decision by icon and word.
-func agentDecisionMark(c *ui.Context, d FileDecision) {
-	ui.Row(c).Gap(core.Density(c).Unit()).AlignItems(ui.Center).Shrink(0).Children(func() {
-		AgentCaption(c, agentDecisionIcon(c, d))
+func agentDecisionMark(d func() FileDecision) {
+	ui.Row().Style(s.Gap(core.Density().Unit()), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+		AgentCaption(agentDecisionIcon(d))
 	})
 }
 
-// agentDecisionIcon draws a named decision icon, returning its word.
-func agentDecisionIcon(c *ui.Context, d FileDecision) string {
-	k := core.Tokens(c)
-	tone, icon, word := k.TextMuted, "circle", core.Msg(c, "file_change_card.pending")
-	switch d {
-	case FileAccepted:
-		tone, icon, word = k.Success, "circle-check", core.Msg(c, "file_change_card.accepted")
-	case FileRejected:
-		tone, icon, word = k.Danger, "circle-x", core.Msg(c, "file_change_card.rejected")
-	case FilePending:
-	default:
-		panic(fmt.Sprintf("mujica: unknown FileDecision %d", int(d)))
-	}
-	ui.Icon(c, icons.Must(icon)).Size(14, 14).TextColor(tone).Shrink(0).Label(word)
-	return word
+// agentDecisionIcon draws the icon of a decision, returning its word, both followed.
+func agentDecisionIcon(d func() FileDecision) func() string {
+	k := core.Tokens()
+	words := [...]string{core.Msg("file_change_card.pending"), core.Msg("file_change_card.accepted"), core.Msg("file_change_card.rejected")}
+	checked := ui.NewMemo(func() FileDecision {
+		v := d()
+		if v < FilePending || v > FileRejected {
+			panic(fmt.Sprintf("mujica: unknown FileDecision %d", int(v)))
+		}
+		return v
+	})
+	ui.Box().Style(s.NoShrink(true)).Children(func() {
+		ui.DynamicOn(checked.Get, func(v FileDecision) {
+			tone, icon := k.TextMuted, "circle"
+			switch v {
+			case FileAccepted:
+				tone, icon = k.Success, "circle-check"
+			case FileRejected:
+				tone, icon = k.Danger, "circle-x"
+			}
+			ui.Icon(icons.Must(icon)).Style(s.Size(14, 14), s.TextColor(tone), s.NoShrink(true)).Label(words[v])
+		})
+	})
+	return func() string { return words[checked.Get()] }
 }

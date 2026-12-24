@@ -9,13 +9,12 @@
 ```go
 var cites chat.CitationState
 src := chat.Source{Title: "The Palace of Versailles", URL: "https://example.com/versailles"}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if chat.CitationBadge(c, 1, src, &cites).Changed() {
-		fmt.Println("show source", cites.Active)
-	}
+view := func() {
+	chat.CitationBadge(1, src, &cites).OnChange(func() {
+		fmt.Println("show source", cites.Active.Peek())
+	})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

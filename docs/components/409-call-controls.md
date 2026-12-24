@@ -7,14 +7,20 @@
 ## 最小示例
 
 ```go
-st := messaging.CallState{}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	messaging.CallControls(c, st, messaging.CallControlsOptions{
-		OnMute:   func(on bool) { st.Muted = on },
-		OnCamera: func(off bool) { st.CameraOff = off },
-		OnShare:  func(on bool) { st.Sharing = on },
-		OnHangUp: func() {}, // leave the call
+st := ui.NewSignal(messaging.CallState{})
+set := func(change func(*messaging.CallState)) {
+	next := st.Peek()
+	change(&next)
+	st.Set(next)
+}
+view := func() {
+	core.Use(nil, func() {
+		messaging.CallControls(st.Get, messaging.CallControlsOptions{
+			OnMute:   func(on bool) { set(func(s *messaging.CallState) { s.Muted = on }) },
+			OnCamera: func(off bool) { set(func(s *messaging.CallState) { s.CameraOff = off }) },
+			OnShare:  func(on bool) { set(func(s *messaging.CallState) { s.Sharing = on }) },
+			OnHangUp: func() {}, // leave the call
+		})
 	})
 }
 ui.Render(view, 400, 300, 1)

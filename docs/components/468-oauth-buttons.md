@@ -10,13 +10,9 @@
 
 ```go
 providers := []account.OAuthProvider{{ID: "sso", Name: "Company SSO"}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if id, ok := account.OAuthButtons(c, providers, account.OAuthButtonsOptions{}).Chosen(); ok {
-		fmt.Println("start sign-in with", id)
-	}
-}
-ui.Render(view, 400, 300, 1)
+render(func() {
+	account.OAuthButtons(providers, func(id string) { fmt.Println("start sign-in with", id) }, account.OAuthButtonsOptions{})
+})
 ```
 
 ## 参数

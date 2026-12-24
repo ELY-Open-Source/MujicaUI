@@ -1,31 +1,28 @@
-//go:build mujica_old
-
 package main
 
 import (
 	"fmt"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/display"
 )
 
 // displaySection shows a titled block of a demo.
-func displaySection(c *ui.Context, title string, fn func()) {
-	ui.Column(c).Gap(10).Margin(0, 0, 20, 0).Children(func() {
-		display.Heading(c, title, display.HeadingOptions{Level: 3})
+func displaySection(title string, fn func()) {
+	ui.Column().Style(s.Gap(10), s.Margin(0, 0, 20, 0)).Children(func() {
+		display.Heading(title, display.HeadingOptions{Level: 3})
 		fn()
 	})
 }
 
 // displayControls lays out a row of parameter controls.
-func displayControls(c *ui.Context, fn func()) {
-	ui.Row(c).Gap(16).Wrap().AlignItems(ui.Center).Children(fn)
+func displayControls(fn func()) {
+	ui.Row().Style(s.Gap(16), s.Wrap(true), s.Align(s.Center)).Children(fn)
 }
 
-// displayLog logs a control's new value when it changed.
-func displayLog[T any](log func(string), e ui.Element, name string, v *T) {
-	if e.Changed() {
-		log(fmt.Sprintf("%s = %v", name, *v))
-	}
+// displayLog returns the change handler that logs a control's new value.
+func displayLog[T comparable](log func(string), name string, v *ui.Signal[T]) func() {
+	return func() { log(fmt.Sprintf("%s = %v", name, v.Peek())) }
 }

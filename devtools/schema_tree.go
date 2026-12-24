@@ -1,17 +1,15 @@
-//go:build mujica_old
-
 package devtools
 
 import (
 	"fmt"
 	"log/slog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/code"
 	"github.com/ELY-Open-Source/MujicaUI/core"
-	"github.com/ELY-Open-Source/MujicaUI/data"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
+	"github.com/ELY-Open-Source/MujicaUI/icons"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
@@ -36,21 +34,12 @@ type SchemaNode struct {
 
 // SchemaTreeState is a SchemaTree's open nodes and choice.
 type SchemaTreeState struct {
-	outline  ui.OutlineState[string]
-	selected int
-	nodes    map[string]*SchemaNode
-	kids     map[string][]string
-	roots    []string
-	src      []SchemaNode
+	open     *ui.Set[string]
+	selected string
 }
 
 // Selected returns the chosen path and whether it exists.
-func (s *SchemaTreeState) Selected() (string, bool) {
-	if s.selected < 0 || s.selected >= s.outline.Rows() {
-		return "", false
-	}
-	return s.outline.Item(s.selected), true
-}
+func (st SchemaTreeState) Selected() (string, bool) { return st.selected, st.selected != "" }
 
 // SchemaTreeOptions configure a SchemaTree.
 type SchemaTreeOptions struct {
@@ -58,81 +47,146 @@ type SchemaTreeOptions struct {
 	Height float32
 }
 
-// SchemaTree shows database objects in a virtualized keyboard tree.
-func SchemaTree(c *ui.Context, s *SchemaTreeState, roots []SchemaNode, opts SchemaTreeOptions) core.ChoiceResult {
-	if s == nil || opts.Height < 0 {
+type schemaData struct {
+	nodes map[string]SchemaNode
+	kids  map[string][]string
+	roots []string
+}
+
+type schemaRow struct {
+	name, detail string
+	kind         SchemaKind
+}
+
+// schemaStep is a quarter of the hit area, the unit of the rows' spacing.
+const schemaStep = float32(theme.MinHitSize) / 4
+
+type schemaChoice struct {
+	open        *ui.Set[string]
+	path        string
+	gone, empty bool
+}
+
+// SchemaTree shows database objects in a virtualized keyboard tree; choosing fires OnChange.
+func SchemaTree[V ui.ListValue[SchemaNode]](state *ui.Signal[SchemaTreeState], roots V, opts SchemaTreeOptions) ui.Element {
+	if state == nil || opts.Height < 0 {
 		panic("mujica: SchemaTree needs a state and Height >= 0")
+	}
+	read := core.List[SchemaNode](roots)
+	if read == nil {
+		panic("mujica: SchemaTree requires non-nil roots")
 	}
 	h := opts.Height
 	if h == 0 {
 		h = 360
 	}
-	schemaIndex(s, roots)
-	k := core.Tokens(c)
-	d := core.Density(c)
-	var r core.ChoiceResult
-	r.Element = code.CodePanel(c).Height(h).Label(core.Msg(c, "schema_tree.label"))
-	locked := r.Element.IsDisabled()
-	if locked {
-		copy := *s
-		copy.outline.Open = ui.Selection[string]{}
-		for path := range s.outline.Open.All() {
-			copy.outline.Open.Add(path)
-		}
-		s = &copy
-		for _, mods := range []ui.Modifiers{0, ui.Alt, ui.Shift} {
-			r.Element.Shortcut(mods, ui.KeyLeft)
-			r.Element.Shortcut(mods, ui.KeyRight)
-		}
+	if st := state.Peek(); st.open == nil {
+		st.open = ui.NewSet[string]()
+		state.OwnedWrite().Set(st)
 	}
-	r.Element.Children(func() {
-		if len(s.roots) == 0 {
-			code.CodeCaption(c, core.Msg(c, "schema_tree.empty")).Padding(d.Unit() * 4)
-			return
+	// The set the tree opens by: the state's own.
+	opened := ui.NewSignal(state.Peek().open)
+	all := ui.NewMemoFunc(func() schemaData { return schemaIndex(read()) }, nil)
+	chosen := ui.NewSignal(state.Peek().selected)
+	// A choice whose node left the schema is dropped.
+	ui.Watch(func() schemaChoice {
+		st, data := state.Get(), all.Get()
+		_, ok := data.nodes[st.selected]
+		return schemaChoice{st.open, st.selected, !ok && st.selected != "", len(data.roots) == 0}
+	}, func(now, _ schemaChoice) {
+		st := state.Peek()
+		if st.open == nil { // the app reset the state
+			st.open = ui.NewSet[string]()
 		}
-		was := s.selected
-		s.outline.List.Selected = &s.selected
-		s.outline.List.Label = func(i int) string { return s.nodes[s.outline.Item(i)].Name }
-		restore := data.DataSelectTheme(c, theme.MinHitSize/4)
-		e := ui.Outline(c, &s.outline, s.roots, func(p string) []string { return s.kids[p] }, func(p string) {
-			n := s.nodes[p]
-			ui.Row(c).Grow(1).MinWidth(0).MinHeight(d.ControlHeight() - 2*d.Unit()).Gap(d.Unit() * 2).AlignItems(ui.Center).
-				Label(fmt.Sprintf("%s %s %s", schemaWord(c, n.Kind), n.Name, n.Detail)).Children(func() {
-				sel, _ := s.Selected()
-				code.CodeSelectMark(c, sel == p)
-				letter, col := schemaBadge(k, n.Kind)
-				code.CodeBadge(c, letter, col)
-				ui.Text(c, n.Name).SingleLine().Shrink(0)
-				if n.Detail != "" {
-					code.CodeMono(c, n.Detail).TextColor(k.TextMuted).MinWidth(0)
-				}
-			})
-		}).Grow(1)
-		restore()
-		internal.Ring(e, k.Focus, theme.ControlRadius)
-		r = core.NewChoiceResult(r.Element, !locked && s.selected != was)
+		if now.gone {
+			st.selected, now.path = "", ""
+		}
+		state.Set(st)
+		opened.Set(st.open)
+		if now.empty {
+			st.open.Clear()
+		}
+		chosen.Set(now.path)
 	})
-	if r.Changed() {
-		p, _ := s.Selected()
-		slog.Debug("mujica: schema_tree select", "path", p)
+	k := core.Tokens()
+	d := core.Density()
+	panel := code.CodePanel().Style(s.Height(h)).Label(core.Msg("schema_tree.label"))
+	label := func(p string) string {
+		n := all.Get().nodes[p]
+		return fmt.Sprintf("%s %s %s", schemaWord(n.Kind), n.Name, n.Detail)
 	}
-	return r
+	return panel.Children(func() {
+		ui.Show(func() bool { return len(all.Get().roots) == 0 }, func() {
+			code.CodeCaption(core.Msg("schema_tree.empty")).Style(s.Padding(d.Unit() * 4))
+		}, func() {
+			ui.DynamicOn(opened.Get, func(open *ui.Set[string]) {
+				tree := ui.Tree(func() []string { return all.Get().roots }, func(p string) string { return p },
+					func(p string) []string { return all.Get().kids[p] }, func(p string, _ ui.TreeRow) {
+						schemaLine(p, all, chosen, label)
+					}).Prefix(schemaArrow).Expanded(open).Select(chosen).RowLabel(func(p string) string { return all.Get().nodes[p].Name })
+				tree.SelectionColor(k.Selection).RowStyle(s.Padding(schemaStep, schemaStep*2))
+				e := tree.Style(s.Grow(1), s.MinHeight(0), s.Radius(theme.ControlRadius)).Element
+				e.OnChange(func() {
+					st := state.Peek()
+					if p := chosen.Peek(); p != st.selected {
+						st.selected = p
+						state.Set(st)
+						slog.Debug("mujica: schema_tree select", "path", p)
+						panel.SetChanged()
+					}
+				})
+			})
+		})
+	})
 }
 
-// schemaIndex maps paths to nodes once per new schema.
-func schemaIndex(s *SchemaTreeState, roots []SchemaNode) {
-	if s.nodes != nil && len(roots) == len(s.src) && (len(roots) == 0 || &roots[0] == &s.src[0]) {
+// schemaArrow indents a row and keeps the arrow's hit area at theme.MinHitSize.
+func schemaArrow(r ui.TreeRow) {
+	ui.Box().Style(s.Width(float32(r.Depth())*schemaStep*5), s.NoShrink(true))
+	arrow := r.Arrow().Style(s.Width(theme.MinHitSize), s.Height(theme.MinHitSize), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center))
+	ui.Box().Style(s.Width(schemaStep), s.NoShrink(true))
+	if !r.HasChildren() {
 		return
 	}
-	if s.nodes == nil {
-		s.selected = -1 // nothing chosen at first
-	}
-	s.src, s.nodes, s.kids, s.roots = roots, map[string]*SchemaNode{}, map[string][]string{}, nil
+	arrow.Children(func() {
+		ui.DynamicOn(r.Expanded, func(open bool) {
+			name := "chevron-right"
+			if open {
+				name = "chevron-down"
+			}
+			ui.Icon(icons.Must(name)).Style(s.Size(24, 24), s.TextColor(core.Tokens().TextMuted))
+		})
+	})
+}
+
+// schemaLine is the content of one row.
+func schemaLine(p string, all *ui.Memo[schemaData], chosen *ui.Signal[string], label func(string) string) {
+	k := core.Tokens()
+	d := core.Density()
+	ui.Row().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(d.ControlHeight()-2*d.Unit()), s.Gap(d.Unit()*2), s.Align(s.Center)).
+		Label(func() string { return label(p) }).Children(func() {
+		code.CodeSelectMark(func() bool { return chosen.Get() == p })
+		ui.DynamicOn(func() schemaRow {
+			n := all.Get().nodes[p]
+			return schemaRow{n.Name, n.Detail, n.Kind}
+		}, func(n schemaRow) {
+			letter, col := schemaBadge(k, n.kind)
+			code.CodeBadge(letter, col)
+			ui.Text(n.name).Style(s.SingleLine(true), s.NoShrink(true))
+			if n.detail != "" {
+				code.CodeMono(n.detail).Style(s.TextColor(k.TextMuted), s.MinWidth(0))
+			}
+		})
+	})
+}
+
+// schemaIndex maps paths to nodes.
+func schemaIndex(roots []SchemaNode) schemaData {
+	d := schemaData{nodes: map[string]SchemaNode{}, kids: map[string][]string{}}
 	var walk func(list []SchemaNode, parent string) []string
 	walk = func(list []SchemaNode, parent string) []string {
 		var paths []string
-		for i := range list {
-			n := &list[i]
+		for _, n := range list {
 			if n.Name == "" || n.Kind < SchemaDatabase || n.Kind > SchemaIndex {
 				panic(fmt.Sprintf("mujica: SchemaTree node %q needs a Name and a known Kind", n.Name))
 			}
@@ -140,25 +194,22 @@ func schemaIndex(s *SchemaTreeState, roots []SchemaNode) {
 			if parent != "" {
 				p = parent + "/" + n.Name
 			}
-			if _, dup := s.nodes[p]; dup {
+			if _, dup := d.nodes[p]; dup {
 				panic("mujica: SchemaTree has two nodes at " + p)
 			}
-			s.nodes[p] = n
+			d.nodes[p] = n
 			paths = append(paths, p)
 			if len(n.Children) > 0 {
-				s.kids[p] = walk(n.Children, p)
+				d.kids[p] = walk(n.Children, p)
 			}
 		}
 		return paths
 	}
-	s.roots = walk(roots, "")
-	if len(s.roots) == 0 {
-		s.outline = ui.OutlineState[string]{}
-		s.selected = -1
-	}
+	d.roots = walk(roots, "")
+	return d
 }
 
-func schemaBadge(k theme.Tokens, kind SchemaKind) (string, ui.Color) {
+func schemaBadge(k theme.Tokens, kind SchemaKind) (string, s.Color) {
 	switch kind {
 	case SchemaDatabase:
 		return "D", k.AccentText
@@ -172,6 +223,6 @@ func schemaBadge(k theme.Tokens, kind SchemaKind) (string, ui.Color) {
 	return "C", k.TextMuted
 }
 
-func schemaWord(c *ui.Context, kind SchemaKind) string {
-	return core.Msg(c, [...]string{"schema_tree.database", "schema_tree.table", "schema_tree.view", "schema_tree.column", "schema_tree.index"}[kind])
+func schemaWord(kind SchemaKind) string {
+	return core.Msg([...]string{"schema_tree.database", "schema_tree.table", "schema_tree.view", "schema_tree.column", "schema_tree.index"}[kind])
 }

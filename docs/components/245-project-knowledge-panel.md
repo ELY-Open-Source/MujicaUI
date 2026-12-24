@@ -8,14 +8,11 @@
 
 ```go
 files := []chat.KnowledgeFile{{ID: "1", Name: "etiquette.pdf", Tokens: 12000}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	v := chat.ProjectKnowledgePanel(c, files, chat.ProjectKnowledgePanelOptions{Capacity: 200000})
-	if v.Add {
-		log.Println("pick files")
-	}
+view := func() {
+	chat.ProjectKnowledgePanel(files, func() { log.Println("pick files") }, func(id string) { log.Println("remove", id) },
+		chat.ProjectKnowledgePanelOptions{Capacity: 200000})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

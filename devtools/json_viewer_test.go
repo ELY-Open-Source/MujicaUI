@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package devtools
 
 import (
@@ -7,20 +5,17 @@ import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 const jsonSample = `{"ball":{"hall":"east wing","guests":[{"name":"Sakiko","seat":1},{"name":"Uika","seat":2}],"wine":null},"open":true,"two words":3.5}`
 
-func jsonViewerTester(data *string, s *JsonViewerState, opts JsonViewerOptions, copied *[]string) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if r := JsonViewer(c, *data, s, opts); r.Copied != "" {
-			*copied = append(*copied, r.Copied)
-		}
-	}, 640, 460)
+func viewerState() *ui.Signal[JsonViewerState] { return ui.NewSignalFunc(JsonViewerState{}, nil) }
+
+func jsonViewerTester(t *testing.T, data *ui.Signal[string], state *ui.Signal[JsonViewerState], expanded bool, copied *[]string) *ui.Tester {
+	opts := JsonViewerOptions{Expanded: expanded, OnCopy: func(p string) { *copied = append(*copied, p) }}
+	return devtoolsTester(t, func() { JsonViewer(data, state, opts) }, 640, 460)
 }
 
 func TestJsonTreePaths(t *testing.T) {
@@ -45,10 +40,9 @@ func TestJsonTreePaths(t *testing.T) {
 }
 
 func TestJsonViewerFoldKeyboardCopy(t *testing.T) {
-	data := jsonSample
-	var s JsonViewerState
+	data := ui.NewSignal(jsonSample)
 	var copied []string
-	tt := jsonViewerTester(&data, &s, JsonViewerOptions{}, &copied)
+	tt := jsonViewerTester(t, data, viewerState(), false, &copied)
 	if !tt.HasText("ball: { 3 items }") || tt.HasText(`hall: "east wing"`) {
 		t.Fatalf("closed: %q", tt.Texts())
 	}
@@ -74,16 +68,15 @@ func TestJsonViewerFoldKeyboardCopy(t *testing.T) {
 }
 
 func TestJsonViewerSearchOpensMatches(t *testing.T) {
-	data := jsonSample
-	var s JsonViewerState
+	data := ui.NewSignal(jsonSample)
 	var copied []string
-	tt := jsonViewerTester(&data, &s, JsonViewerOptions{}, &copied)
+	tt := jsonViewerTester(t, data, viewerState(), false, &copied)
 	_ = tt.Click("Find")
 	tt.Type("uika")
 	if !tt.HasText("1 of 1") || !tt.HasText("$.ball.guests[1].name") {
 		t.Fatalf("search: %q", tt.Texts())
 	}
-	data = `{"broken": }`
+	data.Set(`{"broken": }`)
 	tt.Frame()
 	found := false
 	for _, x := range tt.Texts() {
@@ -104,65 +97,78 @@ func TestJsonViewerLargeDocumentVirtualized(t *testing.T) {
 		fmt.Fprintf(&b, "%d", i)
 	}
 	b.WriteString("]")
-	data := b.String()
-	var s JsonViewerState
 	var copied []string
-	tt := jsonViewerTester(&data, &s, JsonViewerOptions{Expanded: true}, &copied)
+	tt := jsonViewerTester(t, ui.NewSignal(b.String()), viewerState(), true, &copied)
 	if n := len(tt.Texts()); n > 300 {
 		t.Fatalf("%d texts for 100000 items", n)
 	}
 }
 
 func TestJsonViewerSnapshot(t *testing.T) {
-	snapshot(t, "json_viewer", 600, 360, func(c *ui.Context) {
-		var s JsonViewerState
-		ui.Column(c).Padding(16).Children(func() {
-			JsonViewer(c, jsonSample, &s, JsonViewerOptions{Expanded: true, Height: 320})
+	snapshot(t, "json_viewer", 600, 360, func() {
+		st := viewerState()
+		ui.Column().Style(s.Padding(16)).Children(func() {
+			JsonViewer(jsonSample, st, JsonViewerOptions{Expanded: true, Height: 320})
 		})
 	})
 }
 
 func TestJsonViewerAncestorDisabledKeepsTreeAndClipboard(t *testing.T) {
-	data := jsonSample
-	var s JsonViewerState
-	disabled := false
+	st := viewerState()
+	disabled := ui.NewSignal(false)
 	copied := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Disabled(disabled).Children(func() {
-			if JsonViewer(c, data, &s, JsonViewerOptions{}).Copied != "" {
-				copied++
-			}
-		})
+	tt := devtoolsTester(t, func() {
+		ui.Column().Disabled(disabled.Get).Children(func() { JsonViewer(jsonSample, st, JsonViewerOptions{OnCopy: func(string) { copied++ }}) })
 	}, 640, 460)
 	if err := tt.Click("ball: { 3 items }"); err != nil {
 		t.Fatal(err)
 	}
-	disabled = true
+	disabled.Set(true)
+	tt.Frame()
 	tt.Key(0, ui.KeyRight)
 	_ = tt.Click("$.ball")
 	_ = tt.Click("Copy path")
-	if s.open["$.ball"] || copied != 0 || tt.Clipboard() != "" {
+	if st.Peek().open["$.ball"] || copied != 0 || tt.Clipboard() != "" {
 		t.Fatal("disabled tree input")
 	}
 }
 
 func TestJsonViewerAncestorDisabledSelection(t *testing.T) {
-	var state JsonViewerState
-	disabled := false
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Disabled(disabled).Children(func() {
-			JsonViewer(c, `{"a":1,"b":2}`, &state, JsonViewerOptions{})
-		})
+	state := viewerState()
+	disabled := ui.NewSignal(false)
+	tt := devtoolsTester(t, func() {
+		ui.Column().Disabled(disabled.Get).Children(func() { JsonViewer(`{"a":1,"b":2}`, state, JsonViewerOptions{}) })
 	}, 640, 460)
 	if err := tt.Click("a: 1"); err != nil {
 		t.Fatal(err)
 	}
-	before := state.sel
-	disabled = true
+	before := state.Peek().sel
+	disabled.Set(true)
+	tt.Frame()
 	tt.Key(0, ui.KeyDown)
-	if state.sel != before {
+	if state.Peek().sel != before {
 		t.Fatal("disabled JSON selection changed")
+	}
+}
+
+func TestJsonViewerChangeAndFollowedQuery(t *testing.T) {
+	state := viewerState()
+	changes := 0
+	tt := devtoolsTester(t, func() {
+		JsonViewer(jsonSample, state, JsonViewerOptions{}).OnChange(func() { changes++ })
+	}, 640, 460)
+	if err := tt.Click("$.ball"); err != nil {
+		t.Fatal(err)
+	}
+	if changes == 0 || !tt.HasText(`hall: "east wing"`) {
+		t.Fatalf("fold: changes %d %q", changes, tt.Texts())
+	}
+	was := changes
+	v := state.Peek()
+	v.Query = "uika"
+	state.Set(v)
+	tt.Frame()
+	if !tt.HasText("1 of 1") || !tt.HasText("$.ball.guests[1].name") || changes != was {
+		t.Fatalf("set: changes %d %q", changes, tt.Texts())
 	}
 }

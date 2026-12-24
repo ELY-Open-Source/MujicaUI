@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package chart
 
 import (
@@ -64,8 +62,8 @@ type ChartAxisPart struct {
 }
 
 // ChartAxis resolves an axis: its domain, ticks and labels.
-func ChartAxis(c *ui.Context, opts ChartAxisOptions) ChartAxisPart {
-	a := ChartAxisPart{opts: opts, k: core.Tokens(c), size: core.FontSize(c, theme.CaptionSize)}
+func ChartAxis(opts ChartAxisOptions) ChartAxisPart {
+	a := ChartAxisPart{opts: opts, k: core.Tokens(), size: core.FontSize(theme.CaptionSize)}
 	switch opts.Kind {
 	case AxisLinear, AxisLog:
 		a.lo, a.hi = opts.Min, opts.Max

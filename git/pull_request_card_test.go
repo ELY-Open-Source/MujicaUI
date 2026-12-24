@@ -1,13 +1,10 @@
-//go:build mujica_old
-
 package git
 
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 func pullRequestSample() PullRequest {
@@ -19,13 +16,10 @@ func pullRequestSample() PullRequest {
 
 func TestPullRequestCardShowsAndOpens(t *testing.T) {
 	opens := 0
-	disabled := false
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if PullRequestCard(c, pullRequestSample(), PullRequestCardOptions{Disabled: disabled}).Changed() {
-			opens++
-		}
-	}, 700, 240)
+	disabled := ui.NewSignal(false)
+	tt := show(t, 700, 240, func() {
+		PullRequestCard(pullRequestSample, PullRequestCardOptions{OnOpen: func() { opens++ }}).Disabled(disabled.Get)
+	})
 	for _, name := range []string{"Open", "#318", "feature/git → main", "12 checks passed", "1 checks failed", "2 checks pending",
 		"Uika: approved", "Mutsumi: changes requested", "Umiri: review pending", "46 files", "2412 additions, 310 deletions"} {
 		if _, ok := tt.Find(name); !ok {
@@ -39,7 +33,7 @@ func TestPullRequestCardShowsAndOpens(t *testing.T) {
 	if opens != 2 {
 		t.Fatalf("opens %d", opens)
 	}
-	disabled = true
+	disabled.Set(true)
 	tt.Frame()
 	_ = tt.Click("Git components 301–320")
 	if opens != 2 {
@@ -51,10 +45,9 @@ func TestPullRequestCardStatesAndInvalid(t *testing.T) {
 	for st, word := range map[PullRequestState]string{PullRequestDraft: "Draft", PullRequestMerged: "Merged", PullRequestClosed: "Closed"} {
 		pr := pullRequestSample()
 		pr.State = st
-		tt := ui.NewTester(func(c *ui.Context) {
-			core.Use(c, core.Settings{})
-			PullRequestCard(c, pr, PullRequestCardOptions{})
-		}, 700, 240)
+		tt := show(t, 700, 240, func() {
+			PullRequestCard(func() PullRequest { return pr }, PullRequestCardOptions{})
+		})
 		if !tt.HasText(word) {
 			t.Errorf("state %d: %q", st, tt.Texts())
 		}
@@ -66,21 +59,20 @@ func TestPullRequestCardStatesAndInvalid(t *testing.T) {
 					t.Errorf("%+v did not panic", pr)
 				}
 			}()
-			ui.Render(func(c *ui.Context) {
-				core.Use(c, core.Settings{})
-				PullRequestCard(c, pr, PullRequestCardOptions{})
-			}, 300, 100, 1)
+			render(func() {
+				PullRequestCard(func() PullRequest { return pr }, PullRequestCardOptions{})
+			})
 		}()
 	}
 }
 
 func TestPullRequestCardSnapshot(t *testing.T) {
-	snapshot(t, "pull_request_card", 640, 300, func(c *ui.Context) {
-		ui.Column(c).Padding(16).Gap(12).Children(func() {
-			PullRequestCard(c, pullRequestSample(), PullRequestCardOptions{})
+	snapshot(t, "pull_request_card", 640, 300, func() {
+		ui.Column().Style(s.Padding(16), s.Gap(12)).Children(func() {
+			PullRequestCard(pullRequestSample, PullRequestCardOptions{})
 			pr := pullRequestSample()
 			pr.Number, pr.State, pr.Title, pr.Reviewers, pr.ChecksFailed, pr.ChecksPending = 301, PullRequestMerged, "Diff viewer", nil, 0, 0
-			PullRequestCard(c, pr, PullRequestCardOptions{})
+			PullRequestCard(func() PullRequest { return pr }, PullRequestCardOptions{})
 		})
 	})
 }

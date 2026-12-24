@@ -1,13 +1,13 @@
-//go:build mujica_old
-
 package agent
 
 import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"math"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -29,8 +29,8 @@ const (
 	AgentSkipped
 )
 
-func (s AgentState) String() string {
-	switch s {
+func (v AgentState) String() string {
+	switch v {
 	case AgentPending:
 		return "pending"
 	case AgentPlanning:
@@ -46,12 +46,12 @@ func (s AgentState) String() string {
 	case AgentSkipped:
 		return "skipped"
 	}
-	panic(fmt.Sprintf("mujica: unknown AgentState %d", int(s)))
+	panic(fmt.Sprintf("mujica: unknown AgentState %d", int(v)))
 }
 
 // agentTone returns the color and icon marking s.
-func agentTone(k theme.Tokens, s AgentState) (ui.Color, *ui.SVG) {
-	switch s {
+func agentTone(k theme.Tokens, v AgentState) (s.Color, *ui.SVG) {
+	switch v {
 	case AgentPlanning:
 		return k.Info, icons.Must("list")
 	case AgentRunning:
@@ -68,17 +68,29 @@ func agentTone(k theme.Tokens, s AgentState) (ui.Color, *ui.SVG) {
 	return k.TextMuted, icons.Must("circle")
 }
 
-// agentMark draws s; running spins unless still.
-func agentMark(c *ui.Context, s AgentState, size float32, still bool) ui.Element {
-	tone, icon := agentTone(core.Tokens(c), s)
-	if s == AgentRunning && !still {
-		return core.Spinner(c, core.SpinnerOptions{Size: size, Color: tone, Label: core.Msg(c, "agent_status.running")})
-	}
-	return ui.Icon(c, icon).Size(size, size).TextColor(tone).Shrink(0)
+// agentMark draws state, followed; running spins unless still.
+func agentMark(state func() AgentState, size float32, still bool) ui.Element {
+	k := core.Tokens()
+	running := core.Msg("agent_status.running")
+	return ui.Box().Style(s.NoShrink(true)).Children(func() {
+		ui.DynamicOn(state, func(v AgentState) {
+			tone, icon := agentTone(k, v)
+			if v == AgentRunning && !still {
+				core.Spinner(core.SpinnerOptions{Size: size, Color: tone, Label: func() string { return running }})
+				return
+			}
+			ui.Icon(icon).Style(s.Width(size), s.Height(size), s.TextColor(tone), s.NoShrink(true))
+		})
+	})
+}
+
+// agentFixed is agentMark for one state.
+func agentFixed(v AgentState, size float32, still bool) ui.Element {
+	return agentMark(func() AgentState { return v }, size, still)
 }
 
 // agentWord is the built-in word for s.
-func agentWord(c *ui.Context, s AgentState) string { return core.Msg(c, "agent_status."+s.String()) }
+func agentWord(v AgentState) string { return core.Msg("agent_status." + v.String()) }
 
 // AgentDuration formats d like "320 ms" or "4.2 s".
 func AgentDuration(d time.Duration) string {
@@ -97,67 +109,97 @@ func AgentDuration(d time.Duration) string {
 }
 
 // AgentCard is the bordered surface every agent card sits on.
-func AgentCard(c *ui.Context) ui.Element {
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	return ui.Column(c).Shrink(0).Padding(u*3).Gap(u*2).Radius(theme.CardRadius).
-		Background(k.Surface).Border(theme.BorderWidth, k.Border)
+func AgentCard() ui.Element {
+	k := core.Tokens()
+	u := core.Density().Unit()
+	return ui.Column().Style(s.NoShrink(true), s.Padding(u*3), s.Gap(u*2), s.Radius(theme.CardRadius),
+		s.Background(k.Surface), s.BorderWidth(theme.BorderWidth), s.BorderColor(k.Border))
 }
 
 // AgentCaption is small muted text.
-func AgentCaption(c *ui.Context, s string) ui.Element {
-	return ui.Text(c, s).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(core.Tokens(c).TextMuted)
+func AgentCaption[V ui.StringValue](text V) ui.Element {
+	return ui.Text(text).Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(core.Tokens().TextMuted))
 }
 
-// agentWell styles a sunken monospace well.
-func agentWell(c *ui.Context, l ui.Element, maxHeight float32) ui.Element {
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	return l.Shrink(1).MaxHeight(maxHeight).Padding(u*2, u*3).Radius(theme.ControlRadius).
-		Background(k.Background).Border(theme.BorderWidth, k.Border).Font(theme.MonoFont).
-		FontSize(core.FontSize(c, theme.CaptionSize+1))
+// agentWell is the look of a sunken monospace well.
+func agentWell(maxHeight float32) s.Attr {
+	k := core.Tokens()
+	u := core.Density().Unit()
+	return s.Of(s.Shrink(1), s.MaxHeight(maxHeight), s.Padding(u*2, u*3), s.Radius(theme.ControlRadius),
+		s.Background(k.Background), s.BorderWidth(theme.BorderWidth), s.BorderColor(k.Border), s.Font(theme.MonoFont),
+		s.FontSize(core.FontSize(theme.CaptionSize+1)))
 }
 
-// AgentWellRows builds n rows in a well.
-func AgentWellRows(c *ui.Context, n int, row func(i int), maxHeight float32) ui.Element {
-	return agentWell(c, AgentRows(c, n, row), maxHeight)
+// AgentWellRows builds a row for each item in a well.
+func AgentWellRows[T any, K comparable, V ui.ListValue[T]](items V, key func(T) K, row func(item T), maxHeight float32) ui.Element {
+	return AgentRows(items, key, row).Style(agentWell(maxHeight))
 }
 
-// AgentRows builds n scrolling rows, virtualized when many.
-func AgentRows(c *ui.Context, n int, row func(i int)) ui.Element {
-	if n > agentVirtualRows {
-		return ui.List(c, nil, n, row)
+// AgentRows builds scrolling rows, only those in view.
+func AgentRows[T any, K comparable, V ui.ListValue[T]](items V, key func(T) K, row func(item T)) ui.Element {
+	read := core.List[T](items)
+	if read == nil {
+		panic("mujica: AgentRows requires non-nil items")
 	}
-	return ui.Scroll(c).Children(func() {
-		for i := range n {
-			row(i)
+	if key == nil {
+		panic("mujica: AgentRows requires non-nil key")
+	}
+	if row == nil {
+		panic("mujica: AgentRows requires non-nil row")
+	}
+	all := func() []T {
+		v := read()
+		core.Unique(v, key, "mujica: AgentRows")
+		return v
+	}
+	return ui.List(all, key, func(it T, _ ui.ListRow) { row(it) }).Element
+}
+
+// agentNumbered is a value with its place, the key of rows that are only lines.
+type agentNumbered[T comparable] struct {
+	n int
+	v T
+}
+
+func agentNumber[T comparable](in []T) []agentNumbered[T] {
+	out := make([]agentNumbered[T], len(in))
+	for i, v := range in {
+		out[i] = agentNumbered[T]{i, v}
+	}
+	return out
+}
+
+func agentPlace[T comparable](v agentNumbered[T]) int { return v.n }
+
+// agentByID lists the ids of items and reads each by id, so that its row is kept as it changes.
+func agentByID[T any](read func() []T, id func(T) string) (ids func() []string, at func(string) func() T) {
+	type table struct {
+		ids  []string
+		byID map[string]T
+	}
+	all := ui.NewMemoFunc(func() table {
+		v := read()
+		t := table{make([]string, len(v)), make(map[string]T, len(v))}
+		for i, it := range v {
+			t.ids[i] = id(it)
+			t.byID[t.ids[i]] = it
 		}
-	})
-}
-
-// agentVirtualRows is the row count above which wells virtualize.
-const agentVirtualRows = 200
-
-// agentCodeCache keeps lines and comment states per text.
-type agentCodeCache struct {
-	language, text string
-	lines          []string
-	open           []bool
-}
-
-func (cc *agentCodeCache) update(language, text string) {
-	if cc.lines != nil && cc.language == language && cc.text == text {
-		return
+		return t
+	}, nil)
+	ids = func() []string { return all.Get().ids }
+	at = func(key string) func() T {
+		var last T
+		return func() T {
+			if it, ok := all.Get().byID[key]; ok {
+				last = it
+			}
+			return last
+		}
 	}
-	cc.language, cc.text = language, text
-	cc.lines = internal.SplitLines(text)
-	cc.open = make([]bool, len(cc.lines))
-	block := false
-	for i, line := range cc.lines {
-		cc.open[i] = block
-		_, block = internal.Highlight(language, line, block)
-	}
+	return ids, at
 }
+
+func agentSame(id string) string { return id }
 
 // agentPrettyJSON indents valid JSON; anything else comes back unchanged.
 func agentPrettyJSON(s string) string {
@@ -169,7 +211,7 @@ func agentPrettyJSON(s string) string {
 }
 
 // agentTokenColor colors a highlight token from the theme.
-func agentTokenColor(k theme.Tokens, kind internal.TokenKind) ui.Color {
+func agentTokenColor(k theme.Tokens, kind internal.TokenKind) s.Color {
 	switch kind {
 	case internal.TokKeyword:
 		return k.AccentText
@@ -183,38 +225,54 @@ func agentTokenColor(k theme.Tokens, kind internal.TokenKind) ui.Color {
 	return k.Text
 }
 
+// agentLine is one line of code and whether it starts inside a block comment.
+type agentLine struct {
+	text string
+	open bool
+}
+
+func agentLines(language, text string) []agentLine {
+	lines := internal.SplitLines(text)
+	out := make([]agentLine, len(lines))
+	block := false
+	for i, line := range lines {
+		out[i] = agentLine{line, block}
+		_, block = internal.Highlight(language, line, block)
+	}
+	return out
+}
+
 // agentCodeLine builds one highlighted line of language.
-func agentCodeLine(c *ui.Context, language, line string, inBlock bool) {
-	k := core.Tokens(c)
-	toks, _ := internal.Highlight(language, line, inBlock)
+func agentCodeLine(language string, line agentLine) {
+	k := core.Tokens()
+	toks, _ := internal.Highlight(language, line.text, line.open)
 	spans := make([]ui.Span, 0, len(toks))
 	for _, t := range toks {
-		spans = append(spans, ui.Span{Text: t.Text, Color: agentTokenColor(k, t.Kind)})
+		spans = append(spans, ui.Span{Text: t.Text, Style: s.TextColor(agentTokenColor(k, t.Kind))})
 	}
 	if len(spans) == 0 {
 		spans = append(spans, ui.Span{Text: " "})
 	}
-	ui.RichText(c, spans...)
+	ui.RichText(func() { ui.Spans(spans) })
 }
 
 // AgentCode shows highlighted text in a capped well.
-func AgentCode(c *ui.Context, language, text string, maxHeight float32) ui.Element {
-	holder := ui.Column(c).Shrink(1)
-	cc := ui.Local(holder, "mujica.agent.code", func() *agentCodeCache { return &agentCodeCache{} })
-	(*cc).update(language, text)
-	lines, open := (*cc).lines, (*cc).open
-	row := func(i int) { agentCodeLine(c, language, lines[i], open[i]) }
-	holder.Children(func() {
-		AgentWellRows(c, len(lines), row, maxHeight)
+func AgentCode[V ui.StringValue](language string, text V, maxHeight float32) ui.Element {
+	if core.IsNil(text) {
+		panic("mujica: AgentCode requires non-nil text")
+	}
+	read := core.Str(text)
+	lines := ui.NewMemoFunc(func() []agentNumbered[agentLine] { return agentNumber(agentLines(language, read())) }, nil)
+	return ui.Column().Style(s.Shrink(1)).Children(func() {
+		AgentWellRows(lines.Get, agentPlace[agentLine], func(l agentNumbered[agentLine]) { agentCodeLine(language, l.v) }, maxHeight)
 	})
-	return holder
 }
 
 // agentAnsiColor maps a terminal color onto the theme.
-func agentAnsiColor(k theme.Tokens, a internal.AnsiColor, fallback ui.Color) ui.Color {
+func agentAnsiColor(k theme.Tokens, a internal.AnsiColor, fallback s.Color) s.Color {
 	switch a.Kind {
 	case internal.AnsiRGB:
-		return ui.RGB(a.R, a.G, a.B)
+		return s.RGB(a.R, a.G, a.B)
 	case internal.AnsiIndexed:
 		switch a.Index % 8 {
 		case 0:
@@ -239,21 +297,21 @@ func agentAnsiColor(k theme.Tokens, a internal.AnsiColor, fallback ui.Color) ui.
 // agentAnsiSpans turns parsed terminal spans into rich text spans.
 func agentAnsiSpans(k theme.Tokens, in []internal.AnsiSpan) []ui.Span {
 	out := make([]ui.Span, 0, len(in)+1)
-	for _, s := range in {
-		fg := agentAnsiColor(k, s.Style.FG, k.Text)
-		bg := agentAnsiColor(k, s.Style.BG, ui.Transparent)
-		if s.Style.Inverse {
-			fg, bg = agentAnsiColor(k, s.Style.BG, k.Background), fg
+	for _, v := range in {
+		fg := agentAnsiColor(k, v.Style.FG, k.Text)
+		bg := agentAnsiColor(k, v.Style.BG, s.Transparent)
+		if v.Style.Inverse {
+			fg, bg = agentAnsiColor(k, v.Style.BG, k.Background), fg
 		}
-		if s.Style.Dim {
+		if v.Style.Dim {
 			fg = fg.Alpha(0.7)
 		}
-		sp := ui.Span{Text: s.Text, Color: fg, Background: bg, Italic: s.Style.Italic,
-			Underline: s.Style.Underline, Strikethrough: s.Style.Strike}
-		if s.Style.Bold {
-			sp.Weight = 700
+		look := s.Of(s.TextColor(fg), s.Background(bg), s.Italic(v.Style.Italic), s.Underline(v.Style.Underline),
+			s.Strikethrough(v.Style.Strike))
+		if v.Style.Bold {
+			look = s.Of(look, s.FontWeight(700))
 		}
-		out = append(out, sp)
+		out = append(out, ui.Span{Text: v.Text, Style: look})
 	}
 	if len(out) == 0 {
 		out = append(out, ui.Span{Text: " "})
@@ -262,35 +320,54 @@ func agentAnsiSpans(k theme.Tokens, in []internal.AnsiSpan) []ui.Span {
 }
 
 // agentBar is a thin progress bar named label.
-func agentBar(c *ui.Context, frac float64, label string) ui.Element {
-	if frac < 0 || frac > 1 || frac != frac {
-		panic(fmt.Sprintf("mujica: progress %v outside 0..1", frac))
-	}
-	k := core.Tokens(c)
-	return ui.Box(c).FillWidth().Height(4).Shrink(0).Role(ui.RoleProgress).Label(label).
-		Draw(func(p *ui.Painter, r ui.Rect) {
-			p.Fill(r, k.Border, 2)
-			if frac > 0 {
-				p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W * float32(frac), H: r.H}, k.AccentText, 2)
-			}
-		})
+func agentBar[V ui.StringValue](value func() float64, label V) ui.Element {
+	frac := ui.NewMemo(func() float64 {
+		v := value()
+		if v < 0 || v > 1 || v != v {
+			panic(fmt.Sprintf("mujica: progress %v outside 0..1", v))
+		}
+		return v
+	})
+	k := core.Tokens()
+	bar := ui.Box().Style(s.Width(s.Fill), s.Height(4), s.NoShrink(true)).Role(ui.RoleProgress).Label(label)
+	bar.Draw(func(p *ui.Painter, r ui.Rect) {
+		p.Fill(r, k.Border, 2)
+		if f := frac.Peek(); f > 0 {
+			p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W * float32(f), H: r.H}, k.AccentText, 2)
+		}
+	})
+	ui.Effect(func() {
+		frac.Get()
+		bar.Repaint()
+	})
+	return bar
 }
 
-// AgentToggle is a small text button reporting a click.
-func AgentToggle(c *ui.Context, label string, icon string, disabled bool) bool {
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	b := ui.ButtonBase(c).MinHeight(theme.MinHitSize).MinWidth(theme.MinHitSize).Padding(0, u*2).Gap(u).
-		Radius(theme.ControlRadius).Disabled(disabled).TextColor(k.AccentText)
-	internal.Ring(b, k.Focus, theme.ControlRadius)
-	if !disabled && b.Hovered() {
-		b.Background(k.SurfaceHover)
+// AgentToggle is a small text button; its label and icon follow.
+func AgentToggle[L, I ui.StringValue](label L, icon I, onClick func()) ui.Element {
+	if core.IsNil(label) {
+		panic("mujica: AgentToggle requires non-nil label")
 	}
-	b.Children(func() {
-		if icon != "" {
-			ui.Icon(c, icons.Must(icon)).Size(14, 14)
-		}
-		ui.Text(c, label).FontSize(core.FontSize(c, theme.CaptionSize+1)).SingleLine()
+	if onClick == nil {
+		panic("mujica: AgentToggle requires non-nil onClick")
+	}
+	k := core.Tokens()
+	u := core.Density().Unit()
+	name := core.Str(icon)
+	b := ui.ButtonBase().Style(s.MinHeight(theme.MinHitSize), s.MinWidth(theme.MinHitSize), s.Padding(0, u*2), s.Gap(u),
+		s.Radius(theme.ControlRadius), s.TextColor(k.AccentText), s.Hover(s.Background(k.SurfaceHover))).OnClick(onClick)
+	return b.Children(func() {
+		ui.DynamicOn(name, func(v string) {
+			if v != "" {
+				ui.Icon(icons.Must(v)).Style(s.Size(14, 14))
+			}
+		})
+		ui.Text(label).Style(s.FontSize(core.FontSize(theme.CaptionSize+1)), s.SingleLine(true))
 	})
-	return !b.IsDisabled() && b.Clicked()
+}
+
+// agentSnap rounds v to a quarter of a physical pixel, so that thin strokes stay sharp.
+func agentSnap(p *ui.Painter, v float32) float32 {
+	g := 4 * p.Scale()
+	return float32(math.Round(float64(v*g))) / g
 }

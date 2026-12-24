@@ -7,12 +7,11 @@
 ## 最小示例
 
 ```go
-	value := chart.MarketRange{Preset: chart.Range1M}
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		chart.TimeRangeSelector(c, &value, chart.TimeRangeSelectorOptions{})
-	}
-	ui.Render(view, 640, 400, 1)
+value := ui.NewSignal(chart.MarketRange{Preset: chart.Range1M})
+view := func() {
+	chart.TimeRangeSelector(value, chart.TimeRangeSelectorOptions{})
+}
+ui.Render(func() { core.Use(nil, view) }, 640, 400, 1)
 ```
 
 ## 参数

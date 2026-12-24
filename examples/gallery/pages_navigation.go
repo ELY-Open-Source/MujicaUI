@@ -1,18 +1,4 @@
-//go:build mujica_old
-
 package main
-
-import (
-	"fmt"
-	"math"
-
-	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
-	"github.com/ELY-Open-Source/MujicaUI/icons"
-	"github.com/ELY-Open-Source/MujicaUI/input"
-	"github.com/ELY-Open-Source/MujicaUI/navigation"
-)
 
 var navigationPages = []page{
 	{ID: "059", Name: "Tabs", ZhName: "标签页", Category: "Navigation", Demo: navigationTabsDemo, Code: navigationTabsCode,
@@ -37,430 +23,77 @@ var navigationPages = []page{
 		Keys: "Cmd+K (Ctrl+K off macOS) opens it with focus in the search. Type to filter, Up/Down choose (wrapping), Enter runs and closes, Escape closes without running."},
 }
 
-// navigationCheck is a check box that logs its changes.
-func navigationCheck(c *ui.Context, v *bool, label string, log func(string)) {
-	was := *v
-	ui.Checkbox(c, v, label)
-	if *v != was {
-		log(fmt.Sprintf("%s: %v", label, *v))
-	}
-}
-
-// navigationSlider is a labeled whole-number slider that logs its changes.
-func navigationSlider(c *ui.Context, v *float64, label string, lo, hi float64, log func(string)) {
-	was := math.Round(*v)
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, fmt.Sprintf("%s %.0f", label, math.Round(*v)))
-		ui.StepSlider(c, v, lo, hi, 1).Width(160)
-	})
-	if math.Round(*v) != was {
-		log(fmt.Sprintf("%s: %.0f", label, math.Round(*v)))
-	}
-}
-
-func navigationControls(c *ui.Context, fn func()) { ui.Row(c).Wrap().Gap(16).Children(fn) }
-
-func navigationDemo(c *ui.Context, controls, body func()) {
-	ui.Column(c).Gap(20).AlignItems(ui.Stretch).Children(func() {
-		navigationControls(c, controls)
-		body()
-	})
-}
-
-const navigationTabsCode = `navigation.Tabs(c, &tab, []navigation.Tab{
-	{Label: "General", Panel: func() { ui.Text(c, "General settings") }},
-	{Label: "Fonts", Icon: icons.Must("italic"), Panel: func() { ui.Text(c, "Fonts") }},
-	{Label: "Archive", Disabled: true},
+const navigationTabsCode = `tab := ui.NewSignal("general")
+navigation.Tabs(tab, []navigation.Tab{
+	{ID: "general", Label: "General", Panel: func() { ui.Text("General settings") }},
+	{ID: "fonts", Label: "Fonts", Icon: icons.Must("italic"), Panel: func() { ui.Text("Fonts") }},
+	{ID: "archive", Label: "Archive", Disabled: true},
 }, navigation.TabsOptions{Label: "Settings"})`
 
-func navigationTabsDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		tab                     int
-		vertical, archive, many bool
-	}
-	s := ui.Local(c.Root(), "059", func() state { return state{archive: true} })
-	navigationDemo(c, func() {
-		navigationCheck(c, &s.vertical, "Vertical", log)
-		navigationCheck(c, &s.archive, "Disable Archive", log)
-		navigationCheck(c, &s.many, "Many tabs (overflow)", log)
-	}, func() {
-		names := []string{"General", "Fonts", "Archive", "Advanced"}
-		if s.many {
-			names = append(names, "Seals", "Heraldry", "Ledgers", "Envoys", "Banquets", "Chapel")
-		}
-		var tabs []navigation.Tab
-		for i, n := range names {
-			tabs = append(tabs, navigation.Tab{Label: n, Disabled: n == "Archive" && s.archive, Panel: func() {
-				ui.Text(c, fmt.Sprintf("The %s panel (tab %d).", n, i+1))
-			}})
-		}
-		tabs[1].Icon = icons.Must("italic")
-		s.tab = min(s.tab, len(tabs)-1)
-		if tabs[s.tab].Disabled {
-			s.tab = 0
-		}
-		ui.Column(c).Width(420).Children(func() {
-			if navigation.Tabs(c, &s.tab, tabs, navigation.TabsOptions{Vertical: s.vertical, Label: "Settings"}).Changed() {
-				log("Changed: tab " + names[s.tab])
-			}
-		})
-	})
-}
-
-const navigationSegmentedCode = `navigation.SegmentedControl(c, &view, []navigation.Segment{
-	{Label: "List", Icon: icons.Must("list"), HideLabel: true},
-	{Label: "Grid", Icon: icons.Must("layout-grid"), HideLabel: true},
+const navigationSegmentedCode = `view := ui.NewSignal("list")
+navigation.SegmentedControl(view, []navigation.Segment{
+	{ID: "list", Label: "List", Icon: icons.Must("list"), HideLabel: true},
+	{ID: "grid", Label: "Grid", Icon: icons.Must("layout-grid"), HideLabel: true},
 }, navigation.SegmentedControlOptions{Label: "View"})`
 
-func navigationSegmentedDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		text, icon             int
-		equal, iconOnly, disab bool
-	}
-	s := ui.Local(c.Root(), "060", func() state { return state{} })
-	navigationDemo(c, func() {
-		navigationCheck(c, &s.equal, "Equal widths", log)
-		navigationCheck(c, &s.iconOnly, "Icons only", log)
-		navigationCheck(c, &s.disab, "Disabled", log)
-	}, func() {
-		opts := navigation.SegmentedControlOptions{Equal: s.equal, Disabled: s.disab, Label: "Range"}
-		ui.Row(c).Gap(24).AlignItems(ui.Center).Children(func() {
-			if navigation.SegmentedControl(c, &s.text, []navigation.Segment{{Label: "Day"}, {Label: "Week"}, {Label: "Fortnight"}}, opts).Changed() {
-				log(fmt.Sprintf("Changed: range %d", s.text))
-			}
-			opts.Label = "View"
-			if navigation.SegmentedControl(c, &s.icon, []navigation.Segment{
-				{Label: "List", Icon: icons.Must("list"), HideLabel: s.iconOnly},
-				{Label: "Grid", Icon: icons.Must("layout-grid"), HideLabel: s.iconOnly},
-			}, opts).Changed() {
-				log(fmt.Sprintf("Changed: view %d", s.icon))
-			}
-		})
-	})
-}
+const navigationBreadcrumbCode = `navigation.Breadcrumb(path, func(id string) {
+	i := slices.IndexFunc(path.Peek(), func(it navigation.BreadcrumbItem) bool { return it.ID == id })
+	path.Set(path.Peek()[:i+1])
+}, navigation.BreadcrumbOptions{})`
 
-const navigationBreadcrumbCode = `if i, ok := navigation.Breadcrumb(c, path, navigation.BreadcrumbOptions{}).Chosen(); ok {
-	path = path[:i+1]
-}`
+const navigationPaginationCode = `navigation.Pagination(page, size, navigation.PaginationOptions{Total: func() int { return 420 }, PageSizes: []int{10, 20, 50}, Jump: true}).OnChange(func() {
+	load(page.Peek(), size.Peek())
+})`
 
-var navigationBreadcrumbNames = []string{"Home", "Library", "Manuscripts", "Seventeenth century", "Correspondence of the court", "Letters to the Duchess", "Draft of the winter decree"}
-
-func navigationBreadcrumbDemo(c *ui.Context, log func(string)) {
-	type state struct{ depth, max float64 }
-	s := ui.Local(c.Root(), "061", func() state { return state{depth: 6, max: 4} })
-	navigationDemo(c, func() {
-		navigationSlider(c, &s.depth, "Depth", 1, 7, log)
-		navigationSlider(c, &s.max, "MaxItems", 3, 7, log)
-	}, func() {
-		var path []navigation.BreadcrumbItem
-		for i, n := range navigationBreadcrumbNames[:int(s.depth)] {
-			it := navigation.BreadcrumbItem{Label: n}
-			if i == 0 {
-				it.Icon = icons.Must("house")
-			}
-			path = append(path, it)
-		}
-		if i, ok := navigation.Breadcrumb(c, path, navigation.BreadcrumbOptions{MaxItems: int(s.max)}).Chosen(); ok {
-			log("Chosen: " + path[i].Label)
-			s.depth = float64(i + 1)
-		}
-	})
-}
-
-const navigationPaginationCode = `if navigation.Pagination(c, &page, &size, navigation.PaginationOptions{Total: 420, PageSizes: []int{10, 20, 50}, Jump: true}).Changed() {
-	load(page, size)
-}`
-
-func navigationPaginationDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		page, size         int
-		total              float64
-		sizes, jump, disab bool
-	}
-	s := ui.Local(c.Root(), "062", func() state { return state{page: 1, size: 20, total: 420, sizes: true, jump: true} })
-	navigationDemo(c, func() {
-		navigationSlider(c, &s.total, "Total", 0, 1000, log)
-		navigationCheck(c, &s.sizes, "Page sizes", log)
-		navigationCheck(c, &s.jump, "Jump", log)
-		navigationCheck(c, &s.disab, "Disabled", log)
-	}, func() {
-		opts := navigation.PaginationOptions{Total: int(s.total), Jump: s.jump, Disabled: s.disab}
-		if s.sizes {
-			opts.PageSizes = []int{10, 20, 50}
-		} else {
-			s.size = 20
-		}
-		if navigation.Pagination(c, &s.page, &s.size, opts).Changed() {
-			log(fmt.Sprintf("Changed: page %d, size %d", s.page, s.size))
-		}
-	})
-}
-
-const navigationStepsCode = `navigation.Steps(c, &current, []navigation.Step{
-	{Title: "Account", Clickable: true},
-	{Title: "Profile", Description: "Name and seal"},
-	{Title: "Confirm"},
+const navigationStepsCode = `current := ui.NewSignal(1)
+navigation.Steps(current, []navigation.Step{
+	{ID: "account", Title: "Account", Clickable: true},
+	{ID: "profile", Title: "Profile", Description: "Name and seal"},
+	{ID: "confirm", Title: "Confirm"},
 }, navigation.StepsOptions{Label: "Sign-up"})`
 
-func navigationStepsDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		current                   int
-		vertical, failed, clickOK bool
-	}
-	s := ui.Local(c.Root(), "063", func() state { return state{current: 1, clickOK: true} })
-	steps := []navigation.Step{
-		{Title: "Account", Description: "Name and seal"},
-		{Title: "Profile", Description: "Titles and house"},
-		{Title: "Payment", Description: "Treasury"},
-		{Title: "Confirm"},
-	}
-	navigationDemo(c, func() {
-		navigationCheck(c, &s.vertical, "Vertical", log)
-		navigationCheck(c, &s.failed, "Payment failed", log)
-		navigationCheck(c, &s.clickOK, "Done steps clickable", log)
-		if input.Button(c, "Back", input.ButtonOptions{Variant: input.Secondary, Disabled: s.current == 0}).Clicked() {
-			s.current--
-			log(fmt.Sprintf("Back: step %d", s.current+1))
-		}
-		if input.Button(c, "Next", input.ButtonOptions{Disabled: s.current == len(steps)}).Clicked() {
-			s.current++
-			log(fmt.Sprintf("Next: step %d", s.current+1))
-		}
-	}, func() {
-		for i := range steps {
-			steps[i].Clickable = s.clickOK && i < s.current
-		}
-		steps[2].Error = s.failed
-		if navigation.Steps(c, &s.current, steps, navigation.StepsOptions{Vertical: s.vertical, Label: "Sign-up"}).Changed() {
-			log("Changed: step " + steps[s.current].Title)
-		}
-	})
-}
-
-const navigationSidebarCode = `navigation.Sidebar(c, &selected, []navigation.SidebarSection{
-	{Title: "Mail", Items: []navigation.SidebarItem{
+const navigationSidebarCode = `selected := ui.NewSignal("inbox")
+navigation.Sidebar(selected, []navigation.SidebarSection{
+	{ID: "mail", Title: "Mail", Items: []navigation.SidebarItem{
 		{ID: "inbox", Label: "Inbox", Icon: icons.Must("inbox"), Count: 3},
-		{Label: "Folders", Items: []navigation.SidebarItem{{ID: "work", Label: "Work", Icon: icons.Must("folder")}}},
+		{ID: "folders", Label: "Folders", Items: []navigation.SidebarItem{{ID: "work", Label: "Work", Icon: icons.Must("folder")}}},
 	}},
 }, navigation.SidebarOptions{})`
 
-func navigationSidebarDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		selected string
-		compact  bool
-		unread   float64
-	}
-	s := ui.Local(c.Root(), "064", func() state { return state{selected: "inbox", unread: 12} })
-	navigationDemo(c, func() {
-		navigationCheck(c, &s.compact, "Compact", log)
-		navigationSlider(c, &s.unread, "Unread", 0, 1200, log)
-	}, func() {
-		sections := []navigation.SidebarSection{
-			{Title: "Library", Items: []navigation.SidebarItem{
-				{ID: "inbox", Label: "Inbox", Icon: icons.Must("inbox"), Count: int(s.unread)},
-				{ID: "starred", Label: "Starred", Icon: icons.Must("star")},
-				{Label: "Projects", Items: []navigation.SidebarItem{
-					{ID: "opera", Label: "Opera", Icon: icons.Must("folder")},
-					{ID: "ballet", Label: "Ballet", Icon: icons.Must("folder")},
-				}},
-			}},
-			{Title: "System", Items: []navigation.SidebarItem{
-				{ID: "settings", Label: "Settings", Icon: icons.Must("settings")},
-				{ID: "trash", Label: "Trash", Icon: icons.Must("trash-2")},
-			}},
-		}
-		ui.Row(c).Height(360).Border(1, core.Tokens(c).Border).Radius(4).Clip().Children(func() {
-			if navigation.Sidebar(c, &s.selected, sections, navigation.SidebarOptions{Compact: s.compact}).Changed() {
-				log("Changed: " + s.selected)
-			}
-			ui.Text(c, "Showing "+s.selected).Padding(24)
-		})
-	})
-}
-
-const navigationMenuCode = `navigation.NavigationMenu(c, router, []navigation.NavigationLink{
-	{Label: "Home", Path: "/"},
-	{Label: "Library", Items: []navigation.NavigationLink{
-		{Label: "Poems", Path: "/library/poems", Description: "Verse of the court"},
+const navigationMenuCode = `navigation.NavigationMenu(router, []navigation.NavigationLink{
+	{ID: "home", Label: "Home", Path: "/"},
+	{ID: "library", Label: "Library", Items: []navigation.NavigationLink{
+		{ID: "poems", Label: "Poems", Path: "/library/poems", Description: "Verse of the court"},
 	}},
 }, navigation.NavigationMenuOptions{History: true})
-router.View(c, func(r *ui.Route) { ui.Text(c, r.Path()) })`
+router.View(func(r *ui.Route) { ui.Text(r.Path()) })`
 
-func navigationMenuDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		router  *ui.Router
-		history bool
-		last    string
+const navigationMenubarCode = `navigation.Menubar(func() []navigation.MenubarMenu {
+	return []navigation.MenubarMenu{
+		{ID: "file", Label: "File", Items: []navigation.MenubarItem{
+			{ID: "new", Label: "New", Shortcut: navigation.MenubarShortcut{Mods: ui.Cmd, Key: ui.KeyN}},
+			{ID: "export", Label: "Export", Items: []navigation.MenubarItem{{ID: "pdf", Label: "PDF"}}},
+		}},
+		{ID: "view", Label: "View", Items: []navigation.MenubarItem{
+			{ID: "wrap", Label: "Word wrap", Kind: navigation.MenubarCheck, Checked: wrap.Get()},
+		}},
 	}
-	s := ui.Local(c.Root(), "065", func() state { return state{router: ui.NewRouter("/"), history: true, last: "/"} })
-	navigationDemo(c, func() {
-		navigationCheck(c, &s.history, "Back and forward", log)
-	}, func() {
-		navigation.NavigationMenu(c, s.router, []navigation.NavigationLink{
-			{Label: "Home", Path: "/", Icon: icons.Must("house")},
-			{Label: "Library", Items: []navigation.NavigationLink{
-				{Label: "Poems", Path: "/library/poems", Description: "Verse of the court"},
-				{Label: "Letters", Path: "/library/letters", Description: "Correspondence"},
-				{Label: "Archive", Items: []navigation.NavigationLink{
-					{Label: "Older letters", Path: "/archive/letters"},
-				}},
-			}},
-			{Label: "About", Path: "/about"},
-		}, navigation.NavigationMenuOptions{History: s.history})
-		if p := s.router.Path(); p != s.last {
-			log(fmt.Sprintf("Path: %s → %s", s.last, p))
-			s.last = p
-		}
-		ui.Column(c).Height(120).Children(func() {
-			s.router.View(c, func(r *ui.Route) {
-				r.Title(r.Path())
-				ui.Text(c, "Page "+r.Path()).Padding(16)
-			})
-		})
-	})
-}
-
-const navigationMenubarCode = `res := navigation.Menubar(c, []navigation.MenubarMenu{
-	{Label: "File", Items: []navigation.MenubarItem{
-		{ID: "new", Label: "New", Shortcut: navigation.MenubarShortcut{Mods: ui.Cmd, Key: ui.KeyN}},
-		{Label: "Export", Items: []navigation.MenubarItem{{ID: "pdf", Label: "PDF"}}},
-	}},
-	{Label: "View", Items: []navigation.MenubarItem{
-		{ID: "wrap", Label: "Word wrap", Kind: navigation.MenubarCheck, Checked: wrap},
-	}},
-}, navigation.MenubarOptions{})
-if id, ok := res.Chosen(); ok && id == "wrap" {
-	wrap = !wrap
-}`
-
-func navigationMenubarDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		wrap, ruler, locked bool
-		zoom                string
+}, func(id string) {
+	if id == "wrap" {
+		wrap.Set(!wrap.Peek())
 	}
-	s := ui.Local(c.Root(), "066", func() state { return state{wrap: true, zoom: "fit"} })
-	navigationDemo(c, func() {
-		navigationCheck(c, &s.locked, "Lock editing (disables Edit items)", log)
-	}, func() {
-		menus := []navigation.MenubarMenu{
-			{Label: "File", Items: []navigation.MenubarItem{
-				{ID: "new", Label: "New", Shortcut: navigation.MenubarShortcut{Mods: ui.Cmd, Key: ui.KeyN}},
-				{ID: "open", Label: "Open…", Shortcut: navigation.MenubarShortcut{Mods: ui.Cmd, Key: ui.KeyO}},
-				{Label: "Export", Items: []navigation.MenubarItem{
-					{ID: "pdf", Label: "PDF"},
-					{ID: "png", Label: "Image"},
-					{Label: "Archive", Items: []navigation.MenubarItem{{ID: "zip", Label: "Zip"}, {ID: "tar", Label: "Tarball"}}},
-				}},
-				{Kind: navigation.MenubarSeparator},
-				{ID: "quit", Label: "Quit", Shortcut: navigation.MenubarShortcut{Mods: ui.Cmd, Key: ui.KeyQ}},
-			}},
-			{Label: "Edit", Items: []navigation.MenubarItem{
-				{ID: "undo", Label: "Undo", Disabled: s.locked, Shortcut: navigation.MenubarShortcut{Mods: ui.Cmd, Key: ui.KeyZ}},
-				{ID: "redo", Label: "Redo", Disabled: s.locked, Shortcut: navigation.MenubarShortcut{Mods: ui.Cmd | ui.Shift, Key: ui.KeyZ}},
-			}},
-			{Label: "View", Items: []navigation.MenubarItem{
-				{ID: "wrap", Label: "Word wrap", Kind: navigation.MenubarCheck, Checked: s.wrap},
-				{ID: "ruler", Label: "Ruler", Kind: navigation.MenubarCheck, Checked: s.ruler},
-				{Kind: navigation.MenubarSeparator},
-				{ID: "fit", Label: "Fit to window", Kind: navigation.MenubarRadio, Checked: s.zoom == "fit"},
-				{ID: "actual", Label: "Actual size", Kind: navigation.MenubarRadio, Checked: s.zoom == "actual"},
-			}},
-		}
-		ui.Column(c).Height(260).Border(1, core.Tokens(c).Border).Radius(4).Clip().Children(func() {
-			if id, ok := navigation.Menubar(c, menus, navigation.MenubarOptions{}).Chosen(); ok {
-				switch id {
-				case "wrap":
-					s.wrap = !s.wrap
-				case "ruler":
-					s.ruler = !s.ruler
-				case "fit", "actual":
-					s.zoom = id
-				}
-				log("Chosen: " + id)
-			}
-			ui.Text(c, fmt.Sprintf("Word wrap %v · Ruler %v · Zoom %s", s.wrap, s.ruler, s.zoom)).Padding(16)
-		})
-	})
-}
+}, navigation.MenubarOptions{})`
 
-const navigationToolbarCode = `navigation.Toolbar(c, navigation.ToolbarOptions{Label: "Format"}, func() {
-	navigation.ToolbarGroup(c, func() {
-		navigation.ToolbarButton(c, "Bold", navigation.ToolbarButtonOptions{Icon: icons.Must("bold")})
-		navigation.ToolbarButton(c, "Italic", navigation.ToolbarButtonOptions{Icon: icons.Must("italic")})
+const navigationToolbarCode = `navigation.Toolbar(navigation.ToolbarOptions{Label: "Format"}, func() {
+	navigation.ToolbarGroup(func() {
+		navigation.ToolbarButton("Bold", bold, navigation.ToolbarButtonOptions{Icon: icons.Must("bold")})
+		navigation.ToolbarButton("Italic", italic, navigation.ToolbarButtonOptions{Icon: icons.Must("italic")})
 	})
-	navigation.ToolbarSeparator(c)
-	if navigation.ToolbarButton(c, "Copy", navigation.ToolbarButtonOptions{Icon: icons.Must("copy"), ShowLabel: true}).Clicked() {
-		copySelection()
-	}
+	navigation.ToolbarSeparator()
+	navigation.ToolbarButton("Copy", copySelection, navigation.ToolbarButtonOptions{Icon: icons.Must("copy"), ShowLabel: true})
 })`
 
-func navigationToolbarDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		width     float64
-		labels    bool
-		noDeletes bool
-	}
-	s := ui.Local(c.Root(), "067", func() state { return state{width: 520, noDeletes: true} })
-	navigationDemo(c, func() {
-		navigationSlider(c, &s.width, "Width", 120, 640, log)
-		navigationCheck(c, &s.labels, "Show labels", log)
-		navigationCheck(c, &s.noDeletes, "Disable Delete", log)
-	}, func() {
-		ui.Column(c).Width(float32(s.width)).Children(func() {
-			navigation.Toolbar(c, navigation.ToolbarOptions{Label: "Format"}, func() {
-				button := func(label, icon string, disabled bool) {
-					if navigation.ToolbarButton(c, label, navigation.ToolbarButtonOptions{Icon: icons.Must(icon), ShowLabel: s.labels, Disabled: disabled}).Clicked() {
-						log("Clicked: " + label)
-					}
-				}
-				navigation.ToolbarGroup(c, func() {
-					button("Bold", "bold", false)
-					button("Italic", "italic", false)
-					button("Underline", "underline", false)
-				})
-				navigation.ToolbarSeparator(c)
-				button("Copy", "copy", false)
-				button("Image", "image", false)
-				button("Delete", "trash-2", s.noDeletes)
-				navigation.ToolbarSeparator(c)
-				button("Settings", "settings", false)
-			})
-		})
-	})
-}
-
-const navigationPaletteCode = `res := navigation.CommandPalette(c, &open, []navigation.Command{
+const navigationPaletteCode = `navigation.CommandPalette(open, []navigation.Command{
 	{ID: "new", Label: "New document", Group: "File"},
 	{ID: "theme", Label: "Toggle dark mode", Group: "View", Keywords: []string{"night"}},
-}, navigation.CommandPaletteOptions{})
-if id, ok := res.Chosen(); ok {
-	run(id)
-}`
-
-func navigationPaletteDemo(c *ui.Context, log func(string)) {
-	type state struct{ open, wasOpen bool }
-	s := ui.Local(c.Root(), "068", func() state { return state{} })
-	navigationDemo(c, func() {
-		if input.Button(c, "Open command palette", input.ButtonOptions{Icon: icons.Must("command")}).Clicked() {
-			s.open = true
-		}
-		ui.Text(c, "or press Cmd+K / Ctrl+K").TextColor(core.Tokens(c).TextMuted)
-	}, func() {
-		res := navigation.CommandPalette(c, &s.open, []navigation.Command{
-			{ID: "new", Label: "New document", Group: "File", Icon: icons.Must("file")},
-			{ID: "open", Label: "Open recent", Group: "File", Icon: icons.Must("folder")},
-			{ID: "save", Label: "Save all", Group: "File", Icon: icons.Must("file-text")},
-			{ID: "theme", Label: "Toggle dark mode", Group: "View", Keywords: []string{"theme", "night"}, Icon: icons.Must("moon")},
-			{ID: "zoom-in", Label: "Zoom in", Group: "View", Icon: icons.Must("zoom-in")},
-			{ID: "zoom-out", Label: "Zoom out", Group: "View", Icon: icons.Must("zoom-out")},
-			{ID: "settings", Label: "Open settings", Group: "Application", Keywords: []string{"preferences"}, Icon: icons.Must("settings")},
-		}, navigation.CommandPaletteOptions{})
-		if s.open != s.wasOpen {
-			log(fmt.Sprintf("Open: %v", s.open))
-			s.wasOpen = s.open
-		}
-		if id, ok := res.Chosen(); ok {
-			log("Run: " + id)
-		}
-	})
-}
+}, navigation.CommandPaletteOptions{OnAction: run})`

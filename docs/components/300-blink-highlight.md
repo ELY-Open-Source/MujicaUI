@@ -7,12 +7,11 @@
 ## 最小示例
 
 ```go
-price := 101.5
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	feedback.BlinkHighlight(c, price, feedback.BlinkHighlightOptions{})
+price := ui.NewSignal(101.5)
+view := func() {
+	feedback.BlinkHighlight(price, feedback.BlinkHighlightOptions{})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 签名：`func BlinkHighlight(c *ui.Context, value float64, opts BlinkHighlightOptions) ui.Element`

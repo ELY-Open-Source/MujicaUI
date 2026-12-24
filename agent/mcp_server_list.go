@@ -1,11 +1,10 @@
-//go:build mujica_old
-
 package agent
 
 import (
 	"fmt"
 	"log/slog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -49,26 +48,17 @@ const (
 type MCPServerListOptions struct {
 	// MaxHeight caps the scrolling list; zero means 360.
 	MaxHeight float32
-	Disabled  bool
 	Still     bool
 }
 
-// MCPServerListResult reports this frame's request.
-type MCPServerListResult struct {
-	Element ui.Element
-	Action  MCPAction
-	// Server is the ID the action is for.
-	Server string
-}
-
 // MCPServerList lists MCP servers with start, stop and reconnect.
-func MCPServerList(c *ui.Context, servers []MCPServer, opts MCPServerListOptions) MCPServerListResult {
-	seen := map[string]bool{}
-	for i, s := range servers {
-		if s.ID == "" || s.Name == "" || seen[s.ID] || s.Tools < 0 || s.State < MCPStopped || s.State > MCPError {
-			panic(fmt.Sprintf("mujica: MCPServerList server %d needs a unique ID, a Name, a known State and Tools >= 0", i))
-		}
-		seen[s.ID] = true
+func MCPServerList[V ui.ListValue[MCPServer]](servers V, onAction func(server string, action MCPAction), opts MCPServerListOptions) ui.Element {
+	read := core.List[MCPServer](servers)
+	if read == nil {
+		panic("mujica: MCPServerList requires non-nil servers")
+	}
+	if onAction == nil {
+		panic("mujica: MCPServerList requires non-nil onAction")
 	}
 	if opts.MaxHeight < 0 {
 		panic("mujica: MCPServerList MaxHeight is negative")
@@ -77,72 +67,92 @@ func MCPServerList(c *ui.Context, servers []MCPServer, opts MCPServerListOptions
 	if maxH == 0 {
 		maxH = 360
 	}
-	var r MCPServerListResult
-	r.Element = ui.Column(c).Shrink(0).Disabled(opts.Disabled).Label(core.Msg(c, "mcp_server_list.label"))
-	locked := r.Element.IsDisabled()
-	r.Element.Children(func() {
-		if len(servers) == 0 {
-			AgentCaption(c, core.Msg(c, "mcp_server_list.empty"))
-			return
-		}
-		k := core.Tokens(c)
-		AgentRows(c, len(servers), func(i int) {
-			if a := mcpServerRow(c, servers[i], locked, opts.Still); a != MCPNone && !locked {
-				r.Action, r.Server = a, servers[i].ID
+	checked := ui.NewMemoFunc(func() []MCPServer {
+		v := read()
+		seen := map[string]bool{}
+		for i, m := range v {
+			if m.ID == "" || m.Name == "" || seen[m.ID] || m.Tools < 0 || m.State < MCPStopped || m.State > MCPError {
+				panic(fmt.Sprintf("mujica: MCPServerList server %d needs a unique ID, a Name, a known State and Tools >= 0", i))
 			}
-		}).Shrink(1).MaxHeight(maxH).Background(k.Surface).Border(theme.BorderWidth, k.Border).Radius(theme.CardRadius).
-			Dividers(theme.BorderWidth, k.Border)
+			seen[m.ID] = true
+		}
+		return v
+	}, nil)
+	ids, at := agentByID(checked.Get, func(m MCPServer) string { return m.ID })
+	k := core.Tokens()
+	root := ui.Column().Style(s.NoShrink(true)).Label(core.Msg("mcp_server_list.label"))
+	return root.Children(func() {
+		ui.Show(func() bool { return len(checked.Get()) == 0 }, func() {
+			AgentCaption(core.Msg("mcp_server_list.empty"))
+		}, func() {
+			AgentRows(ids, agentSame, func(id string) {
+				mcpServerRow(at(id), opts.Still, func(a MCPAction) {
+					slog.Debug("mujica: mcp_server_list action", "server", id, "action", int(a))
+					onAction(id, a)
+				})
+			}).Style(s.Shrink(1), s.MaxHeight(maxH), s.Background(k.Surface), s.BorderWidth(theme.BorderWidth), s.BorderColor(k.Border),
+				s.Radius(theme.CardRadius)).Dividers(s.Rule{Width: theme.BorderWidth, Color: k.Border})
+		})
 	})
-	if r.Action != MCPNone {
-		slog.Debug("mujica: mcp_server_list action", "server", r.Server, "action", int(r.Action))
-	}
-	return r
 }
 
-// mcpServerRow builds one server, returning its pressed action.
-func mcpServerRow(c *ui.Context, s MCPServer, locked, still bool) MCPAction {
-	k := core.Tokens(c)
-	d := core.Density(c)
+// mcpServerRow builds one server; act takes its pressed action.
+func mcpServerRow(server func() MCPServer, still bool, act func(MCPAction)) {
+	k := core.Tokens()
+	d := core.Density()
 	u := d.Unit()
-	words := [...]string{"stopped", "connecting", "connected", "error"}
-	word := core.Msg(c, "mcp_server_list."+words[s.State])
-	act := MCPNone
-	ui.Row(c.Key(s.ID)).Gap(u*3).AlignItems(ui.Center).MinHeight(d.ControlHeight()+u*2).Padding(u*2, u*3).
-		Label(s.Name + ", " + word).Children(func() {
-		switch s.State {
-		case MCPConnecting:
-			agentMark(c, AgentRunning, 16, still)
-		case MCPConnected:
-			agentMark(c, AgentDone, 16, still)
-		case MCPError:
-			agentMark(c, AgentFailed, 16, still)
-		default:
-			ui.Icon(c, icons.Must("wifi-off")).Size(16, 16).TextColor(k.TextMuted)
-		}
-		ui.Column(c).Grow(1).Shrink(1).Gap(u / 2).Children(func() {
-			ui.Row(c).Gap(u * 2).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, s.Name).FontWeight(600).SingleLine()
-				AgentCaption(c, s.Transport).Font(theme.MonoFont)
-			})
-			line := word
-			if s.State == MCPConnected {
-				line += " · " + fmt.Sprintf(core.Msg(c, "mcp_server_list.tools"), s.Tools)
-			}
-			AgentCaption(c, line)
-			if s.State == MCPError && s.Error != "" {
-				ui.Text(c, s.Error).TextColor(k.Danger).FontSize(core.FontSize(c, theme.CaptionSize)).Selectable()
+	words := [...]string{core.Msg("mcp_server_list.stopped"), core.Msg("mcp_server_list.connecting"),
+		core.Msg("mcp_server_list.connected"), core.Msg("mcp_server_list.error")}
+	tools := core.Msg("mcp_server_list.tools")
+	state := func() MCPState { return server().State }
+	name := func() string { return server().Name }
+	ui.Row().Style(s.Gap(u*3), s.Align(s.Center), s.MinHeight(d.ControlHeight()+u*2), s.Padding(u*2, u*3)).
+		Label(func() string { return name() + ", " + words[state()] }).Children(func() {
+		ui.DynamicOn(state, func(v MCPState) {
+			switch v {
+			case MCPConnecting:
+				agentFixed(AgentRunning, 16, still)
+			case MCPConnected:
+				agentFixed(AgentDone, 16, still)
+			case MCPError:
+				agentFixed(AgentFailed, 16, still)
+			default:
+				ui.Icon(icons.Must("wifi-off")).Style(s.Size(16, 16), s.TextColor(k.TextMuted))
 			}
 		})
-		if s.State == MCPError && input.Button(c, core.Msg(c, "mcp_server_list.reconnect"), input.ButtonOptions{Variant: input.Outline, Disabled: locked}).Clicked() {
-			act = MCPReconnect
-		}
-		if s.State == MCPStopped {
-			if input.Button(c, core.Msg(c, "mcp_server_list.start"), input.ButtonOptions{Variant: input.Secondary, Disabled: locked}).Clicked() {
-				act = MCPStart
+		ui.Column().Style(s.Grow(1), s.Shrink(1), s.Gap(u/2)).Children(func() {
+			ui.Row().Style(s.Gap(u*2), s.Align(s.Center)).Children(func() {
+				ui.Text(name).Style(s.FontWeight(600), s.SingleLine(true))
+				AgentCaption(func() string { return server().Transport }).Style(s.Font(theme.MonoFont))
+			})
+			AgentCaption(func() string {
+				line := words[state()]
+				if state() == MCPConnected {
+					line += " · " + fmt.Sprintf(tools, server().Tools)
+				}
+				return line
+			})
+			ui.Show(func() bool { return state() == MCPError && server().Error != "" }, func() {
+				ui.Text(func() string { return server().Error }).
+					Style(s.TextColor(k.Danger), s.FontSize(core.FontSize(theme.CaptionSize))).Selectable()
+			})
+		})
+		ui.Show(func() bool { return state() == MCPError }, func() {
+			input.Button(core.Msg("mcp_server_list.reconnect"), func() { act(MCPReconnect) },
+				input.ButtonOptions{Variant: agentVariant(input.Outline)})
+		})
+		start, stop := core.Msg("mcp_server_list.start"), core.Msg("mcp_server_list.stop")
+		input.Button(func() string {
+			if state() == MCPStopped {
+				return start
 			}
-		} else if input.Button(c, core.Msg(c, "mcp_server_list.stop"), input.ButtonOptions{Variant: input.Secondary, Disabled: locked}).Clicked() {
-			act = MCPStop
-		}
+			return stop
+		}, func() {
+			if server().State == MCPStopped {
+				act(MCPStart)
+				return
+			}
+			act(MCPStop)
+		}, input.ButtonOptions{Variant: agentVariant(input.Secondary)})
 	})
-	return act
 }

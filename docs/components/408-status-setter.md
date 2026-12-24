@@ -7,14 +7,13 @@
 ## 最小示例
 
 ```go
-status := messaging.CustomStatus{Emoji: "🎻", Text: "Rehearsing"}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if messaging.StatusSetter(c, &status, messaging.StatusSetterOptions{}).Changed() {
-		_ = status // publish it; clear it once status.Until passes
-	}
+status := ui.NewSignal(messaging.CustomStatus{Emoji: "🎻", Text: "Rehearsing"})
+view := func() {
+	messaging.StatusSetter(status, messaging.StatusSetterOptions{}).OnChange(func() {
+		_ = status.Peek() // publish it; clear it once its Until passes
+	})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

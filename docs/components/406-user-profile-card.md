@@ -7,14 +7,13 @@
 ## 最小示例
 
 ```go
-profile := messaging.UserProfile{Name: "Sakiko Togawa", Presence: messaging.PresenceBusy, Role: "Keyboard", Status: "In rehearsal"}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	messaging.UserProfileCard(c, profile, messaging.UserProfileCardOptions{Actions: func() {
-		input.Button(c, "Message", input.ButtonOptions{})
+profile := ui.NewSignal(messaging.UserProfile{Name: "Sakiko Togawa", Presence: messaging.PresenceBusy, Role: "Keyboard", Status: "In rehearsal"})
+view := func() {
+	messaging.UserProfileCard(profile.Get, messaging.UserProfileCardOptions{Actions: func() {
+		input.Button("Message", func() {}, input.ButtonOptions{})
 	}})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

@@ -11,12 +11,11 @@ files := []agent.FileChange{
 	{Path: "ledger.md", Old: "Guests: 40\n", New: "Guests: 42\n"},
 	{Path: "menu.md", Old: "soup\n", New: "soup\ntart\n"},
 }
-decisions := make([]agent.FileDecision, len(files))
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	agent.MultiFileDiffReview(c, &decisions, files, agent.MultiFileDiffReviewOptions{})
+decisions := ui.NewSignalFunc(make([]agent.FileDecision, len(files)), nil)
+view := func() {
+	agent.MultiFileDiffReview(decisions, files, agent.MultiFileDiffReviewOptions{})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 签名：`func MultiFileDiffReview(c *ui.Context, decisions *[]FileDecision, files []FileChange, opts MultiFileDiffReviewOptions) ChoiceResult`。`decisions` 与 `files` 数量不同、`Path` 为空或重复、`Height` 为负时 panic。

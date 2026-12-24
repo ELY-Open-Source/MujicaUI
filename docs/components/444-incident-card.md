@@ -7,12 +7,11 @@
 ## 最小示例
 
 ```go
-incident := devtools.Incident{Title: "API latency", Status: devtools.IncidentMonitoring, Impact: devtools.ImpactMinor, Updates: []devtools.IncidentUpdate{{Status: devtools.IncidentIdentified, Text: "Slow query located"}, {Status: devtools.IncidentMonitoring, Text: "Recovery observed"}}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	devtools.IncidentCard(c, incident)
+incident := devtools.Incident{Title: "API latency", Status: devtools.IncidentMonitoring, Impact: devtools.ImpactMinor, Updates: []devtools.IncidentUpdate{{ID: "1", Status: devtools.IncidentIdentified, Text: "Slow query located"}, {ID: "2", Status: devtools.IncidentMonitoring, Text: "Recovery observed"}}}
+view := func() {
+	devtools.IncidentCard(func() devtools.Incident { return incident })
 }
-ui.Render(view, 720, 480, 1)
+ui.Render(func() { core.Use(nil, view) }, 720, 480, 1)
 ```
 
 ## 参数

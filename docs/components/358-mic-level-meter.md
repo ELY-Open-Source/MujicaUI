@@ -7,12 +7,11 @@
 ## 最小示例
 
 ```go
-level := float32(0.4) // the input's peak, 0 to 1 of full scale
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	media.MicLevelMeter(c, level, media.MicLevelMeterOptions{})
+level := ui.NewSignal(0.4) // the input's peak, 0 to 1 of full scale
+view := func() {
+	media.MicLevelMeter(level, media.MicLevelMeterOptions{})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

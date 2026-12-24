@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package chart
 
 import (
@@ -7,6 +5,7 @@ import (
 	"sort"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -29,30 +28,46 @@ type ChartSync struct {
 	owner      string
 	rangeOwner string
 	loaded     map[string]MarketView
+	rev        *ui.Signal[int]
 }
 
-func (s *ChartSync) linked(id string) bool { return !s.Unlinked[id] }
+func (sync *ChartSync) linked(id string) bool { return !sync.Unlinked[id] }
+
+// changes counts shared updates; call it in a component body before a binding reads it.
+func (sync *ChartSync) changes() *ui.Signal[int] {
+	if sync.rev == nil {
+		sync.rev = ui.NewSignal(0)
+	}
+	return sync.rev
+}
+
+// changed tells the bindings that follow the shared state.
+func (sync *ChartSync) changed() {
+	if sync.rev != nil {
+		sync.rev.Set(sync.rev.Peek() + 1)
+	}
+}
 
 // load applies the shared time window to linked charts.
-func (s *ChartSync) load(id string, candles []Candle, view *MarketView) {
-	if !s.linked(id) {
+func (sync *ChartSync) load(id string, candles []Candle, view *MarketView) {
+	if !sync.linked(id) {
 		return
 	}
-	view.Count, view.End = s.Count, 0
-	if !s.End.IsZero() {
-		if i := marketIndexAt(candles, s.End); i+1 < len(candles) {
+	view.Count, view.End = sync.Count, 0
+	if !sync.End.IsZero() {
+		if i := marketIndexAt(candles, sync.End); i+1 < len(candles) {
 			view.End = max(1, i+1)
 		}
 	}
-	if s.rangeOwner == "" {
-		s.rangeOwner = id
+	if sync.rangeOwner == "" {
+		sync.rangeOwner = id
 	}
-	if len(candles) > 0 && (s.Start.IsZero() || s.End.IsZero() && s.rangeOwner == id) {
+	if len(candles) > 0 && (sync.Start.IsZero() || sync.End.IsZero() && sync.rangeOwner == id) {
 		from, _ := marketWindow(*view, len(candles), len(candles))
-		s.Start = candles[from].Time
+		sync.Start = candles[from].Time
 	}
-	if !s.Start.IsZero() && len(candles) > 0 {
-		from := sort.Search(len(candles), func(i int) bool { return !candles[i].Time.Before(s.Start) })
+	if !sync.Start.IsZero() && len(candles) > 0 {
+		from := sort.Search(len(candles), func(i int) bool { return !candles[i].Time.Before(sync.Start) })
 		to := len(candles)
 		if view.End > 0 {
 			to = view.End
@@ -61,82 +76,103 @@ func (s *ChartSync) load(id string, candles []Candle, view *MarketView) {
 			view.Count = to - from
 		}
 	}
-	if s.loaded == nil {
-		s.loaded = map[string]MarketView{}
+	if sync.loaded == nil {
+		sync.loaded = map[string]MarketView{}
 	}
-	s.loaded[id] = *view
+	sync.loaded[id] = *view
 }
 
 // store updates the shared window and active crosshair.
-func (s *ChartSync) store(id string, candles []Candle, view *MarketView, active int) {
-	if !s.linked(id) {
+func (sync *ChartSync) store(id string, candles []Candle, view *MarketView, active int) {
+	if !sync.linked(id) {
 		return
 	}
-	loaded, ok := s.loaded[id]
+	count, end, start, cursor, owner := sync.Count, sync.End, sync.Start, sync.Cursor, sync.owner
+	loaded, ok := sync.loaded[id]
 	if !ok || *view != loaded {
-		s.Count, s.End, s.rangeOwner = view.Count, time.Time{}, id
+		sync.Count, sync.End, sync.rangeOwner = view.Count, time.Time{}, id
 		if view.End > 0 && view.End <= len(candles) {
-			s.End = candles[view.End-1].Time
+			sync.End = candles[view.End-1].Time
 		}
 		if len(candles) > 0 {
 			from, _ := marketWindow(*view, len(candles), len(candles))
-			s.Start = candles[from].Time
+			sync.Start = candles[from].Time
 		}
 	}
 	switch {
 	case active >= 0:
-		s.Cursor, s.owner = candles[active].Time, id
-	case s.owner == id:
-		s.Cursor, s.owner = time.Time{}, ""
+		sync.Cursor, sync.owner = candles[active].Time, id
+	case sync.owner == id:
+		sync.Cursor, sync.owner = time.Time{}, ""
+	}
+	if sync.Count != count || sync.End != end || sync.Start != start || sync.Cursor != cursor || sync.owner != owner {
+		sync.changed()
 	}
 }
 
 // cursorIndex is the candle at the linked crosshair, or -1.
-func (s *ChartSync) cursorIndex(id string, candles []Candle) int {
-	if !s.linked(id) || s.Cursor.IsZero() || s.owner == id {
+func (sync *ChartSync) cursorIndex(id string, candles []Candle) int {
+	if !sync.linked(id) || sync.Cursor.IsZero() || sync.owner == id {
 		return -1
 	}
-	return marketIndexAt(candles, s.Cursor)
+	return marketIndexAt(candles, sync.Cursor)
 }
 
 // Link toggles synchronization for a stable chart ID.
-func (s *ChartSync) Link(c *ui.Context, id string) core.ChoiceResult {
+func (sync *ChartSync) Link(id string) ui.Element {
 	if id == "" {
 		panic("mujica: ChartSync.Link needs an id")
 	}
-	k := core.Tokens(c)
-	on := s.linked(id)
-	pressed := on
-	b := ui.ToggleBase(c, &pressed).MinHeight(theme.MinHitSize).Padding(0, core.Density(c).Unit()*2).Gap(core.Density(c).Unit()).
-		Radius(theme.ControlRadius).Label(core.Msg(c, "chart_sync.link"))
-	internal.Ring(b, k.Focus, theme.ControlRadius)
-	changed := b.Changed() && !b.IsDisabled()
-	if changed {
-		if s.Unlinked == nil {
-			s.Unlinked = map[string]bool{}
+	k, u := core.Tokens(), core.Density().Unit()
+	rev := sync.changes()
+	on := ui.NewSignal(sync.linked(id))
+	ui.Watch(func() bool { rev.Get(); return sync.linked(id) }, func(v, _ bool) { on.Set(v) })
+	ink := func() s.Color {
+		if on.Get() {
+			return k.AccentText
 		}
-		on = pressed
-		s.Unlinked[id] = !on
-		if s.owner == id {
-			s.Cursor, s.owner = time.Time{}, ""
+		return k.TextMuted
+	}
+	b := ui.ToggleBase(on).Label(core.Msg("chart_sync.link"))
+	b.Style(s.Direction(s.Horizontal), s.Align(s.Center), s.MinHeight(theme.MinHitSize), s.Padding(0, u*2), s.Gap(u),
+		s.Radius(theme.ControlRadius), s.BorderWidth(theme.BorderWidth), core.ColorFade, s.Hover(s.Background(k.SurfaceHover)),
+		s.Dynamic(func() s.Attr {
+			fg := ink()
+			look := s.Of(s.TextColor(fg), s.BorderColor(fg))
+			if on.Get() {
+				return s.Of(look, s.Background(k.Selection), s.Hover(s.Background(k.Selection)))
+			}
+			return look
+		}))
+	b.OnChange(func() {
+		if sync.Unlinked == nil {
+			sync.Unlinked = map[string]bool{}
 		}
-		slog.Debug("mujica: chart_sync link", "chart", id, "linked", on)
-	}
-	fg, bg, word := k.TextMuted, ui.Transparent, core.Msg(c, "chart_sync.unlinked")
-	if on {
-		fg, bg, word = k.AccentText, k.Selection, core.Msg(c, "chart_sync.linked")
-	}
-	if b.Hovered() && !on {
-		bg = k.SurfaceHover
-	}
-	b.Background(bg).TextColor(fg).Border(theme.BorderWidth, fg).Transition(core.ColorFade)
-	b.Children(func() {
-		mark := "circle"
-		if on {
-			mark = "check"
+		sync.Unlinked[id] = !on.Peek()
+		if sync.owner == id {
+			sync.Cursor, sync.owner = time.Time{}, ""
 		}
-		ui.Box(c).Size(14, 14).Draw(func(p *ui.Painter, r ui.Rect) { internal.Mark(p, r, mark, fg) })
-		ui.Text(c, word).FontSize(core.FontSize(c, theme.CaptionSize)).SingleLine()
+		slog.Debug("mujica: chart_sync link", "chart", id, "linked", on.Peek())
+		sync.changed()
 	})
-	return core.NewChoiceResult(b, changed)
+	linkedWord, unlinkedWord := core.Msg("chart_sync.linked"), core.Msg("chart_sync.unlinked")
+	return b.Children(func() {
+		mark := ui.Box().Style(s.Size(14, 14))
+		var name string
+		var fg s.Color
+		mark.Draw(func(p *ui.Painter, r ui.Rect) { internal.Mark(p, r, name, fg) })
+		ui.Effect(func() {
+			name, fg = "circle", ink()
+			if on.Get() {
+				name = "check"
+			}
+			mark.Repaint()
+		})
+		ui.Text(func() string {
+			if on.Get() {
+				return linkedWord
+			}
+			return unlinkedWord
+		}).Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.SingleLine(true))
+	})
 }

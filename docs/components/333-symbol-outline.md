@@ -7,19 +7,16 @@
 ## 最小示例
 
 ```go
-symbols := []code.Symbol{{Name: "Court", Kind: code.SymbolType, Line: 3, EndLine: 40, Children: []code.Symbol{
-	{Name: "Seal", Kind: code.SymbolMethod, Line: 10, EndLine: 20},
+symbols := []code.Symbol{{ID: "court", Name: "Court", Kind: code.SymbolType, Line: 3, EndLine: 40, Children: []code.Symbol{
+	{ID: "seal", Name: "Seal", Kind: code.SymbolMethod, Line: 10, EndLine: 20},
 }}}
-var state code.SymbolOutlineState
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := code.SymbolOutline(c, symbols, &state, code.SymbolOutlineOptions{CursorLine: 12})
-	r.Element.Height(240)
-	if r.Jumped != nil {
-		fmt.Println("go to line", r.Jumped.Line)
-	}
+query, line := ui.NewSignal(""), ui.NewSignal(12)
+view := func() {
+	code.SymbolOutline(symbols, query, code.SymbolOutlineOptions{CursorLine: line.Get, OnJump: func(sym code.Symbol) {
+		fmt.Println("go to line", sym.Line)
+	}}).Style(s.Height(240))
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

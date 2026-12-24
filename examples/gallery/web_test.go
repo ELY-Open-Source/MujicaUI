@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package main
 
 import (
@@ -13,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -24,19 +23,21 @@ type mirrorRig struct {
 	t    *testing.T
 	m    *mirror
 	srv  *httptest.Server
-	text string
+	text *ui.Signal[string]
 }
 
 func newMirrorRig(t *testing.T) *mirrorRig {
-	r := &mirrorRig{t: t}
+	r := &mirrorRig{t: t, text: ui.NewSignal("")}
 	var h http.Handler
-	r.m, h = newMirror(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Padding(40).Children(func() {
-			input.TextInput(c, &r.text, input.TextInputOptions{Label: "Ledger"})
+	r.m, h = newMirror(func() {
+		core.Use(nil, func() {
+			ui.Column().Style(s.Padding(40)).Children(func() {
+				input.TextInput(r.text, input.TextInputOptions{Label: "Ledger"})
+			})
 		})
 	})
 	r.srv = httptest.NewServer(h)
+	t.Cleanup(r.m.close)
 	t.Cleanup(r.srv.Close)
 	return r
 }
@@ -75,7 +76,7 @@ func (r *mirrorRig) get(path string) []byte {
 func (r *mirrorRig) value() string {
 	r.m.mu.Lock()
 	defer r.m.mu.Unlock()
-	return r.text
+	return r.text.Peek()
 }
 
 func TestMirrorServesPageAndFirstNotice(t *testing.T) {
@@ -139,9 +140,10 @@ func TestMirrorRejectsBadInput(t *testing.T) {
 }
 
 // mirrorWith serves view through a mirror for one test.
-func mirrorWith(t *testing.T, view func(c *ui.Context)) (*mirror, *httptest.Server) {
+func mirrorWith(t *testing.T, view func()) (*mirror, *httptest.Server) {
 	m, h := newMirror(view)
 	srv := httptest.NewServer(h)
+	t.Cleanup(m.close)
 	t.Cleanup(srv.Close)
 	return m, srv
 }
@@ -165,29 +167,27 @@ func postInput(t *testing.T, srv *httptest.Server, in webEvent) {
 func TestMirrorTimersFireWithoutInput(t *testing.T) {
 	start := time.Now()
 	var late bool
-	m, _ := mirrorWith(t, func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		late = c.Now().Sub(start) > 300*time.Millisecond
-		if !late {
-			c.After(350 * time.Millisecond)
-		}
+	m, _ := mirrorWith(t, func() {
+		core.Use(nil, func() {
+			c := ui.Current()
+			c.After(350*time.Millisecond, func() { late = c.Now().Sub(start) > 300*time.Millisecond })
+		})
 	})
 	time.Sleep(900 * time.Millisecond)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if !late {
-		t.Fatal("the view was not rebuilt after its timer with no input")
+		t.Fatal("the timer did not fire with no input")
 	}
 }
 
 func TestMirrorModifiedClickNeedsReleaseInPlace(t *testing.T) {
 	clicks := 0
-	_, srv := mirrorWith(t, func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Padding(20).Children(func() {
-			if input.Button(c, "Seal", input.ButtonOptions{}).Clicked() {
-				clicks++
-			}
+	_, srv := mirrorWith(t, func() {
+		core.Use(nil, func() {
+			ui.Column().Style(s.Padding(20)).Children(func() {
+				input.Button("Seal", func() { clicks++ }, input.ButtonOptions{})
+			})
 		})
 	})
 	shift := []bool{true}
@@ -201,7 +201,7 @@ func TestMirrorModifiedClickNeedsReleaseInPlace(t *testing.T) {
 }
 
 func TestMirrorForwardsRepeatedCopy(t *testing.T) {
-	m, _ := mirrorWith(t, func(c *ui.Context) { core.Use(c, core.Settings{}) })
+	m, _ := mirrorWith(t, func() { core.Use(nil, func() {}) })
 	ch := make(chan []byte, 8)
 	m.mu.Lock()
 	m.subs[ch] = struct{}{}
@@ -237,12 +237,11 @@ func TestMirrorMapsNumpad(t *testing.T) {
 }
 
 func TestMirrorForwardsEveryAnnouncement(t *testing.T) {
-	m, srv := mirrorWith(t, func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Padding(20).Children(func() {
-			if input.Button(c, "Ring", input.ButtonOptions{}).Clicked() {
-				c.Announce("bell rung")
-			}
+	m, srv := mirrorWith(t, func() {
+		core.Use(nil, func() {
+			ui.Column().Style(s.Padding(20)).Children(func() {
+				input.Button("Ring", func() { ui.Current().Announce("bell rung") }, input.ButtonOptions{})
+			})
 		})
 	})
 	ch := make(chan []byte, 64)
@@ -267,18 +266,17 @@ func TestMirrorForwardsEveryAnnouncement(t *testing.T) {
 func TestMirrorModifiedClickReleasedJustOutsideDoesNotClick(t *testing.T) {
 	clicks := 0
 	var box ui.Rect
-	m, srv := mirrorWith(t, func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Padding(20).AlignItems(ui.Start).Children(func() {
-			b := input.Button(c, "Seal", input.ButtonOptions{})
-			box = b.Bounds()
-			if b.Clicked() {
-				clicks++
-			}
+	var b ui.Element
+	m, srv := mirrorWith(t, func() {
+		core.Use(nil, func() {
+			ui.Column().Style(s.Padding(20), s.Align(s.Start)).Children(func() {
+				b = input.Button("Seal", func() { clicks++ }, input.ButtonOptions{})
+			})
 		})
 	})
 	m.mu.Lock()
 	m.tt.Frame()
+	box = b.Bounds()
 	r := box
 	m.mu.Unlock()
 	shift := []bool{true}
@@ -291,12 +289,11 @@ func TestMirrorModifiedClickReleasedJustOutsideDoesNotClick(t *testing.T) {
 }
 
 func TestMirrorNotifiesEveryCopyOfEqualText(t *testing.T) {
-	m, srv := mirrorWith(t, func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Padding(20).Children(func() {
-			if input.Button(c, "Copy", input.ButtonOptions{}).Clicked() {
-				c.WriteClipboard("snippet")
-			}
+	m, srv := mirrorWith(t, func() {
+		core.Use(nil, func() {
+			ui.Column().Style(s.Padding(20)).Children(func() {
+				input.Button("Copy", func() { ui.Current().WriteClipboard("snippet") }, input.ButtonOptions{})
+			})
 		})
 	})
 	ch := make(chan []byte, 64)

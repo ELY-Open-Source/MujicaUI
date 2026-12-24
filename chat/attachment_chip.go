@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package chat
 
 import (
@@ -7,6 +5,7 @@ import (
 	"log/slog"
 	"math"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -28,68 +27,91 @@ type Attachment struct {
 	Err error
 }
 
-// AttachmentChipResult carries the chip and requested action.
-type AttachmentChipResult struct {
-	Element          ui.Element
-	removed, retried bool
+// AttachmentChipOptions configure an AttachmentChip.
+type AttachmentChipOptions struct {
+	// OnRemove runs on a press of the remove button.
+	OnRemove func()
+	// OnRetry runs on a press of retry on a failed upload.
+	OnRetry func()
 }
 
-// Removed reports a press of the remove button.
-func (r AttachmentChipResult) Removed() bool { return r.removed }
-
-// Retried reports a press of retry on a failed upload.
-func (r AttachmentChipResult) Retried() bool { return r.retried }
-
 // AttachmentChip displays upload status, retry and removal controls.
-func AttachmentChip(c *ui.Context, a Attachment) AttachmentChipResult {
-	if a.Name == "" || a.Size < 0 {
-		panic("mujica: Attachment needs a Name and a non-negative Size")
+func AttachmentChip(file func() Attachment, opts AttachmentChipOptions) ui.Element {
+	if file == nil {
+		panic("mujica: AttachmentChip requires non-nil file")
 	}
-	if a.Uploading && !(a.Progress >= 0 && a.Progress <= 1) {
-		panic("mujica: Attachment Progress must be from 0 to 1")
-	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	var r AttachmentChipResult
-	border := k.Border
-	if a.Err != nil {
-		border = k.Danger
-	}
-	r.Element = ui.Row(c).Gap(u*2).AlignItems(ui.Center).Padding(u, u, u, u*2).Width(220).
-		Radius(theme.ControlRadius).Background(k.Surface).Border(theme.BorderWidth, border).Role(ui.RoleGroup).Label(a.Name)
-	disabled := r.Element.IsDisabled()
-	r.Element.Children(func() {
-		icon, color := fileMessageIcon(a.Name, a.Type), k.AccentText
-		if a.Err != nil {
-			icon, color = "circle-alert", k.Danger
+	at := ui.NewMemoFunc(func() Attachment {
+		a := file()
+		if a.Name == "" || a.Size < 0 {
+			panic("mujica: Attachment needs a Name and a non-negative Size")
 		}
-		ui.Icon(c, icons.Must(icon)).Size(20, 20).Shrink(0).TextColor(color)
-		ui.Column(c).Grow(1).MinWidth(0).Gap(u / 2).Children(func() {
-			ui.Text(c, a.Name).SingleLine().FontSize(core.FontSize(c, theme.CaptionSize)).FontWeight(600)
-			small := core.FontSize(c, theme.CaptionSize)
-			switch {
-			case a.Err != nil:
-				ui.Text(c, core.Msg(c, "attachment_chip.failed")).SingleLine().FontSize(small).TextColor(k.Danger)
-			case a.Uploading:
-				pct := int(math.Round(a.Progress * 100))
-				ui.Text(c, fmt.Sprintf(core.Msg(c, "attachment_chip.uploading"), pct)).SingleLine().FontSize(small).TextColor(k.TextMuted).FontFeatures("tnum")
-				frac := float32(a.Progress)
-				ui.Box(c).Height(3).Radius(1.5).Background(k.Border).Role(ui.RoleProgress).Label(fmt.Sprintf(core.Msg(c, "attachment_chip.uploading"), pct)).
-					Draw(func(p *ui.Painter, b ui.Rect) {
+		if a.Uploading && !(a.Progress >= 0 && a.Progress <= 1) {
+			panic("mujica: Attachment Progress must be from 0 to 1")
+		}
+		return a
+	}, func(_, _ Attachment) bool { return false })
+	k := core.Tokens()
+	u := core.Density().Unit()
+	name := func() string { return at.Get().Name }
+	failed := func() bool { return at.Get().Err != nil }
+	pct := func() string {
+		return fmt.Sprintf(core.Msg("attachment_chip.uploading"), int(math.Round(at.Get().Progress*100)))
+	}
+	root := ui.Row().Style(s.Gap(u*2), s.Align(s.Center), s.Padding(u, u, u, u*2), s.Width(220), s.Radius(theme.ControlRadius),
+		s.Background(k.Surface), s.BorderWidth(theme.BorderWidth), s.BorderColor(k.Border), s.When(failed, s.BorderColor(k.Danger))).Role(ui.RoleGroup).Label(name)
+	return root.Children(func() {
+		icon := func() *ui.SVG {
+			if failed() {
+				return icons.Must("circle-alert")
+			}
+			return icons.Must(fileMessageIcon(name(), at.Get().Type))
+		}
+		ui.Icon(icon).Style(s.Size(20, 20), s.NoShrink(true), s.TextColor(k.AccentText), s.When(failed, s.TextColor(k.Danger)))
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(u/2)).Children(func() {
+			small := s.FontSize(core.FontSize(theme.CaptionSize))
+			ui.Text(name).Style(s.SingleLine(true), small, s.FontWeight(600))
+			state := func() int {
+				switch a := at.Get(); {
+				case a.Err != nil:
+					return 2
+				case a.Uploading:
+					return 1
+				}
+				return 0
+			}
+			ui.DynamicOn(state, func(st int) {
+				switch st {
+				case 2:
+					ui.Text(core.Msg("attachment_chip.failed")).Style(s.SingleLine(true), small, s.TextColor(k.Danger))
+				case 1:
+					ui.Text(pct).Style(s.SingleLine(true), small, s.TextColor(k.TextMuted), s.FontFeatures("tnum"))
+					bar := ui.Box().Style(s.Height(3), s.Radius(1.5), s.Background(k.Border)).Role(ui.RoleProgress).Label(pct)
+					bar.Draw(func(p *ui.Painter, b ui.Rect) {
+						frac := float32(ui.Untrack(at.Get).Progress)
 						p.Fill(ui.Rect{X: b.X, Y: b.Y, W: b.W * frac, H: b.H}, k.AccentText, 1.5)
 					})
-			default:
-				ui.Text(c, fileMessageSize(c, a.Size)).SingleLine().FontSize(small).TextColor(k.TextMuted)
+					ui.Effect(func() {
+						at.Get()
+						bar.Repaint()
+					})
+				default:
+					ui.Text(func() string { return fileMessageSize(at.Get().Size) }).Style(s.SingleLine(true), small, s.TextColor(k.TextMuted))
+				}
+			})
+		})
+		ui.Show(failed, func() {
+			core.IconAction(icons.Must("refresh-cw"), func() string { return fmt.Sprintf(core.Msg("attachment_chip.retry"), name()) }, func() {
+				slog.Debug("mujica: attachment_chip retry")
+				if opts.OnRetry != nil {
+					opts.OnRetry()
+				}
+			})
+		})
+		core.IconAction(icons.Must("x"), func() string { return fmt.Sprintf(core.Msg("attachment_chip.remove"), name()) }, func() {
+			slog.Debug("mujica: attachment_chip remove")
+			if opts.OnRemove != nil {
+				opts.OnRemove()
 			}
 		})
-		if a.Err != nil && core.IconAction(c, icons.Must("refresh-cw"), fmt.Sprintf(core.Msg(c, "attachment_chip.retry"), a.Name)).Clicked() && !disabled {
-			r.retried = true
-			slog.Debug("mujica: attachment_chip retry")
-		}
-		if core.IconAction(c, icons.Must("x"), fmt.Sprintf(core.Msg(c, "attachment_chip.remove"), a.Name)).Clicked() && !disabled {
-			r.removed = true
-			slog.Debug("mujica: attachment_chip remove")
-		}
 	})
-	return r
 }

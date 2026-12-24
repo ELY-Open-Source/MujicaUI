@@ -1,22 +1,17 @@
-//go:build mujica_old
-
 package code
 
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
-func debugTester(state *DebugState, disabled bool, got *[]DebugAction) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if a := DebugToolbar(c, *state, DebugToolbarOptions{Disabled: disabled}).Action; a != DebugNone {
-			*got = append(*got, a)
-		}
-	}, 480, 120)
+func debugTester(t *testing.T, state *ui.Signal[DebugState], disabled bool, got *[]DebugAction) *ui.Tester {
+	t.Helper()
+	return open(t, 480, 120, func() {
+		DebugToolbar(state.Get, func(a DebugAction) { *got = append(*got, a) }).Disabled(disabled)
+	})
 }
 
 func TestDebugEnabledRules(t *testing.T) {
@@ -47,9 +42,9 @@ func TestDebugEnabledRules(t *testing.T) {
 }
 
 func TestDebugToolbarClicksFollowState(t *testing.T) {
-	state := DebugPaused
+	state := ui.NewSignal(DebugPaused)
 	var got []DebugAction
-	tt := debugTester(&state, false, &got)
+	tt := debugTester(t, state, false, &got)
 	for _, name := range []string{"Step over", "Step into", "Step out", "Continue"} {
 		if err := tt.Click(name); err != nil {
 			t.Fatal(err)
@@ -59,7 +54,7 @@ func TestDebugToolbarClicksFollowState(t *testing.T) {
 	if len(got) != 4 || got[0] != want[0] || got[3] != want[3] {
 		t.Fatalf("actions %v", got)
 	}
-	state = DebugRunning
+	state.Set(DebugRunning)
 	tt.Frame()
 	_ = tt.Click("Step over")
 	if err := tt.Click("Pause"); err != nil {
@@ -68,7 +63,7 @@ func TestDebugToolbarClicksFollowState(t *testing.T) {
 	if len(got) != 5 || got[4] != DebugPause {
 		t.Fatalf("running: actions %v", got)
 	}
-	state = DebugStopped
+	state.Set(DebugStopped)
 	tt.Frame()
 	if _, ok := tt.Find("Start"); !ok {
 		t.Fatal("stopped toolbar does not offer Start")
@@ -76,13 +71,13 @@ func TestDebugToolbarClicksFollowState(t *testing.T) {
 }
 
 func TestDebugToolbarShortcuts(t *testing.T) {
-	state := DebugPaused
+	state := ui.NewSignal(DebugPaused)
 	var got []DebugAction
-	tt := debugTester(&state, false, &got)
+	tt := debugTester(t, state, false, &got)
 	tt.Key(0, ui.KeyF10)
 	tt.Key(ui.Shift, ui.KeyF11)
 	tt.Key(ui.Shift, ui.KeyF5)
-	state = DebugStopped
+	state.Set(DebugStopped)
 	tt.Frame()
 	tt.Key(0, ui.KeyF10)
 	tt.Key(0, ui.KeyF5)
@@ -98,9 +93,9 @@ func TestDebugToolbarShortcuts(t *testing.T) {
 }
 
 func TestDebugToolbarDisabled(t *testing.T) {
-	state := DebugPaused
+	state := ui.NewSignal(DebugPaused)
 	var got []DebugAction
-	tt := debugTester(&state, true, &got)
+	tt := debugTester(t, state, true, &got)
 	_ = tt.Click("Continue")
 	tt.Key(0, ui.KeyF10)
 	if len(got) != 0 {
@@ -109,9 +104,9 @@ func TestDebugToolbarDisabled(t *testing.T) {
 }
 
 func TestDebugToolbarSnapshot(t *testing.T) {
-	snapshot(t, "debug_toolbar", 340, 70, func(c *ui.Context) {
-		ui.Row(c).Padding(12).Children(func() {
-			DebugToolbar(c, DebugPaused, DebugToolbarOptions{})
+	snapshot(t, "debug_toolbar", 340, 70, func() {
+		ui.Row().Style(s.Padding(12)).Children(func() {
+			DebugToolbar(func() DebugState { return DebugPaused }, func(DebugAction) {})
 		})
 	})
 }

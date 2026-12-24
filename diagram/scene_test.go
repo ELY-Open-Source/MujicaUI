@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package diagram
 
 import (
@@ -8,14 +6,15 @@ import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // inks gives every token a color of its own.
-var inks = palette{bg: ui.Hex("#010101"), fg: ui.Hex("#020202"), muted: ui.Hex("#030303"), line: ui.Hex("#040404"),
-	surface: ui.Hex("#050505"), alt: ui.Hex("#060606"), border: ui.Hex("#070707"), accent: ui.Hex("#080808"),
-	critical: ui.Hex("#090909"), radius: 6, series: [8]ui.Color{ui.Hex("#101010"), ui.Hex("#111111"), ui.Hex("#121212"),
-		ui.Hex("#131313"), ui.Hex("#141414"), ui.Hex("#151515"), ui.Hex("#161616"), ui.Hex("#171717")}}
+var inks = palette{bg: s.Hex("#010101"), fg: s.Hex("#020202"), muted: s.Hex("#030303"), line: s.Hex("#040404"),
+	surface: s.Hex("#050505"), alt: s.Hex("#060606"), border: s.Hex("#070707"), accent: s.Hex("#080808"),
+	critical: s.Hex("#090909"), radius: 6, series: [8]s.Color{s.Hex("#101010"), s.Hex("#111111"), s.Hex("#121212"),
+		s.Hex("#131313"), s.Hex("#141414"), s.Hex("#151515"), s.Hex("#161616"), s.Hex("#171717")}}
 
 func draw(t *testing.T, source string) *scene {
 	t.Helper()
@@ -94,7 +93,7 @@ func TestFlowchartScene(t *testing.T) {
 		t.Errorf("box bounds %v, want it centered on its group's origin", b)
 	}
 	label := texts[0]
-	w, h := label.text.Size()
+	w, h := label.text.Width, label.text.Height
 	if label.fill != inks.fg || label.halo != 0 || abs(label.x+w/2) > 0.01 || label.y > 0 || label.y+h < 0 {
 		t.Errorf("label %+v sized %gx%g, want foreground text centered in its box", label, w, h)
 	}
@@ -110,10 +109,10 @@ func TestStylesFromTheSource(t *testing.T) {
 		"  style B fill:tomato,stroke:green,color:banana")
 	paths, texts := marks(sc)
 	a, b := paths[2], paths[3]
-	if a.fill != ui.Hex("#ff99ff") || a.stroke != ui.Hex("#0000ff88") || a.width != 4 {
+	if a.fill != s.Hex("#ff99ff") || a.stroke != s.Hex("#0000ff88") || a.width != 4 {
 		t.Errorf("A %+v, want its own fill, stroke and width", a)
 	}
-	if b.fill != ui.Hex("#ff6347") || b.stroke != ui.Hex("#008000") {
+	if b.fill != s.Hex("#ff6347") || b.stroke != s.Hex("#008000") {
 		t.Errorf("B %+v, want tomato and green", b)
 	}
 	if texts[1].fill != inks.fg {
@@ -141,13 +140,13 @@ func TestTitleAndHalo(t *testing.T) {
 }
 
 func TestColors(t *testing.T) {
-	for in, want := range map[string]ui.Color{
-		"#abc": ui.Hex("#aabbcc"), "#ABCD": ui.Hex("#aabbccdd"), "#102030": ui.Hex("#102030"), "#10203040": ui.Hex("#10203040"),
-		"rgb(255, 0, 128)": ui.RGB(255, 0, 128), "rgba(0,0,0,0.5)": ui.RGBA(0, 0, 0, 0.5), "rgb(100% 0% 0%)": ui.RGB(255, 0, 0),
-		"hsl(0, 100%, 50%)": ui.RGB(255, 0, 0), "hsla(240 100% 50% / 0.5)": ui.RGBA(0, 0, 255, 0.5), "RebeccaPurple": ui.Hex("#663399"),
-		"none": ui.Transparent, "transparent": ui.Transparent, "currentColor": inks.accent,
+	for in, want := range map[string]s.Color{
+		"#abc": s.Hex("#aabbcc"), "#ABCD": s.Hex("#aabbccdd"), "#102030": s.Hex("#102030"), "#10203040": s.Hex("#10203040"),
+		"rgb(255, 0, 128)": s.RGB(255, 0, 128), "rgba(0,0,0,0.5)": s.RGBA(0, 0, 0, 0.5), "rgb(100% 0% 0%)": s.RGB(255, 0, 0),
+		"hsl(0, 100%, 50%)": s.RGB(255, 0, 0), "hsla(240 100% 50% / 0.5)": s.RGBA(0, 0, 255, 0.5), "RebeccaPurple": s.Hex("#663399"),
+		"none": s.Transparent, "transparent": s.Transparent, "currentColor": inks.accent,
 		"var(--_s)": inks.surface, "var(--pele-series-3,#54a24b)": inks.series[2], "var(--pele-critical,#e45756)": inks.critical,
-		"var(--mine,#123)": ui.Hex("#112233"), "var(--pele-accent,#5b7bd5)": inks.accent, "color-mix(in srgb,var(--_a) 50%,var(--_bg))": inks.alt.Mix(inks.bg, 0.5),
+		"var(--mine,#123)": s.Hex("#112233"), "var(--pele-accent,#5b7bd5)": inks.accent, "color-mix(in srgb,var(--_a) 50%,var(--_bg))": inks.alt.Mix(inks.bg, 0.5),
 	} {
 		got, ok, err := inks.color(in, inks.accent)
 		if !ok || err != nil || got != want {
@@ -218,20 +217,20 @@ func TestShapes(t *testing.T) {
 }
 
 func TestColorMixIsPremultiplied(t *testing.T) {
-	for in, want := range map[string]ui.Color{
-		"color-mix(in srgb, red 50%, transparent)": ui.RGBA(255, 0, 0, 0.5),
-		"color-mix(in srgb, red, blue 25%)":        ui.RGB(191, 0, 64),
-		"color-mix(in srgb, 25% red, blue)":        ui.RGB(64, 0, 191),
-		"color-mix(in srgb, red 20%, blue 20%)":    ui.RGBA(128, 0, 128, 0.4),
-		"color-mix(in srgb, red 150%, blue 50%)":   ui.Transparent,
+	for in, want := range map[string]s.Color{
+		"color-mix(in srgb, red 50%, transparent)": s.RGBA(255, 0, 0, 0.5),
+		"color-mix(in srgb, red, blue 25%)":        s.RGB(191, 0, 64),
+		"color-mix(in srgb, 25% red, blue)":        s.RGB(64, 0, 191),
+		"color-mix(in srgb, red 20%, blue 20%)":    s.RGBA(128, 0, 128, 0.4),
+		"color-mix(in srgb, red 150%, blue 50%)":   s.Transparent,
 	} {
 		got, ok, err := inks.color(in, inks.fg)
-		if dropped := want == ui.Transparent; err != nil || ok == dropped || !dropped && got != want {
+		if dropped := want == s.Transparent; err != nil || ok == dropped || !dropped && got != want {
 			t.Errorf("%s = %v %v %v, want %v", in, got, ok, err, want)
 		}
 	}
 	paths, _ := sketch(t, `<rect width="9" height="9" fill="red" style="fill:color-mix(in oklab,red,blue)"/>`)
-	if paths[0].fill != ui.RGB(255, 0, 0) {
+	if paths[0].fill != s.RGB(255, 0, 0) {
 		t.Errorf("fill %v, want red: a mix outside srgb drops", paths[0].fill)
 	}
 }
@@ -257,7 +256,7 @@ func TestStyleBeatsAttribute(t *testing.T) {
 func TestAnchorIsTheLinesOwn(t *testing.T) {
 	_, texts := sketch(t, `<text text-anchor="middle"><tspan x="20" y="30" text-anchor="start">abc</tspan>`+
 		`<tspan x="20" y="50">abc</tspan></text>`)
-	w, _ := texts[0].text.Size()
+	w := texts[0].text.Width
 	if len(texts) != 2 || texts[0].x != 20 || texts[1].x != 20-w/2 {
 		t.Errorf("lines at %v and %v, want 20 and %v", texts[0].x, texts[1].x, 20-w/2)
 	}
@@ -278,7 +277,7 @@ func TestADiagramsOwnStyles(t *testing.T) {
 	}
 	plain, _ := styled("fill:#fff")
 	_, text := styled("fill:#fff")
-	width, _ := text.text.Size()
+	width, tall := text.text.Width, text.text.Height
 	if box, label := styled("opacity:50%"); box.fill.A != 128 || label.fill.A != 128 {
 		t.Errorf("opacity 50%%: alphas %d and %d, want 128", box.fill.A, label.fill.A)
 	}
@@ -289,14 +288,14 @@ func TestADiagramsOwnStyles(t *testing.T) {
 		t.Errorf("a rounded box moved: %v", box.path.Bounds())
 	}
 	_, spaced := styled("word-spacing:10px")
-	if w, _ := spaced.text.Size(); abs(w-width-20) > 0.5 {
+	if w := spaced.text.Width; abs(w-width-20) > 0.5 {
 		t.Errorf("word spacing: %v wide from %v, want 20 more", w, width)
 	}
 	for decls, want := range map[string]float32{"font-size:21px": 1.5, "font-size:150%": 1.5, "font-size:1.5em": 1.5,
 		"font-size:1.5rem": 1.5, "font-size:larger": 1.2, "font-size:x-large": 24.0 / 14} {
 		_, label := styled(decls)
-		if _, h := label.text.Size(); abs(h/14-want*17/14) > 0.15 {
-			t.Errorf("%s: line %v high, want about %v", decls, h, want*17)
+		if h := label.text.Height; abs(h/14-want*tall/14) > 0.15 {
+			t.Errorf("%s: line %v high, want about %v", decls, h, want*tall)
 		}
 	}
 }
@@ -321,10 +320,10 @@ func TestCSSValues(t *testing.T) {
 	paths, texts := sketch(t, `<g style="letter-spacing:2px;text-decoration:underline line-through;font-family:'Fira Code', monospace">`+
 		`<text x="0" y="20" style="letter-spacing:normal;text-anchor:sideways">ab</text></g>`+
 		`<rect width="9" height="9" fill="red" style="fill:var(--mine);stroke-dasharray:4 x"/>`)
-	if w, _ := texts[0].text.Size(); texts[0].x != 0 || w > 30 {
+	if w := texts[0].text.Width; texts[0].x != 0 || w > 30 {
 		t.Errorf("text at %v, %v wide: want the start anchor and no tracking", texts[0].x, w)
 	}
-	if paths[0].fill != ui.RGB(255, 0, 0) {
+	if paths[0].fill != s.RGB(255, 0, 0) {
 		t.Errorf("fill %v, want red: an unset variable of the diagram's own is dropped", paths[0].fill)
 	}
 }
@@ -341,9 +340,9 @@ func TestTokensOutsideColors(t *testing.T) {
 	if paths[1].width != 3 {
 		t.Errorf("stroke %v wide, want the fallback's 3", paths[1].width)
 	}
-	private, _ := texts[0].text.Size()
-	public, _ := texts[1].text.Size()
-	plain, _ := texts[2].text.Size()
+	private := texts[0].text.Width
+	public := texts[1].text.Width
+	plain := texts[2].text.Width
 	if private != public || private == plain {
 		t.Errorf("widths %v, %v and %v: want both token texts bold and monospace", private, public, plain)
 	}
@@ -352,7 +351,7 @@ func TestTokensOutsideColors(t *testing.T) {
 func TestEmReadsTheFinalFontSize(t *testing.T) {
 	width := func(css string) float32 {
 		_, texts := sketch(t, `<text x="0" y="40" style="`+css+`">a b</text>`)
-		w, _ := texts[0].text.Size()
+		w := texts[0].text.Width
 		return w
 	}
 	for _, prop := range []string{"letter-spacing", "word-spacing"} {
@@ -370,8 +369,8 @@ func TestABadValueKeepsTheGoodOne(t *testing.T) {
 	if paths[0].path.Contains(0.5, 0.5) {
 		t.Error("a bad rx squared the corner the good one rounded")
 	}
-	kept, _ := texts[0].text.Size()
-	want, _ := texts[1].text.Size()
+	kept := texts[0].text.Width
+	want := texts[1].text.Width
 	if kept != want {
 		t.Errorf("text %v wide after a bad font size, want %v", kept, want)
 	}
@@ -398,8 +397,8 @@ func TestOnlyCSSNumbersCount(t *testing.T) {
 	if paths[0].fill.A != 128 {
 		t.Errorf("alpha %d, want 128: inf is no CSS number", paths[0].fill.A)
 	}
-	spaced, _ := texts[0].text.Size()
-	plain, _ := texts[1].text.Size()
+	spaced := texts[0].text.Width
+	plain := texts[1].text.Width
 	if abs(spaced-plain-20) > 0.5 {
 		t.Errorf("%v wide against %v, want 20 more for a space and a no-break space", spaced, plain)
 	}
@@ -409,8 +408,8 @@ func TestCSSWideKeywordsDrop(t *testing.T) {
 	paths, texts := sketch(t, `<g font-family="monospace" font-size="20" fill="red" opacity="0.5">`+
 		`<text x="0" y="20" style="font-family:inherit;font-size:initial;fill:unset;opacity:revert">mmmm</text>`+
 		`<text x="0" y="40">mmmm</text><rect width="9" height="9" style="stroke-width:inherit;rx:initial"/></g>`)
-	kept, _ := texts[0].text.Size()
-	want, _ := texts[1].text.Size()
+	kept := texts[0].text.Width
+	want := texts[1].text.Width
 	if kept != want || texts[0].fill != texts[1].fill || len(paths) != 1 {
 		t.Errorf("text %v wide in %v, want %v in %v: a CSS-wide keyword leaves the earlier value", kept, texts[0].fill, want, texts[1].fill)
 	}

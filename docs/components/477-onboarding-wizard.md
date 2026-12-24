@@ -9,15 +9,11 @@
 ## 最小示例
 
 ```go
-step := 0
-steps := []account.WizardStep{{Title: "Welcome"}, {Title: "Pick a theme"}, {Title: "Done"}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if account.OnboardingWizard(c, &step, steps, account.OnboardingWizardOptions{}).Finished() {
-		fmt.Println("onboarded")
-	}
-}
-ui.Render(view, 400, 300, 1)
+step := ui.NewSignal(0)
+steps := []account.WizardStep{{ID: "welcome", Title: "Welcome"}, {ID: "theme", Title: "Pick a theme"}, {ID: "done", Title: "Done"}}
+render(func() {
+	account.OnboardingWizard(step, steps, account.OnboardingWizardOptions{OnFinish: func() { fmt.Println("onboarded") }})
+})
 ```
 
 ## 参数

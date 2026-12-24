@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package chart
 
 import (
@@ -8,9 +6,11 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
+	"github.com/ELY-Open-Source/MujicaUI/internal/snaptest"
 )
 
 func samplePoints() ([]QuotePoint, time.Time, time.Time) {
@@ -25,11 +25,10 @@ func samplePoints() ([]QuotePoint, time.Time, time.Time) {
 
 func TestLineQuoteChartReadoutAverageSessions(t *testing.T) {
 	pts, open, closeAt := samplePoints()
-	var res ChartResult
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		res = LineQuoteChart(c, pts, LineQuoteChartOptions{Frame: ChartFrame{Label: "AAPL"}, PrevClose: 100, RegularOpen: open, RegularClose: closeAt})
-	}, 800, 400)
+	point := -1
+	tt := snaptest.Open(t, 800, 400, core.Settings{}, ui.TesterOptions{}, func() {
+		LineQuoteChart(pts, LineQuoteChartOptions{Frame: ChartFrame{Label: "AAPL", OnPoint: func(i int) { point = i }}, PrevClose: 100, RegularOpen: open, RegularClose: closeAt})
+	})
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyRight)
 	var pv, v float64
@@ -51,29 +50,22 @@ func TestLineQuoteChartReadoutAverageSessions(t *testing.T) {
 			last = s
 		}
 	}
-	if !strings.HasSuffix(last, "After hours") || res.Point != len(pts)-1 {
+	if !strings.HasSuffix(last, "After hours") || point != len(pts)-1 {
 		t.Fatalf("last readout %q", last)
 	}
-	for name, o := range map[string]LineQuoteChartOptions{
+	for _, o := range map[string]LineQuoteChartOptions{
 		"prev close": {Frame: ChartFrame{Label: "x"}},
 		"half bound": {Frame: ChartFrame{Label: "x"}, PrevClose: 1, RegularOpen: open},
 	} {
-		func() {
-			defer func() {
-				if recover() == nil {
-					t.Errorf("%s: no panic", name)
-				}
-			}()
-			ui.NewTester(func(c *ui.Context) { core.Use(c, core.Settings{}); LineQuoteChart(c, pts, o) }, 300, 200)
-		}()
+		marketsPanic(t, func() { LineQuoteChart(pts, o) })
 	}
 }
 
 func TestLineQuoteChartSnapshot(t *testing.T) {
 	pts, open, closeAt := samplePoints()
-	snapshot(t, "line_quote_chart", 680, 340, func(c *ui.Context) {
-		ui.Column(c).Padding(12).Children(func() {
-			LineQuoteChart(c, pts, LineQuoteChartOptions{Frame: ChartFrame{Label: "AAPL", Height: 260}, PrevClose: 100, RegularOpen: open, RegularClose: closeAt})
+	snapshot(t, "line_quote_chart", 680, 340, func() {
+		ui.Column().Style(s.Padding(12)).Children(func() {
+			LineQuoteChart(pts, LineQuoteChartOptions{Frame: ChartFrame{Label: "AAPL", Height: 260}, PrevClose: 100, RegularOpen: open, RegularClose: closeAt})
 		})
 	})
 }

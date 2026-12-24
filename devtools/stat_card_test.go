@@ -1,33 +1,32 @@
-//go:build mujica_old
-
 package devtools
 
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/data"
 )
 
 func TestStatCardValueChangeTrend(t *testing.T) {
-	opts := StatCardOptions{Label: "Requests", Change: 0.124, HasChange: true, Trend: []float64{3, 5, 4, 8, 9}}
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		StatCard(c, "12,480", opts)
-	}, 400, 200)
+	change, has := ui.NewSignal(0.124), ui.NewSignal(true)
+	trend := []float64{3, 5, 4, 8, 9}
+	opts := StatCardOptions{Label: "Requests", Change: change.Get, HasChange: has.Get, Trend: func() []float64 { return trend }}
+	tt := showClean(t, 400, 200, func() {
+		StatCard("12,480", opts)
+	})
 	for _, s := range []string{"Requests", "12,480", "+12.4%"} {
 		if !tt.HasText(s) {
 			t.Fatalf("missing %q in %q", s, tt.Texts())
 		}
 	}
-	opts.Change = -0.05
+	change.Set(-0.05)
 	tt.Frame()
 	if !tt.HasText("-5.0%") {
 		t.Fatalf("fall: %q", tt.Texts())
 	}
-	opts.HasChange = false
+	has.Set(false)
 	tt.Frame()
 	if tt.HasText("-5.0%") {
 		t.Fatal("change shown without HasChange")
@@ -35,27 +34,23 @@ func TestStatCardValueChangeTrend(t *testing.T) {
 }
 
 func TestStatCardLoadingErrorSameSize(t *testing.T) {
-	status, retries := data.DataReady, 0
+	status, retries := ui.NewSignal(data.DataReady), 0
 	var h []float32
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).AlignItems(ui.Start).Children(func() {
-			r := StatCard(c, "42 ms", StatCardOptions{Label: "Latency", Status: status, Error: "timeout"})
-			h = append(h, r.Element.Bounds().H)
-			if r.Changed() {
-				retries++
-			}
+	tt := showClean(t, 400, 300, func() {
+		ui.Column().Style(s.Align(s.Start)).Children(func() {
+			r := StatCard("42 ms", StatCardOptions{Label: "Latency", Status: status.Get, Error: func() string { return "timeout" }, OnRetry: func() { retries++ }})
+			ui.AfterFrame(func() { h = append(h, r.Bounds().H) })
 		})
-	}, 400, 300)
+	})
 	tt.Frame()
 	ready := h[len(h)-1]
-	status = data.DataLoading
+	status.Set(data.DataLoading)
 	tt.Frame()
 	tt.Frame()
 	if !tt.HasText("Loading") || h[len(h)-1] != ready {
 		t.Fatalf("loading: %q height %v vs %v", tt.Texts(), h[len(h)-1], ready)
 	}
-	status = data.DataFailed
+	status.Set(data.DataFailed)
 	tt.Frame()
 	tt.Frame()
 	if !tt.HasText("timeout") || h[len(h)-1] != ready {
@@ -68,27 +63,24 @@ func TestStatCardLoadingErrorSameSize(t *testing.T) {
 }
 
 func TestStatCardSnapshot(t *testing.T) {
-	snapshot(t, "stat_card", 720, 150, func(c *ui.Context) {
-		ui.Row(c).Padding(16).Gap(12).Children(func() {
-			StatCard(c, "12,480", StatCardOptions{Label: "Requests", Change: 0.124, HasChange: true, Trend: []float64{3, 5, 4, 8, 6, 9}})
-			StatCard(c, "182 ms", StatCardOptions{Label: "p95 latency", Change: 0.08, HasChange: true, LowerIsBetter: true, Trend: []float64{120, 140, 130, 182}})
-			StatCard(c, "", StatCardOptions{Label: "Errors", Status: data.DataFailed, Error: "Source unreachable"})
+	snapshot(t, "stat_card", 720, 150, func() {
+		ui.Row().Style(s.Padding(16), s.Gap(12)).Children(func() {
+			StatCard("12,480", StatCardOptions{Label: "Requests", Change: fixedFunc(0.124), HasChange: fixedFunc(true), Trend: fixedFunc([]float64{3, 5, 4, 8, 6, 9})})
+			StatCard("182 ms", StatCardOptions{Label: "p95 latency", Change: fixedFunc(0.08), HasChange: fixedFunc(true), LowerIsBetter: true, Trend: fixedFunc([]float64{120, 140, 130, 182})})
+			StatCard("", StatCardOptions{Label: "Errors", Status: fixedFunc(data.DataFailed), Error: fixedFunc("Source unreachable")})
 		})
 	})
 }
 
 func TestStatCardDisabledRetryAndKeyboardTrend(t *testing.T) {
-	status := data.DataReady
-	disabled := false
+	status := ui.NewSignal(data.DataReady)
+	disabled := ui.NewSignal(false)
 	retries := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Disabled(disabled).Children(func() {
-			if StatCard(c, "42", StatCardOptions{Label: "CPU", Trend: []float64{1, 4, 2}, Status: status, Error: "offline"}).Changed() {
-				retries++
-			}
+	tt := showClean(t, 400, 200, func() {
+		ui.Column().Disabled(disabled).Children(func() {
+			StatCard("42", StatCardOptions{Label: "CPU", Trend: fixedFunc([]float64{1, 4, 2}), Status: status.Get, Error: fixedFunc("offline"), OnRetry: func() { retries++ }})
 		})
-	}, 400, 200)
+	})
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyEnd)
 	announced := false
@@ -98,7 +90,8 @@ func TestStatCardDisabledRetryAndKeyboardTrend(t *testing.T) {
 	if !announced || !tt.HasText("2") {
 		t.Fatalf("trend boundary readout: %q", tt.Texts())
 	}
-	status, disabled = data.DataFailed, true
+	status.Set(data.DataFailed)
+	disabled.Set(true)
 	tt.Frame()
 	_ = tt.Click("Retry")
 	tt.Key(0, ui.KeyEnter)
@@ -108,10 +101,22 @@ func TestStatCardDisabledRetryAndKeyboardTrend(t *testing.T) {
 }
 
 func TestStatCardTextScaleKeepsCardHeight(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) { core.Use(c, core.Settings{}); StatCard(c, "42", StatCardOptions{Label: "CPU"}) }, 600, 350)
+	tt := showClean(t, 600, 350, func() { StatCard("42", StatCardOptions{Label: "CPU"}) })
 	tt.SetPreferences(ui.Preferences{TextScale: 2, ReduceMotion: true})
 	bounds, ok := tt.Find("CPU")
 	if !ok || bounds.H < 232 {
 		t.Fatalf("scaled card height %v", bounds.H)
+	}
+}
+
+func fixedFunc[T any](v T) func() T { return func() T { return v } }
+
+func TestStatCardFollowsValue(t *testing.T) {
+	value := ui.NewSignal("1")
+	tt := showClean(t, 400, 200, func() { StatCard(value, StatCardOptions{Label: "CPU"}) })
+	value.Set("97")
+	tt.Frame()
+	if !tt.HasText("97") {
+		t.Fatalf("new value: %q", tt.Texts())
 	}
 }

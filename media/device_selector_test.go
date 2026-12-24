@@ -1,13 +1,13 @@
-//go:build mujica_old
-
 package media
 
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
+	"github.com/ELY-Open-Source/MujicaUI/internal/snaptest"
 )
 
 var deviceTestList = MediaDevices{
@@ -16,20 +16,17 @@ var deviceTestList = MediaDevices{
 	Speakers:    []MediaDevice{{"s1", "Headphones"}},
 }
 
-func deviceTester(sel *DeviceSelection, devices MediaDevices, disabled bool, n *int) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Padding(20).Width(420).Children(func() {
-			if DeviceSelector(c, sel, devices, DeviceSelectorOptions{Disabled: disabled}).Changed() {
-				*n++
-			}
+func deviceTester(t *testing.T, sel *ui.Signal[DeviceSelection], devices MediaDevices, disabled bool, n *int) *ui.Tester {
+	return snaptest.Open(t, 500, 400, core.Settings{}, ui.TesterOptions{}, func() {
+		ui.Column().Style(s.Padding(20), s.Width(420)).Disabled(disabled).Children(func() {
+			DeviceSelector(sel, fixed(devices)).OnChange(func() { *n++ })
 		})
-	}, 500, 400)
+	})
 }
 
 func TestDeviceSelectorChoose(t *testing.T) {
-	sel, n := DeviceSelection{Microphone: "m1"}, 0
-	tt := deviceTester(&sel, deviceTestList, false, &n)
+	sel, n := ui.NewSignal(DeviceSelection{Microphone: "m1"}), 0
+	tt := deviceTester(t, sel, deviceTestList, false, &n)
 	if !tt.HasText("Built-in Microphone") || !tt.HasText("No devices found") {
 		t.Fatalf("texts %v", tt.Texts())
 	}
@@ -39,40 +36,46 @@ func TestDeviceSelectorChoose(t *testing.T) {
 	if err := tt.Click("Studio Mic"); err != nil {
 		t.Fatal(err)
 	}
-	if sel.Microphone != "m2" || n != 1 {
-		t.Fatalf("selection %+v changes %d", sel, n)
+	if sel.Peek().Microphone != "m2" || n != 1 {
+		t.Fatalf("selection %+v changes %d", sel.Peek(), n)
+	}
+	sel.Set(DeviceSelection{Microphone: "m1"})
+	tt.Frame()
+	if !tt.HasText("Built-in Microphone") || n != 1 {
+		t.Fatalf("the app's choice: texts %v changes %d", tt.Texts(), n)
 	}
 }
 
 func TestDeviceSelectorHidesNilListsAndDisabled(t *testing.T) {
-	sel, n := DeviceSelection{}, 0
-	tt := deviceTester(&sel, MediaDevices{Speakers: deviceTestList.Speakers}, true, &n)
+	sel, n := ui.NewSignal(DeviceSelection{}), 0
+	tt := deviceTester(t, sel, MediaDevices{Speakers: deviceTestList.Speakers}, true, &n)
 	if tt.HasText("Camera") || tt.HasText("Microphone") {
 		t.Fatalf("nil lists shown: %v", tt.Texts())
 	}
 	_ = tt.Click("Choose a device")
 	_ = tt.Click("Headphones")
-	if sel.Speaker != "" || n != 0 {
+	if sel.Peek().Speaker != "" || n != 0 {
 		t.Fatal("disabled selector chose")
 	}
 }
 
 func TestDeviceSelectorBadLists(t *testing.T) {
-	sel := DeviceSelection{}
-	mediaPanics(t, "duplicate", func(c *ui.Context) {
-		DeviceSelector(c, &sel, MediaDevices{Cameras: []MediaDevice{{"a", "A"}, {"a", "B"}}}, DeviceSelectorOptions{})
+	sel := ui.NewSignal(DeviceSelection{})
+	mediaPanics(t, "duplicate", func() {
+		DeviceSelector(sel, fixed(MediaDevices{Cameras: []MediaDevice{{"a", "A"}, {"a", "B"}}}))
 	})
-	gone := DeviceSelection{Camera: "x"}
-	mediaPanics(t, "unknown selection", func(c *ui.Context) {
-		DeviceSelector(c, &gone, MediaDevices{Cameras: []MediaDevice{{"a", "A"}}}, DeviceSelectorOptions{})
+	gone := ui.NewSignal(DeviceSelection{Camera: "x"})
+	mediaPanics(t, "unknown selection", func() {
+		DeviceSelector(gone, fixed(MediaDevices{Cameras: []MediaDevice{{"a", "A"}}}))
 	})
 }
 
 func TestDeviceSelectorSnapshot(t *testing.T) {
-	sel := DeviceSelection{Microphone: "m2", Speaker: "s1"}
-	snapshot(t, "device_selector", 460, 190, func(c *ui.Context) {
-		ui.Column(c).Padding(20).Width(420).Children(func() {
-			DeviceSelector(c, &sel, deviceTestList, DeviceSelectorOptions{})
+	sel := ui.NewSignal(DeviceSelection{Microphone: "m2", Speaker: "s1"})
+	devices := ui.NewSignalFunc(deviceTestList, nil)
+	snapshot(t, "device_selector", 460, 190, func() {
+		ui.Column().Style(s.Padding(20), s.Width(420)).Children(func() {
+			DeviceSelector(sel, devices.Get)
 		})
 	})
 }

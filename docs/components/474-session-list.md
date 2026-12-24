@@ -10,13 +10,9 @@
 
 ```go
 sessions := []account.Session{{ID: "s1", Device: "MacBook Pro", Current: true}, {ID: "s2", Device: "iPhone", Location: "Osaka"}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if id, ok := account.SessionList(c, sessions, account.SessionListOptions{}).Revoked(); ok {
-		fmt.Println("sign out", id)
-	}
-}
-ui.Render(view, 400, 300, 1)
+render(func() {
+	account.SessionList(sessions, func(id string) { fmt.Println("sign out", id) }, func() { fmt.Println("sign out others") })
+})
 ```
 
 ## 参数

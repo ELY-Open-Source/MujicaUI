@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package feedback
 
 import (
@@ -7,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -25,28 +24,30 @@ const (
 	ResultForbidden
 )
 
+// ResultAction is a next step a Result offers.
+type ResultAction struct {
+	// ID is required and unique within the list.
+	ID    string
+	Label string
+}
+
 // ResultOptions configure a Result.
 type ResultOptions struct {
 	Kind ResultKind
 	// Title uses the kind's built-in copy when empty.
 	Title       string
 	Description string
-	// Actions label the next steps; the first is the primary button.
-	Actions []string
-}
-
-// ResultResult is what a Result built and reported this frame.
-type ResultResult struct {
-	Element ui.Element
-	// Action is the index of the clicked action, -1 for none.
-	Action int
+	// Actions are the next steps; the first is the primary button.
+	Actions []ResultAction
+	// OnAction runs with the ID of the clicked action.
+	OnAction func(id string)
 }
 
 // Result shows a task outcome and reports the chosen next step; the caller navigates.
-func Result(c *ui.Context, opts ResultOptions) ResultResult {
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	var tone ui.Color
+func Result(opts ResultOptions) ui.Element {
+	k := core.Tokens()
+	u := core.Density().Unit()
+	var tone s.Color
 	var icon *ui.SVG
 	var key string
 	switch opts.Kind {
@@ -59,38 +60,41 @@ func Result(c *ui.Context, opts ResultOptions) ResultResult {
 	default:
 		panic(fmt.Sprintf("mujica: unknown ResultKind %d", int(opts.Kind)))
 	}
-	title := cmp.Or(opts.Title, core.Msg(c, key))
-	res := ResultResult{Action: -1}
-	res.Element = ui.Column(c).FillWidth().AlignItems(ui.Center).Gap(u*3).Padding(u*10, u*6).Role(ui.RoleGroup).Label(title)
-	res.Element.Children(func() {
-		ui.Icon(c, icon).Size(48, 48).TextColor(tone)
-		ui.Text(c, title).Font(theme.SerifFont).FontSize(core.FontSize(c, theme.H2Size)).TextColor(k.Text).TextAlign(ui.Center)
+	title := cmp.Or(opts.Title, core.Msg(key))
+	id := func(a ResultAction) string { return a.ID }
+	core.Unique(opts.Actions, id, fmt.Sprintf("mujica: Result %q", title))
+	root := ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(u*3), s.Padding(u*10, u*6)).Role(ui.RoleGroup).Label(title)
+	return root.Children(func() {
+		ui.Icon(icon).Style(s.Size(48, 48), s.TextColor(tone))
+		ui.Text(title).Style(s.Font(theme.SerifFont), s.FontSize(core.FontSize(theme.H2Size)), s.TextColor(k.Text), s.TextAlign(s.Center))
 		if opts.Description != "" {
-			ui.Text(c, opts.Description).TextColor(k.TextMuted).TextAlign(ui.Center).MaxWidth(420).LineHeight(theme.LineHeight)
+			ui.Text(opts.Description).Style(s.TextColor(k.TextMuted), s.TextAlign(s.Center), s.MaxWidth(420), s.LineHeight(theme.LineHeight))
 		}
-		resultOrnament(c, k)
+		resultOrnament()
 		if len(opts.Actions) == 0 {
 			return
 		}
-		ui.Row(c).Gap(u * 3).Wrap().Justify(ui.Center).Children(func() {
+		ui.Row().Style(s.Gap(u*3), s.Wrap(true), s.Justify(s.Center)).Children(func() {
 			for i, a := range opts.Actions {
 				v := input.Secondary
 				if i == 0 {
 					v = input.Primary
 				}
-				if input.Button(c, a, input.ButtonOptions{Variant: v}).Key(i).Clicked() {
-					slog.Debug("mujica: result action", "kind", opts.Kind, "index", i)
-					res.Action = i
-				}
+				input.Button(a.Label, func() {
+					slog.Debug("mujica: result action", "kind", opts.Kind, "id", a.ID)
+					if opts.OnAction != nil {
+						opts.OnAction(a.ID)
+					}
+				}, input.ButtonOptions{Variant: func() input.ButtonVariant { return v }})
 			}
 		})
 	})
-	return res
 }
 
 // resultOrnament draws two hairlines meeting a diamond, in ornament gold.
-func resultOrnament(c *ui.Context, k theme.Tokens) {
-	ui.Box(c).Size(160, 12).Role(ui.RoleNone).Draw(func(p *ui.Painter, r ui.Rect) {
+func resultOrnament() {
+	k := core.Tokens()
+	ui.Box().Style(s.Size(160, 12)).Role(ui.RoleNone).Draw(func(p *ui.Painter, r ui.Rect) {
 		internal.RuleDiamond(p, r, 9, 8, k.Ornament)
 	})
 }

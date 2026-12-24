@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package media
 
 import (
@@ -21,7 +19,7 @@ func mediaPanics(t *testing.T, name string, view func()) {
 			t.Errorf("%s: no panic", name)
 		}
 	}()
-	tt := ui.NewTester(func() { core.Use(func() core.Settings { return core.Settings{} }, view) }, 400, 300)
+	tt := ui.NewTester(func() { core.Use(nil, view) }, 400, 300)
 	tt.Frame()
 }
 

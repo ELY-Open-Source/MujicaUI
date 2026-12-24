@@ -1,14 +1,13 @@
-//go:build mujica_old
-
 package messaging
 
 import (
 	"fmt"
+	"math"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
@@ -45,8 +44,10 @@ type OnlineStatusOptions struct {
 }
 
 // OnlineStatus shows presence as a distinct shape plus its name.
-func OnlineStatus(c *ui.Context, p PresenceStatus, opts OnlineStatusOptions) ui.Element {
-	name := core.Msg(c, p.key())
+func OnlineStatus(presence func() PresenceStatus, opts OnlineStatusOptions) ui.Element {
+	if presence == nil {
+		panic("mujica: OnlineStatus requires non-nil presence")
+	}
 	if opts.Size < 0 {
 		panic("mujica: OnlineStatus Size must not be negative")
 	}
@@ -54,26 +55,37 @@ func OnlineStatus(c *ui.Context, p PresenceStatus, opts OnlineStatusOptions) ui.
 	if size == 0 {
 		size = 10
 	}
-	k := core.Tokens(c)
-	row := ui.Row(c).Gap(core.Density(c).Unit() * 1.5).AlignItems(ui.Center).Shrink(0).Role(ui.RoleStatus).Label(name)
+	names := map[PresenceStatus]string{}
+	for p := PresenceOffline; p <= PresenceBusy; p++ {
+		names[p] = core.Msg(p.key())
+	}
+	name := func() string {
+		p := presence()
+		p.key()
+		return names[p]
+	}
+	k := core.Tokens()
+	row := ui.Row().Style(s.Gap(core.Density().Unit()*1.5), s.Align(s.Center), s.NoShrink(true)).Role(ui.RoleStatus).Label(name)
 	if opts.HideText {
 		row.Tooltip(name)
 	}
-	row.Children(func() {
-		ui.Box(c).Size(size, size).Shrink(0).Draw(func(p2 *ui.Painter, r ui.Rect) { presencePaint(p2, k, p, r) })
+	return row.Children(func() {
+		// The shape is remade as the presence changes, which repaints it.
+		ui.DynamicOn(presence, func(p PresenceStatus) {
+			ui.Box().Style(s.Size(size), s.NoShrink(true)).Draw(func(painter *ui.Painter, r ui.Rect) { presencePaint(painter, k, p, r) })
+		})
 		if !opts.HideText {
-			ui.Text(c, name).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted).SingleLine()
+			ui.Text(name).Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(k.TextMuted), s.SingleLine(true))
 		}
 	})
-	return row
 }
 
-func presencePaint(p *ui.Painter, k theme.Tokens, s PresenceStatus, r ui.Rect) {
-	cx, cy := internal.Snap(p, r.X+r.W/2), internal.Snap(p, r.Y+r.H/2)
+func presencePaint(p *ui.Painter, k theme.Tokens, status PresenceStatus, r ui.Rect) {
+	cx, cy := presenceSnap(p, r.X+r.W/2), presenceSnap(p, r.Y+r.H/2)
 	rad := r.W / 2
 	var disc ui.Path
 	disc.Circle(cx, cy, rad)
-	switch s {
+	switch status {
 	case PresenceOnline:
 		p.FillPath(&disc, k.Success)
 	case PresenceAway:
@@ -87,4 +99,10 @@ func presencePaint(p *ui.Painter, k theme.Tokens, s PresenceStatus, r ui.Rect) {
 	default:
 		p.StrokePath(&disc, max(1.5, rad*0.3), k.TextMuted)
 	}
+}
+
+// presenceSnap rounds v to a quarter pixel, so small shapes paint alike wherever they sit.
+func presenceSnap(p *ui.Painter, v float32) float32 {
+	g := 4 * p.Scale()
+	return float32(math.Round(float64(v*g))) / g
 }

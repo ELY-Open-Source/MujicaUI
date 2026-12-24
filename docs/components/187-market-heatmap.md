@@ -7,16 +7,13 @@
 ## 最小示例
 
 ```go
-var path []string
+path := ui.NewSignalFunc([]string(nil), slices.Equal[[]string])
 root := chart.HeatNode{Name: "Market", Children: []chart.HeatNode{{Name: "Technology", Children: []chart.HeatNode{{Name: "AAPL", Cap: 3000, Change: 1.2}, {Name: "MSFT", Cap: 2800, Change: -0.6}}}, {Name: "Energy", Cap: 450, Change: -2.1}}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := chart.MarketHeatmap(c, &path, root, chart.MarketHeatmapOptions{Frame: chart.ChartFrame{Label: "Market"}})
-	if r.Changed() || r.ValueChanged() || r.Retried() {
-		fmt.Println(path, r.Point)
-	}
+view := func() {
+	heat := chart.MarketHeatmap(path, func() chart.HeatNode { return root }, chart.MarketHeatmapOptions{Frame: chart.ChartFrame{Label: "Market"}})
+	heat.OnChange(func() { fmt.Println(path.Peek()) })
 }
-ui.Render(view, 960, 440, 1)
+ui.Render(func() { core.Use(nil, view) }, 960, 440, 1)
 ```
 
 ## 参数

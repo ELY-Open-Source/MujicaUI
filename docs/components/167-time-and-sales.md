@@ -9,13 +9,12 @@
 ## 最小示例
 
 ```go
-var state finance.TimeAndSalesState
-trades := []finance.TradePrint{{ID: "1", Time: time.Now(), Price: 100.01, Size: 300, Side: finance.SideBuy}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	finance.TimeAndSales(c, &state, trades, finance.TimeAndSalesOptions{LargeSize: 1000})
+paused := ui.NewSignal(false)
+trades := []finance.TradePrint{{ID: "1", Time: time.Date(2026, 10, 5, 9, 30, 0, 0, time.UTC), Price: 100.01, Size: 300, Side: finance.SideBuy}}
+view := func() {
+	finance.TimeAndSales(paused, trades, finance.TimeAndSalesOptions{LargeSize: 1000})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

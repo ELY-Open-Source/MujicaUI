@@ -1,10 +1,10 @@
-//go:build mujica_old
-
 package chart
 
 import (
+	"image"
 	"image/color"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -13,23 +13,35 @@ import (
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
+// tooltipBox spans the pixels of the panel's edge color, the only thing the view draws.
+func tooltipBox(tt *ui.Tester) ui.Rect {
+	tt.Advance(time.Second)
+	img := tt.Image()
+	want := toRGBA(theme.Light().Border)
+	box := image.Rectangle{}
+	for y := range img.Bounds().Dy() {
+		for x := range img.Bounds().Dx() {
+			if color.RGBAModel.Convert(img.At(x, y)).(color.RGBA) == want {
+				box = box.Union(image.Rect(x, y, x+1, y+1))
+			}
+		}
+	}
+	return ui.Rect{X: float32(box.Min.X), Y: float32(box.Min.Y), W: float32(box.Dx()), H: float32(box.Dy())}
+}
+
 func TestChartTooltipFlipsAtEdges(t *testing.T) {
-	var at [2]float32
-	var tip ui.Rect
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{Mode: core.Light})
-		tip = ChartTooltip(c, at[0], at[1], []ChartTooltipLine{{Text: "Lauds"}, {Text: "Pews 5", Color: theme.Light().Info, Shape: 1}}).Bounds()
-	}, 400, 300)
-	at = [2]float32{50, 50}
-	tt.Frame()
-	tt.Frame()
-	if tip.X != 62 || tip.Y != 62 || tip.W < 40 {
+	at := ui.NewSignal([2]float32{50, 50})
+	tt := ui.NewTester(used(func() {
+		ChartTooltip(func() (float32, float32) { p := at.Get(); return p[0], p[1] }, func() []ChartTooltipLine {
+			return []ChartTooltipLine{{Text: "Lauds"}, {Text: "Pews 5", Color: theme.Light().Info, Shape: 1}}
+		})
+	}), 400, 300)
+	if tip := tooltipBox(tt); tip.X != 62 || tip.Y != 62 || tip.W < 40 {
 		t.Fatalf("tooltip at %v", tip)
 	}
-	at = [2]float32{395, 295}
+	at.Set([2]float32{395, 295})
 	tt.Frame()
-	tt.Frame()
-	if tip.X+tip.W > 395-12+0.5 || tip.Y+tip.H > 295-12+0.5 {
+	if tip := tooltipBox(tt); tip.W < 40 || tip.X+tip.W > 395-12+0.5 || tip.Y+tip.H > 295-12+0.5 {
 		t.Fatalf("tooltip did not flip: %v", tip)
 	}
 	defer func() {
@@ -37,12 +49,12 @@ func TestChartTooltipFlipsAtEdges(t *testing.T) {
 			t.Fatal("no panic without lines")
 		}
 	}()
-	ui.NewTester(func(c *ui.Context) { core.Use(c, core.Settings{}); ChartTooltip(c, 0, 0, nil) }, 100, 100)
+	ui.NewTester(used(func() { ChartTooltip(func() (float32, float32) { return 0, 0 }, nil) }), 100, 100)
 }
 
 func TestChartTooltipFollowsFocusAndPointer(t *testing.T) {
-	h := &chartHarness{build: func(c *ui.Context) ChartResult {
-		return LineChart(c, lineSeries(), LineChartOptions{Frame: ChartFrame{Label: "Chapel"}})
+	h := &chartHarness{build: func(on func(int)) ui.Element {
+		return LineChart(lineSeries(), LineChartOptions{Frame: ChartFrame{Label: "Chapel", OnPoint: on}})
 	}}
 	tt := ui.NewTester(h.view, 520, 420)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
@@ -56,7 +68,7 @@ func TestChartTooltipFollowsFocusAndPointer(t *testing.T) {
 		t.Fatal("tooltip stayed after Escape")
 	}
 	b := h.box(tt)
-	tt.Move(b.X+b.W/2, b.Y+b.H/2)
+	tt.MoveTo(ui.Point{X: b.X + b.W/2, Y: b.Y + b.H/2})
 	if !tooltipShown(tt) {
 		t.Fatal("no tooltip under the pointer")
 	}
@@ -83,24 +95,23 @@ func tooltipShown(tt *ui.Tester) bool {
 }
 
 func TestChartTooltipSnapshot(t *testing.T) {
-	snapshot(t, "chart_tooltip", 320, 140, func(c *ui.Context) {
-		pal := internal.Palette(core.Tokens(c))
-		ChartTooltip(c, 20, 20, []ChartTooltipLine{{Text: "Lauds"}, {Text: "Pews 5", Color: pal[0]}, {Text: "Candles 2", Color: pal[1], Shape: 1}})
+	snapshot(t, "chart_tooltip", 320, 140, func() {
+		ChartTooltip(func() (float32, float32) { return 20, 20 }, func() []ChartTooltipLine {
+			pal := internal.Palette(core.Resolved())
+			return []ChartTooltipLine{{Text: "Lauds"}, {Text: "Pews 5", Color: pal[0]}, {Text: "Candles 2", Color: pal[1], Shape: 1}}
+		})
 	})
 }
 
 func TestChartTooltipFitsLongContent(t *testing.T) {
-	var b ui.Rect
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		lines := make([]ChartTooltipLine, 40)
-		for i := range lines {
-			lines[i].Text = "A very long series name that wraps across the tooltip panel"
-		}
-		b = ChartTooltip(c, 159, 99, lines).Bounds()
-	}, 160, 100)
-	tt.Frame()
-	if b.X < 4 || b.Y < 4 || b.X+b.W > 156 || b.Y+b.H > 96 {
+	lines := make([]ChartTooltipLine, 40)
+	for i := range lines {
+		lines[i].Text = "A very long series name that wraps across the tooltip panel"
+	}
+	tt := ui.NewTester(used(func() {
+		ChartTooltip(func() (float32, float32) { return 159, 99 }, func() []ChartTooltipLine { return lines })
+	}), 160, 100)
+	if b := tooltipBox(tt); b.W == 0 || b.X < 4 || b.Y < 4 || b.X+b.W > 156 || b.Y+b.H > 96 {
 		t.Fatalf("tooltip outside window: %v", b)
 	}
 }

@@ -1,12 +1,12 @@
-//go:build mujica_old
-
 package chart
 
 import (
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -67,46 +67,61 @@ func (r MarketRange) Bounds(now time.Time, loc *time.Location) (from, to time.Ti
 
 // TimeRangeSelectorOptions configure a TimeRangeSelector.
 type TimeRangeSelectorOptions struct {
-	Disabled bool
 	// Today marks the calendar's today; zero uses the clock.
 	Today core.Date
 }
 
 // TimeRangeSelector chooses presets and custom dates through keyboard-accessible controls.
-func TimeRangeSelector(c *ui.Context, value *MarketRange, opts TimeRangeSelectorOptions) core.ChoiceResult {
+func TimeRangeSelector(value *ui.Signal[MarketRange], opts TimeRangeSelectorOptions) ui.Element {
 	if value == nil {
 		panic("mujica: TimeRangeSelector needs a value")
 	}
-	if value.Preset < Range1D || value.Preset > RangeCustom {
-		panic(fmt.Sprintf("mujica: unknown RangePreset %d", value.Preset))
-	}
-	if value.Preset == RangeCustom && value.Custom.IsZero() {
-		panic("mujica: custom MarketRange without dates")
-	}
+	ui.Effect(func() {
+		v := value.Get()
+		if v.Preset < Range1D || v.Preset > RangeCustom {
+			panic(fmt.Sprintf("mujica: unknown RangePreset %d", v.Preset))
+		}
+		if v.Preset == RangeCustom && v.Custom.IsZero() {
+			panic("mujica: custom MarketRange without dates")
+		}
+	})
 	items := make([]input.ToggleItem[RangePreset], len(rangePresetNames)+1)
 	for i, n := range rangePresetNames {
 		items[i] = input.ToggleItem[RangePreset]{Value: RangePreset(i), Label: n}
 	}
-	items[len(items)-1] = input.ToggleItem[RangePreset]{Value: RangeCustom, Label: core.Msg(c, "time_range_selector.custom")}
-	changed := false
-	row := ui.Row(c).Gap(core.Density(c).Unit() * 2).AlignItems(ui.Center).Wrap().Disabled(opts.Disabled)
-	row.Children(func() {
-		sel := []RangePreset{value.Preset}
-		if input.ToggleGroup(c, &sel, items, input.ToggleGroupOptions{Label: core.Msg(c, "time_range_selector.label")}).Changed() && !row.IsDisabled() {
-			if sel[0] == RangeCustom && value.Custom.IsZero() {
-				today := core.DatetimeToday(c, opts.Today)
-				value.Custom = datetime.DateRange{Start: today.AddMonths(-1), End: today}
-			}
-			value.Preset, changed = sel[0], true
+	items[len(items)-1] = input.ToggleItem[RangePreset]{Value: RangeCustom, Label: core.Msg("time_range_selector.custom")}
+	row := ui.Row().Style(s.Gap(core.Density().Unit()*2), s.Align(s.Center), s.Wrap(true))
+	edit := func(v MarketRange) {
+		if v == value.Peek() {
+			return
 		}
-		if value.Preset == RangeCustom {
-			if datetime.DateRangePicker(c, &value.Custom, datetime.DateRangePickerOptions{Today: opts.Today, Max: core.DatetimeToday(c, opts.Today)}).Changed() {
-				changed = true
-			}
-		}
-	})
-	if changed {
-		slog.Debug("mujica: time_range_selector changed", "preset", value.Preset, "custom", value.Custom)
+		value.Set(v)
+		slog.Debug("mujica: time_range_selector changed", "preset", v.Preset, "custom", v.Custom)
+		row.SetChanged()
 	}
-	return core.NewChoiceResult(row, changed)
+	return row.Children(func() {
+		today := core.DatetimeToday(opts.Today)
+		sel := ui.NewSignalFunc([]RangePreset{value.Peek().Preset}, slices.Equal[[]RangePreset])
+		ui.Watch(func() RangePreset { return value.Get().Preset }, func(p, _ RangePreset) { sel.Set([]RangePreset{p}) })
+		group := input.ToggleGroup(sel, items, input.ToggleGroupOptions{Label: core.Msg("time_range_selector.label")})
+		group.OnChange(func() {
+			v := value.Peek()
+			v.Preset = sel.Peek()[0]
+			if v.Preset == RangeCustom && v.Custom.IsZero() {
+				now := today()
+				v.Custom = datetime.DateRange{Start: now.AddMonths(-1), End: now}
+			}
+			edit(v)
+		})
+		ui.Show(func() bool { return value.Get().Preset == RangeCustom }, func() {
+			custom := ui.NewSignal(value.Peek().Custom)
+			ui.Watch(func() datetime.DateRange { return value.Get().Custom }, func(r, _ datetime.DateRange) { custom.Set(r) })
+			picker := datetime.DateRangePicker(custom, datetime.DateRangePickerOptions{Today: opts.Today, Max: today})
+			picker.OnChange(func() {
+				v := value.Peek()
+				v.Custom = custom.Peek()
+				edit(v)
+			})
+		})
+	})
 }

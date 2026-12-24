@@ -1,12 +1,12 @@
-//go:build mujica_old
-
 package files
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -23,23 +23,19 @@ func transferSample() []QueuedTransfer {
 
 type transferProbe struct {
 	items    []QueuedTransfer
-	s        TransferQueueState
 	disabled bool
 	got      []string
 }
 
-func (p *transferProbe) view(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := TransferQueue(c, p.items, &p.s, TransferQueueOptions{Disabled: p.disabled})
-	r.Element.Height(380)
-	if r.Action != TransferNone {
-		p.got = append(p.got, fmt.Sprintf("%d:%s", r.Action, r.ID))
-	}
+func (p *transferProbe) view() {
+	TransferQueue(p.items, TransferQueueOptions{OnAction: func(a TransferAction, id string) {
+		p.got = append(p.got, fmt.Sprintf("%d:%s", a, id))
+	}}).Style(s.Height(380)).Disabled(p.disabled)
 }
 
 func TestTransferQueueActions(t *testing.T) {
 	p := &transferProbe{items: transferSample()}
-	tt := ui.NewTester(p.view, 560, 400)
+	tt := show(t, 560, 400, p.view)
 	for _, s := range []string{"1 in progress, 1 failed", "25% · 30.0 MB / 120.0 MB", "Paused at 25%", "Failed: network lost", "Done"} {
 		if !tt.HasText(s) {
 			t.Fatalf("missing %q in %q", s, tt.Texts())
@@ -61,7 +57,7 @@ func TestTransferQueueActions(t *testing.T) {
 
 func TestTransferQueueKeyboardAndDisabled(t *testing.T) {
 	p := &transferProbe{items: transferSample()}
-	tt := ui.NewTester(p.view, 560, 400)
+	tt := show(t, 560, 400, p.view)
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyEnter)
@@ -69,7 +65,7 @@ func TestTransferQueueKeyboardAndDisabled(t *testing.T) {
 		t.Fatalf("keyboard actions %v", p.got)
 	}
 	p = &transferProbe{items: transferSample(), disabled: true}
-	tt = ui.NewTester(p.view, 560, 400)
+	tt = show(t, 560, 400, p.view)
 	_ = tt.Click("Pause ledger.zip")
 	if len(p.got) != 0 {
 		t.Fatal("disabled queue acted")
@@ -77,7 +73,7 @@ func TestTransferQueueKeyboardAndDisabled(t *testing.T) {
 }
 
 func TestTransferQueueEmptyAndInvalid(t *testing.T) {
-	tt := ui.NewTester((&transferProbe{}).view, 560, 400)
+	tt := show(t, 560, 400, (&transferProbe{}).view)
 	if !tt.HasText("No transfers") {
 		t.Fatalf("texts %q", tt.Texts())
 	}
@@ -86,14 +82,13 @@ func TestTransferQueueEmptyAndInvalid(t *testing.T) {
 			t.Fatal("Done above Total did not panic")
 		}
 	}()
-	ui.NewTester((&transferProbe{items: []QueuedTransfer{{ID: "x", Done: 9, Total: 1}}}).view, 560, 400)
+	ui.NewTester(func() { core.Use(nil, (&transferProbe{items: []QueuedTransfer{{ID: "x", Done: 9, Total: 1}}}).view) }, 560, 400)
 }
 
 func TestTransferQueueSnapshot(t *testing.T) {
-	snapshot(t, "transfer_queue", 520, 330, func(c *ui.Context) {
-		p := ui.Local(c.Root(), "snap", func() *transferProbe { return &transferProbe{items: transferSample()} })
-		ui.Column(c).Padding(12).Children(func() {
-			TransferQueue(c, (*p).items, &(*p).s, TransferQueueOptions{}).Element.Height(306)
+	snapshot(t, "transfer_queue", 520, 330, func() {
+		ui.Column().Style(s.Padding(12)).Children(func() {
+			TransferQueue(transferSample(), TransferQueueOptions{}).Style(s.Height(306))
 		})
 	})
 }
@@ -103,12 +98,8 @@ func TestTransferQueueLargeAndRevision(t *testing.T) {
 	for i := range items {
 		items[i] = QueuedTransfer{ID: fmt.Sprint(i), Name: fmt.Sprintf("f-%d.txt", i), Status: TransferActive, Total: 100}
 	}
-	s := TransferQueueState{}
-	revision := uint64(0)
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		TransferQueue(c, items, &s, TransferQueueOptions{Revision: revision}).Element.Height(220)
-	}, 500, 250)
+	list := ui.NewSignalFunc(items, nil)
+	tt := show(t, 500, 250, func() { TransferQueue(list, TransferQueueOptions{}).Style(s.Height(220)) })
 	n := 0
 	for _, text := range tt.Texts() {
 		if strings.HasPrefix(text, "f-") {
@@ -118,10 +109,11 @@ func TestTransferQueueLargeAndRevision(t *testing.T) {
 	if n == 0 || n > 60 {
 		t.Fatalf("built %d transfers", n)
 	}
-	items[0].Status = TransferFailed
-	revision++
+	next := slices.Clone(items)
+	next[0].Status = TransferFailed
+	list.Set(next)
 	tt.Frame()
-	if !tt.HasText("99999 in progress, 1 failed") {
-		t.Fatalf("revised summary %d active %d failed", s.active, s.failed)
+	if !tt.HasText("99999 in progress, 1 failed") || !tt.HasText("Failed: ") {
+		t.Fatalf("revised texts %q", tt.Texts())
 	}
 }

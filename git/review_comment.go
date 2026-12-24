@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package git
 
 import (
@@ -8,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -36,97 +35,102 @@ type ReviewThread struct {
 type ReviewCommentOptions struct {
 	// TimeFormat lays out message times; empty means "2006-01-02 15:04".
 	TimeFormat string
-	Disabled   bool
+	// OnReply runs with the reply sent.
+	OnReply func(text string)
+	// OnResolve and OnReopen run on their buttons.
+	OnResolve, OnReopen func()
 }
 
-// ReviewCommentResult is a built ReviewComment and its events.
-type ReviewCommentResult struct {
-	Element            ui.Element
-	reply              string
-	resolved, reopened bool
-}
-
-// Replied returns the reply sent this frame.
-func (r ReviewCommentResult) Replied() (string, bool) { return r.reply, r.reply != "" }
-
-// Resolved reports the Resolve button this frame.
-func (r ReviewCommentResult) Resolved() bool { return r.resolved }
-
-// Reopened reports the Reopen button this frame.
-func (r ReviewCommentResult) Reopened() bool { return r.reopened }
-
-// ReviewComment shows a line's review thread; *draft is the reply.
-func ReviewComment(c *ui.Context, thread ReviewThread, draft *string, opts ReviewCommentOptions) ReviewCommentResult {
-	if thread.File == "" || thread.Line <= 0 || len(thread.Messages) == 0 {
-		panic("mujica: ReviewThread needs a File, a positive Line and a message")
+// ReviewComment shows a line's review thread; draft is the reply.
+func ReviewComment(thread func() ReviewThread, draft *ui.Signal[string], opts ReviewCommentOptions) ui.Element {
+	if thread == nil {
+		panic("mujica: ReviewComment requires non-nil thread")
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	small := core.FontSize(c, theme.CaptionSize)
+	if draft == nil {
+		panic("mujica: ReviewComment requires non-nil draft")
+	}
+	get := func() ReviewThread {
+		t := thread()
+		if t.File == "" || t.Line <= 0 || len(t.Messages) == 0 {
+			panic("mujica: ReviewThread needs a File, a positive Line and a message")
+		}
+		return t
+	}
+	ui.Untrack(get)
+	k := core.Tokens()
+	u := core.Density().Unit()
+	small := core.FontSize(theme.CaptionSize)
 	layout := gitTimeLayout(opts.TimeFormat)
-	card := ui.Column(c).AlignItems(ui.Stretch).Background(k.Surface).Border(theme.BorderWidth, k.Border).
-		Radius(theme.CardRadius).Disabled(opts.Disabled).Clip()
-	res := ReviewCommentResult{Element: card}
-	card.Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(u*2).Padding(u*2, u*3).Background(k.Background).FontSize(small).Children(func() {
-			ui.Icon(c, icons.Must("message-square")).Size(14, 14).TextColor(k.TextMuted)
-			ui.Text(c, fmt.Sprintf("%s:%d", thread.File, thread.Line)).Font(theme.MonoFont).SingleLine().Grow(1).MinWidth(0)
-			if thread.Resolved {
-				ui.Row(c).AlignItems(ui.Center).Gap(u).TextColor(k.Success).Children(func() {
-					ui.Icon(c, icons.Must("circle-check")).Size(14, 14)
-					ui.Text(c, core.Msg(c, "review_comment.resolved")).FontWeight(600)
+	card := ui.Column().Style(s.Align(s.Stretch), s.Background(k.Surface), s.BorderWidth(theme.BorderWidth), s.BorderColor(k.Border),
+		s.Radius(theme.CardRadius), s.Overflow(s.Clip))
+	resolved := func() bool { return get().Resolved }
+	act := func(event string, fn func()) {
+		t := get()
+		slog.Debug("mujica: review comment "+event, "file", t.File, "line", t.Line)
+		if fn != nil {
+			fn()
+		}
+	}
+	send := func() {
+		text := strings.TrimSpace(draft.Peek())
+		if text == "" {
+			return
+		}
+		draft.Set("")
+		card.SetChanged()
+		act("reply", func() {
+			if opts.OnReply != nil {
+				opts.OnReply(text)
+			}
+		})
+	}
+	secondary := func() input.ButtonVariant { return input.Secondary }
+	svg := func(name string) func() *ui.SVG { return func() *ui.SVG { return icons.Must(name) } }
+	return card.Children(func() {
+		ui.Row().Style(s.Align(s.Center), s.Gap(u*2), s.Padding(u*2, u*3), s.Background(k.Background), s.FontSize(small)).Children(func() {
+			ui.Icon(icons.Must("message-square")).Style(s.Size(14, 14), s.TextColor(k.TextMuted))
+			ui.Text(func() string { t := get(); return fmt.Sprintf("%s:%d", t.File, t.Line) }).
+				Style(s.Font(theme.MonoFont), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+			ui.Show(resolved, func() {
+				ui.Row().Style(s.Align(s.Center), s.Gap(u), s.TextColor(k.Success)).Children(func() {
+					ui.Icon(icons.Must("circle-check")).Style(s.Size(14, 14))
+					ui.Text(core.Msg("review_comment.resolved")).Style(s.FontWeight(600))
+				})
+			})
+		})
+		ui.Dynamic(func() {
+			for i, m := range get().Messages {
+				ui.Column().Style(s.Gap(u), s.Padding(u*3, u*4)).Children(func() {
+					if i > 0 {
+						ui.Box().Style(s.Height(1), s.Background(k.Border), s.Margin(0, 0, u*2, 0)).Role(ui.RoleNone)
+					}
+					ui.Row().Style(s.Align(s.Center), s.Gap(u*2)).Children(func() {
+						display.Avatar(m.Author, display.AvatarOptions{Size: 20})
+						ui.Text(m.Author).Style(s.FontWeight(600), s.SingleLine(true))
+						ui.Text(m.When.Format(layout)).Style(s.FontSize(small), s.TextColor(k.TextMuted), s.FontFeatures("tnum"))
+					})
+					ui.Text(m.Body)
 				})
 			}
 		})
-		for i, m := range thread.Messages {
-			ui.Column(c).Gap(u).Padding(u*3, u*4).Children(func() {
-				if i > 0 {
-					ui.Box(c).Height(1).Background(k.Border).Margin(0, 0, u*2, 0).Role(ui.RoleNone)
-				}
-				ui.Row(c).AlignItems(ui.Center).Gap(u * 2).Children(func() {
-					display.Avatar(c, m.Author, display.AvatarOptions{Size: 20})
-					ui.Text(c, m.Author).FontWeight(600).SingleLine()
-					ui.Text(c, m.When.Format(layout)).FontSize(small).TextColor(k.TextMuted).FontFeatures("tnum")
+		ui.Box().Style(s.Height(1), s.Background(k.Border)).Role(ui.RoleNone)
+		ui.Column().Style(s.Gap(u*2), s.Padding(u*3), s.Align(s.Stretch)).Children(func() {
+			ui.Show(resolved, func() {
+				ui.Row().Style(s.Justify(s.End)).Children(func() {
+					input.Button(core.Msg("review_comment.reopen"), func() { act("reopen", opts.OnReopen) },
+						input.ButtonOptions{Variant: secondary, Icon: svg("rotate-ccw")})
 				})
-				ui.Text(c, m.Body)
-			})
-		}
-		ui.Box(c).Height(1).Background(k.Border).Role(ui.RoleNone)
-		ui.Column(c).Gap(u * 2).Padding(u * 3).AlignItems(ui.Stretch).Children(func() {
-			if !thread.Resolved {
-				in := input.TextArea(c, draft, input.TextAreaOptions{Placeholder: core.Msg(c, "review_comment.placeholder"), Label: core.Msg(c, "review_comment.field"),
-					MinHeight: 56, MaxHeight: 160, Disabled: opts.Disabled})
-				send := in.Submitted()
-				ui.Row(c).Gap(u * 2).Justify(ui.End).Children(func() {
-					if input.Button(c, core.Msg(c, "review_comment.resolve"), input.ButtonOptions{Variant: input.Secondary, Icon: icons.Must("check"), Disabled: opts.Disabled}).Clicked() {
-						res.resolved = true
-					}
-					if input.Button(c, core.Msg(c, "review_comment.reply"), input.ButtonOptions{Icon: icons.Must("reply"), Disabled: opts.Disabled || strings.TrimSpace(*draft) == ""}).Clicked() {
-						send = true
-					}
+			}, func() {
+				field, _ := input.TextArea(draft, input.TextAreaOptions{Placeholder: core.Msg("review_comment.placeholder"),
+					Label: core.Msg("review_comment.field"), MinHeight: 56, MaxHeight: 160, OnSubmit: send})
+				field.OnChange(func() { card.SetChanged() })
+				ui.Row().Style(s.Gap(u*2), s.Justify(s.End)).Children(func() {
+					input.Button(core.Msg("review_comment.resolve"), func() { act("resolve", opts.OnResolve) },
+						input.ButtonOptions{Variant: secondary, Icon: svg("check")})
+					input.Button(core.Msg("review_comment.reply"), send, input.ButtonOptions{Icon: svg("reply")}).
+						Disabled(func() bool { return strings.TrimSpace(draft.Get()) == "" })
 				})
-				if send && !card.IsDisabled() && strings.TrimSpace(*draft) != "" {
-					res.reply, *draft = strings.TrimSpace(*draft), ""
-				}
-				return
-			}
-			ui.Row(c).Justify(ui.End).Children(func() {
-				if input.Button(c, core.Msg(c, "review_comment.reopen"), input.ButtonOptions{Variant: input.Secondary, Icon: icons.Must("rotate-ccw"), Disabled: opts.Disabled}).Clicked() {
-					res.reopened = true
-				}
 			})
 		})
 	})
-	if card.IsDisabled() {
-		res.resolved, res.reopened = false, false
-	}
-	switch {
-	case res.reply != "":
-		slog.Debug("mujica: review comment reply", "file", thread.File, "line", thread.Line)
-	case res.resolved:
-		slog.Debug("mujica: review comment resolve", "file", thread.File, "line", thread.Line)
-	case res.reopened:
-		slog.Debug("mujica: review comment reopen", "file", thread.File, "line", thread.Line)
-	}
-	return res
 }

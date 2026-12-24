@@ -7,16 +7,18 @@
 ## 最小示例
 
 ```go
-var state finance.WatchlistState
-groups := []finance.WatchGroup{{Name: "Technology", Items: []finance.WatchItem{{Symbol: "AAPL", Name: "Apple", Price: 227.5, Change: 2.7, ChangePercent: 1.2}}}, {Name: "Energy", Items: []finance.WatchItem{{Symbol: "XOM", Price: 117.4}}}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := finance.Watchlist(c, &state, groups, finance.WatchlistOptions{})
-	if r.Changed || r.Submitted || r.Moved {
-		fmt.Println(state.Selected, r.Rows, r.To)
-	}
+selected := ui.NewSignal("")
+groups := []finance.WatchGroup{
+	{ID: "tech", Name: "Technology", Items: []finance.WatchItem{{ID: "AAPL", Symbol: "AAPL", Name: "Apple", Price: 227.5, Change: 2.7, ChangePercent: 1.2}}},
+	{ID: "energy", Name: "Energy", Items: []finance.WatchItem{{ID: "XOM", Symbol: "XOM", Price: 117.4}}},
 }
-ui.Render(view, 960, 440, 1)
+view := func() {
+	finance.Watchlist(selected, groups, finance.WatchlistOptions{
+		OnSubmit: func(item finance.WatchItem) { fmt.Println("open", item.Symbol) },
+		OnMove:   func(rows []int, to int) { fmt.Println("move", rows, to) },
+	}).OnChange(func() { fmt.Println(selected.Peek()) })
+}
+ui.Render(func() { core.Use(nil, view) }, 960, 440, 1)
 ```
 
 ## 参数

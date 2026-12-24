@@ -7,13 +7,12 @@
 ## 最小示例
 
 ```go
-lines := []code.LogLine{{Level: code.LogInfo, Text: "court opened"}, {Level: code.LogError, Text: "seal missing"}}
-var state code.LogViewerState
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	code.LogViewer(c, lines, &state, code.LogViewerOptions{}).Element.Height(240)
+lines := []code.LogLine{{ID: "1", Level: code.LogInfo, Text: "court opened"}, {ID: "2", Level: code.LogError, Text: "seal missing"}}
+hidden, query, follow := ui.NewSignal([4]bool{}), ui.NewSignal(""), ui.NewSignal(true)
+view := func() {
+	code.LogViewer(lines, hidden, query, follow).Style(s.Height(240))
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

@@ -1,38 +1,31 @@
-//go:build mujica_old
-
 package finance
 
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 func TestBidAskBarShares(t *testing.T) {
-	bid, ask := 620.0, 380.0
-	tt := tradingTester(core.GreenUp, 400, 100, func(c *ui.Context) {
-		ui.Box(c).Width(300).Children(func() { BidAskBar(c, bid, ask, BidAskBarOptions{}) })
+	bid, ask := ui.NewSignal(620.0), ui.NewSignal(380.0)
+	tt := chatTester(t, 400, 100, func() {
+		ui.Box().Style(s.Width(300)).Children(func() { BidAskBar(bid, ask, BidAskBarOptions{}) })
 	})
 	if !tt.HasText("Buy 62.0% · 620") || !tt.HasText("380 · Sell 38.0%") {
 		t.Fatalf("texts %q", tt.Texts())
 	}
-	bid, ask = 0, 0
+	bid.Set(0)
+	ask.Set(0)
 	tt.Frame()
 	if !tt.HasText("Buy 50.0% · 0") {
 		t.Fatalf("empty: %q", tt.Texts())
 	}
-	defer func() {
-		if recover() == nil {
-			t.Fatal("negative volume accepted")
-		}
-	}()
-	tradingTester(core.GreenUp, 100, 100, func(c *ui.Context) { BidAskBar(c, -1, 2, BidAskBarOptions{}) })
+	marketsPanic(t, func() { BidAskBar(-1.0, 2.0, BidAskBarOptions{}) })
 }
 
 func TestBidAskBarSnapshot(t *testing.T) {
-	snapshot(t, "bid_ask_bar", 340, 80, func(c *ui.Context) {
-		ui.Column(c).Padding(20).Children(func() { BidAskBar(c, 6234, 3820, BidAskBarOptions{}) })
+	snapshot(t, "bid_ask_bar", 340, 80, func() {
+		ui.Column().Style(s.Padding(20)).Children(func() { BidAskBar(6234.0, 3820.0, BidAskBarOptions{}) })
 	})
 }

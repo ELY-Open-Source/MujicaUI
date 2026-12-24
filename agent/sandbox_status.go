@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package agent
 
 import (
@@ -7,6 +5,7 @@ import (
 	"math"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -47,58 +46,103 @@ type SandboxStatusOptions struct {
 }
 
 // SandboxStatus shows sandbox state, resources and time left.
-func SandboxStatus(c *ui.Context, info SandboxInfo, opts SandboxStatusOptions) ui.Element {
-	agent := map[SandboxState]AgentState{SandboxStarting: AgentPlanning, SandboxRunning: AgentRunning, SandboxStopped: AgentSkipped, SandboxFailed: AgentFailed}
-	state, ok := agent[info.State]
-	if !ok {
-		panic(fmt.Sprintf("mujica: unknown SandboxState %d", int(info.State)))
+func SandboxStatus(info func() SandboxInfo, opts SandboxStatusOptions) ui.Element {
+	if info == nil {
+		panic("mujica: SandboxStatus requires non-nil info")
 	}
-	for _, r := range info.Resources {
-		if r.Name == "" || !(r.Limit > 0) || r.Used < 0 || math.IsNaN(r.Used) || r.Used > r.Limit {
-			panic(fmt.Sprintf("mujica: SandboxStatus resource %q needs a name and 0 <= Used <= Limit", r.Name))
+	states := [...]AgentState{AgentPlanning, AgentRunning, AgentSkipped, AgentFailed}
+	now := ui.NewMemoFunc(func() SandboxInfo {
+		v := info()
+		if v.State < SandboxStarting || v.State > SandboxFailed {
+			panic(fmt.Sprintf("mujica: unknown SandboxState %d", int(v.State)))
 		}
-	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	word := core.Msg(c, "sandbox_status."+[...]string{"starting", "running", "stopped", "failed"}[info.State])
-	card := AgentCard(c).Label(info.Name + ", " + word)
-	card.Children(func() {
-		ui.Row(c).Gap(u * 2).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, info.Name).FontWeight(600).SingleLine().Grow(1).Shrink(1)
-			AgentStatus(c, state, AgentStatusOptions{Label: word, Still: opts.Still})
-		})
-		for _, r := range info.Resources {
-			frac := r.Used / r.Limit
-			ui.Column(c).Gap(u).Children(func() {
-				ui.Row(c).Gap(u * 2).AlignItems(ui.Center).Children(func() {
-					AgentCaption(c, r.Name).Grow(1)
-					if frac >= 0.9 {
-						ui.Icon(c, icons.Must("triangle-alert")).Size(12, 12).TextColor(k.Warning).Label(core.Msg(c, "sandbox_status.high"))
-					}
-					ui.Text(c, fmt.Sprintf("%s / %s %s", SandboxNum(r.Used), SandboxNum(r.Limit), r.Unit)).
-						FontSize(core.FontSize(c, theme.CaptionSize)).FontFeatures("tnum").TextColor(k.Text)
-				})
-				agentBar(c, frac, fmt.Sprintf("%s %.0f%%", r.Name, frac*100))
-			})
-		}
-		if !info.Expires.IsZero() && info.State != SandboxStopped && info.State != SandboxFailed {
-			left := info.Expires.Sub(c.Now())
-			text := core.Msg(c, "sandbox_status.expired")
-			if left > 0 {
-				text = fmt.Sprintf(core.Msg(c, "sandbox_status.left"), AgentDuration(left.Truncate(time.Second)))
-				wait := left % time.Second
-				if wait == 0 {
-					wait = time.Second
-				}
-				c.After(wait)
+		for _, r := range v.Resources {
+			if r.Name == "" || !(r.Limit > 0) || r.Used < 0 || math.IsNaN(r.Used) || r.Used > r.Limit {
+				panic(fmt.Sprintf("mujica: SandboxStatus resource %q needs a name and 0 <= Used <= Limit", r.Name))
 			}
-			ui.Row(c).Gap(u * 1.5).AlignItems(ui.Center).Role(ui.RoleStatus).Label(text).Children(func() {
-				ui.Icon(c, icons.Must("clock")).Size(14, 14).TextColor(k.TextMuted)
-				AgentCaption(c, text)
-			})
 		}
+		return v
+	}, nil)
+	k := core.Tokens()
+	u := core.Density().Unit()
+	words := [...]string{core.Msg("sandbox_status.starting"), core.Msg("sandbox_status.running"),
+		core.Msg("sandbox_status.stopped"), core.Msg("sandbox_status.failed")}
+	word := func() string { return words[now.Get().State] }
+	name := func() string { return now.Get().Name }
+	// Resources of one name are told apart by their turn.
+	type resource struct {
+		name string
+		turn int
+	}
+	resources := func() []resource {
+		seen := map[string]int{}
+		out := make([]resource, 0, len(now.Get().Resources))
+		for _, r := range now.Get().Resources {
+			out = append(out, resource{r.Name, seen[r.Name]})
+			seen[r.Name]++
+		}
+		return out
+	}
+	expires := func() time.Time {
+		v := now.Get()
+		if v.State == SandboxStopped || v.State == SandboxFailed {
+			return time.Time{}
+		}
+		return v.Expires
+	}
+	left := agentCountdown(expires, true, nil)
+	expired, format := core.Msg("sandbox_status.expired"), core.Msg("sandbox_status.left")
+	text := func() string {
+		if rest := left(); rest > 0 {
+			return fmt.Sprintf(format, AgentDuration(rest.Truncate(time.Second)))
+		}
+		return expired
+	}
+	card := AgentCard().Label(func() string { return name() + ", " + word() })
+	return card.Children(func() {
+		ui.Row().Style(s.Gap(u*2), s.Align(s.Center)).Children(func() {
+			ui.Text(name).Style(s.FontWeight(600), s.SingleLine(true), s.Grow(1), s.Shrink(1))
+			ui.DynamicOn(func() SandboxState { return now.Get().State }, func(v SandboxState) {
+				AgentStatus(func() AgentState { return states[v] }, AgentStatusOptions{Label: words[v], Still: opts.Still})
+			})
+		})
+		ui.For(resources, func(r resource) resource { return r }, func(id resource) {
+			var last SandboxResource
+			read := func() SandboxResource {
+				turn := 0
+				for _, r := range now.Get().Resources {
+					if r.Name != id.name {
+						continue
+					}
+					if turn == id.turn {
+						last = r
+					}
+					turn++
+				}
+				return last
+			}
+			frac := func() float64 { return read().Used / read().Limit }
+			ui.Column().Style(s.Gap(u)).Children(func() {
+				ui.Row().Style(s.Gap(u*2), s.Align(s.Center)).Children(func() {
+					AgentCaption(id.name).Style(s.Grow(1))
+					ui.Show(func() bool { return frac() >= 0.9 }, func() {
+						ui.Icon(icons.Must("triangle-alert")).Style(s.Size(12, 12), s.TextColor(k.Warning)).Label(core.Msg("sandbox_status.high"))
+					})
+					ui.Text(func() string {
+						r := read()
+						return fmt.Sprintf("%s / %s %s", SandboxNum(r.Used), SandboxNum(r.Limit), r.Unit)
+					}).Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.FontFeatures("tnum"), s.TextColor(k.Text))
+				})
+				agentBar(frac, func() string { return fmt.Sprintf("%s %.0f%%", id.name, frac()*100) })
+			})
+		})
+		ui.Show(func() bool { return !expires().IsZero() }, func() {
+			ui.Row().Style(s.Gap(u*1.5), s.Align(s.Center)).Role(ui.RoleStatus).Label(text).Children(func() {
+				ui.Icon(icons.Must("clock")).Style(s.Size(14, 14), s.TextColor(k.TextMuted))
+				AgentCaption(text)
+			})
+		})
 	})
-	return card
 }
 
 // SandboxNum prints a resource amount with at most one decimal.

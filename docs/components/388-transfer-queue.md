@@ -8,10 +8,10 @@
 
 ```go
 items := []files.QueuedTransfer{{ID: "a", Name: "ledger.zip", Upload: true, Status: files.TransferActive, Done: 25, Total: 100}}
-var state files.TransferQueueState
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	files.TransferQueue(c, items, &state, files.TransferQueueOptions{}).Element.Height(240)
+view := func() {
+	core.Use(nil, func() {
+		files.TransferQueue(items, files.TransferQueueOptions{}).Style(s.Height(240))
+	})
 }
 ui.Render(view, 500, 300, 1)
 ```

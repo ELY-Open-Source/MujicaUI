@@ -1,11 +1,12 @@
-//go:build mujica_old
-
 package chart
 
 import (
+	"cmp"
 	"fmt"
 	"log/slog"
+	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -36,71 +37,113 @@ type MultiChartLayoutOptions struct {
 	Height float32
 }
 
-// MultiChartLayout builds 1, 2, 4, or 6 independent charts.
-func MultiChartLayout(c *ui.Context, state *MultiChartState, opts MultiChartLayoutOptions, cell func(i int, cell *ChartCell)) core.ChoiceResult {
+// multiChartColumns is the grid's width for each Count.
+var multiChartColumns = map[int]int{1: 1, 2: 2, 4: 2, 6: 3}
+
+// MultiChartLayout builds 1, 2, 4, or 6 independent charts; cell edits its cell's signal.
+func MultiChartLayout(state *ui.Signal[MultiChartState], opts MultiChartLayoutOptions, cell func(i int, cell *ui.Signal[ChartCell])) ui.Element {
 	if state == nil || cell == nil {
 		panic("mujica: MultiChartLayout needs a state and a cell builder")
-	}
-	root := ui.Column(c).Gap(core.Density(c).Unit() * 2).FillWidth()
-	if root.IsDisabled() {
-		copy := *state
-		state = &copy
 	}
 	if opts.Height < 0 {
 		panic("mujica: MultiChartLayout Height must be non-negative")
 	}
-	if state.Count == 0 {
-		state.Count = 1
-	}
-	cols := map[int]int{1: 1, 2: 2, 4: 2, 6: 3}[state.Count]
-	if cols == 0 {
-		panic(fmt.Sprintf("mujica: MultiChartLayout Count %d must be 1, 2, 4 or 6", state.Count))
-	}
-	if state.Active < 0 || state.Active >= state.Count {
-		panic(fmt.Sprintf("mujica: MultiChartLayout Active %d outside %d cells", state.Active, state.Count))
-	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	h := opts.Height
-	if h == 0 {
-		h = 480
-	}
-	changed := false
-	root.Children(func() {
-		sel := []int{state.Count}
+	count := func() int { return cmp.Or(state.Get().Count, 1) }
+	ui.Effect(func() {
+		n := count()
+		if multiChartColumns[n] == 0 {
+			panic(fmt.Sprintf("mujica: MultiChartLayout Count %d must be 1, 2, 4 or 6", n))
+		}
+		if a := state.Get().Active; a < 0 || a >= n {
+			panic(fmt.Sprintf("mujica: MultiChartLayout Active %d outside %d cells", a, n))
+		}
+	})
+	u := core.Density().Unit()
+	h := cmp.Or(opts.Height, 480)
+	root := ui.Column().Style(s.Gap(u*2), s.Width(s.Fill))
+	return root.Children(func() {
+		sel := ui.NewSignalFunc([]int{cmp.Or(state.Peek().Count, 1)}, slices.Equal[[]int])
+		ui.Watch(count, func(n, _ int) { sel.Set([]int{n}) })
 		var items []input.ToggleItem[int]
 		for _, n := range []int{1, 2, 4, 6} {
-			items = append(items, input.ToggleItem[int]{Value: n, Label: fmt.Sprint(n), Name: fmt.Sprintf(core.Msg(c, "multi_chart_layout.count"), n)})
+			items = append(items, input.ToggleItem[int]{Value: n, Label: fmt.Sprint(n), Name: fmt.Sprintf(core.Msg("multi_chart_layout.count"), n)})
 		}
-		ui.Row(c).Children(func() {
-			if input.ToggleGroup(c, &sel, items, input.ToggleGroupOptions{Label: core.Msg(c, "multi_chart_layout.label")}).Changed() {
-				state.Count, changed = sel[0], true
-				state.Active = min(state.Active, state.Count-1)
-				slog.Debug("mujica: multi_chart_layout count", "count", state.Count)
-			}
+		ui.Row().Children(func() {
+			group := input.ToggleGroup(sel, items, input.ToggleGroupOptions{Label: core.Msg("multi_chart_layout.label")})
+			group.OnChange(func() {
+				st := state.Peek()
+				st.Count = sel.Peek()[0]
+				st.Active = min(st.Active, st.Count-1)
+				state.Set(st)
+				slog.Debug("mujica: multi_chart_layout count", "count", st.Count)
+				root.SetChanged()
+			})
 		})
-		cols = map[int]int{1: 1, 2: 2, 4: 2, 6: 3}[state.Count]
-		rows := (state.Count + cols - 1) / cols
-		grid := ui.Box(c).Grid().Columns(cols).Gap(u * 2).Height(h).FillWidth()
+		grid := ui.Box().Style(s.Columns(func() s.TrackList { return s.Repeat(multiChartColumns[count()], s.Fr(1)) }),
+			s.Gap(u*2), s.Height(h), s.Width(s.Fill))
 		grid.Children(func() {
-			for i := range state.Count {
-				box := ui.Column(c.Key(i)).MinWidth(0).MinHeight(0).Height((h - u*2*float32(rows-1)) / float32(rows)).Padding(u * 2).
-					Background(k.Surface).Radius(theme.CardRadius).Clip().Role(ui.RoleGroup).
-					Label(fmt.Sprintf(core.Msg(c, "multi_chart_layout.cell"), i+1, state.Cells[i].Symbol))
-				if i == state.Active && state.Count > 1 {
-					box.Border(2, k.AccentText)
-					box.DrawOver(func(p *ui.Painter, r ui.Rect) { internal.Frame(p, r, 3, 5, k.Ornament) })
-				} else {
-					box.Border(theme.BorderWidth, k.Border)
+			cells := func() []int { return []int{0, 1, 2, 3, 4, 5}[:count()] }
+			ui.For(cells, func(i int) int { return i }, func(i int) {
+				height := func() float32 {
+					cols := multiChartColumns[count()]
+					rows := (count() + cols - 1) / cols
+					return (h - u*2*float32(rows-1)) / float32(rows)
 				}
-				if !box.IsDisabled() && (box.FocusWithin() || box.Clicked()) {
-					if state.Active != i {
-						state.Active, changed = i, true
-					}
-				}
-				box.Children(func() { cell(i, &state.Cells[i]) })
-			}
+				multiChartCell(root, state, i, height, cell)
+			})
 		})
 	})
-	return core.NewChoiceResult(root, changed)
+}
+
+// multiChartCell frames cell i and marks it active as it is used.
+func multiChartCell(root ui.Element, state *ui.Signal[MultiChartState], i int, height func() float32, cell func(int, *ui.Signal[ChartCell])) {
+	k := core.Tokens()
+	u := core.Density().Unit()
+	own := ui.NewSignal(state.Peek().Cells[i])
+	ui.Watch(func() ChartCell { return state.Get().Cells[i] }, func(v, _ ChartCell) { own.Set(v) })
+	ui.Watch(own.Get, func(v, _ ChartCell) {
+		st := state.Peek()
+		st.Cells[i] = v
+		state.Set(st)
+	})
+	active := func() bool { return state.Get().Active == i && state.Get().Count > 1 }
+	box := ui.Column().Role(ui.RoleGroup).
+		Label(func() string { return fmt.Sprintf(core.Msg("multi_chart_layout.cell"), i+1, own.Get().Symbol) })
+	box.Style(s.MinWidth(0), s.MinHeight(0), s.Height(height), s.Padding(u*2), s.Background(k.Surface), s.Radius(theme.CardRadius), s.Overflow(s.Clip),
+		s.BorderWidth(func() float32 {
+			if active() {
+				return 2
+			}
+			return theme.BorderWidth
+		}),
+		s.BorderColor(func() s.Color {
+			if active() {
+				return k.AccentText
+			}
+			return k.Border
+		}))
+	box.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		if st := state.Peek(); st.Active == i && st.Count > 1 {
+			internal.Frame(p, r, 3, 5, k.Ornament)
+		}
+	})
+	ui.Effect(func() {
+		active()
+		box.Repaint()
+	})
+	off := core.Disabled(box)
+	use := func() {
+		if st := state.Peek(); !off() && st.Active != i {
+			st.Active = i
+			state.Set(st)
+			root.SetChanged()
+		}
+	}
+	box.OnClick(use)
+	ui.Watch(box.FocusWithin, func(in, _ bool) {
+		if in {
+			use()
+		}
+	})
+	box.Children(func() { cell(i, own) })
 }

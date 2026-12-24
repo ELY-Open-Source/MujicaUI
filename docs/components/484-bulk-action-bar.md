@@ -7,15 +7,15 @@
 ## 最小示例
 
 ```go
-selected := 3
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := input.BulkActionBar(c, selected, input.BulkActionBarOptions{}, func() {
-		input.Button(c, "Archive", input.ButtonOptions{Variant: input.Secondary})
+selected := ui.NewSignal(3)
+view := func() {
+	core.Use(nil, func() {
+		input.BulkActionBar(selected.Get, func() {
+			input.Button("Archive", func() { log.Println("archive", selected.Peek()) }, input.ButtonOptions{
+				Variant: func() input.ButtonVariant { return input.Secondary },
+			})
+		}).OnChange(func() { selected.Set(0) })
 	})
-	if r.Changed() {
-		selected = 0
-	}
 }
 ```
 

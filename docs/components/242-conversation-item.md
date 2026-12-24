@@ -7,15 +7,13 @@
 ## 最小示例
 
 ```go
-conv := chat.ChatConversation{ID: "1", Title: "Court etiquette", Updated: time.Now()}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	v := chat.ConversationItem(c, &conv, chat.ConversationItemOptions{})
-	if v.Deleted {
-		log.Println("delete", conv.ID)
-	}
+conv := ui.NewSignal(chat.ChatConversation{ID: "1", Title: "Court etiquette", Updated: time.Now()})
+view := func() {
+	chat.ConversationItem(conv, chat.ConversationItemOptions{OnOpen: func() {
+		fmt.Println("open", conv.Peek().ID)
+	}})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

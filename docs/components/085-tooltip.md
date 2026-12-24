@@ -7,12 +7,11 @@
 ## 最小示例
 
 ```go
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	b := input.Button(c, "Seal", input.ButtonOptions{})
-	overlay.Tooltip(c, b, "Seal the letter with wax", overlay.TooltipOptions{})
+view := func() {
+	b := input.Button("Seal", func() { fmt.Println("sealed") }, input.ButtonOptions{})
+	overlay.Tooltip(b, "Seal the letter with wax", overlay.TooltipOptions{})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 签名：`func Tooltip(c *ui.Context, anchor ui.Element, text string, opts TooltipOptions) ui.Element`，返回 `anchor`。`anchor` 为 nil 时 panic；`text` 为空时什么也不做。

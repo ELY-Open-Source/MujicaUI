@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package feedback
 
 import (
@@ -7,9 +5,8 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 func traceSample() []TraceSpan {
@@ -46,12 +43,12 @@ func TestTraceBuild(t *testing.T) {
 }
 
 func TestTraceViewerSelectShowsAttributes(t *testing.T) {
-	var s TraceViewerState
+	selected := ui.NewSignal("")
 	spans := traceSample()
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Height(600).Children(func() {
-			TraceViewer(c, &s, spans, TraceViewerOptions{}).Element.Grow(1)
+	changes := 0
+	tt := motionFrames(t, func() {
+		ui.Column().Style(s.Height(600)).Children(func() {
+			TraceViewer(selected, spans, TraceViewerOptions{}).Style(s.Grow(1)).OnChange(func() { changes++ })
 		})
 	}, 900, 620)
 	if !tt.HasText("llm.plan") || !tt.HasText("200.0 ms") {
@@ -66,41 +63,46 @@ func TestTraceViewerSelectShowsAttributes(t *testing.T) {
 	if err := tt.Click("llm.plan"); err != nil {
 		t.Fatal(err)
 	}
-	if id, _ := s.Tree.Selected(); id != "plan" || !tt.HasText("tokens") || !tt.HasText("1200") {
-		t.Fatalf("attributes: %q", tt.Texts())
+	tt.Frame()
+	if selected.Peek() != "plan" || changes != 1 || !tt.HasText("tokens") || !tt.HasText("1200") {
+		t.Fatalf("attributes: %d %q", changes, tt.Texts())
 	}
 	tt.Key(0, ui.KeyDown)
 	tt.Key(0, ui.KeyRight)
-	if id, _ := s.Tree.Selected(); id != "search" || !tt.HasText("http.get") {
+	if selected.Peek() != "search" || !tt.HasText("http.get") {
 		t.Fatalf("keyboard open: %q", tt.Texts())
+	}
+	before := changes
+	selected.Set("root")
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText("opus") || changes != before {
+		t.Fatalf("app's set: %d %q", changes, tt.Texts())
 	}
 }
 
 func TestTraceViewerSnapshot(t *testing.T) {
 	spans := traceSample()
-	snapshot(t, "trace_viewer", 820, 420, func(c *ui.Context) {
-		s := ui.Local(c.Root(), "s", func() *TraceViewerState {
-			st := &TraceViewerState{}
-			st.Tree.SetOpen("search", true)
-			return st
-		})
-		ui.Column(c).Padding(16).Height(420).Children(func() {
-			TraceViewer(c, *s, spans, TraceViewerOptions{}).Element.Grow(1)
+	selected, open := ui.NewSignal(""), ui.NewSet[string]()
+	open.Add("search")
+	snapshot(t, "trace_viewer", 820, 420, func() {
+		ui.Column().Style(s.Padding(16), s.Height(420)).Children(func() {
+			TraceViewer(selected, spans, TraceViewerOptions{Open: open}).Style(s.Grow(1))
 		})
 	})
 }
 
 func TestTraceViewerRefreshKeepsCollapsedRoot(t *testing.T) {
-	var s TraceViewerState
-	spans := traceSample()
-	tt, _ := motionFrames(func(c *ui.Context) {
-		TraceViewer(c, &s, spans, TraceViewerOptions{}).Element.Height(300)
+	selected, open := ui.NewSignal(""), ui.NewSet[string]()
+	spans := ui.NewSignalFunc(traceSample(), nil)
+	tt := motionFrames(t, func() {
+		TraceViewer(selected, spans, TraceViewerOptions{Open: open}).Style(s.Height(300))
 	}, 700, 400)
-	s.Tree.SetOpen("root", false)
+	open.Delete("root")
 	tt.Frame()
-	spans = append([]TraceSpan(nil), spans...)
+	spans.Set(append([]TraceSpan(nil), spans.Peek()...))
 	tt.Frame()
-	if s.Tree.IsOpen("root") || tt.HasText("llm.plan") {
+	if open.PeekHas("root") || tt.HasText("llm.plan") {
 		t.Fatal("data refresh reopened a collapsed root")
 	}
 }
@@ -110,20 +112,25 @@ func TestTraceViewerLargeDataAndVersion(t *testing.T) {
 	for i := range spans {
 		spans[i] = TraceSpan{ID: strconv.Itoa(i), Name: "Span " + strconv.Itoa(i), End: time.Millisecond}
 	}
-	var s TraceViewerState
-	version := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		TraceViewer(c, &s, spans, TraceViewerOptions{Version: version}).Element.Height(300)
+	selected, version := ui.NewSignal(""), ui.NewSignal(0)
+	tt := motionFrames(t, func() {
+		TraceViewer(selected, spans, TraceViewerOptions{Version: version.Get}).Style(s.Height(300))
 	}, 700, 400)
-	if len(s.index.byID) != 100000 || len(tt.Texts()) > 150 {
-		t.Fatalf("indexed %d texts %d", len(s.index.byID), len(tt.Texts()))
+	if len(tt.Texts()) > 150 {
+		t.Fatalf("built %d texts", len(tt.Texts()))
 	}
 	spans[0].End = 2 * time.Millisecond
-	version++
+	version.Set(1)
 	tt.Frame()
 	if !tt.HasText("2.0 ms") {
 		t.Fatal("stale duration")
+	}
+	if err := tt.Click("Span 0"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(0, ui.KeyEnd)
+	if selected.Peek() != "99999" {
+		t.Fatalf("last indexed span %q", selected.Peek())
 	}
 }
 
@@ -132,14 +139,14 @@ func TestTraceViewerLargeAttributePreview(t *testing.T) {
 	for i := range spans[0].Attrs {
 		spans[0].Attrs[i] = TraceAttr{Key: "Key " + strconv.Itoa(i), Value: "Value"}
 	}
-	var s TraceViewerState
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		TraceViewer(c, &s, spans, TraceViewerOptions{}).Element.Height(500)
+	selected := ui.NewSignal("")
+	tt := motionFrames(t, func() {
+		TraceViewer(selected, spans, TraceViewerOptions{}).Style(s.Height(500))
 	}, 700, 600)
 	if err := tt.Click("Root"); err != nil {
 		t.Fatal(err)
 	}
+	tt.Frame()
 	if !tt.HasText("Key 0") || len(tt.Texts()) > 150 {
 		t.Fatalf("attribute preview built %d texts", len(tt.Texts()))
 	}
@@ -150,14 +157,14 @@ func TestTraceViewerAttributesKeepTreeVisible(t *testing.T) {
 	for i := range spans[0].Attrs {
 		spans[0].Attrs[i] = TraceAttr{Key: strconv.Itoa(i), Value: "Value"}
 	}
-	var s TraceViewerState
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		TraceViewer(c, &s, spans, TraceViewerOptions{}).Element.Height(260)
+	selected := ui.NewSignal("")
+	tt := motionFrames(t, func() {
+		TraceViewer(selected, spans, TraceViewerOptions{}).Style(s.Height(260))
 	}, 700, 600)
 	if err := tt.Click("First span"); err != nil {
 		t.Fatal(err)
 	}
+	tt.Frame()
 	bounds, ok := tt.Find("Second span")
 	if !ok || bounds.H <= 0 || bounds.W <= 0 {
 		t.Fatalf("attributes hid tree row: %+v", bounds)

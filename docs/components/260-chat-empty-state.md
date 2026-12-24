@@ -7,13 +7,10 @@
 ## 最小示例
 
 ```go
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if chat.ChatEmptyState(c, chat.ChatEmptyStateOptions{Kind: chat.ChatEmptyOffline}).Action {
-		log.Println("reconnect")
-	}
+view := func() {
+	chat.ChatEmptyState(chat.ChatEmptyStateOptions{Kind: chat.ChatEmptyOffline, OnAction: func() { log.Println("reconnect") }})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

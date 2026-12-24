@@ -1,30 +1,30 @@
-//go:build mujica_old
-
 package project
 
 import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 func TestTimeTrackerStartStopCorrect(t *testing.T) {
-	var s TimeTrackerState
+	s := sig(TimeTrackerState{})
 	now := time.Date(2026, time.October, 5, 9, 0, 0, 0, time.UTC)
-	n, disabled := 0, false
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if TimeTracker(c, &s, TimeTrackerOptions{Now: now, Disabled: disabled}).Changed() {
-			n++
-		}
+	n, disabled := 0, ui.NewSignal(false)
+	clock := ui.NewSignal(now)
+	tt := ui.NewTester(func() {
+		core.Use(func() core.Settings { return core.Settings{} }, func() {
+			TimeTracker(s, TimeTrackerOptions{Now: func() time.Time { return clock.Get() }}).Disabled(disabled.Get).OnChange(func() { n++ })
+		})
 	}, 900, 160)
 	_ = tt.Click("Start")
 	now = now.Add(25*time.Minute + 30*time.Second)
+	clock.Set(now)
 	tt.Frame()
-	if !s.Running() || !tt.HasText("Time tracked, 25 min 30 s") || !tt.HasText("Tracking…") {
+	if !s.Peek().Running() || !tt.HasText("Time tracked, 25 min 30 s") || !tt.HasText("Tracking…") {
 		t.Fatalf("running %v", tt.Texts())
 	}
 	_ = tt.Click("Correct the total")
@@ -33,11 +33,13 @@ func TestTimeTrackerStartStopCorrect(t *testing.T) {
 	}
 	_ = tt.Click("Stop")
 	now = now.Add(time.Hour)
+	clock.Set(now)
 	_ = tt.Click("Start")
 	now = now.Add(4*time.Minute + 30*time.Second)
+	clock.Set(now)
 	_ = tt.Click("Stop")
-	if s.Total(now) != 30*time.Minute || len(s.Entries) != 2 || n != 4 {
-		t.Fatalf("total %v entries %d changes %d", s.Total(now), len(s.Entries), n)
+	if s.Peek().Total(now) != 30*time.Minute || len(s.Peek().Entries) != 2 || n != 4 {
+		t.Fatalf("total %v entries %d changes %d", s.Peek().Total(now), len(s.Peek().Entries), n)
 	}
 	_ = tt.Click("Correct the total")
 	_ = tt.Click("Minutes")
@@ -45,13 +47,13 @@ func TestTimeTrackerStartStopCorrect(t *testing.T) {
 	tt.Type("45")
 	tt.Key(0, ui.KeyEnter)
 	_ = tt.Click("Apply")
-	if s.Total(now) != 45*time.Minute || s.Adjust != 15*time.Minute || !tt.HasText("Time tracked, 45 min") {
-		t.Fatalf("corrected to %v (adjust %v)", s.Total(now), s.Adjust)
+	if s.Peek().Total(now) != 45*time.Minute || s.Peek().Adjust != 15*time.Minute || !tt.HasText("Time tracked, 45 min") {
+		t.Fatalf("corrected to %v (adjust %v)", s.Peek().Total(now), s.Peek().Adjust)
 	}
-	disabled = true
+	disabled.Set(true)
 	tt.Frame()
 	_ = tt.Click("Start")
-	if s.Running() {
+	if s.Peek().Running() {
 		t.Fatal("disabled tracker started")
 	}
 }
@@ -63,15 +65,17 @@ func TestTimeTrackerInvalid(t *testing.T) {
 		}
 	}()
 	now := time.Now()
-	s := TimeTrackerState{Entries: []TimeEntry{{Start: now}, {Start: now}}}
-	ui.NewTester(func(c *ui.Context) { core.Use(c, core.Settings{}); TimeTracker(c, &s, TimeTrackerOptions{Now: now}) }, 10, 10)
+	s := sig(TimeTrackerState{Entries: []TimeEntry{{Start: now}, {Start: now}}})
+	ui.NewTester(func() {
+		core.Use(nil, func() { TimeTracker(s, TimeTrackerOptions{Now: func() time.Time { return now }}) })
+	}, 10, 10)
 }
 
 func TestTimeTrackerSnapshot(t *testing.T) {
 	now := time.Date(2026, time.October, 5, 9, 0, 0, 0, time.UTC)
-	s := TimeTrackerState{Entries: []TimeEntry{{Start: now.Add(-time.Hour), End: now.Add(-30 * time.Minute)}, {Start: now.Add(-12 * time.Minute)}}}
-	snapshot(t, "time_tracker", 460, 80, func(c *ui.Context) {
-		ui.Column(c).Padding(16).Children(func() { TimeTracker(c, &s, TimeTrackerOptions{Now: now}) })
+	state := sig(TimeTrackerState{Entries: []TimeEntry{{Start: now.Add(-time.Hour), End: now.Add(-30 * time.Minute)}, {Start: now.Add(-12 * time.Minute)}}})
+	snapshot(t, "time_tracker", 460, 80, func() {
+		ui.Column().Style(s.Padding(16)).Children(func() { TimeTracker(state, TimeTrackerOptions{Now: func() time.Time { return now }}) })
 	})
 }
 
@@ -88,9 +92,10 @@ func TestTimeTrackerRejectsInvalidSpans(t *testing.T) {
 					t.Fatal("expected invalid span panic")
 				}
 			}()
-			ui.NewTester(func(c *ui.Context) {
-				core.Use(c, core.Settings{})
-				TimeTracker(c, &state, TimeTrackerOptions{Now: now})
+			ui.NewTester(func() {
+				core.Use(func() core.Settings { return core.Settings{} }, func() {
+					TimeTracker(sig(state), TimeTrackerOptions{Now: func() time.Time { return now }})
+				})
 			}, 600, 200)
 		})
 	}
@@ -98,15 +103,17 @@ func TestTimeTrackerRejectsInvalidSpans(t *testing.T) {
 
 func TestTimeTrackerCorrectionRemovesFractionalRemainder(t *testing.T) {
 	now := time.Date(2026, time.October, 5, 9, 0, 0, 0, time.UTC)
-	s := TimeTrackerState{Entries: []TimeEntry{{Start: now.Add(-30500 * time.Millisecond), End: now}}}
-	tt := ui.NewTester(func(c *ui.Context) { core.Use(c, core.Settings{}); TimeTracker(c, &s, TimeTrackerOptions{Now: now}) }, 900, 180)
+	s := sig(TimeTrackerState{Entries: []TimeEntry{{Start: now.Add(-30500 * time.Millisecond), End: now}}})
+	tt := ui.NewTester(func() {
+		core.Use(nil, func() { TimeTracker(s, TimeTrackerOptions{Now: func() time.Time { return now }}) })
+	}, 900, 180)
 	if err := tt.Click("Correct the total"); err != nil {
 		t.Fatal(err)
 	}
 	if err := tt.Click("Apply"); err != nil {
 		t.Fatal(err)
 	}
-	if s.Total(now) != 30*time.Second {
-		t.Fatalf("total = %v", s.Total(now))
+	if s.Peek().Total(now) != 30*time.Second {
+		t.Fatalf("total = %v", s.Peek().Total(now))
 	}
 }

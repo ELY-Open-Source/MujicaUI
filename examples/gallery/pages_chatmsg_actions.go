@@ -1,11 +1,10 @@
-//go:build mujica_old
-
 package main
 
 import (
 	"fmt"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/chat"
@@ -15,282 +14,255 @@ import (
 
 var chatmsgActionPages = []page{
 	{ID: "211", Name: "AudioMessage", ZhName: "语音消息", Category: chatmsgCategory, Keys: "Tab 到播放按钮与波形；波形上 Left/Right 跳转，Home、End 到首尾。",
-		Code: `r := chat.AudioMessage(c, chat.AudioMessageOptions{Duration: time.Minute, Position: pos})
-if d, ok := r.Seek(); ok {
-	pos = d
-}`,
-		Demo: func(c *ui.Context, log func(string)) {
-			type state struct {
-				pos     time.Duration
-				playing bool
-				at      time.Time
-			}
-			s := ui.Local(c.Root(), "211", func() state { return state{pos: 12 * time.Second} })
+		Code: `pos := ui.NewSignal(time.Duration(0))
+chat.AudioMessage(pos, chat.AudioMessageOptions{Duration: time.Minute}).OnChange(func() {
+	fmt.Println("seek to", pos.Peek())
+})`,
+		Demo: func(log func(string)) {
+			pos := ui.NewSignal(12 * time.Second)
+			playing := ui.NewSignal(false)
 			const length = 47 * time.Second
+			c := ui.Current()
+			var at time.Time
 			// The demo plays: it moves the position while playing.
-			if s.playing {
-				s.pos += c.Now().Sub(s.at)
-				if s.pos >= length {
-					s.pos, s.playing = length, false
+			chatTick(playing.Get, 100*time.Millisecond, func() {
+				next := pos.Peek() + c.Now().Sub(at)
+				at = c.Now()
+				if next >= length {
+					pos.Set(length)
+					playing.Set(false)
 					log("playback ended")
+					return
 				}
-				c.After(100 * time.Millisecond)
-			}
-			s.at = c.Now()
-			inputSection(c, "Live", func() {
-				r := chat.AudioMessage(c, chat.AudioMessageOptions{Duration: length, Position: s.pos, Playing: s.playing, Waveform: chatmsgWave})
-				if r.Toggled() {
-					s.playing = !s.playing
-					if s.pos >= length {
-						s.pos = 0
-					}
-					log(fmt.Sprintf("playing %v", s.playing))
-				}
-				if d, ok := r.Seek(); ok {
-					s.pos = d
-					log(fmt.Sprintf("seek to %v", d.Round(time.Second)))
-				}
+				pos.Set(next)
 			})
-			inputSection(c, "States", func() {
-				ui.Column(c).Disabled(true).Children(func() {
-					chat.AudioMessage(c, chat.AudioMessageOptions{Duration: length, Waveform: chatmsgWave})
+			inputSection("Live", func() {
+				chat.AudioMessage(pos, chat.AudioMessageOptions{Duration: length, Playing: playing.Get, Waveform: chatmsgWave, OnToggle: func() {
+					at = c.Now()
+					if !playing.Peek() && pos.Peek() >= length {
+						pos.Set(0)
+					}
+					playing.Set(!playing.Peek())
+					log(fmt.Sprintf("playing %v", playing.Peek()))
+				}}).OnChange(func() { log(fmt.Sprintf("seek to %v", pos.Peek().Round(time.Second))) })
+			})
+			inputSection("States", func() {
+				ui.Column().Disabled(true).Children(func() {
+					chat.AudioMessage(ui.NewSignal(time.Duration(0)), chat.AudioMessageOptions{Duration: length, Waveform: chatmsgWave})
 				})
 			})
 		}},
 	{ID: "212", Name: "LinkPreviewCard", ZhName: "链接预览卡片", Category: chatmsgCategory, Keys: "Tab 聚焦卡片，Enter 或 Space 打开。",
 		Code: `p := chat.LinkPreview{URL: "https://example.com", Title: "The Palace", Site: "example.com"}
-if chat.LinkPreviewCard(c, p).Clicked() {
-	fmt.Println("open", p.URL)
-}`,
-		Demo: func(c *ui.Context, log func(string)) {
-			thumb := ui.Local(c.Root(), "212", func() bool { return true })
-			inputSection(c, "Parameters", func() {
-				inputFlags(c, log, map[string]*bool{"Thumbnail": thumb}, "Thumbnail")
+chat.LinkPreviewCard(p, func() { fmt.Println("open", p.URL) })`,
+		Demo: func(log func(string)) {
+			thumb := ui.NewSignal(true)
+			inputSection("Parameters", func() {
+				inputFlags(log, map[string]*ui.Signal[bool]{"Thumbnail": thumb}, "Thumbnail")
 			})
-			p := chat.LinkPreview{URL: "https://example.com/versailles", Title: "The Palace of Versailles", Site: "example.com",
-				Description: "A royal château in the Île-de-France region, seat of the French court from 1682 until the Revolution."}
-			if *thumb {
-				p.Thumbnail = chatmsgPicture("#AD9164")
-			}
-			inputSection(c, "Live", func() {
-				if chat.LinkPreviewCard(c, p).Clicked() {
-					log("open " + p.URL)
-				}
-				if chat.LinkPreviewCard(c, chat.LinkPreview{URL: "https://example.com/hall", Title: "Hall of Mirrors"}).Clicked() {
-					log("open https://example.com/hall")
-				}
+			inputSection("Live", func() {
+				ui.DynamicOn(thumb.Get, func(on bool) {
+					p := chat.LinkPreview{URL: "https://example.com/versailles", Title: "The Palace of Versailles", Site: "example.com",
+						Description: "A royal château in the Île-de-France region, seat of the French court from 1682 until the Revolution."}
+					if on {
+						p.Thumbnail = chatmsgPicture("#AD9164")
+					}
+					chat.LinkPreviewCard(p, func() { log("open " + p.URL) })
+				})
+				chat.LinkPreviewCard(chat.LinkPreview{URL: "https://example.com/hall", Title: "Hall of Mirrors"}, func() { log("open https://example.com/hall") })
 			})
 		}},
 	{ID: "213", Name: "QuoteReply", ZhName: "引用回复", Category: chatmsgCategory, Keys: "Tab 聚焦，Enter 或 Space 跳转。",
-		Code: `if chat.QuoteReply(c, "Marie", "Let them eat cake.").Clicked() {
-	fmt.Println("jump to the quoted message")
-}`,
-		Demo: func(c *ui.Context, log func(string)) {
-			inputSection(c, "Live", func() {
+		Code: `chat.QuoteReply("Marie", "Let them eat cake.", func() { fmt.Println("jump to the quoted message") })`,
+		Demo: func(log func(string)) {
+			inputSection("Live", func() {
 				for _, q := range [][2]string{{"Marie", "Let them eat cake."}, {"Herald", chatmsgMarkdown}} {
-					if chat.QuoteReply(c, q[0], q[1]).Clicked() {
-						log("jump to " + q[0] + ": " + chatmsgSnippet(q[1], 24))
-					}
+					chat.QuoteReply(q[0], q[1], func() { log("jump to " + q[0] + ": " + chatmsgSnippet(q[1], 24)) })
 				}
 			})
 		}},
 	{ID: "214", Name: "MessageActions", ZhName: "消息操作", Category: chatmsgCategory, Keys: "Tab 进入工具栏，Left/Right 移动，Enter 或 Space 触发。",
-		Code: `if a, ok := chat.MessageActions(c, chat.MessageAssistant, chat.MessageActionsOptions{Feedback: &rating}).Action(); ok {
+		Code: `rating := ui.NewSignal(chat.FeedbackNone)
+chat.MessageActions(chat.MessageAssistant, func(a chat.MessageAction) {
 	fmt.Println("action", a)
-}`,
-		Demo: func(c *ui.Context, log func(string)) {
-			type state struct {
-				role   chat.MessageRole
-				rating chat.MessageFeedback
-				rated  bool
-			}
-			s := ui.Local(c.Root(), "214", func() state { return state{role: chat.MessageAssistant, rated: true} })
+}, chat.MessageActionsOptions{Feedback: rating})`,
+		Demo: func(log func(string)) {
+			role := ui.NewSignal(chat.MessageAssistant)
+			rating := ui.NewSignal(chat.FeedbackNone)
+			rated := ui.NewSignal(true)
 			names := map[chat.MessageAction]string{chat.ActionCopy: "copy", chat.ActionRegenerate: "regenerate", chat.ActionEdit: "edit",
 				chat.ActionLike: "like", chat.ActionDislike: "dislike", chat.ActionSpeak: "speak", chat.ActionShare: "share"}
-			inputSection(c, "Parameters", func() {
-				roles := []input.RadioItem[chat.MessageRole]{{Value: chat.MessageUser, Label: "User"}, {Value: chat.MessageAssistant, Label: "Assistant"},
-					{Value: chat.MessageSystem, Label: "System"}, {Value: chat.MessageError, Label: "Error"}}
-				if input.RadioGroup(c, &s.role, roles, input.RadioGroupOptions{Horizontal: true, Label: "Role"}).Changed() {
-					log(fmt.Sprintf("role %d", s.role))
-				}
-				inputFlags(c, log, map[string]*bool{"Rating": &s.rated}, "Rating")
+			inputSection("Parameters", func() {
+				input.RadioGroup(role, chatmsgRoles(), input.RadioGroupOptions{Horizontal: true, Label: "Role"}).
+					OnChange(func() { log(fmt.Sprintf("role %d", role.Peek())) })
+				inputFlags(log, map[string]*ui.Signal[bool]{"Rating": rated}, "Rating")
 			})
-			inputSection(c, "Live", func() {
-				opts := chat.MessageActionsOptions{}
-				if s.rated {
-					opts.Feedback = &s.rating
+			inputSection("Live", func() {
+				type look struct {
+					role  chat.MessageRole
+					rated bool
 				}
-				if a, ok := chat.MessageActions(c, s.role, opts).Action(); ok {
-					log(fmt.Sprintf("action %s, rating %d", names[a], s.rating))
-				}
+				ui.DynamicOn(func() look { return look{role.Get(), rated.Get()} }, func(l look) {
+					opts := chat.MessageActionsOptions{}
+					if l.rated {
+						opts.Feedback = rating
+					}
+					chat.MessageActions(l.role, func(a chat.MessageAction) {
+						log(fmt.Sprintf("action %s, rating %d", names[a], rating.Peek()))
+					}, opts)
+				})
 			})
 		}},
 	{ID: "215", Name: "MessageEditor", ZhName: "消息编辑器", Category: chatmsgCategory, Keys: "Cmd/Ctrl+Enter 保存，Escape 取消。",
-		Code: `if chat.MessageEditor(c, &draft, chat.MessageEditorOptions{Original: "Hello"}).Saved() {
-	fmt.Println("new branch from", draft)
-}`,
-		Demo: func(c *ui.Context, log func(string)) {
-			type state struct {
-				original, draft string
-				editing         bool
-				branches        []string
-				index           int
-			}
-			s := ui.Local(c.Root(), "215", func() state {
-				return state{original: "Seat the ambassador.", branches: []string{"Seat the ambassador."}}
-			})
-			inputSection(c, "Live", func() {
-				if !s.editing {
-					chat.MessageBubble(c, chat.MessageUser, chat.MessageBubbleOptions{}, func() { ui.Text(c, s.branches[s.index]) })
-					ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-						if chat.BranchNavigator(c, &s.index, len(s.branches)).Changed() {
-							log(fmt.Sprintf("branch %d", s.index+1))
-						}
-						if input.Button(c, "Edit", input.ButtonOptions{Variant: input.Ghost}).Clicked() {
-							s.editing, s.draft = true, s.branches[s.index]
-							log("editing")
-						}
+		Code: `draft := ui.NewSignal("Hello")
+chat.MessageEditor(draft, chat.MessageEditorOptions{Original: "Hello", OnSave: func() {
+	fmt.Println("new branch from", draft.Peek())
+}})`,
+		Demo: func(log func(string)) {
+			draft := ui.NewSignal("")
+			editing := ui.NewSignal(false)
+			branches := ui.NewSignalFunc([]string{"Seat the ambassador."}, nil)
+			index := ui.NewSignal(0)
+			inputSection("Live", func() {
+				ui.Show(editing, func() {
+					chat.MessageEditor(draft, chat.MessageEditorOptions{Original: branches.Peek()[index.Peek()], OnSave: func() {
+						branches.Set(append(branches.Peek(), draft.Peek()))
+						index.Set(len(branches.Peek()) - 1)
+						editing.Set(false)
+						log(fmt.Sprintf("saved as branch %d", len(branches.Peek())))
+					}, OnCancel: func() {
+						editing.Set(false)
+						log("edit canceled")
+					}})
+				}, func() {
+					chat.MessageBubble(chat.MessageUser, chat.MessageBubbleOptions{}, func() {
+						ui.Text(func() string { return branches.Get()[index.Get()] })
 					})
-					return
-				}
-				r := chat.MessageEditor(c, &s.draft, chat.MessageEditorOptions{Original: s.branches[s.index]})
-				if r.Saved() {
-					s.branches = append(s.branches, s.draft)
-					s.index, s.editing = len(s.branches)-1, false
-					log(fmt.Sprintf("saved as branch %d", len(s.branches)))
-				}
-				if r.Canceled() {
-					s.editing = false
-					log("edit canceled")
-				}
+					ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
+						chat.BranchNavigator(index, func() int { return len(branches.Get()) }).
+							OnChange(func() { log(fmt.Sprintf("branch %d", index.Peek()+1)) })
+						input.Button("Edit", func() {
+							draft.Set(branches.Peek()[index.Peek()])
+							editing.Set(true)
+							log("editing")
+						}, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Ghost }})
+					})
+				})
 			})
 		}},
 	{ID: "216", Name: "BranchNavigator", ZhName: "分支切换", Category: chatmsgCategory, Keys: "Tab 聚焦，Left/Right 切换，Home、End 到首末。",
-		Code: `if chat.BranchNavigator(c, &branch, 3).Changed() {
-	fmt.Println("show branch", branch)
-}`,
-		Demo: func(c *ui.Context, log func(string)) {
-			type state struct {
-				index    int
-				count    float64
-				disabled bool
-			}
-			s := ui.Local(c.Root(), "216", func() state { return state{index: 1, count: 3} })
-			inputSection(c, "Parameters", func() {
-				if input.NumberInput(c, &s.count, input.NumberInputOptions{Min: 1, Max: 9, StepperOnly: true, Label: "Branches"}).Changed() {
-					s.index = min(s.index, int(s.count)-1)
-					log(fmt.Sprintf("%v branches", s.count))
-				}
-				inputFlags(c, log, map[string]*bool{"Disabled": &s.disabled}, "Disabled")
+		Code: `branch := ui.NewSignal(0)
+chat.BranchNavigator(branch, func() int { return 3 }).OnChange(func() {
+	fmt.Println("show branch", branch.Peek())
+})`,
+		Demo: func(log func(string)) {
+			index := ui.NewSignal(1)
+			count := ui.NewSignal(3.0)
+			disabled := ui.NewSignal(false)
+			inputSection("Parameters", func() {
+				root, _ := input.NumberInput(count, input.NumberInputOptions{Min: 1, Max: 9, StepperOnly: true, Label: "Branches"})
+				root.OnChange(func() {
+					index.Set(min(index.Peek(), int(count.Peek())-1))
+					log(fmt.Sprintf("%v branches", count.Peek()))
+				})
+				inputFlags(log, map[string]*ui.Signal[bool]{"Disabled": disabled}, "Disabled")
 			})
-			inputSection(c, "Live", func() {
-				ui.Row(c).Disabled(s.disabled).Children(func() {
-					if chat.BranchNavigator(c, &s.index, int(s.count)).Changed() {
-						log(fmt.Sprintf("branch %d of %v", s.index+1, s.count))
-					}
+			inputSection("Live", func() {
+				ui.Row().Disabled(disabled).Children(func() {
+					chat.BranchNavigator(index, func() int { return int(count.Get()) }).
+						OnChange(func() { log(fmt.Sprintf("branch %d of %v", index.Peek()+1, count.Peek())) })
 				})
 			})
 		}},
 	{ID: "217", Name: "ErrorMessage", ZhName: "错误消息", Category: chatmsgCategory, Keys: "Tab 到错误文本（可选择复制）与重试按钮。",
-		Code: `opts := chat.ErrorMessageOptions{RetryAt: time.Now().Add(30 * time.Second)}
-if chat.ErrorMessage(c, "429 Too Many Requests", opts).Retried() {
+		Code: `until := time.Now().Add(30 * time.Second)
+chat.ErrorMessage("429 Too Many Requests", func() {
 	fmt.Println("send again")
-}`,
-		Demo: func(c *ui.Context, log func(string)) {
-			until := ui.Local(c.Root(), "217", func() time.Time { return time.Time{} })
-			inputSection(c, "Parameters", func() {
-				ui.Row(c).Children(func() {
-					if input.Button(c, "Rate limit for 10 s", input.ButtonOptions{Variant: input.Secondary}).Clicked() {
-						*until = c.Now().Add(10 * time.Second)
+}, chat.ErrorMessageOptions{RetryAt: func() time.Time { return until }})`,
+		Demo: func(log func(string)) {
+			until := ui.NewSignal(time.Time{})
+			c := ui.Current()
+			inputSection("Parameters", func() {
+				ui.Row().Children(func() {
+					input.Button("Rate limit for 10 s", func() {
+						until.Set(c.Now().Add(10 * time.Second))
 						log("rate limited for 10 s")
-					}
+					}, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Secondary }})
 				})
 			})
-			inputSection(c, "Live", func() {
-				opts := chat.ErrorMessageOptions{RetryAt: *until}
-				if chat.ErrorMessage(c, `429 Too Many Requests: {"type":"rate_limit_error","message":"Number of requests exceeded"}`, opts).Retried() {
-					log("retry")
-				}
-				if chat.ErrorMessage(c, "dial tcp 10.0.0.7:443: connection refused", chat.ErrorMessageOptions{Title: "Could not reach the server"}).Retried() {
-					log("retry connection")
-				}
+			inputSection("Live", func() {
+				chat.ErrorMessage(`429 Too Many Requests: {"type":"rate_limit_error","message":"Number of requests exceeded"}`,
+					func() { log("retry") }, chat.ErrorMessageOptions{RetryAt: until.Get})
+				chat.ErrorMessage("dial tcp 10.0.0.7:443: connection refused", func() { log("retry connection") },
+					chat.ErrorMessageOptions{Title: "Could not reach the server"})
 			})
 		}},
 	{ID: "218", Name: "ThinkingBlock", ZhName: "思考过程", Category: chatmsgCategory, Keys: "Tab 聚焦标题，Enter 或 Space 展开与折叠。",
-		Code: `chat.ThinkingBlock(c, &open, chat.ThinkingBlockOptions{Elapsed: 12 * time.Second}, func() {
-	ui.Text(c, "Weigh the guest list.")
+		Code: `open := ui.NewSignal(false)
+chat.ThinkingBlock(open, chat.ThinkingBlockOptions{Elapsed: func() time.Duration { return 12 * time.Second }}, func() {
+	ui.Text("Weigh the guest list.")
 })`,
-		Demo: func(c *ui.Context, log func(string)) {
-			type state struct {
-				open, thinking bool
-				started        time.Time
-				elapsed        time.Duration
-			}
-			s := ui.Local(c.Root(), "218", func() state { return state{elapsed: 14 * time.Second} })
-			inputSection(c, "Parameters", func() {
-				label := "Start thinking"
-				if s.thinking {
-					label = "Finish thinking"
-				}
-				ui.Row(c).Children(func() {
-					if input.Button(c, label, input.ButtonOptions{Variant: input.Secondary}).Clicked() {
-						if s.thinking {
-							s.elapsed = c.Now().Sub(s.started)
-						} else {
-							s.started = c.Now()
+		Demo: func(log func(string)) {
+			open, thinking := ui.NewSignal(false), ui.NewSignal(false)
+			started := ui.NewSignal(time.Time{})
+			elapsed := ui.NewSignal(14 * time.Second)
+			c := ui.Current()
+			inputSection("Parameters", func() {
+				ui.Row().Children(func() {
+					label := func() string {
+						if thinking.Get() {
+							return "Finish thinking"
 						}
-						s.thinking = !s.thinking
-						log(fmt.Sprintf("thinking %v", s.thinking))
+						return "Start thinking"
 					}
+					input.Button(label, func() {
+						if thinking.Peek() {
+							elapsed.Set(c.Now().Sub(started.Peek()))
+						} else {
+							started.Set(c.Now())
+						}
+						thinking.Set(!thinking.Peek())
+						log(fmt.Sprintf("thinking %v", thinking.Peek()))
+					}, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Secondary }})
 				})
 			})
-			inputSection(c, "Live", func() {
-				opts := chat.ThinkingBlockOptions{Thinking: s.thinking, Started: s.started, Elapsed: s.elapsed}
-				if chat.ThinkingBlock(c, &s.open, opts, func() {
-					ui.Text(c, "Forty guests, thirty-six seats. The envoys outrank the counts; four counts dine in the antechamber.")
-				}).Changed() {
-					log(fmt.Sprintf("open %v", s.open))
-				}
+			inputSection("Live", func() {
+				chat.ThinkingBlock(open, chat.ThinkingBlockOptions{Thinking: thinking.Get, Started: started.Get, Elapsed: elapsed.Get}, func() {
+					ui.Text("Forty guests, thirty-six seats. The envoys outrank the counts; four counts dine in the antechamber.")
+				}).OnChange(func() { log(fmt.Sprintf("open %v", open.Peek())) })
 			})
 		}},
 	{ID: "219", Name: "ScrollToBottomButton", ZhName: "回到底部按钮", Category: chatmsgCategory, Keys: "Tab 聚焦，Enter 或 Space 回到底部。",
-		Code: `ui.Box(c).Fill().Children(func() {
-	if chat.ScrollToBottomButton(c, !list.AtEnd(), 3).Clicked() {
-		list.ScrollToEnd()
-	}
+		Code: `ui.Box().Children(func() {
+	chat.ScrollToBottomButton(func() bool { return !list.AtEnd() }, func() int { return 3 }, list.ScrollToEnd)
 })`,
-		Demo: func(c *ui.Context, log func(string)) {
-			type state struct {
-				away   bool
-				unread float64
-			}
-			s := ui.Local(c.Root(), "219", func() state { return state{away: true, unread: 3} })
-			inputSection(c, "Parameters", func() {
-				inputFlags(c, log, map[string]*bool{"Away from bottom": &s.away}, "Away from bottom")
-				if input.NumberInput(c, &s.unread, input.NumberInputOptions{Min: 0, Max: 99, Label: "Unread"}).Changed() {
-					log(fmt.Sprintf("unread %v", s.unread))
-				}
+		Demo: func(log func(string)) {
+			away := ui.NewSignal(true)
+			unread := ui.NewSignal(3.0)
+			inputSection("Parameters", func() {
+				inputFlags(log, map[string]*ui.Signal[bool]{"Away from bottom": away}, "Away from bottom")
+				root, _ := input.NumberInput(unread, input.NumberInputOptions{Min: 0, Max: 99, Label: "Unread"})
+				root.OnChange(func() { log(fmt.Sprintf("unread %v", unread.Peek())) })
 			})
-			inputSection(c, "Live", func() {
-				ui.Box(c).Height(120).Background(core.Tokens(c).Surface).Border(1, core.Tokens(c).Border).Children(func() {
-					if chat.ScrollToBottomButton(c, s.away, int(s.unread)).Clicked() {
-						s.away, s.unread = false, 0
+			inputSection("Live", func() {
+				ui.Box().Style(s.Height(120), s.Background(core.Tokens().Surface), s.BorderWidth(1), s.BorderColor(core.Tokens().Border)).Children(func() {
+					chat.ScrollToBottomButton(away.Get, func() int { return int(unread.Get()) }, func() {
+						away.Set(false)
+						unread.Set(0)
 						log("back to the bottom")
-					}
+					})
 				})
 			})
 		}},
 	{ID: "220", Name: "TypingIndicator", ZhName: "正在输入", Category: chatmsgCategory, Keys: "不获取焦点；减少动画时显示静态文字。",
-		Code: `chat.TypingIndicator(c, "Herald")`,
-		Demo: func(c *ui.Context, log func(string)) {
-			typing := ui.Local(c.Root(), "220", func() bool { return true })
-			inputSection(c, "Parameters", func() {
-				inputFlags(c, log, map[string]*bool{"Typing": typing}, "Typing")
+		Code: `chat.TypingIndicator("Herald")`,
+		Demo: func(log func(string)) {
+			typing := ui.NewSignal(true)
+			inputSection("Parameters", func() {
+				inputFlags(log, map[string]*ui.Signal[bool]{"Typing": typing}, "Typing")
 			})
-			inputSection(c, "Live", func() {
-				if *typing {
-					chat.TypingIndicator(c, "Herald")
-				}
+			inputSection("Live", func() {
+				ui.Show(typing, func() { chat.TypingIndicator("Herald") })
 			})
 		}},
 }

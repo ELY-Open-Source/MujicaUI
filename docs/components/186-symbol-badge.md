@@ -8,14 +8,10 @@
 
 ```go
 symbol := finance.MarketSymbol{Code: "AAPL", Name: "Apple", Market: "NASDAQ", Type: "Stock"}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := finance.SymbolBadge(c, symbol, finance.SymbolBadgeOptions{Clickable: true})
-	if r.Changed() {
-		fmt.Println(symbol.Code)
-	}
+view := func() {
+	finance.SymbolBadge(symbol, finance.SymbolBadgeOptions{OnClick: func() { fmt.Println(symbol.Code) }})
 }
-ui.Render(view, 960, 440, 1)
+ui.Render(func() { core.Use(nil, view) }, 960, 440, 1)
 ```
 
 ## 参数

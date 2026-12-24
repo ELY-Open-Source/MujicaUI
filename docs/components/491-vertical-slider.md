@@ -7,10 +7,9 @@
 ## 最小示例
 
 ```go
-level := 40.0
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	input.VerticalSlider(c, &level, input.VerticalSliderOptions{Step: 10, Label: "Level"})
+level := ui.NewSignal(40.0)
+view := func() {
+	input.VerticalSlider(level, input.VerticalSliderOptions{Step: 10, Label: "Level"})
 }
 ```
 

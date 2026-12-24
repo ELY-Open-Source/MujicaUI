@@ -1,10 +1,12 @@
-//go:build mujica_old
-
 package chart
 
 import (
+	"bytes"
+	"maps"
 	"testing"
+	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -21,15 +23,18 @@ func legendItems() []ChartLegendItem {
 	return out
 }
 
+func hiddenSignal(m map[string]bool) *ui.Signal[map[string]bool] {
+	return ui.NewSignalFunc(m, maps.Equal[map[string]bool, map[string]bool])
+}
+
 func TestChartLegendToggleKeyboard(t *testing.T) {
-	hidden := map[string]bool{}
+	hidden := hiddenSignal(map[string]bool{})
 	var toggled []string
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{Mode: core.Light})
-		if s, ok := ChartLegend(c, &hidden, legendItems(), ChartLegendOptions{}).Toggled(); ok {
-			toggled = append(toggled, s)
-		}
-	}, 500, 200)
+	changes := 0
+	tt := ui.NewTester(used(func() {
+		o := ChartLegendOptions{OnToggle: func(name string) { toggled = append(toggled, name) }}
+		ChartLegend(hidden, legendItems(), o).OnChange(func() { changes++ })
+	}), 500, 200)
 	tt.Key(0, ui.KeyTab)
 	if !tt.Focused("Matins") {
 		t.Fatal("Tab did not enter the legend")
@@ -37,24 +42,29 @@ func TestChartLegendToggleKeyboard(t *testing.T) {
 	tt.Key(0, ui.KeyRight)
 	tt.Key(0, ui.KeyRight)
 	tt.Key(0, ui.KeySpace)
-	if !hidden["Prime"] || len(toggled) != 1 || toggled[0] != "Prime" {
-		t.Fatalf("arrows and Space: hidden %v toggled %v", hidden, toggled)
+	if !hidden.Peek()["Prime"] || len(toggled) != 1 || toggled[0] != "Prime" || changes != 1 {
+		t.Fatalf("arrows and Space: hidden %v toggled %v changes %d", hidden.Peek(), toggled, changes)
 	}
-	if err := tt.Click("Prime"); err != nil || hidden["Prime"] {
-		t.Fatalf("click did not show Prime again: %v", hidden)
+	if err := tt.Click("Prime"); err != nil || hidden.Peek()["Prime"] {
+		t.Fatalf("click did not show Prime again: %v", hidden.Peek())
 	}
 	tt.Key(0, ui.KeyTab)
 	if tt.Focused("Lauds") || tt.Focused("Sext") {
 		t.Fatal("legend entries are more than one Tab stop")
 	}
+	before := encode(t, tt.Image())
+	hidden.Set(map[string]bool{"Lauds": true})
+	tt.Frame()
+	tt.Advance(time.Second)
+	if bytes.Equal(before, encode(t, tt.Image())) || changes != 2 {
+		t.Fatalf("outside set not shown, or reported: %d", changes)
+	}
 }
 
 func TestChartLegendFoldAndStatic(t *testing.T) {
-	vertical := true
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{Mode: core.Light})
-		ChartLegend(c, nil, legendItems(), ChartLegendOptions{Vertical: vertical, MaxItems: 2})
-	}, 500, 400)
+	tt := ui.NewTester(used(func() {
+		ChartLegend(nil, legendItems(), ChartLegendOptions{Vertical: true, MaxItems: 2})
+	}), 500, 400)
 	if tt.HasText("Prime") || !tt.HasText("+3 more") {
 		t.Fatalf("fold: %q", tt.Texts())
 	}
@@ -77,39 +87,37 @@ func TestChartLegendBad(t *testing.T) {
 			t.Fatal("no panic for duplicate names")
 		}
 	}()
-	ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ChartLegend(c, nil, []ChartLegendItem{{Name: "a"}, {Name: "a"}}, ChartLegendOptions{})
-	}, 100, 100)
+	ui.NewTester(used(func() {
+		ChartLegend(nil, []ChartLegendItem{{Name: "a"}, {Name: "a"}}, ChartLegendOptions{})
+	}), 100, 100)
 }
 
 func TestChartLegendSnapshot(t *testing.T) {
-	snapshot(t, "chart_legend", 520, 120, func(c *ui.Context) {
-		hidden := map[string]bool{"Lauds": true}
-		items := legendItems()
-		for i := range items {
-			items[i].Color = internal.Palette(core.Tokens(c))[i]
+	snapshot(t, "chart_legend", 520, 120, func() {
+		hidden := hiddenSignal(map[string]bool{"Lauds": true})
+		items := func() []ChartLegendItem {
+			out, pal := legendItems(), internal.Palette(core.Resolved())
+			for i := range out {
+				out[i].Color = pal[i]
+			}
+			return out
 		}
-		ui.Column(c).Padding(16).Gap(12).Children(func() {
-			ChartLegend(c, &hidden, items, ChartLegendOptions{})
-			ChartLegend(c, nil, items, ChartLegendOptions{MaxItems: 3})
+		ui.Column().Style(s.Padding(16), s.Gap(12)).Children(func() {
+			ChartLegend(hidden, items, ChartLegendOptions{})
+			ChartLegend(nil, items, ChartLegendOptions{MaxItems: 3})
 		})
 	})
 }
 
 func TestChartLegendDisabledAndExpansionEvents(t *testing.T) {
-	hidden := map[string]bool{}
-	disabled := false
+	hidden := hiddenSignal(map[string]bool{})
+	disabled := ui.NewSignal(false)
 	events := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Disabled(disabled).Children(func() {
-			r := ChartLegend(c, &hidden, legendItems(), ChartLegendOptions{MaxItems: 2})
-			if _, ok := r.Expanded(); ok {
-				events++
-			}
+	tt := ui.NewTester(used(func() {
+		ui.Column().Disabled(disabled).Children(func() {
+			ChartLegend(hidden, legendItems(), ChartLegendOptions{MaxItems: 2, OnExpand: func(bool) { events++ }})
 		})
-	}, 500, 200)
+	}), 500, 200)
 	if err := tt.Click("+3 more"); err != nil {
 		t.Fatal(err)
 	}
@@ -117,12 +125,12 @@ func TestChartLegendDisabledAndExpansionEvents(t *testing.T) {
 	if events != 1 || !tt.HasText("Sext") {
 		t.Fatalf("expansion events %d", events)
 	}
-	disabled = true
+	disabled.Set(true)
 	tt.Frame()
 	_ = tt.Click("Matins")
 	_ = tt.Click("Show fewer")
 	tt.Key(0, ui.KeySpace)
-	if hidden["Matins"] || events != 1 || !tt.HasText("Sext") {
-		t.Fatalf("disabled legend %v events %d", hidden, events)
+	if hidden.Peek()["Matins"] || events != 1 || !tt.HasText("Sext") {
+		t.Fatalf("disabled legend %v events %d", hidden.Peek(), events)
 	}
 }

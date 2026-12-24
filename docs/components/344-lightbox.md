@@ -7,16 +7,13 @@
 ## 最小示例
 
 ```go
-images := []data.ViewerImage{{Source: ui.NewBitmap(examplePhoto), Alt: "The grand hall"}}
-open, index := false, 0
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if input.Button(c, "View photos", input.ButtonOptions{}).Clicked() {
-		open = true
-	}
-	media.Lightbox(c, &open, &index, images)
+images := []data.ViewerImage{{ID: "hall", Source: ui.NewBitmap(examplePhoto), Alt: "The grand hall"}}
+open, index := ui.NewSignal(false), ui.NewSignal(0)
+view := func() {
+	input.Button("View photos", func() { open.Set(true) }, input.ButtonOptions{})
+	media.Lightbox(open, index, images, media.LightboxOptions{})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

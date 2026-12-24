@@ -8,16 +8,12 @@
 
 ```go
 vars := []code.Variable{{Name: "decree", Value: "{…}", Children: []code.Variable{{Name: "id", Value: "42", Changed: true}}}, {Name: "count", Value: "7"}}
-var state code.VariablesPanelState
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := code.VariablesPanel(c, vars, &state, code.VariablesPanelOptions{})
-	r.Element.Height(200)
-	if r.Edited != nil {
-		fmt.Println("set", r.Edited.Path, "=", r.Edited.Value)
-	}
+view := func() {
+	code.VariablesPanel(vars, code.VariablesPanelOptions{OnEdit: func(e code.VariableEdit) {
+		fmt.Println("set", e.Path, "=", e.Value)
+	}}).Style(s.Height(200))
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

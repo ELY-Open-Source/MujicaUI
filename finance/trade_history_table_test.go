@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package finance
 
 import (
@@ -7,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -22,16 +21,22 @@ func tradeHistorySample() []FillRow {
 	}
 }
 
-func TestTradeHistoryTableRangeAndExport(t *testing.T) {
-	s := TradeHistoryTableState{Range: datetime.DateRange{Start: core.Date{Year: 2026, Month: 10, Day: 2}, End: core.Date{Year: 2026, Month: 10, Day: 4}}}
-	var exported []FillRow
-	tt := tradingTester(core.GreenUp, 1000, 600, func(c *ui.Context) {
-		ui.Box(c).Width(960).Height(400).Children(func() {
-			if rows, ok := TradeHistoryTable(c, &s, tradeHistorySample(), TradeHistoryTableOptions{}).Exported(); ok {
-				exported = rows
-			}
+func tradeHistoryOpen(t *testing.T, dates *ui.Signal[datetime.DateRange], rows []FillRow, off *ui.Signal[bool], exported *[]FillRow, changed *int) *ui.Tester {
+	t.Helper()
+	return chatTester(t, 1000, 600, func() {
+		ui.Box().Style(s.Width(960), s.Height(400)).Children(func() {
+			TradeHistoryTable(dates, rows, TradeHistoryTableOptions{OnExport: func(r []FillRow) { *exported = r }}).
+				Disabled(off).OnChange(func() { *changed++ })
 		})
 	})
+}
+
+func TestTradeHistoryTableRangeAndExport(t *testing.T) {
+	week := datetime.DateRange{Start: core.Date{Year: 2026, Month: 10, Day: 2}, End: core.Date{Year: 2026, Month: 10, Day: 4}}
+	dates, off := ui.NewSignal(week), ui.NewSignal(false)
+	var exported []FillRow
+	changed := 0
+	tt := tradeHistoryOpen(t, dates, tradeHistorySample(), off, &exported, &changed)
 	if tt.HasText("MUJC") || !tt.HasText("AVE") || tt.HasText("OBLV") {
 		t.Fatalf("range: %q", tt.Texts())
 	}
@@ -44,48 +49,45 @@ func TestTradeHistoryTableRangeAndExport(t *testing.T) {
 	if err := tt.Click("All dates"); err != nil {
 		t.Fatal(err)
 	}
-	if !tt.HasText("MUJC") || !tt.HasText("OBLV") || !s.Range.IsZero() {
+	if !tt.HasText("MUJC") || !tt.HasText("OBLV") || !dates.Peek().IsZero() || changed != 1 {
 		t.Fatalf("all dates: %q", tt.Texts())
 	}
 	_ = tt.Click("Export")
 	if len(exported) != 3 {
 		t.Fatalf("exported %d", len(exported))
 	}
-}
-
-func TestTradeHistoryTableDisabled(t *testing.T) {
-	var s TradeHistoryTableState
-	exported := false
-	tt := tradingTester(core.GreenUp, 1000, 600, func(c *ui.Context) {
-		ui.Box(c).Width(960).Height(400).Children(func() {
-			_, exported = TradeHistoryTable(c, &s, tradeHistorySample(), TradeHistoryTableOptions{Disabled: true}).Exported()
-		})
-	})
+	dates.Set(week)
+	tt.Frame()
+	if tt.HasText("MUJC") || changed != 1 {
+		t.Fatalf("outside set: %q", tt.Texts())
+	}
+	exported = nil
+	off.Set(true)
+	tt.Frame()
 	_ = tt.Click("Export")
-	if exported {
+	if exported != nil {
 		t.Fatal("disabled table exported")
 	}
 }
 
 func TestTradeHistoryTableSnapshot(t *testing.T) {
-	snapshot(t, "trade_history_table", 900, 260, func(c *ui.Context) {
-		ui.Column(c).Padding(16).Height(240).Width(880).Children(func() {
-			s := ui.Local(c.Root(), "snap", func() TradeHistoryTableState { return TradeHistoryTableState{} })
-			TradeHistoryTable(c, s, tradeHistorySample(), TradeHistoryTableOptions{})
+	dates := ui.NewSignal(datetime.DateRange{})
+	snapshot(t, "trade_history_table", 900, 260, func() {
+		ui.Column().Style(s.Padding(16), s.Height(240), s.Width(880)).Children(func() {
+			TradeHistoryTable(dates, tradeHistorySample(), TradeHistoryTableOptions{})
 		})
 	})
 }
 
 // 100,000 fills build only visible rows.
 func TestTradeHistoryTableLargeData(t *testing.T) {
-	var s TradeHistoryTableState
 	rows := make([]FillRow, 100_000)
 	for i := range rows {
 		rows[i] = FillRow{ID: fmt.Sprint(i), Time: time.Date(2026, 1, 1, 0, 0, i, 0, time.UTC), Symbol: "S", Side: SideSell, Price: 1, Quantity: 1}
 	}
-	tt := tradingTester(core.GreenUp, 1000, 600, func(c *ui.Context) {
-		ui.Box(c).Width(960).Height(400).Children(func() { TradeHistoryTable(c, &s, rows, TradeHistoryTableOptions{}) })
-	})
+	var exported []FillRow
+	changed := 0
+	tt := tradeHistoryOpen(t, ui.NewSignal(datetime.DateRange{}), rows, ui.NewSignal(false), &exported, &changed)
 	if n := len(tt.Texts()); n > 400 {
 		t.Fatalf("built %d texts", n)
 	}

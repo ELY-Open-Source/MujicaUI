@@ -7,12 +7,14 @@
 ## 最小示例
 
 ```go
-ringing := true
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	messaging.IncomingCallDialog(c, &ringing, messaging.IncomingCall{Caller: "Sakiko", Video: true}, messaging.IncomingCallOptions{
-		OnAccept:  func(video bool) {}, // join, with the camera on when video
-		OnDecline: func() {},
+ringing := ui.NewSignal(true)
+call := func() messaging.IncomingCall { return messaging.IncomingCall{Caller: "Sakiko", Video: true} }
+view := func() {
+	core.Use(nil, func() {
+		messaging.IncomingCallDialog(ringing, call, messaging.IncomingCallOptions{
+			OnAccept:  func(video bool) {}, // join, with the camera on when video
+			OnDecline: func() {},
+		})
 	})
 }
 ui.Render(view, 400, 300, 1)

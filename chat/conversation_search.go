@@ -1,15 +1,15 @@
-//go:build mujica_old
-
 package chat
 
 import (
+	"fmt"
 	"log/slog"
+	"slices"
 	"unicode"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
-	"github.com/ELY-Open-Source/MujicaUI/data"
 	"github.com/ELY-Open-Source/MujicaUI/icons"
 	"github.com/ELY-Open-Source/MujicaUI/input"
 	"github.com/ELY-Open-Source/MujicaUI/internal"
@@ -25,118 +25,155 @@ type ConversationSearchHit struct {
 
 // ConversationSearchOptions configure a ConversationSearch.
 type ConversationSearchOptions struct {
-	// Loading shows the caller's search is under way.
-	Loading bool
-	// Error describes a failed search, shown with a retry button.
-	Error       string
+	// Loading follows the caller's search under way.
+	Loading func() bool
+	// Error follows and describes a failed search, shown with a retry button.
+	Error       func() string
 	Placeholder string
 	Label       string
-	Disabled    bool
+	OnRetry     func()
 }
 
-// ConversationSearchView is a built ConversationSearch and this frame's events.
-type ConversationSearchView struct {
-	Element ui.Element
-	// QueryChanged asks the caller to search for the new query.
-	QueryChanged bool
-	// Chosen is the hit opened this frame, or empty.
-	Chosen string
-	Retry  bool
-}
+// The looks below the search field.
+const (
+	searchBlank = iota
+	searchFailed
+	searchWaiting
+	searchNone
+	searchHits
+)
 
-type conversationSearchState struct {
-	cursor int
-	rows   ui.ListState
-	enter  bool
-}
-
-type conversationSearchKey struct{}
-
-// ConversationSearch shows caller-supplied hits for a query, highlighting matches.
-func ConversationSearch(c *ui.Context, query *string, hits []ConversationSearchHit, opts ConversationSearchOptions) ConversationSearchView {
+// ConversationSearch shows caller-supplied hits for a query, highlighting matches; onChoose takes the opened hit's ID.
+func ConversationSearch[V ui.ListValue[ConversationSearchHit]](query *ui.Signal[string], hits V, onChoose func(id string), opts ConversationSearchOptions) ui.Element {
+	name := "mujica: ConversationSearch"
+	if opts.Label != "" {
+		name = fmt.Sprintf("%s %q", name, opts.Label)
+	}
 	if query == nil {
 		panic("mujica: ConversationSearch needs a query")
 	}
-	k := core.Tokens(c)
-	d := core.Density(c)
-	col := ui.Column(c).Gap(d.Unit() * 2).MinHeight(0).Disabled(opts.Disabled)
-	v := ConversationSearchView{Element: col}
-	st := ui.Local(col, conversationSearchKey{}, func() *conversationSearchState { return &conversationSearchState{cursor: -1} })
-	s := *st
-	s.cursor = min(s.cursor, len(hits)-1)
-	col.Children(func() {
-		in := input.SearchInput(c, query, input.SearchInputOptions{Placeholder: opts.Placeholder, Label: opts.Label, Disabled: opts.Disabled})
-		v.QueryChanged = in.Changed()
-		if in.Input.Shortcut(0, ui.KeyDown) && !in.Input.IsDisabled() && len(hits) > 0 {
-			s.enter, s.cursor = true, max(s.cursor, 0)
+	if onChoose == nil {
+		panic(name + " requires non-nil onChoose")
+	}
+	read := core.List[ConversationSearchHit](hits)
+	if _, fixed := any(hits).([]ConversationSearchHit); read == nil && !fixed {
+		panic(name + " requires non-nil hits")
+	}
+	id := func(h ConversationSearchHit) string { return h.ID }
+	all := ui.NewMemoFunc(func() []ConversationSearchHit {
+		list := read()
+		core.Unique(list, id, name)
+		return list
+	}, func(_, _ []ConversationSearchHit) bool { return false })
+	loading := func() bool { return opts.Loading != nil && opts.Loading() }
+	failed := func() string {
+		if opts.Error == nil {
+			return ""
 		}
+		return opts.Error()
+	}
+	state := func() int {
+		n, q := len(all.Get()), query.Get()
 		switch {
-		case opts.Error != "":
-			ui.Row(c).Gap(d.Unit() * 2).AlignItems(ui.Center).TextColor(k.Danger).Children(func() {
-				ui.Icon(c, icons.Must("circle-alert")).Size(16, 16)
-				ui.Text(c, opts.Error).Role(ui.RoleStatus).Grow(1)
-				v.Retry = input.Button(c, core.Msg(c, "conversation_search.retry"), input.ButtonOptions{Variant: input.Secondary, Icon: icons.Must("refresh-cw")}).Clicked()
-			})
-		case opts.Loading && len(hits) == 0:
-			core.Spinner(c, core.SpinnerOptions{Label: core.Msg(c, "conversation_search.searching"), ShowLabel: true})
-		case len(hits) == 0 && *query != "":
-			ui.Text(c, core.Msg(c, "conversation_search.no_results")).TextColor(k.TextMuted).Role(ui.RoleStatus)
-		case len(hits) > 0:
-			v.Chosen = conversationSearchList(c, s, *query, hits, opts.Loading)
+		case failed() != "":
+			return searchFailed
+		case loading() && n == 0:
+			return searchWaiting
+		case n == 0 && q != "":
+			return searchNone
+		case n > 0:
+			return searchHits
 		}
-	})
-	if v.QueryChanged {
-		s.cursor = -1
-		slog.Debug("mujica: conversation_search query", "len", len(*query))
+		return searchBlank
 	}
-	if v.Chosen != "" {
-		slog.Debug("mujica: conversation_search choose", "id", v.Chosen)
+	choose := func(hit string) {
+		slog.Debug("mujica: conversation_search choose", "id", hit)
+		onChoose(hit)
 	}
-	return v
-}
-
-func conversationSearchList(c *ui.Context, s *conversationSearchState, q string, hits []ConversationSearchHit, loading bool) string {
-	k := core.Tokens(c)
-	d := core.Density(c)
-	chosen := ""
-	s.rows.Key = func(i int) any { return hits[i].ID }
-	s.rows.Label = func(i int) string { return hits[i].Title }
-	s.rows.Selected = &s.cursor
-	// Rows share one height, so the list sizes itself early.
-	rowH := d.ControlHeight() + core.FontSize(c, theme.CaptionSize)*theme.LineHeight + 2
-	restore := data.DataSelectTheme(c, 0)
-	list := ui.List(c, &s.rows, len(hits), func(i int) {
-		h := hits[i]
-		row := ui.Column(c).Height(rowH).Padding(d.Unit(), d.Unit()*2).Gap(2).Justify(ui.Center).ClipY()
-		if i == s.cursor {
-			row.DrawOver(func(p *ui.Painter, r ui.Rect) {
-				p.FillPath(internal.Diamond(r.X+3, r.Y+r.H/2, 6), k.AccentText)
-			})
-		}
-		row.Children(func() {
-			ui.RichText(c, conversationSearchSpans(h.Title, q, k)...).SingleLine()
-			if h.Snippet != "" {
-				ui.RichText(c, conversationSearchSpans(h.Snippet, q, k)...).SingleLine().TextColor(k.TextMuted).FontSize(core.FontSize(c, theme.CaptionSize))
+	k := core.Tokens()
+	d := core.Density()
+	col := ui.Column().Style(s.Gap(d.Unit()*2), s.MinHeight(0))
+	cursor := ui.NewSignal("")
+	var list ui.Element
+	return col.Children(func() {
+		root, in := input.SearchInput(query, input.SearchInputOptions{Placeholder: opts.Placeholder, Label: opts.Label})
+		root.OnChange(func() {
+			cursor.Set("")
+			slog.Debug("mujica: conversation_search query", "len", len(query.Peek()))
+			col.SetChanged()
+		})
+		in.OnKey(func(e ui.KeyEvent) bool {
+			found := all.Peek()
+			if e.Mods != 0 || e.Key != ui.KeyDown || len(found) == 0 || !list.Valid() {
+				return false
+			}
+			if !slices.ContainsFunc(found, func(h ConversationSearchHit) bool { return h.ID == cursor.Peek() }) {
+				cursor.Set(found[0].ID)
+			}
+			list.Focus()
+			return true
+		})
+		ui.DynamicOn(state, func(st int) {
+			switch st {
+			case searchFailed:
+				ui.Row().Style(s.Gap(d.Unit()*2), s.Align(s.Center), s.TextColor(k.Danger)).Children(func() {
+					ui.Icon(icons.Must("circle-alert")).Style(s.Size(16, 16))
+					ui.Text(failed).Style(s.Grow(1)).Role(ui.RoleStatus)
+					input.Button(core.Msg("conversation_search.retry"), func() {
+						if opts.OnRetry != nil {
+							opts.OnRetry()
+						}
+					}, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Secondary }, Icon: func() *ui.SVG { return icons.Must("refresh-cw") }})
+				})
+			case searchWaiting:
+				core.Spinner(core.SpinnerOptions{Label: func() string { return core.Msg("conversation_search.searching") }, ShowLabel: true})
+			case searchNone:
+				ui.Text(core.Msg("conversation_search.no_results")).Style(s.TextColor(k.TextMuted)).Role(ui.RoleStatus)
+			case searchHits:
+				list = conversationSearchList(cursor, query, all, choose)
+				ui.Show(loading, func() {
+					core.Spinner(core.SpinnerOptions{Size: 12, Label: func() string { return core.Msg("conversation_search.searching") }})
+				})
 			}
 		})
-		if !row.IsDisabled() && row.Clicked() {
-			chosen = h.ID
-		}
-	}).Height(min(360, float32(len(hits))*rowH+2*d.Unit()+2)).Padding(d.Unit()).Background(k.Surface).Border(theme.BorderWidth, k.Border).
-		Radius(theme.ControlRadius).Label(core.Msg(c, "conversation_search.results"))
-	restore()
-	internal.Ring(list, k.Focus, theme.ControlRadius)
-	if s.enter {
-		s.enter = false
-		list.Focus()
-	}
-	if loading {
-		core.Spinner(c, core.SpinnerOptions{Size: 12, Label: core.Msg(c, "conversation_search.searching")})
-	}
-	if list.Submitted() && !list.IsDisabled() && s.cursor >= 0 && s.cursor < len(hits) {
-		chosen = hits[s.cursor].ID
-	}
-	return chosen
+	})
+}
+
+func conversationSearchList(cursor, query *ui.Signal[string], all *ui.Memo[[]ConversationSearchHit], choose func(string)) ui.Element {
+	k := core.Tokens()
+	d := core.Density()
+	// Rows share one height, so the list sizes itself early.
+	rowH := d.ControlHeight() + core.FontSize(theme.CaptionSize)*theme.LineHeight + 2
+	height := func() float32 { return min(360, float32(len(all.Get()))*rowH+2*d.Unit()+2) }
+	id := func(h ConversationSearchHit) string { return h.ID }
+	list := ui.List(all, id, func(h ConversationSearchHit, _ ui.ListRow) {
+		row := ui.Column().Style(s.Height(rowH), s.Padding(d.Unit(), d.Unit()*2), s.Gap(2), s.Justify(s.Center), s.Overflow(s.Clip))
+		row.DrawOver(func(p *ui.Painter, r ui.Rect) {
+			if cursor.Peek() == h.ID {
+				p.FillPath(internal.Diamond(r.X+3, r.Y+r.H/2, 6), k.AccentText)
+			}
+		})
+		ui.Effect(func() {
+			cursor.Get()
+			row.Repaint()
+		})
+		row.OnClick(func() { choose(h.ID) })
+		row.Children(func() {
+			ui.RichText(func() {
+				ui.Spans(func() []ui.Span { return conversationSearchSpans(h.Title, query.Get(), k) })
+			}).Style(s.SingleLine(true))
+			if h.Snippet != "" {
+				ui.RichText(func() {
+					ui.Spans(func() []ui.Span { return conversationSearchSpans(h.Snippet, query.Get(), k) })
+				}).Style(s.SingleLine(true), s.TextColor(k.TextMuted), s.FontSize(core.FontSize(theme.CaptionSize)))
+			}
+		})
+	})
+	list.Select(cursor).RowLabel(func(h ConversationSearchHit) string { return h.Title }).SelectionColor(k.Selection)
+	list.OnActivate(func(h ConversationSearchHit) { choose(h.ID) })
+	list.Style(s.Height(height), s.Padding(d.Unit()), s.Background(k.Surface), s.BorderWidth(theme.BorderWidth), s.BorderColor(k.Border),
+		s.Radius(theme.ControlRadius)).Label(core.Msg("conversation_search.results"))
+	return list.Element
 }
 
 // conversationSearchSpans marks each case-insensitive match of q in text.
@@ -148,7 +185,7 @@ func conversationSearchSpans(text, q string, k theme.Tokens) []ui.Span {
 		if m[0] > at {
 			spans = append(spans, ui.Span{Text: string(r[at:m[0]])})
 		}
-		spans = append(spans, ui.Span{Text: string(r[m[0]:m[1]]), Weight: 700, Background: k.Selection, Underline: true})
+		spans = append(spans, ui.Span{Text: string(r[m[0]:m[1]]), Style: s.Of(s.FontWeight(700), s.Background(k.Selection), s.Underline(true))})
 		at = m[1]
 	}
 	if at < len(r) || len(spans) == 0 {

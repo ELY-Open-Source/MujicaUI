@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package devtools
 
 import (
@@ -9,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/agent"
@@ -35,151 +34,175 @@ type TraceWaterfallOptions struct {
 	Height float32
 }
 
-// traceRow is a span in tree order with its depth.
+// traceRow is a span in tree order with its depth; the rest is read by id.
 type traceRow struct {
-	span  int
+	id    string
 	depth int
+	error bool
 }
 
-type traceState struct {
-	key      string
+type traceData struct {
 	rows     []traceRow
+	spans    map[string]WaterfallSpan
 	total    time.Duration
-	selected string
 	services map[string]int // palette slot of each service
 }
 
-// TraceWaterfall shows timed span hierarchies and selected details.
-func TraceWaterfall(c *ui.Context, spans []WaterfallSpan, opts TraceWaterfallOptions) core.ChoiceResult {
+// TraceWaterfall shows timed span hierarchies and selected details; choosing another span fires OnChange.
+func TraceWaterfall[V ui.ListValue[WaterfallSpan]](spans V, opts TraceWaterfallOptions) ui.Element {
 	if opts.Height < 0 {
 		panic("mujica: TraceWaterfall Height is negative")
+	}
+	read := core.List[WaterfallSpan](spans)
+	if read == nil {
+		panic("mujica: TraceWaterfall requires non-nil spans")
 	}
 	h := opts.Height
 	if h == 0 {
 		h = 320
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	var r core.ChoiceResult
-	r.Element = code.CodePanel(c).Label(core.Msg(c, "trace_waterfall.label"))
-	st := ui.Local(r.Element, "mujica.trace", func() traceState { return traceState{} })
-	traceLayout(st, spans)
-	r.Element.Children(func() {
-		if len(st.rows) == 0 {
-			code.CodeCaption(c, core.Msg(c, "trace_waterfall.empty")).Padding(u * 4)
+	all := ui.NewMemoFunc(func() traceData { return traceLayout(read()) }, nil)
+	ui.Effect(func() { all.Get() })
+	rows := ui.NewMemoFunc(func() []traceRow { return all.Get().rows }, slices.Equal[[]traceRow])
+	selected := ui.NewSignal("")
+	// The ramp reads channels, so it takes the resolved colors.
+	ramp := ui.NewMemoFunc(func() []s.Color { return internal.Palette(core.Resolved()) }, nil)
+	k := core.Tokens()
+	u := core.Density().Unit()
+	panel := code.CodePanel().Label(core.Msg("trace_waterfall.label"))
+	choose := func(id string) {
+		if selected.Peek() == id {
 			return
 		}
-		code.CodeHeader(c, func() {
-			code.CodeCaption(c, fmt.Sprintf(core.Msg(c, "trace_waterfall.summary"), len(spans), agent.AgentDuration(st.total))).Grow(1)
-		})
-		agent.AgentRows(c, len(st.rows), func(i int) {
-			row := st.rows[i]
-			s := spans[row.span]
-			if traceSpanRow(c, s, row.depth, st.total, st.services[s.Service], s.ID == st.selected) {
-				st.selected, r = s.ID, core.NewChoiceResult(r.Element, true)
-				slog.Debug("mujica: trace_waterfall select", "span", s.ID)
-			}
-		}).Height(h).FocusGroup(ui.Vertical)
-		for _, s := range spans {
-			if s.ID == st.selected {
-				ui.Column(c).Shrink(0).Gap(u).Padding(u*2, u*3).BorderWidth(theme.BorderWidth, 0, 0, 0).BorderColor(k.Border).
+		selected.Set(id)
+		slog.Debug("mujica: trace_waterfall select", "span", id)
+		panel.SetChanged()
+	}
+	// chosen reports the selected span while it is in the trace.
+	chosen := func() (WaterfallSpan, bool) {
+		sp, ok := all.Get().spans[selected.Get()]
+		return sp, ok
+	}
+	return panel.Children(func() {
+		ui.Show(func() bool { return len(rows.Get()) == 0 }, func() {
+			code.CodeCaption(core.Msg("trace_waterfall.empty")).Style(s.Padding(u * 4))
+		}, func() {
+			code.CodeHeader(func() {
+				code.CodeCaption(func() string {
+					d := all.Get()
+					return fmt.Sprintf(core.Msg("trace_waterfall.summary"), len(d.rows), agent.AgentDuration(d.total))
+				}).Style(s.Grow(1))
+			})
+			agent.AgentRows(rows, func(r traceRow) string { return r.id }, func(r traceRow) {
+				traceSpanRow(r, all, ramp, selected, choose)
+			}).Style(s.Height(h)).FocusGroup(ui.Vertical)
+			ui.Show(func() bool { _, ok := chosen(); return ok }, func() {
+				ui.Column().Style(s.NoShrink(true), s.Gap(u), s.Padding(u*2, u*3), s.BorderWidth(theme.BorderWidth, 0, 0, 0), s.BorderColor(k.Border)).
 					Role(ui.RoleStatus).Children(func() {
-					ui.Text(c, s.Name).FontWeight(600)
-					code.CodeCaption(c, fmt.Sprintf(core.Msg(c, "trace_waterfall.detail"), s.Service, agent.AgentDuration(s.Start), agent.AgentDuration(s.Duration)))
+					ui.Text(func() string { sp, _ := chosen(); return sp.Name }).Style(s.FontWeight(600))
+					code.CodeCaption(func() string {
+						sp, _ := chosen()
+						return fmt.Sprintf(core.Msg("trace_waterfall.detail"), sp.Service, agent.AgentDuration(sp.Start), agent.AgentDuration(sp.Duration))
+					})
 				})
-			}
-		}
+			})
+		})
 	})
-	return r
 }
 
-// traceLayout caches spans in depth-first time order.
-func traceLayout(st *traceState, spans []WaterfallSpan) {
-	key := fmt.Sprintf("%d", len(spans))
-	if len(spans) > 0 {
-		key += fmt.Sprintf("%p", &spans[0])
-	}
-	if key == st.key {
-		return
-	}
-	st.key, st.rows, st.total, st.services = key, st.rows[:0], 0, map[string]int{}
-	index := make(map[string]int, len(spans))
+// traceLayout orders spans depth-first by time.
+func traceLayout(spans []WaterfallSpan) traceData {
+	d := traceData{spans: make(map[string]WaterfallSpan, len(spans)), services: map[string]int{}}
 	kids := map[string][]int{}
-	for i, s := range spans {
-		if s.ID == "" || s.Name == "" || s.Start < 0 || s.Duration < 0 {
+	for i, sp := range spans {
+		if sp.ID == "" || sp.Name == "" || sp.Start < 0 || sp.Duration < 0 {
 			panic(fmt.Sprintf("mujica: TraceWaterfall span %d needs an ID, a Name and non-negative times", i))
 		}
-		if _, dup := index[s.ID]; dup {
-			panic("mujica: TraceWaterfall span IDs must be unique: " + s.ID)
+		if _, dup := d.spans[sp.ID]; dup {
+			panic("mujica: TraceWaterfall span IDs must be unique: " + sp.ID)
 		}
-		index[s.ID] = i
-		if _, ok := st.services[s.Service]; !ok {
-			st.services[s.Service] = len(st.services)
+		d.spans[sp.ID] = sp
+		if _, ok := d.services[sp.Service]; !ok {
+			d.services[sp.Service] = len(d.services)
 		}
-		st.total = max(st.total, s.Start+s.Duration)
+		d.total = max(d.total, sp.Start+sp.Duration)
 	}
-	for i, s := range spans {
-		if _, ok := index[s.Parent]; s.Parent != "" && !ok {
-			panic("mujica: TraceWaterfall span " + s.ID + " has an unknown Parent")
+	for i, sp := range spans {
+		if _, ok := d.spans[sp.Parent]; sp.Parent != "" && !ok {
+			panic("mujica: TraceWaterfall span " + sp.ID + " has an unknown Parent")
 		}
-		kids[s.Parent] = append(kids[s.Parent], i)
+		kids[sp.Parent] = append(kids[sp.Parent], i)
 	}
 	var walk func(parent string, depth int)
 	walk = func(parent string, depth int) {
 		list := kids[parent]
 		slices.SortStableFunc(list, func(a, b int) int { return cmp.Compare(spans[a].Start, spans[b].Start) })
 		for _, i := range list {
-			st.rows = append(st.rows, traceRow{i, depth})
+			d.rows = append(d.rows, traceRow{spans[i].ID, depth, spans[i].Error})
 			walk(spans[i].ID, depth+1)
 		}
 	}
 	walk("", 0)
-	if len(st.rows) != len(spans) {
+	if len(d.rows) != len(spans) {
 		panic("mujica: TraceWaterfall spans form a cycle")
 	}
+	return d
 }
 
 // traceSpanRow shows span indentation, timing, selection and duration.
-func traceSpanRow(c *ui.Context, s WaterfallSpan, depth int, total time.Duration, slot int, selected bool) bool {
-	k := core.Tokens(c)
-	d := core.Density(c)
+func traceSpanRow(r traceRow, all *ui.Memo[traceData], ramp *ui.Memo[[]s.Color], selected *ui.Signal[string], choose func(string)) {
+	k := core.Tokens()
+	d := core.Density()
 	u := d.Unit()
-	row := ui.ButtonBase(c.Key(s.ID)).Justify(ui.Start).Gap(u*2).MinHeight(d.ControlHeight()).Padding(0, u*2).
-		Label(fmt.Sprintf("%s, %s, %s", s.Name, s.Service, agent.AgentDuration(s.Duration)))
-	internal.Ring(row, k.Focus, theme.ControlRadius)
-	if selected {
-		row.Background(k.Selection).DrawOver(func(p *ui.Painter, r ui.Rect) {
-			p.Stroke(ui.Rect{X: r.X + 2, Y: r.Y + 2, W: r.W - 4, H: r.H - 4}, k.Focus, theme.ControlRadius, 1)
-		})
-	} else if row.Hovered() {
-		row.Background(k.SurfaceHover)
-	}
-	pal := internal.Palette(k)
-	col := pal[slot%len(pal)]
-	if s.Error {
-		col = k.Danger
-	}
+	span := func() WaterfallSpan { return all.Get().spans[r.id] }
+	on := func() bool { return selected.Get() == r.id }
+	row := ui.ButtonBase().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.Start), s.Gap(u*2), s.MinHeight(d.ControlHeight()),
+		s.Padding(0, u*2), s.Radius(theme.ControlRadius), s.Hover(s.Background(k.SurfaceHover)), s.When(on, s.Background(k.Selection))).
+		Label(func() string {
+			sp := span()
+			return fmt.Sprintf("%s, %s, %s", sp.Name, sp.Service, agent.AgentDuration(sp.Duration))
+		}).OnClick(func() { choose(r.id) })
+	row.DrawOver(func(p *ui.Painter, box ui.Rect) {
+		if selected.Peek() == r.id {
+			p.Border(ui.Rect{X: box.X + 2, Y: box.Y + 2, W: box.W - 4, H: box.H - 4}, k.Focus, 1, theme.ControlRadius)
+		}
+	})
+	ui.Effect(func() {
+		on()
+		row.Repaint()
+	})
 	row.Children(func() {
-		ui.Row(c).Width(220).Shrink(0).Gap(u).Padding(0, 0, 0, float32(depth)*u*4).AlignItems(ui.Center).Children(func() {
-			if s.Error {
-				ui.Icon(c, icons.Must("circle-x")).Size(12, 12).TextColor(k.Danger).Label(core.Msg(c, "trace_waterfall.error"))
+		ui.Row().Style(s.Width(220), s.NoShrink(true), s.Gap(u), s.Padding(0, 0, 0, float32(r.depth)*u*4), s.Align(s.Center)).Children(func() {
+			if r.error {
+				ui.Icon(icons.Must("circle-x")).Style(s.Size(12, 12), s.TextColor(k.Danger)).Label(core.Msg("trace_waterfall.error"))
 			}
-			ui.Text(c, s.Name).FontSize(core.FontSize(c, theme.CaptionSize+1)).SingleLine().Shrink(1)
+			ui.Text(func() string { return span().Name }).Style(s.FontSize(core.FontSize(theme.CaptionSize+1)), s.SingleLine(true), s.Shrink(1))
 		})
-		ui.Box(c).Grow(1).Height(14).Draw(func(p *ui.Painter, r ui.Rect) {
-			span := max(float64(total), 1)
-			x0 := r.X + r.W*float32(float64(s.Start)/span)
-			w := max(r.W*float32(float64(s.Duration)/span), 2)
-			bar := ui.Rect{X: internal.Snap(p, x0), Y: r.Y, W: w, H: r.H}
-			if s.Error { // hollow, so errors differ by shape too
-				p.Fill(bar, col.Alpha(0.25), 2)
-				p.Stroke(bar, col, 2, 1.5)
+		bar := ui.Box().Style(s.Grow(1), s.Height(14))
+		bar.Draw(func(p *ui.Painter, box ui.Rect) {
+			data, pal := all.Peek(), ramp.Peek()
+			sp := data.spans[r.id]
+			col := pal[data.services[sp.Service]%len(pal)]
+			if sp.Error {
+				col = k.Danger
+			}
+			total := max(float64(data.total), 1)
+			x0 := box.X + box.W*float32(float64(sp.Start)/total)
+			w := max(box.W*float32(float64(sp.Duration)/total), 2)
+			mark := ui.Rect{X: uptimeSnap(p, x0), Y: box.Y, W: w, H: box.H}
+			if sp.Error { // hollow, so errors differ by shape too
+				p.Fill(mark, col.Alpha(0.25), 2)
+				p.Border(mark, col, 1.5, 2)
 				return
 			}
-			p.Fill(bar, col, 2)
+			p.Fill(mark, col, 2)
 		})
-		ui.Text(c, agent.AgentDuration(s.Duration)).Width(64).TextAlign(ui.End).FontSize(core.FontSize(c, theme.CaptionSize)).
-			TextColor(k.TextMuted).FontFeatures("tnum").Shrink(0)
+		ui.Effect(func() {
+			all.Get()
+			ramp.Get()
+			bar.Repaint()
+		})
+		ui.Text(func() string { return agent.AgentDuration(span().Duration) }).Style(s.Width(64), s.TextAlign(s.End),
+			s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(k.TextMuted), s.FontFeatures("tnum"), s.NoShrink(true))
 	})
-	return !row.IsDisabled() && row.Clicked()
 }

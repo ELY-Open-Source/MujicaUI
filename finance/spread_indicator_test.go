@@ -1,46 +1,36 @@
-//go:build mujica_old
-
 package finance
 
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 func TestSpreadIndicatorValueAndThreshold(t *testing.T) {
-	bid, ask := 99.95, 100.05
-	tt := tradingTester(core.GreenUp, 400, 100, func(c *ui.Context) {
-		SpreadIndicator(c, bid, ask, SpreadIndicatorOptions{WarnPercent: 0.5})
-	})
+	ask := ui.NewSignal(100.05)
+	tt := finOpen(t, 400, 100, func() { SpreadIndicator(99.95, ask, SpreadIndicatorOptions{WarnPercent: 0.5}) })
 	if !tt.HasText("0.10 (0.100%)") || tt.HasText("Wide spread") {
 		t.Fatalf("narrow: %q", tt.Texts())
 	}
-	ask = 101
+	ask.Set(101)
 	tt.Frame()
 	if !tt.HasText("Wide spread") {
 		t.Fatalf("wide: %q", tt.Texts())
 	}
-	ask = 99
+	ask.Set(99)
 	tt.Frame()
 	if !tt.HasText("Crossed market") {
 		t.Fatalf("crossed: %q", tt.Texts())
 	}
-	defer func() {
-		if recover() == nil {
-			t.Fatal("negative threshold accepted")
-		}
-	}()
-	tradingTester(core.GreenUp, 100, 100, func(c *ui.Context) { SpreadIndicator(c, 1, 2, SpreadIndicatorOptions{WarnPercent: -1}) })
+	marketsPanic(t, func() { SpreadIndicator(1.0, 2.0, SpreadIndicatorOptions{WarnPercent: -1}) })
 }
 
 func TestSpreadIndicatorSnapshot(t *testing.T) {
-	snapshot(t, "spread_indicator", 380, 100, func(c *ui.Context) {
-		ui.Column(c).Padding(20).Gap(10).Children(func() {
-			SpreadIndicator(c, 99.95, 100.05, SpreadIndicatorOptions{WarnPercent: 0.5})
-			SpreadIndicator(c, 99, 101, SpreadIndicatorOptions{WarnPercent: 0.5})
+	snapshot(t, "spread_indicator", 380, 100, func() {
+		ui.Column().Style(s.Padding(20), s.Gap(10)).Children(func() {
+			SpreadIndicator(99.95, 100.05, SpreadIndicatorOptions{WarnPercent: 0.5})
+			SpreadIndicator(99.0, 101.0, SpreadIndicatorOptions{WarnPercent: 0.5})
 		})
 	})
 }

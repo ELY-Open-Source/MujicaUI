@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package chat
 
 import (
@@ -7,6 +5,7 @@ import (
 	"math"
 	"strconv"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -15,7 +14,8 @@ import (
 
 // CostEstimatorOptions configure a CostEstimator; prices are per million tokens.
 type CostEstimatorOptions struct {
-	InputTokens, OutputTokens int
+	// InputTokens and OutputTokens follow; nil is zero.
+	InputTokens, OutputTokens func() int
 	InputPrice, OutputPrice   float64
 	// Currency prefixes amounts; empty is "$".
 	Currency string
@@ -33,11 +33,22 @@ func EstimateCost(inputTokens, outputTokens int, inputPrice, outputPrice float64
 	return CostEstimate{in, out, in + out}
 }
 
-// CostEstimator shows token counts and cost at caller prices.
-func CostEstimator(c *ui.Context, opts CostEstimatorOptions) ui.Element {
-	if opts.InputTokens < 0 || opts.OutputTokens < 0 {
-		panic("mujica: CostEstimator token counts must not be negative")
+// costCount reads a token count; nil is zero.
+func costCount(fn func() int) func() int {
+	return func() int {
+		n := 0
+		if fn != nil {
+			n = fn()
+		}
+		if n < 0 {
+			panic("mujica: CostEstimator token counts must not be negative")
+		}
+		return n
 	}
+}
+
+// CostEstimator shows token counts and cost at caller prices.
+func CostEstimator(opts CostEstimatorOptions) ui.Element {
 	for _, p := range []float64{opts.InputPrice, opts.OutputPrice} {
 		if p < 0 || math.IsNaN(p) || math.IsInf(p, 0) {
 			panic("mujica: CostEstimator prices must be finite and not negative")
@@ -55,36 +66,38 @@ func CostEstimator(c *ui.Context, opts CostEstimatorOptions) ui.Element {
 		cur = "$"
 	}
 	money := func(v float64) string { return cur + strconv.FormatFloat(v, 'f', digits, 64) }
-	est := EstimateCost(opts.InputTokens, opts.OutputTokens, opts.InputPrice, opts.OutputPrice)
-	k := core.Tokens(c)
-	d := core.Density(c)
-	total := fmt.Sprintf(core.Msg(c, "cost_estimator.total_label"), money(est.Total))
-	g := ui.Grid(c).ColumnTracks(ui.Fr(1), ui.FitContent(), ui.FitContent()).GapX(d.Unit()*4).GapY(d.Unit()).
-		Padding(d.Unit()*3).Background(k.Surface).Border(theme.BorderWidth, k.Border).Radius(theme.CardRadius).
+	in, out := costCount(opts.InputTokens), costCount(opts.OutputTokens)
+	est := func() CostEstimate { return EstimateCost(in(), out(), opts.InputPrice, opts.OutputPrice) }
+	k := core.Tokens()
+	d := core.Density()
+	total := func() string { return fmt.Sprintf(core.Msg("cost_estimator.total_label"), money(est().Total)) }
+	g := ui.Box().Style(s.Columns(s.Tracks(s.Fr(1), s.FitContent(), s.FitContent())), s.GapX(d.Unit()*4), s.GapY(d.Unit()),
+		s.Padding(d.Unit()*3), s.Background(k.Surface), s.BorderWidth(theme.BorderWidth), s.BorderColor(k.Border), s.Radius(theme.CardRadius)).
 		Role(ui.RoleGroup).Label(total)
-	cell := func(s string, ink ui.Color, right bool) {
-		t := ui.Text(c, s).TextColor(ink).SingleLine().FontFeatures("tnum")
+	cell := func(text func() string, ink s.Color, right bool) {
+		t := ui.Text(text).Style(s.TextColor(ink), s.SingleLine(true), s.FontFeatures("tnum"))
 		if right {
-			t.JustifySelf(ui.End)
+			t.Style(s.JustifySelf(s.End))
 		}
 	}
-	g.Children(func() {
-		cell(core.Msg(c, "cost_estimator.kind"), k.TextMuted, false)
-		cell(core.Msg(c, "cost_estimator.tokens"), k.TextMuted, true)
-		cell(core.Msg(c, "cost_estimator.cost"), k.TextMuted, true)
-		cell(core.Msg(c, "cost_estimator.input"), k.Text, false)
-		cell(strconv.Itoa(opts.InputTokens), k.Text, true)
-		cell(money(est.Input), k.Text, true)
-		cell(core.Msg(c, "cost_estimator.output"), k.Text, false)
-		cell(strconv.Itoa(opts.OutputTokens), k.Text, true)
-		cell(money(est.Output), k.Text, true)
-		ui.Box(c).ColumnSpan(3).Height(theme.BorderWidth).MarginY(d.Unit()).Background(k.Ornament)
-		ui.Text(c, core.Msg(c, "cost_estimator.total")).Font(theme.SerifFont).TextColor(k.Text)
-		cell(strconv.Itoa(opts.InputTokens+opts.OutputTokens), k.Text, true)
-		ui.Text(c, money(est.Total)).Bold().TextColor(k.AccentText).JustifySelf(ui.End).FontFeatures("tnum")
-		ui.Text(c, fmt.Sprintf(core.Msg(c, "cost_estimator.rates"), cur+strconv.FormatFloat(opts.InputPrice, 'f', -1, 64),
+	msg := func(key string) func() string { return func() string { return core.Msg(key) } }
+	count := func(n func() int) func() string { return func() string { return strconv.Itoa(n()) } }
+	return g.Children(func() {
+		cell(msg("cost_estimator.kind"), k.TextMuted, false)
+		cell(msg("cost_estimator.tokens"), k.TextMuted, true)
+		cell(msg("cost_estimator.cost"), k.TextMuted, true)
+		cell(msg("cost_estimator.input"), k.Text, false)
+		cell(count(in), k.Text, true)
+		cell(func() string { return money(est().Input) }, k.Text, true)
+		cell(msg("cost_estimator.output"), k.Text, false)
+		cell(count(out), k.Text, true)
+		cell(func() string { return money(est().Output) }, k.Text, true)
+		ui.Box().Style(s.ColumnSpan(3), s.Height(theme.BorderWidth), s.MarginY(d.Unit()), s.Background(k.Ornament))
+		ui.Text(core.Msg("cost_estimator.total")).Style(s.Font(theme.SerifFont), s.TextColor(k.Text))
+		cell(count(func() int { return in() + out() }), k.Text, true)
+		ui.Text(func() string { return money(est().Total) }).Style(s.FontWeight(700), s.TextColor(k.AccentText), s.JustifySelf(s.End), s.FontFeatures("tnum"))
+		ui.Text(fmt.Sprintf(core.Msg("cost_estimator.rates"), cur+strconv.FormatFloat(opts.InputPrice, 'f', -1, 64),
 			cur+strconv.FormatFloat(opts.OutputPrice, 'f', -1, 64))).
-			ColumnSpan(3).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted)
+			Style(s.ColumnSpan(3), s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(k.TextMuted))
 	})
-	return g
 }

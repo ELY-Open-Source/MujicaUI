@@ -7,14 +7,12 @@
 ## 最小示例
 
 ```go
-wifi := true
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if input.Switch(c, &wifi, "Wi-Fi", input.SwitchOptions{}).Changed() {
-		log.Println("Wi-Fi:", wifi)
-	}
+wifi := ui.NewSignal(true)
+view := func() {
+	input.Switch(wifi, "Wi-Fi", input.SwitchOptions{}).OnChange(func() {
+		log.Println("Wi-Fi:", wifi.Peek())
+	})
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

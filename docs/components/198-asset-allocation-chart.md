@@ -7,13 +7,11 @@
 ## 最小示例
 
 ```go
-items := []finance.AllocationItem{{Name: "Stocks", Value: 60, Target: 50}, {Name: "Bonds", Value: 30, Target: 40}, {Name: "Cash", Value: 10, Target: 10}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := finance.AssetAllocationChart(c, items, finance.AssetAllocationChartOptions{Frame: chart.ChartFrame{Label: "Allocation"}})
-	if r.Changed() || r.Retried() {
-		fmt.Println(r.Point)
-	}
+items := []finance.AllocationItem{{ID: "stocks", Name: "Stocks", Value: 60, Target: 50}, {ID: "bonds", Name: "Bonds", Value: 40, Target: 50}}
+view := func() {
+	core.Use(nil, func() {
+		finance.AssetAllocationChart(items, finance.AssetAllocationChartOptions{Frame: chart.ChartFrame{Label: "Allocation"}})
+	})
 }
 ui.Render(view, 960, 440, 1)
 ```

@@ -9,14 +9,10 @@
 ## 最小示例
 
 ```go
-code := ""
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if input.PinInput(c, &code, input.PinInputOptions{Length: 6}).Completed() {
-		fmt.Println("verify", code)
-	}
+code := ui.NewSignal("")
+view := func() {
+	input.PinInput(code, input.PinInputOptions{Length: 6, OnComplete: func() { fmt.Println("verify", code.Peek()) }})
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

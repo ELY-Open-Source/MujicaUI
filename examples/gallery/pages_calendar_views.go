@@ -1,12 +1,12 @@
-//go:build mujica_old
-
 package main
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -14,9 +14,9 @@ import (
 	"github.com/ELY-Open-Source/MujicaUI/input"
 )
 
-// calSample is demo events around today in the local zone.
-func calSample() []datetime.CalendarEvent {
-	now := time.Now()
+// calSample is demo events around the day of now in the local zone.
+func calSample(now time.Time) []datetime.CalendarEvent {
+	now = now.In(time.Local)
 	day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)
 	at := func(d, h, m, mins int) (time.Time, time.Time) {
 		s := day.AddDate(0, 0, d).Add(time.Duration(h)*time.Hour + time.Duration(m)*time.Minute)
@@ -39,19 +39,21 @@ func calSample() []datetime.CalendarEvent {
 }
 
 // calApply applies and logs a view change.
-func calApply(evs *[]datetime.CalendarEvent, ch datetime.CalendarChange, log func(string)) {
+func calApply(evs *ui.Signal[[]datetime.CalendarEvent], ch datetime.CalendarChange, log func(string)) {
+	all := slices.Clone(evs.Peek())
 	switch ch.Kind {
 	case datetime.CalendarCreate:
-		id := fmt.Sprint(len(*evs) + 100)
-		*evs = append(*evs, datetime.CalendarEvent{ID: id, Title: "New event", Start: ch.Start, End: ch.End})
+		id := fmt.Sprint(len(all) + 100)
+		evs.Set(append(all, datetime.CalendarEvent{ID: id, Title: "New event", Start: ch.Start, End: ch.End}))
 		log("created " + ch.Start.Format("Jan 2 15:04") + " – " + ch.End.Format("15:04"))
 		return
 	}
-	for i := range *evs {
-		if (*evs)[i].ID == ch.ID {
-			(*evs)[i].Start, (*evs)[i].End = ch.Start, ch.End
+	for i := range all {
+		if all[i].ID == ch.ID {
+			all[i].Start, all[i].End = ch.Start, ch.End
 		}
 	}
+	evs.Set(all)
 	verb := "moved"
 	if ch.Kind == datetime.CalendarResize {
 		verb = "resized"
@@ -59,18 +61,11 @@ func calApply(evs *[]datetime.CalendarEvent, ch datetime.CalendarChange, log fun
 	log(fmt.Sprintf("%s %s to %s – %s", verb, ch.ID, ch.Start.Format("Jan 2 15:04"), ch.End.Format("15:04")))
 }
 
-// calViewResult logs what a view reported and applies its change.
-func calViewResult(r datetime.CalendarViewResult, evs *[]datetime.CalendarEvent, version *int, log func(string)) {
-	if id, ok := r.Opened(); ok {
-		log("opened " + id)
-	}
-	if d, ok := r.DayChosen(); ok {
-		log("day " + d.String())
-	}
-	if ch, ok := r.Changed(); ok {
-		calApply(evs, ch, log)
-		*version++
-	}
+// calViewResult logs what a view reports and applies its change.
+func calViewResult(evs *ui.Signal[[]datetime.CalendarEvent], log func(string)) (func(string), func(core.Date), func(datetime.CalendarChange)) {
+	return func(id string) { log("opened " + id) },
+		func(d core.Date) { log("day " + d.String()) },
+		func(ch datetime.CalendarChange) { calApply(evs, ch, log) }
 }
 
 var calWeekStarts = []string{"Locale", "Sunday", "Monday", "Saturday"}
@@ -84,100 +79,81 @@ func calWeekStart(s string) datetime.WeekStart {
 	panic("gallery: unknown week start " + s)
 }
 
-func calMonthDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		month             datetime.YearMonth
-		events            []datetime.CalendarEvent
-		version, maxRows  int
-		weekStart, maxStr string
-		disabled          bool
-	}
-	s := ui.Local(c.Root(), "421", func() state {
-		now := time.Now()
-		return state{month: datetime.YearMonth{Year: now.Year(), Month: now.Month()}, events: calSample(), weekStart: "Locale", maxStr: "3"}
-	})
-	dtSection(c, "CalendarMonthView", func() {
-		dtControls(c, func() {
-			input.Select(c, &s.weekStart, calOptions(calWeekStarts), input.SelectOptions{Label: "Week start"})
-			input.Select(c, &s.maxStr, calOptions([]string{"1", "2", "3", "4"}), input.SelectOptions{Label: "Rows per day"})
-			input.Checkbox(c, &s.disabled, "Disabled", input.CheckboxOptions{})
-		})
-		s.maxRows = calAtoi(s.maxStr)
-		r := datetime.CalendarMonthView(c, &s.month, s.events, datetime.CalendarMonthViewOptions{Location: time.Local, Version: s.version,
-			WeekStart: calWeekStart(s.weekStart), MaxPerDay: s.maxRows, Disabled: s.disabled})
-		calViewResult(r, &s.events, &s.version, log)
-	})
+// calEvents is a view's own events around today.
+func calEvents() *ui.Signal[[]datetime.CalendarEvent] {
+	return ui.NewSignalFunc(calSample(ui.Current().Now()), nil)
 }
 
-func calWeekDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		week     core.Date
-		events   []datetime.CalendarEvent
-		version  int
-		slot     string
-		hour12   bool
-		disabled bool
-	}
-	s := ui.Local(c.Root(), "422", func() state {
-		return state{week: core.DateOf(time.Now()), events: calSample(), slot: "30"}
-	})
-	dtSection(c, "CalendarWeekView", func() {
-		dtControls(c, func() {
-			input.Select(c, &s.slot, calOptions([]string{"15", "30", "60"}), input.SelectOptions{Label: "Slot minutes"})
-			input.Checkbox(c, &s.hour12, "12-hour", input.CheckboxOptions{})
-			input.Checkbox(c, &s.disabled, "Disabled", input.CheckboxOptions{})
+func calMonthDemo(log func(string)) {
+	now := dtToday()
+	month := ui.NewSignal(datetime.YearMonth{Year: now.Year, Month: now.Month})
+	events := calEvents()
+	weekStart, maxRows, disabled := ui.NewSignal("Locale"), ui.NewSignal("3"), ui.NewSignal(false)
+	dtSection("CalendarMonthView", func() {
+		dtControls(func() {
+			input.Select(weekStart, calOptions(calWeekStarts), input.SelectOptions{Label: "Week start"})
+			input.Select(maxRows, calOptions([]string{"1", "2", "3", "4"}), input.SelectOptions{Label: "Rows per day"})
+			input.Checkbox(disabled, "Disabled", input.CheckboxOptions{})
 		})
-		slot := calAtoi(s.slot)
-		r := datetime.CalendarWeekView(c, &s.week, s.events, datetime.CalendarWeekViewOptions{Location: time.Local, Version: s.version,
-			SlotMinutes: slot, Hour12: s.hour12, Disabled: s.disabled})
-		calViewResult(r, &s.events, &s.version, log)
-	})
-}
-
-func calDayDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		day      core.Date
-		events   []datetime.CalendarEvent
-		version  int
-		disabled bool
-	}
-	s := ui.Local(c.Root(), "423", func() state { return state{day: core.DateOf(time.Now()), events: calSample()} })
-	dtSection(c, "CalendarDayView", func() {
-		dtControls(c, func() { input.Checkbox(c, &s.disabled, "Disabled", input.CheckboxOptions{}) })
-		r := datetime.CalendarDayView(c, &s.day, s.events, datetime.CalendarDayViewOptions{Location: time.Local, Version: s.version, Disabled: s.disabled})
-		calViewResult(r, &s.events, &s.version, log)
-	})
-}
-
-func calAgendaDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		events []datetime.CalendarEvent
-		days   string
-	}
-	s := ui.Local(c.Root(), "424", func() state { return state{events: calSample(), days: "7"} })
-	dtSection(c, "AgendaView", func() {
-		dtControls(c, func() {
-			input.Select(c, &s.days, calOptions([]string{"1", "7", "30"}), input.SelectOptions{Label: "Days"})
-		})
-		days := calAtoi(s.days)
-		ui.Column(c).Height(420).Children(func() {
-			if id, ok := datetime.AgendaView(c, s.events, datetime.AgendaViewOptions{Location: time.Local, Days: days}).Opened(); ok {
-				log("opened " + id)
-			}
+		ui.DynamicOn(func() [2]string { return [2]string{weekStart.Get(), maxRows.Get()} }, func(k [2]string) {
+			opts := datetime.CalendarMonthViewOptions{Location: time.Local, WeekStart: calWeekStart(k[0]), MaxPerDay: calAtoi(k[1])}
+			opts.OnOpen, opts.OnDay, opts.OnEventChange = calViewResult(events, log)
+			datetime.CalendarMonthView(month, events, opts).Disabled(disabled.Get)
 		})
 	})
 }
 
-func calYearDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		year   int
-		events []datetime.CalendarEvent
-	}
-	s := ui.Local(c.Root(), "425", func() state { return state{year: time.Now().Year(), events: calSample()} })
-	dtSection(c, "YearView", func() {
-		if d, ok := datetime.YearView(c, &s.year, s.events, datetime.YearViewOptions{Location: time.Local}).DayChosen(); ok {
-			log("day " + d.String())
-		}
+type calWeekKey struct {
+	slot   string
+	hour12 bool
+}
+
+func calWeekDemo(log func(string)) {
+	week, events := ui.NewSignal(dtToday()), calEvents()
+	slot, hour12, disabled := ui.NewSignal("30"), ui.NewSignal(false), ui.NewSignal(false)
+	dtSection("CalendarWeekView", func() {
+		dtControls(func() {
+			input.Select(slot, calOptions([]string{"15", "30", "60"}), input.SelectOptions{Label: "Slot minutes"})
+			input.Checkbox(hour12, "12-hour", input.CheckboxOptions{})
+			input.Checkbox(disabled, "Disabled", input.CheckboxOptions{})
+		})
+		ui.DynamicOn(func() calWeekKey { return calWeekKey{slot.Get(), hour12.Get()} }, func(k calWeekKey) {
+			opts := datetime.CalendarWeekViewOptions{Location: time.Local, SlotMinutes: calAtoi(k.slot), Hour12: k.hour12}
+			opts.OnOpen, opts.OnDay, opts.OnEventChange = calViewResult(events, log)
+			datetime.CalendarWeekView(week, events, opts).Disabled(disabled.Get)
+		})
+	})
+}
+
+func calDayDemo(log func(string)) {
+	day, events := ui.NewSignal(dtToday()), calEvents()
+	disabled := ui.NewSignal(false)
+	dtSection("CalendarDayView", func() {
+		dtControls(func() { input.Checkbox(disabled, "Disabled", input.CheckboxOptions{}) })
+		opts := datetime.CalendarDayViewOptions{Location: time.Local}
+		opts.OnOpen, opts.OnDay, opts.OnEventChange = calViewResult(events, log)
+		datetime.CalendarDayView(day, events, opts).Disabled(disabled.Get)
+	})
+}
+
+func calAgendaDemo(log func(string)) {
+	events, days := calEvents(), ui.NewSignal("7")
+	dtSection("AgendaView", func() {
+		dtControls(func() {
+			input.Select(days, calOptions([]string{"1", "7", "30"}), input.SelectOptions{Label: "Days"})
+		})
+		ui.Column().Style(s.Height(420)).Children(func() {
+			datetime.AgendaView(events, datetime.AgendaViewOptions{Location: time.Local, Days: func() int { return calAtoi(days.Get()) },
+				OnOpen: func(id string) { log("opened " + id) }})
+		})
+	})
+}
+
+func calYearDemo(log func(string)) {
+	year, events := ui.NewSignal(dtToday().Year), calEvents()
+	dtSection("YearView", func() {
+		datetime.YearView(year, events, datetime.YearViewOptions{Location: time.Local,
+			OnDay: func(d core.Date) { log("day " + d.String()) }})
 	})
 }
 

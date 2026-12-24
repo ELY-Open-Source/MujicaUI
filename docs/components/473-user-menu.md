@@ -9,14 +9,10 @@
 ## 最小示例
 
 ```go
-status := account.UserStatusOnline
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if account.UserMenu(c, &status, account.UserMenuOptions{Name: "Sakiko Togawa"}).SignOut() {
-		fmt.Println("sign out")
-	}
-}
-ui.Render(view, 400, 300, 1)
+status := ui.NewSignal(account.UserStatusOnline)
+render(func() {
+	account.UserMenu(status, account.UserMenuOptions{Name: "Sakiko Togawa", OnSignOut: func() { fmt.Println("sign out") }})
+})
 ```
 
 ## 参数

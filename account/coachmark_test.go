@@ -1,83 +1,81 @@
-//go:build mujica_old
-
 package account
 
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/input"
 )
 
-func coachmarkView(c *ui.Context, open *bool, step *int, r *CoachmarkResult) {
+func coachmarkView(open *ui.Signal[bool], step *ui.Signal[int], opts CoachmarkOptions) {
 	var a, b ui.Element
-	ui.Row(c).Gap(40).Padding(20).Children(func() {
-		a = input.Button(c, "Compose", input.ButtonOptions{})
-		b = input.Button(c, "Archive", input.ButtonOptions{Variant: input.Secondary})
+	ui.Row().Style(s.Gap(40), s.Padding(20)).Children(func() {
+		a = input.Button("Compose", func() {}, input.ButtonOptions{})
+		b = input.Button("Archive", func() {}, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Secondary }})
 	})
-	*r = Coachmark(c, open, step, []CoachmarkStep{
+	Coachmark(open, step, []CoachmarkStep{
 		{Anchor: a, Title: "Write here", Body: "Start a new letter."},
 		{Anchor: b, Title: "Keep it tidy", Body: "Archive finished threads."},
-	})
+	}, opts)
 }
 
 func TestCoachmarkStepsAndEscape(t *testing.T) {
-	open, step := true, 0
-	var r CoachmarkResult
+	open, step := ui.NewSignal(true), ui.NewSignal(0)
 	done, dismissed := 0, 0
-	tt := accountTester(600, 400, func(c *ui.Context) {
-		coachmarkView(c, &open, &step, &r)
-		if r.Finished() {
-			done++
-		}
-		if r.Dismissed() {
-			dismissed++
-		}
+	tt := accountTester(t, 600, 400, func() {
+		coachmarkView(open, step, CoachmarkOptions{
+			OnAction: func(id string) {
+				if id == CoachmarkDone {
+					done++
+				}
+			},
+			OnClose: func() { dismissed++ },
+		})
 	})
 	tt.Frame()
 	if !tt.HasText("Write here") || !tt.HasText("1 of 2") {
 		t.Fatalf("first: %q", tt.Texts())
 	}
 	tt.Key(0, ui.KeyEnter)
-	if step != 1 || !tt.HasText("Keep it tidy") {
-		t.Fatalf("next: %d", step)
+	if step.Peek() != 1 || !tt.HasText("Keep it tidy") {
+		t.Fatalf("next: %d", step.Peek())
 	}
 	_ = tt.Click("Done")
-	if done != 1 || open {
+	if done != 1 || open.Peek() {
 		t.Fatal("done not reported")
 	}
-	open, step = true, 0
+	step.Set(0)
+	open.Set(true)
 	tt.Frame()
 	tt.Key(0, ui.KeyEscape)
-	if open || dismissed != 1 || done != 1 {
-		t.Fatalf("escape: open %v dismissed %d", open, dismissed)
+	if open.Peek() || dismissed != 1 || done != 1 {
+		t.Fatalf("escape: open %v dismissed %d", open.Peek(), dismissed)
 	}
 }
 
 func TestCoachmarkSnapshot(t *testing.T) {
-	snapshot(t, "coachmark", 420, 230, func(c *ui.Context) {
-		open := ui.Local(c.Root(), "open", func() bool { return true })
-		step := ui.Local(c.Root(), "step", func() int { return 0 })
-		var r CoachmarkResult
-		coachmarkView(c, open, step, &r)
+	snapshot(t, "coachmark", 420, 230, func() {
+		coachmarkView(ui.NewSignal(true), ui.NewSignal(0), CoachmarkOptions{})
 	})
 }
 
 func TestCoachmarkDisabledAnchorCloses(t *testing.T) {
-	open, step, disabled := true, 0, false
-	tt := accountTester(600, 400, func(c *ui.Context) {
-		a := input.Button(c, "Compose", input.ButtonOptions{Disabled: disabled})
-		Coachmark(c, &open, &step, []CoachmarkStep{{Anchor: a, Title: "Write here"}})
+	open, step, disabled := ui.NewSignal(true), ui.NewSignal(0), ui.NewSignal(false)
+	closed := 0
+	tt := accountTester(t, 600, 400, func() {
+		a := input.Button("Compose", func() {}, input.ButtonOptions{}).Disabled(disabled.Get)
+		Coachmark(open, step, []CoachmarkStep{{Anchor: a, Title: "Write here"}}, CoachmarkOptions{OnClose: func() { closed++ }})
 	})
-	disabled = true
+	disabled.Set(true)
 	tt.Frame()
-	if open || tt.HasText("Write here") {
+	if open.Peek() || closed != 0 || tt.HasText("Write here") {
 		t.Fatal("disabled anchor retains coachmark")
 	}
 }
 
 func TestCoachmarkInvalidStep(t *testing.T) {
-	open, step := true, 1
-	accountPanics(t, func(c *ui.Context) { Coachmark(c, &open, &step, []CoachmarkStep{{Title: "Only step"}}) })
+	open, step := ui.NewSignal(true), ui.NewSignal(1)
+	accountPanics(t, func() { Coachmark(open, step, []CoachmarkStep{{Title: "Only step"}}, CoachmarkOptions{}) })
 }

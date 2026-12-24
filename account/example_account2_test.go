@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package account_test
 
 import (
@@ -9,118 +7,91 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/account"
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 func ExampleLoginForm() {
 	var state account.LoginFormState
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		account.LoginForm(c, &state, account.LoginFormOptions{OnSubmit: func(account, password string, remember bool) {
+	render(func() {
+		account.LoginForm(&state, func(account, password string, remember bool) {
 			// Submit credentials through the caller-provided auth service.
 			state.EndSubmit("")
-		}})
-	}
-	ui.Render(view, 400, 300, 1)
+		}, account.LoginFormOptions{})
+	})
 }
 
 func ExampleOAuthButtons() {
 	providers := []account.OAuthProvider{{ID: "sso", Name: "Company SSO"}}
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if id, ok := account.OAuthButtons(c, providers, account.OAuthButtonsOptions{}).Chosen(); ok {
-			fmt.Println("start sign-in with", id)
-		}
-	}
-	ui.Render(view, 400, 300, 1)
+	render(func() {
+		account.OAuthButtons(providers, func(id string) { fmt.Println("start sign-in with", id) }, account.OAuthButtonsOptions{})
+	})
 }
 
 func ExampleProfileEditor() {
-	saved := account.Profile{Name: "Sakiko", Bio: "Keyboard."}
-	profile := saved
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if account.ProfileEditor(c, &profile, account.ProfileEditorOptions{Saved: saved}).Save() {
-			saved = profile
-		}
-	}
-	ui.Render(view, 400, 300, 1)
+	saved := ui.NewSignal(account.Profile{Name: "Sakiko", Bio: "Keyboard."})
+	profile := ui.NewSignal(saved.Peek())
+	render(func() {
+		account.ProfileEditor(profile, account.ProfileEditorOptions{Saved: saved.Get, OnSave: func() { saved.Set(profile.Peek()) }})
+	})
 }
 
 func ExampleAccountSwitcher() {
-	current := "a"
+	current := ui.NewSignal("a")
 	accounts := []account.Account{{ID: "a", Name: "Sakiko Togawa", Email: "sakiko@court"}, {ID: "b", Name: "Oblivionis"}}
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if account.AccountSwitcher(c, &current, accounts, account.AccountSwitcherOptions{}).Add() {
-			fmt.Println("sign in another account")
-		}
-	}
-	ui.Render(view, 400, 300, 1)
+	render(func() {
+		account.AccountSwitcher(current, accounts, account.AccountSwitcherOptions{OnAdd: func() { fmt.Println("sign in another account") }})
+	})
 }
 
 func ExampleWorkspaceSwitcher() {
-	current := "ave"
+	current := ui.NewSignal("ave")
 	spaces := []account.Workspace{{ID: "ave", Name: "Ave Mujica"}, {ID: "mygo", Name: "MyGO!!!!!"}}
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		account.WorkspaceSwitcher(c, &current, spaces, account.WorkspaceSwitcherOptions{})
-	}
-	ui.Render(view, 400, 300, 1)
+	render(func() { account.WorkspaceSwitcher(current, spaces) })
 }
 
 func ExampleApiKeyManager() {
 	var state account.ApiKeyManagerState
 	keys := []account.APIKey{{ID: "k1", Name: "Deploy bot", Prefix: "mk_live_9f2c"}}
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if name, ok := account.ApiKeyManager(c, &state, keys, account.ApiKeyManagerOptions{}).Create(); ok {
+	render(func() {
+		account.ApiKeyManager(&state, keys, func(name string) {
 			fmt.Println("create", name)
 			state.Reveal("secret from your key service")
-		}
-	}
-	ui.Render(view, 400, 300, 1)
+		}, func(id string) { fmt.Println("revoke", id) })
+	})
 }
 
 func ExampleUsageQuota() {
-	items := []account.QuotaItem{{Label: "API calls", Used: 4200, Limit: 10000}, {Label: "Storage", Used: 9, Limit: 10, Unit: "GB"}}
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		account.UsageQuota(c, items, account.UsageQuotaOptions{ResetAt: time.Now().Add(72 * time.Hour)})
-	}
-	ui.Render(view, 400, 300, 1)
+	items := []account.QuotaItem{{ID: "api", Label: "API calls", Used: 4200, Limit: 10000}, {ID: "disk", Label: "Storage", Used: 9, Limit: 10, Unit: "GB"}}
+	var reset time.Time
+	render(func() {
+		if reset.IsZero() {
+			reset = ui.Current().Now().Add(72 * time.Hour)
+		}
+		account.UsageQuota(items, account.UsageQuotaOptions{ResetAt: func() time.Time { return reset }})
+	})
 }
 
 func ExampleOnboardingWizard() {
-	step := 0
-	steps := []account.WizardStep{{Title: "Welcome"}, {Title: "Pick a theme"}, {Title: "Done"}}
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if account.OnboardingWizard(c, &step, steps, account.OnboardingWizardOptions{}).Finished() {
-			fmt.Println("onboarded")
-		}
-	}
-	ui.Render(view, 400, 300, 1)
+	step := ui.NewSignal(0)
+	steps := []account.WizardStep{{ID: "welcome", Title: "Welcome"}, {ID: "theme", Title: "Pick a theme"}, {ID: "done", Title: "Done"}}
+	render(func() {
+		account.OnboardingWizard(step, steps, account.OnboardingWizardOptions{OnFinish: func() { fmt.Println("onboarded") }})
+	})
 }
 
 func ExampleWhatsNewDialog() {
-	open, hide := true, false
-	releases := []account.Release{{Version: "1.1", Changes: []account.ReleaseChange{{Kind: account.ChangeNew, Text: "500 components."}}}}
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		account.WhatsNewDialog(c, &open, &hide, releases, account.WhatsNewDialogOptions{})
-	}
-	ui.Render(view, 400, 300, 1)
+	open, hide := ui.NewSignal(true), ui.NewSignal(false)
+	releases := []account.Release{{ID: "1.1", Version: "1.1", Changes: []account.ReleaseChange{{ID: "c", Kind: account.ChangeNew, Text: "500 components."}}}}
+	render(func() {
+		account.WhatsNewDialog(open, hide, releases, account.WhatsNewDialogOptions{})
+	})
 }
 
 func ExampleFeedbackWidget() {
 	var state account.FeedbackWidgetState
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if f, ok := account.FeedbackWidget(c, &state, account.FeedbackWidgetOptions{}).Submitted(); ok {
+	render(func() {
+		account.FeedbackWidget(&state, func(f account.Feedback) {
 			fmt.Println("send", f.Kind)
 			state.EndSubmit("")
-		}
-	}
-	ui.Render(view, 400, 300, 1)
+		}, account.FeedbackWidgetOptions{})
+	})
 }

@@ -7,10 +7,11 @@
 ## 最小示例
 
 ```go
-value := files.PermissionView
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	files.PermissionSelect(c, &value, files.PermissionSelectOptions{})
+value := ui.NewSignal(files.PermissionView)
+view := func() {
+	core.Use(nil, func() {
+		files.PermissionSelect(value, files.PermissionSelectOptions{})
+	})
 }
 ui.Render(view, 300, 100, 1)
 ```

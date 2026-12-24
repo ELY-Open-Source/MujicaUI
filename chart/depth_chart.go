@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package chart
 
 import (
@@ -8,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -35,15 +34,35 @@ type depthData struct {
 }
 
 // DepthChart paints cumulative depth and supports keyboard level readouts.
-func DepthChart(c *ui.Context, bids, asks []DepthLevel, opts DepthChartOptions) ChartResult {
+func DepthChart[B, A ui.ListValue[DepthLevel]](bids B, asks A, opts DepthChartOptions) ui.Element {
 	dec := core.PriceDecimals("DepthChart", opts.Decimals)
-	ch := NewChart(c, opts.Frame)
-	k := core.Tokens(c)
-	d := ChartMemo(ch, "depth", [2]string{ChartID(bids), ChartID(asks)}, func() depthData { return depthBuild(bids, asks) })
-	bidCol, askCol := core.TrendColor(c, 1), core.TrendColor(c, -1)
-	keys := []ChartLegendItem{{Name: core.Msg(c, "depth_chart.bids"), Color: bidCol, Shape: 1}, {Name: core.Msg(c, "depth_chart.asks"), Color: askCol, Shape: 3}}
-	drawn := ui.Local(ch.Res.Element, "mujica.depth.drawn", func() int { return 0 })
-	size := core.FontSize(c, theme.CaptionSize)
+	ch := NewChart(opts.Frame)
+	return ch.Build(depthSpec(ch, core.List[DepthLevel](bids), core.List[DepthLevel](asks), dec, new(int)))
+}
+
+// depthWords is the chart's copy, read in the component's body.
+type depthWords struct{ bids, asks, bid, ask, total, mid string }
+
+// depthSpec is the chart of a followed book; drawn counts the vertices painted.
+func depthSpec(ch *chart, bidList, askList func() []DepthLevel, dec int, drawn *int) func() ChartSpec {
+	k := core.Tokens()
+	size := core.FontSize(theme.CaptionSize)
+	words := depthWords{core.Msg("depth_chart.bids"), core.Msg("depth_chart.asks"), core.Msg("depth_chart.bid"), core.Msg("depth_chart.ask"),
+		core.Msg("depth_chart.total"), core.Msg("depth_chart.mid")}
+	bidCol, askCol := core.TrendColor(1), core.TrendColor(-1)
+	return func() ChartSpec {
+		bids, asks := bidList(), askList()
+		d := ChartMemo(ch, "depth", [2]string{ChartID(bids), ChartID(asks)}, func() depthData { return depthBuild(bids, asks) })
+		spec := depthMarks(ch, d, dec, drawn, k, size, words, bidCol, askCol)
+		if len(bids) == 0 || len(asks) == 0 {
+			spec.Marks = 0
+		}
+		return spec
+	}
+}
+
+func depthMarks(ch *chart, d depthData, dec int, drawn *int, k theme.Tokens, size float32, words depthWords, bidCol, askCol s.Color) ChartSpec {
+	keys := []ChartLegendItem{{Name: words.bids, Color: bidCol, Shape: 1}, {Name: words.asks, Color: askCol, Shape: 3}}
 	geom := func(r ui.Rect) (ui.Rect, internal.Linear, internal.Linear) {
 		plot := ChartInset(r, 56, 26)
 		lo, hi := d.price[d.nBids-1], d.price[len(d.price)-1]
@@ -51,9 +70,6 @@ func DepthChart(c *ui.Context, bids, asks []DepthLevel, opts DepthChartOptions) 
 			internal.Linear{D0: 0, D1: d.maxSize * 1.05, R0: float64(plot.Y + plot.H), R1: float64(plot.Y)}
 	}
 	spec := ChartSpec{Marks: len(d.price), Legend: keys}
-	if len(bids) == 0 || len(asks) == 0 {
-		spec.Marks = 0
-	}
 	// Arrows move by ascending price.
 	order := func(i int) int {
 		if i < d.nBids {
@@ -72,7 +88,7 @@ func DepthChart(c *ui.Context, bids, asks []DepthLevel, opts DepthChartOptions) 
 	}
 	spec.Pick = func(r ui.Rect, x, y float32) int {
 		plot, xs, _ := geom(r)
-		if !plot.Contains(x, y) {
+		if !plot.Contains(ui.Point{X: x, Y: y}) {
 			return -1
 		}
 		v := xs.Invert(x)
@@ -83,12 +99,12 @@ func DepthChart(c *ui.Context, bids, asks []DepthLevel, opts DepthChartOptions) 
 		return order(pos)
 	}
 	spec.Readout = func(i int) string {
-		side := core.Msg(c, "depth_chart.bid")
+		side := words.bid
 		if i >= d.nBids {
-			side = core.Msg(c, "depth_chart.ask")
+			side = words.ask
 		}
-		return strings.Join([]string{side + " " + core.PriceUngrouped(d.price[i], dec), fmt.Sprintf(core.Msg(c, "depth_chart.total"), data.StatisticFormat(d.total[i], 0)),
-			core.Msg(c, "depth_chart.mid") + " " + core.PriceUngrouped(d.mid, dec)}, " · ")
+		return strings.Join([]string{side + " " + core.PriceUngrouped(d.price[i], dec), fmt.Sprintf(words.total, data.StatisticFormat(d.total[i], 0)),
+			words.mid + " " + core.PriceUngrouped(d.mid, dec)}, " · ")
 	}
 	spec.Draw = func(p *ui.Painter, r ui.Rect, active int) {
 		plot, xs, ys := geom(r)
@@ -104,9 +120,9 @@ func DepthChart(c *ui.Context, bids, asks []DepthLevel, opts DepthChartOptions) 
 		base := plot.Y + plot.H
 		*drawn = 0
 		for side, idx := range [][2]int{{0, d.nBids}, {d.nBids, len(d.price)}} {
-			col := []ui.Color{bidCol, askCol}[side]
+			col := []s.Color{bidCol, askCol}[side]
 			var area, edge ui.Path
-			mx := internal.Snap(p, xs.Map(d.mid))
+			mx := chartSnap(p, xs.Map(d.mid))
 			area.MoveTo(mx, base)
 			edge.MoveTo(mx, base)
 			prevY := base
@@ -116,7 +132,7 @@ func DepthChart(c *ui.Context, bids, asks []DepthLevel, opts DepthChartOptions) 
 			*drawn += len(indices)
 			for _, at := range indices {
 				i := idx[0] + at
-				x, y := internal.Snap(p, xs.Map(d.price[i])), internal.Snap(p, ys.Map(d.total[i]))
+				x, y := chartSnap(p, xs.Map(d.price[i])), chartSnap(p, ys.Map(d.total[i]))
 				area.LineTo(x, prevY).LineTo(x, y)
 				edge.LineTo(x, prevY).LineTo(x, y)
 				prevY = y
@@ -129,17 +145,17 @@ func DepthChart(c *ui.Context, bids, asks []DepthLevel, opts DepthChartOptions) 
 			edge.LineTo(end, prevY)
 			p.FillPath(&area, col.Alpha(0.2))
 			p.StrokePath(&edge, 2, col)
-			label := []string{core.Msg(c, "depth_chart.bids"), core.Msg(c, "depth_chart.asks")}[side]
+			label := []string{words.bids, words.asks}[side]
 			ChartText(p, label, []float32{plot.X + 6, plot.X + plot.W - 6}[side], plot.Y+4, size, col, []float32{0, 1}[side], 0)
 		}
-		mx := internal.Snap(p, xs.Map(d.mid))
+		mx := chartSnap(p, xs.Map(d.mid))
 		for y := plot.Y; y < base; y += 6 {
 			p.Line(mx, y, mx, min(y+3, base), 1, k.TextMuted)
 		}
 		ChartText(p, core.PriceUngrouped(d.mid, dec), mx, plot.Y+4, size, k.Text, 0.5, 0)
 		if active >= 0 {
 			x, y := xs.Map(d.price[active]), ys.Map(d.total[active])
-			p.Line(internal.Snap(p, x), plot.Y, internal.Snap(p, x), base, 1, k.TextMuted)
+			p.Line(chartSnap(p, x), plot.Y, chartSnap(p, x), base, 1, k.TextMuted)
 			shape := 1
 			if active >= d.nBids {
 				shape = 3
@@ -147,8 +163,7 @@ func DepthChart(c *ui.Context, bids, asks []DepthLevel, opts DepthChartOptions) 
 			internal.Marker(p, shape, x, y, 10, keys[shape/3].Color)
 		}
 	}
-	res, _ := ch.Build(spec)
-	return res
+	return spec
 }
 
 // depthBuild validates price order and computes cumulative volume.

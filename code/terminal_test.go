@@ -1,109 +1,109 @@
-//go:build mujica_old
-
 package code
 
 import (
+	"bytes"
 	"runtime"
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/ELY-Open-Source/MujicaUI/core"
+	"github.com/ELY-Open-Source/MujicaUI/internal/snaptest"
 )
 
 func TestTerminalStateText(t *testing.T) {
-	var s TerminalState
-	s.Resize(10, 3)
-	s.Write("hello\r\nwor")
-	s.Write("ld\x1b[31m!\x1b[0m")
-	if got := s.LineText(0); got != "hello" {
+	var term TerminalState
+	term.Resize(10, 3)
+	term.Write("hello\r\nwor")
+	term.Write("ld\x1b[31m!\x1b[0m")
+	if got := term.LineText(0); got != "hello" {
 		t.Fatalf("line 0 %q", got)
 	}
-	if got := s.LineText(1); got != "world!" {
+	if got := term.LineText(1); got != "world!" {
 		t.Fatalf("line 1 %q", got)
 	}
-	if st := s.screen[1][5].st; st.FG.Index != 1 || st.FG.Kind == 0 {
+	if st := term.screen[1][5].st; st.FG.Index != 1 || st.FG.Kind == 0 {
 		t.Fatalf("'!' style %+v, want red", st)
 	}
-	if st := s.screen[1][4].st; st.FG.Kind != 0 {
+	if st := term.screen[1][4].st; st.FG.Kind != 0 {
 		t.Fatalf("'d' style %+v, want default", st)
 	}
 }
 
 func TestTerminalStateCursorAndErase(t *testing.T) {
-	var s TerminalState
-	s.Resize(10, 3)
-	s.Write("abcdef\x1b[3D")
-	if x, _ := s.Cursor(); x != 3 {
+	var term TerminalState
+	term.Resize(10, 3)
+	term.Write("abcdef\x1b[3D")
+	if x, _ := term.Cursor(); x != 3 {
 		t.Fatalf("cursor after 3D at %d, want 3", x)
 	}
-	s.Write("\x1b[K")
-	if got := s.LineText(0); got != "abc" {
+	term.Write("\x1b[K")
+	if got := term.LineText(0); got != "abc" {
 		t.Fatalf("after erase-to-end %q", got)
 	}
-	s.Write("\x1b[2;4HX")
-	if got := s.LineText(1); got != "   X" {
+	term.Write("\x1b[2;4HX")
+	if got := term.LineText(1); got != "   X" {
 		t.Fatalf("after CUP %q", got)
 	}
-	s.Write("\x1b[2J")
-	if s.LineText(0) != "" || s.LineText(1) != "" {
+	term.Write("\x1b[2J")
+	if term.LineText(0) != "" || term.LineText(1) != "" {
 		t.Fatal("2J left text")
 	}
 	// A sequence split across writes completes on the next one.
-	s.Write("\x1b[")
-	s.Write("1;1Hz")
-	if got := s.LineText(0); got != "z" {
+	term.Write("\x1b[")
+	term.Write("1;1Hz")
+	if got := term.LineText(0); got != "z" {
 		t.Fatalf("split CUP gave %q", got)
 	}
 }
 
 func TestTerminalStateScrollback(t *testing.T) {
-	var s TerminalState
-	s.Resize(8, 2)
+	var term TerminalState
+	term.Resize(8, 2)
 	for _, l := range []string{"one", "two", "three", "four"} {
-		s.Write(l + "\r\n")
+		term.Write(l + "\r\n")
 	}
-	if s.Lines() != 5 || s.LineText(0) != "one" || s.LineText(3) != "four" {
-		t.Fatalf("lines %d: %q %q", s.Lines(), s.LineText(0), s.LineText(3))
+	if term.Lines() != 5 || term.LineText(0) != "one" || term.LineText(3) != "four" {
+		t.Fatalf("lines %d: %q %q", term.Lines(), term.LineText(0), term.LineText(3))
 	}
-	s.ScrollBack(10)
-	if s.Offset() != 3 {
-		t.Fatalf("offset %d, want the 3 scrollback lines", s.Offset())
+	term.ScrollBack(10)
+	if term.Offset() != 3 {
+		t.Fatalf("offset %d, want the 3 scrollback lines", term.Offset())
 	}
-	s.ScrollBack(-1)
-	if s.Offset() != 2 {
-		t.Fatalf("offset %d after scrolling down one", s.Offset())
+	term.ScrollBack(-1)
+	if term.Offset() != 2 {
+		t.Fatalf("offset %d after scrolling down one", term.Offset())
 	}
 }
 
 func TestTerminalStateWrapsLongLines(t *testing.T) {
-	var s TerminalState
-	s.Resize(4, 3)
-	s.Write("abcdefg")
-	if s.LineText(0) != "abcd" || s.LineText(1) != "efg" {
-		t.Fatalf("wrapped %q %q", s.LineText(0), s.LineText(1))
+	var term TerminalState
+	term.Resize(4, 3)
+	term.Write("abcdefg")
+	if term.LineText(0) != "abcd" || term.LineText(1) != "efg" {
+		t.Fatalf("wrapped %q %q", term.LineText(0), term.LineText(1))
 	}
 }
 
-func terminalTester(s *TerminalState, opts *TerminalOptions, typed *[]string) *ui.Tester {
+func terminalTester(t *testing.T, term *TerminalState, opts TerminalOptions, typed *[]string, disabled bool) *ui.Tester {
 	opts.Input = func(d string) { *typed = append(*typed, d) }
-	return ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		Terminal(c, s, *opts).Size(400, 200)
-	}, 420, 220)
+	return open(t, 420, 220, func() {
+		Terminal(term, opts).Style(s.Size(400, 200)).Disabled(disabled)
+	})
 }
 
 func TestTerminalInputAndResize(t *testing.T) {
-	var s TerminalState
+	var term TerminalState
 	var typed []string
 	var size [2]int
 	opts := TerminalOptions{Resized: func(cols, rows int) { size = [2]int{cols, rows} }}
-	tt := terminalTester(&s, &opts, &typed)
+	tt := terminalTester(t, &term, opts, &typed, false)
+	tt.Frame()
 	if size[0] < 30 || size[1] < 5 {
 		t.Fatalf("resize reported %v for a 400×200 view", size)
 	}
-	if cols, rows := s.Size(); cols != size[0] || rows != size[1] {
+	if cols, rows := term.Size(); cols != size[0] || rows != size[1] {
 		t.Fatalf("state %d×%d, reported %v", cols, rows, size)
 	}
 	tt.Key(0, ui.KeyTab)
@@ -114,24 +114,27 @@ func TestTerminalInputAndResize(t *testing.T) {
 	tt.Key(0, ui.KeyEnter)
 	tt.Key(ui.Ctrl, ui.KeyC)
 	tt.Key(0, ui.KeyUp)
-	want := []string{"ls", "\r", "\x03", "\x1b[A"}
+	tt.Key(0, ui.KeyTab)
+	tt.Key(ui.Shift, ui.KeyTab)
+	want := []string{"ls", "\r", "\x03", "\x1b[A", "\t", "\x1b[Z"}
 	if strings.Join(typed, "|") != strings.Join(want, "|") {
 		t.Fatalf("typed %q, want %q", typed, want)
 	}
 }
 
 func TestTerminalSelectCopyPaste(t *testing.T) {
-	var s TerminalState
+	var term TerminalState
 	var typed []string
-	tt := terminalTester(&s, &TerminalOptions{}, &typed)
-	s.Write("alpha beta")
+	tt := terminalTester(t, &term, TerminalOptions{}, &typed, false)
+	term.Write("alpha beta")
 	tt.Frame()
 	cw, _, _ := terminalMetrics(ui.Font{Family: "monospace", Size: 13})
 	y := float32(terminalPad + 5)
-	tt.Press(terminalPad+1+cw*0.5, y)
-	tt.Move(terminalPad+1+cw*4.5, y)
-	tt.Release(terminalPad+1+cw*4.5, y)
-	if got := s.Selection(); got != "alpha" {
+	end := ui.Point{X: terminalPad + 1 + cw*4.5, Y: y}
+	tt.Press(ui.Point{X: terminalPad + 1 + cw*0.5, Y: y}, 0)
+	tt.MoveTo(end)
+	tt.Release(end)
+	if got := term.Selection(); got != "alpha" {
 		t.Fatalf("selection %q, want alpha", got)
 	}
 	mod := ui.Super
@@ -150,9 +153,9 @@ func TestTerminalSelectCopyPaste(t *testing.T) {
 }
 
 func TestTerminalDisabledSendsNothing(t *testing.T) {
-	var s TerminalState
+	var term TerminalState
 	var typed []string
-	tt := terminalTester(&s, &TerminalOptions{Disabled: true}, &typed)
+	tt := terminalTester(t, &term, TerminalOptions{}, &typed, true)
 	tt.Key(0, ui.KeyTab)
 	tt.Type("x")
 	tt.Key(0, ui.KeyEnter)
@@ -162,35 +165,63 @@ func TestTerminalDisabledSendsNothing(t *testing.T) {
 }
 
 func TestTerminalScrollbackKeys(t *testing.T) {
-	var s TerminalState
+	var term TerminalState
 	var typed []string
-	tt := terminalTester(&s, &TerminalOptions{}, &typed)
+	tt := terminalTester(t, &term, TerminalOptions{}, &typed, false)
 	for range 40 {
-		s.Write("line\r\n")
+		term.Write("line\r\n")
 	}
 	tt.Frame()
 	tt.Key(0, ui.KeyTab)
 	tt.Key(ui.Shift, ui.KeyPageUp)
-	if s.Offset() == 0 {
+	if term.Offset() == 0 {
 		t.Fatal("Shift+PageUp did not scroll back")
 	}
 	tt.Type("q")
-	if s.Offset() != 0 {
+	if term.Offset() != 0 {
 		t.Fatal("typing did not return to the bottom")
+	}
+	tt.Scroll(ui.Point{X: 100, Y: 100}, 0, -100)
+	if term.Offset() == 0 {
+		t.Fatal("the wheel did not scroll back")
+	}
+}
+
+func TestTerminalRepaintsOnWrite(t *testing.T) {
+	var term TerminalState
+	var typed []string
+	tt := terminalTester(t, &term, TerminalOptions{}, &typed, false)
+	before := snaptest.Encode(t, tt.Image())
+	term.Write("seal")
+	tt.Frame()
+	if bytes.Equal(before, snaptest.Encode(t, tt.Image())) {
+		t.Fatal("output did not repaint the terminal")
 	}
 }
 
 func TestTerminalSnapshot(t *testing.T) {
-	snapshot(t, "terminal", 420, 160, func(c *ui.Context) {
-		s := ui.Local(c.Root(), "snap", func() *TerminalState {
-			s := &TerminalState{}
-			s.Resize(50, 7)
-			s.Write("\x1b[1m~/court\x1b[0m $ ls\r\n\x1b[34mchronicles\x1b[0m  decrees.txt  \x1b[32mrun.sh\x1b[0m\r\n")
-			s.Write("\x1b[33mwarning:\x1b[0m ledger is \x1b[7mlocked\x1b[0m\r\n\x1b[31merror\x1b[0m: missing seal\r\n\x1b[1m~/court\x1b[0m $ ")
-			return s
-		})
-		ui.Column(c).Padding(12).Children(func() {
-			Terminal(c, *s, TerminalOptions{}).Height(136)
+	term := &TerminalState{}
+	term.Resize(50, 7)
+	term.Write("\x1b[1m~/court\x1b[0m $ ls\r\n\x1b[34mchronicles\x1b[0m  decrees.txt  \x1b[32mrun.sh\x1b[0m\r\n")
+	term.Write("\x1b[33mwarning:\x1b[0m ledger is \x1b[7mlocked\x1b[0m\r\n\x1b[31merror\x1b[0m: missing seal\r\n\x1b[1m~/court\x1b[0m $ ")
+	snapshot(t, "terminal", 420, 160, func() {
+		ui.Column().Style(s.Padding(12)).Children(func() {
+			Terminal(term, TerminalOptions{}).Style(s.Height(136))
 		})
 	})
+}
+
+func TestTerminalComposes(t *testing.T) {
+	var term TerminalState
+	var typed []string
+	tt := terminalTester(t, &term, TerminalOptions{}, &typed, false)
+	tt.Key(0, ui.KeyTab)
+	tt.Compose("ni", 2)
+	if term.preedit != "ni" || len(typed) != 0 {
+		t.Fatalf("composing %q sent %q", term.preedit, typed)
+	}
+	tt.Type("你")
+	if term.preedit != "" || strings.Join(typed, "|") != "你" {
+		t.Fatalf("commit left %q and sent %q", term.preedit, typed)
+	}
 }

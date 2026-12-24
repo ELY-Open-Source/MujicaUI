@@ -9,14 +9,13 @@
 ## 最小示例
 
 ```go
-email := ""
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	input.FormField(c, "Email", input.FormFieldOptions{Required: true, Description: "For receipts."}, func() ui.Element {
-		return input.InputGroup(c, &email, input.InputGroupOptions{}).Input
+email := ui.NewSignal("")
+view := func() {
+	input.FormField("Email", input.FormFieldOptions{Required: true, Description: func() string { return "For receipts." }}, func() ui.Element {
+		_, in := input.InputGroup(email, input.InputGroupOptions{})
+		return in
 	})
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

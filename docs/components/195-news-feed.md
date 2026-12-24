@@ -7,14 +7,15 @@
 ## 最小示例
 
 ```go
-var state finance.NewsFeedState
+read := ui.NewSignalFunc(map[string]bool{}, nil)
 rows := []finance.NewsItem{{ID: "a", Title: "Apple unveils new chips", Source: "Wire", Time: time.Date(2026, 10, 5, 14, 30, 0, 0, time.UTC), Symbols: []string{"AAPL"}}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := finance.NewsFeed(c, &state, rows, finance.NewsFeedOptions{})
-	if r.Opened != "" || r.Symbol != "" || r.Retry {
-		fmt.Println(r.Opened, r.Symbol)
-	}
+view := func() {
+	core.Use(nil, func() {
+		finance.NewsFeed(read, rows, finance.NewsFeedOptions{
+			OnOpen:   func(id string) { fmt.Println(id) },
+			OnSymbol: func(code string) { fmt.Println(code) },
+		})
+	})
 }
 ui.Render(view, 960, 440, 1)
 ```

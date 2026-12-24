@@ -1,11 +1,10 @@
-//go:build mujica_old
-
 package chart
 
 import (
 	"strings"
 	"testing"
 
+	st "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -13,12 +12,11 @@ import (
 
 func TestIndicatorOverlayValuesInReadoutAndMemo(t *testing.T) {
 	candles := sampleCandles(200)
-	view := MarketView{Count: 60}
-	overlays := []IndicatorOverlay{{Kind: IndicatorMA, Params: []float64{5}}, {Kind: IndicatorBOLL}}
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		CandlestickChart(c, candles, &view, CandlestickOptions{Frame: ChartFrame{Label: "BTC"}, Overlays: overlays})
-	}, 800, 400)
+	view := ui.NewSignal(MarketView{Count: 60})
+	overlays := ui.NewSignalFunc([]IndicatorOverlay{{Kind: IndicatorMA, Params: []float64{5}}, {Kind: IndicatorBOLL}}, nil)
+	tt := ui.NewTester(used(func() {
+		CandlestickChart(candles, view, CandlestickOptions{Frame: ChartFrame{Label: "BTC"}, Overlays: overlays.Get})
+	}), 800, 400)
 	if !tt.HasText("MA(5)") || !tt.HasText("BOLL(20,2) ↑") {
 		t.Fatalf("legend %q", tt.Texts())
 	}
@@ -38,7 +36,7 @@ func TestIndicatorOverlayValuesInReadoutAndMemo(t *testing.T) {
 	for i := range own {
 		own[i] = 42
 	}
-	overlays = []IndicatorOverlay{{Kind: IndicatorEMA, Values: own}}
+	overlays.Set([]IndicatorOverlay{{Kind: IndicatorEMA, Values: own}})
 	tt.Frame()
 	tt.Frame()
 	if !tt.HasText("EMA(20) 42.00") {
@@ -55,10 +53,9 @@ func TestIndicatorOverlayValuesInReadoutAndMemo(t *testing.T) {
 					t.Errorf("%s: no panic", name)
 				}
 			}()
-			ui.NewTester(func(c *ui.Context) {
-				core.Use(c, core.Settings{})
-				CandlestickChart(c, candles, &view, CandlestickOptions{Frame: ChartFrame{Label: "x"}, Overlays: []IndicatorOverlay{o}})
-			}, 300, 200)
+			ui.NewTester(used(func() {
+				CandlestickChart(candles, view, CandlestickOptions{Frame: ChartFrame{Label: "x"}, Overlays: func() []IndicatorOverlay { return []IndicatorOverlay{o} }})
+			}), 300, 200)
 		}()
 	}
 }
@@ -72,28 +69,35 @@ func closesOf(cs []Candle) []float64 {
 }
 
 func TestIndicatorParamsField(t *testing.T) {
-	var params []float64
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		IndicatorParamsField(c, IndicatorMACD, &params)
-	}, 500, 100)
-	if len(params) != 3 || params[0] != 12 {
-		t.Fatalf("defaults %v", params)
+	params := ui.NewSignalFunc[[]float64](nil, nil)
+	changes := 0
+	tt := ui.NewTester(used(func() {
+		IndicatorParamsField(IndicatorMACD, params).OnChange(func() { changes++ })
+	}), 500, 100)
+	if len(params.Peek()) != 3 || params.Peek()[0] != 12 {
+		t.Fatalf("defaults %v", params.Peek())
 	}
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyUp)
-	if params[0] != 13 {
-		t.Fatalf("Up on fast %v", params)
+	if params.Peek()[0] != 13 || changes != 1 {
+		t.Fatalf("Up on fast %v, %d changes", params.Peek(), changes)
+	}
+	params.Set([]float64{5, 30, 7})
+	tt.Frame()
+	if !tt.HasText("30") || changes != 1 {
+		t.Fatalf("outside set: %q, %d changes", tt.Texts(), changes)
 	}
 }
 
 func TestIndicatorOverlaySnapshot(t *testing.T) {
 	candles := sampleCandles(120)
-	view := MarketView{Count: 90}
-	snapshot(t, "indicator_overlay", 640, 340, func(c *ui.Context) {
-		ui.Column(c).Padding(12).Children(func() {
-			CandlestickChart(c, candles, &view, CandlestickOptions{Frame: ChartFrame{Label: "BTC", Height: 250},
-				Overlays: []IndicatorOverlay{{Kind: IndicatorMA, Params: []float64{10}}, {Kind: IndicatorBOLL}}})
+	view := ui.NewSignal(MarketView{Count: 90})
+	snapshot(t, "indicator_overlay", 640, 340, func() {
+		ui.Column().Style(st.Padding(12)).Children(func() {
+			CandlestickChart(candles, view, CandlestickOptions{Frame: ChartFrame{Label: "BTC", Height: 250},
+				Overlays: func() []IndicatorOverlay {
+					return []IndicatorOverlay{{Kind: IndicatorMA, Params: []float64{10}}, {Kind: IndicatorBOLL}}
+				}})
 		})
 	})
 }

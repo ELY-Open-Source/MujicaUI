@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package finance
 
 import (
@@ -8,6 +6,7 @@ import (
 	"log/slog"
 	"math"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -32,90 +31,129 @@ type PortfolioSummaryOptions struct {
 	Currency string
 	// Decimals of amounts; zero means 2.
 	Decimals int
-	Disabled bool
 }
 
-// PortfolioSummaryView is a built summary; Changed reports another account chosen.
-
-func PortfolioSummary(c *ui.Context, account *string, accounts []PortfolioAccount, opts PortfolioSummaryOptions) core.ChoiceResult {
+// PortfolioSummary shows the value and profit of one account, or of all.
+func PortfolioSummary[V ui.ListValue[PortfolioAccount]](account *ui.Signal[string], accounts V, opts PortfolioSummaryOptions) ui.Element {
 	if account == nil {
 		panic("mujica: PortfolioSummary needs an account")
 	}
 	dec := core.PriceDecimals("PortfolioSummary", opts.Decimals)
 	cur := cmp.Or(opts.Currency, "$")
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	var sum PortfolioAccount
-	found := *account == ""
-	for _, a := range accounts {
-		if a.ID == "" {
-			panic("mujica: PortfolioAccount needs an ID")
+	k := core.Tokens()
+	u := core.Density().Unit()
+	read := core.List[PortfolioAccount](accounts)
+	list := func() []PortfolioAccount {
+		var all []PortfolioAccount
+		if read != nil {
+			all = read()
 		}
-		if *account == "" || a.ID == *account {
-			found = found || a.ID == *account
-			sum.Total += a.Total
-			sum.DayPnL += a.DayPnL
-			sum.TotalReturn += a.TotalReturn
-			sum.Cost += a.Cost
-		}
-	}
-	if !found {
-		panic("mujica: PortfolioSummary account " + *account + " is not listed")
-	}
-	before := *account
-	v := core.ChoiceResult{}
-	v.Element = ui.Column(c).Gap(u*3).Padding(u*4).Background(k.Surface).Border(theme.BorderWidth, k.Border).
-		Radius(theme.CardRadius).Disabled(opts.Disabled)
-	v.Element.Children(func() {
-		if len(accounts) > 1 {
-			items := []input.RadioItem[string]{{Value: "", Label: core.Msg(c, "portfolio_summary.all")}}
-			for _, a := range accounts {
-				items = append(items, input.RadioItem[string]{Value: a.ID, Label: a.Name})
+		for _, a := range all {
+			if a.ID == "" {
+				panic("mujica: PortfolioAccount needs an ID")
 			}
-			input.RadioGroup(c, account, items, input.RadioGroupOptions{Horizontal: true, Label: core.Msg(c, "portfolio_summary.accounts"), Disabled: opts.Disabled})
 		}
-		ui.Box(c).FillWidth().Height(9).Draw(func(p *ui.Painter, r ui.Rect) { internal.RuleDiamond(p, r, 6, 5, k.Ornament) })
-		ui.Row(c).Wrap().Gap(u * 8).Children(func() {
-			portfolioFigure(c, core.Msg(c, "portfolio_summary.total"), func() {
-				ui.Text(c, cur+data.StatisticFormat(sum.Total, dec)).Font(theme.SerifFont).FontSize(core.FontSize(c, theme.H1Size)).FontFeatures("tnum")
+		core.Unique(all, func(a PortfolioAccount) string { return a.ID }, "mujica: PortfolioSummary")
+		return all
+	}
+	sum := func() (sum PortfolioAccount) {
+		id := account.Get()
+		found := id == ""
+		for _, a := range list() {
+			if id == "" || a.ID == id {
+				found = found || a.ID == id
+				sum.Total += a.Total
+				sum.DayPnL += a.DayPnL
+				sum.TotalReturn += a.TotalReturn
+				sum.Cost += a.Cost
+			}
+		}
+		if !found {
+			panic("mujica: PortfolioSummary account " + id + " is not listed")
+		}
+		return sum
+	}
+	all := core.Msg("portfolio_summary.all")
+	root := ui.Column().Style(s.Gap(u*3), s.Padding(u*4), s.Background(k.Surface), s.BorderWidth(theme.BorderWidth), s.BorderColor(k.Border), s.Radius(theme.CardRadius))
+	return root.Children(func() {
+		ui.Show(func() bool { return len(list()) > 1 }, func() {
+			items := func() []input.RadioItem[string] {
+				out := []input.RadioItem[string]{{Value: "", Label: all}}
+				for _, a := range list() {
+					out = append(out, input.RadioItem[string]{Value: a.ID, Label: a.Name})
+				}
+				return out
+			}
+			g := input.RadioGroup(account, items, input.RadioGroupOptions{Horizontal: true, Label: core.Msg("portfolio_summary.accounts")})
+			g.OnChange(func() {
+				slog.Debug("mujica: portfolio_summary account", "id", account.Peek())
+				root.SetChanged()
 			})
-			prev := sum.Total - sum.DayPnL
-			portfolioFigure(c, core.Msg(c, "portfolio_summary.day"), func() {
-				portfolioSigned(c, sum.DayPnL, cur, dec, portfolioPercent(sum.DayPnL, prev))
+		})
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Length(9))).Draw(func(p *ui.Painter, r ui.Rect) { internal.RuleDiamond(p, r, 6, 5, k.Ornament) })
+		ui.Row().Style(s.Wrap(true), s.Gap(u*8)).Children(func() {
+			portfolioFigure(core.Msg("portfolio_summary.total"), func() {
+				ui.Text(func() string { return cur + data.StatisticFormat(sum().Total, dec) }).
+					Style(s.Font(theme.SerifFont), s.FontSize(core.FontSize(theme.H1Size)), s.FontFeatures("tnum"))
 			})
-			portfolioFigure(c, core.Msg(c, "portfolio_summary.return"), func() {
-				portfolioSigned(c, sum.TotalReturn, cur, dec, portfolioPercent(sum.TotalReturn, sum.Cost))
+			portfolioFigure(core.Msg("portfolio_summary.day"), func() {
+				portfolioSigned(func() (float64, float64) {
+					t := sum()
+					return t.DayPnL, portfolioPercent(t.DayPnL, t.Total-t.DayPnL)
+				}, cur, dec)
+			})
+			portfolioFigure(core.Msg("portfolio_summary.return"), func() {
+				portfolioSigned(func() (float64, float64) {
+					t := sum()
+					return t.TotalReturn, portfolioPercent(t.TotalReturn, t.Cost)
+				}, cur, dec)
 			})
 		})
 	})
-	v = core.NewChoiceResult(v.Element, *account != before && !v.Element.IsDisabled())
-	if v.Changed() {
-		slog.Debug("mujica: portfolio_summary account", "id", *account)
-	}
-	return v
 }
 
-func portfolioFigure(c *ui.Context, title string, value func()) {
-	ui.Column(c).Gap(2).Role(ui.RoleGroup).Label(title).Children(func() {
-		ui.Text(c, title).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(core.Tokens(c).TextMuted)
+func portfolioFigure(title string, value func()) {
+	ui.Column().Style(s.Gap(2)).Role(ui.RoleGroup).Label(title).Children(func() {
+		ui.Text(title).Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(core.Tokens().TextMuted))
 		value()
 	})
 }
 
-func portfolioSigned(c *ui.Context, v float64, cur string, dec int, pct float64) {
-	sign := core.TrendSign(v)
-	text := cur + data.StatisticFormat(math.Abs(v), dec)
-	if sign > 0 {
-		text = "+" + text
-	} else if sign < 0 {
-		text = "−" + text
+func portfolioSigned(value func() (v, pct float64), cur string, dec int) {
+	sign := func() int {
+		v, _ := value()
+		return core.TrendSign(v)
 	}
-	ui.Row(c).Gap(4).AlignItems(ui.Center).TextColor(core.TrendColor(c, sign)).Label(core.TrendWord(c, sign) + " " + text).Children(func() {
-		ui.Icon(c, core.TrendIcon(sign)).Size(16, 16)
-		ui.Text(c, text).FontSize(core.FontSize(c, theme.H3Size)).FontWeight(600).FontFeatures("tnum")
-		if !math.IsNaN(pct) {
-			ui.Text(c, fmt.Sprintf("(%s%%)", data.StatisticSigned(pct, 2))).FontFeatures("tnum")
+	text := func() string {
+		v, _ := value()
+		t := cur + data.StatisticFormat(math.Abs(v), dec)
+		if n := core.TrendSign(v); n > 0 {
+			return "+" + t
+		} else if n < 0 {
+			return "−" + t
 		}
+		return t
+	}
+	up, flat, down := core.TrendColor(1), core.TrendColor(0), core.TrendColor(-1)
+	words := [3]string{core.TrendWord(-1), core.TrendWord(0), core.TrendWord(1)}
+	col := func() s.Color {
+		switch n := sign(); {
+		case n > 0:
+			return up
+		case n < 0:
+			return down
+		}
+		return flat
+	}
+	ui.Row().Style(s.Gap(4), s.Align(s.Center), s.TextColor(col)).Label(func() string { return words[sign()+1] + " " + text() }).Children(func() {
+		ui.Icon(func() *ui.SVG { return core.TrendIcon(sign()) }).Style(s.Size(s.Length(16), s.Length(16)))
+		ui.Text(text).Style(s.FontSize(core.FontSize(theme.H3Size)), s.FontWeight(600), s.FontFeatures("tnum"))
+		ui.Show(func() bool { _, p := value(); return !math.IsNaN(p) }, func() {
+			ui.Text(func() string {
+				_, p := value()
+				return fmt.Sprintf("(%s%%)", data.StatisticSigned(p, 2))
+			}).Style(s.FontFeatures("tnum"))
+		})
 	})
 }
 

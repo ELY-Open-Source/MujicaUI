@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package git
 
 import (
@@ -8,6 +6,7 @@ import (
 	"strconv"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -24,15 +23,6 @@ type BlameLine struct {
 	Text    string
 }
 
-// BlameViewState keeps scroll place and highlight state.
-type BlameViewState struct {
-	list   ui.ListState
-	blocks []bool
-	src    *BlameLine
-	n      int
-	lang   string
-}
-
 // BlameViewOptions configure a BlameView.
 type BlameViewOptions struct {
 	// Language picks syntax colors, as "go"; empty is plain.
@@ -41,61 +31,66 @@ type BlameViewOptions struct {
 	TimeFormat string
 }
 
+// blameViewRow is a line with what its neighbors decide; n is its place in the file.
+type blameViewRow struct {
+	BlameLine
+	n           int
+	head, block bool
+	digits      int
+}
+
 // BlameView shows code with its commits; give it a height.
-func BlameView(c *ui.Context, s *BlameViewState, lines []BlameLine, opts BlameViewOptions) ui.Element {
-	var first *BlameLine
-	if len(lines) > 0 {
-		first = &lines[0]
+func BlameView[V ui.ListValue[BlameLine]](lines V, opts BlameViewOptions) ui.Element {
+	if core.IsNil(lines) {
+		panic("mujica: BlameView requires non-nil lines")
 	}
-	if first != s.src || len(lines) != s.n || opts.Language != s.lang {
-		s.blocks = blameViewBlocks(lines, opts.Language)
-		s.src, s.n, s.lang = first, len(lines), opts.Language
-		slog.Debug("mujica: blame view index", "lines", len(lines))
-	}
+	read := core.List[BlameLine](lines)
 	layout := opts.TimeFormat
 	if layout == "" {
 		layout = "2006-01-02"
 	}
-	k := core.Tokens(c)
-	d := core.Density(c)
-	u := d.Unit()
-	digits := float32(len(strconv.Itoa(len(lines))))
-	s.list.Label = func(i int) string { return lines[i].Text }
-	e := ui.List(c, &s.list, len(lines), func(i int) {
-		ln := lines[i]
+	rows := ui.NewMemoFunc(func() []blameViewRow {
+		all := read()
+		blocks := blameViewBlocks(all, opts.Language)
+		out := make([]blameViewRow, len(all))
+		digits := len(strconv.Itoa(len(all)))
+		for i, ln := range all {
+			out[i] = blameViewRow{ln, i, i == 0 || all[i-1].Hash != ln.Hash, blocks[i], digits}
+		}
+		slog.Debug("mujica: blame view index", "lines", len(all))
+		return out
+	}, nil)
+	k := core.Tokens()
+	u := core.Density().Unit()
+	l := ui.List(rows, func(r blameViewRow) int { return r.n }, func(ln blameViewRow, _ ui.ListRow) {
 		if ln.Hash == "" {
 			panic("mujica: BlameLine needs a Hash")
 		}
-		head := i == 0 || lines[i-1].Hash != ln.Hash
-		row := ui.Row(c).AlignItems(ui.Stretch).MinHeight(theme.MinHitSize)
-		if head && i > 0 {
+		row := ui.Row().Style(s.Align(s.Stretch), s.MinHeight(theme.MinHitSize))
+		if ln.head && ln.n > 0 {
 			row.Draw(func(p *ui.Painter, r ui.Rect) { p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: 1}, k.Border, 0) })
 		}
 		row.Children(func() {
-			gut := ui.Row(c).Width(240).Shrink(0).AlignItems(ui.Center).Gap(u*2).Padding(0, u*3).Background(k.Surface).
-				Label(fmt.Sprintf(core.Msg(c, "blame_view.line"), i+1, ln.Author, gitShortHash(ln.Hash)))
+			gut := ui.Row().Style(s.Width(240), s.NoShrink(true), s.Align(s.Center), s.Gap(u*2), s.Padding(0, u*3), s.Background(k.Surface),
+				s.Hover(s.Background(k.SurfaceHover)), core.ColorFade).
+				Label(fmt.Sprintf(core.Msg("blame_view.line"), ln.n+1, ln.Author, gitShortHash(ln.Hash)))
 			gut.Tooltip(fmt.Sprintf("%s\n%s · %s\n%s", ln.Hash, ln.Author, ln.When.Format(layout), ln.Summary))
-			if gut.Hovered() {
-				gut.Background(k.SurfaceHover)
-			}
-			gut.Transition(core.ColorFade)
 			gut.Children(func() {
-				if !head {
+				if !ln.head {
 					return
 				}
-				small := core.FontSize(c, theme.CaptionSize)
-				ui.Text(c, gitShortHash(ln.Hash)).Font(theme.MonoFont).FontSize(small).TextColor(k.AccentText).Shrink(0)
-				ui.Text(c, ln.Author).FontSize(small).SingleLine().Grow(1).MinWidth(0)
-				ui.Text(c, ln.When.Format(layout)).FontSize(small).FontFeatures("tnum").TextColor(k.TextMuted).Shrink(0)
+				small := core.FontSize(theme.CaptionSize)
+				ui.Text(gitShortHash(ln.Hash)).Style(s.Font(theme.MonoFont), s.FontSize(small), s.TextColor(k.AccentText), s.NoShrink(true))
+				ui.Text(ln.Author).Style(s.FontSize(small), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+				ui.Text(ln.When.Format(layout)).Style(s.FontSize(small), s.FontFeatures("tnum"), s.TextColor(k.TextMuted), s.NoShrink(true))
 			})
-			ui.Text(c, strconv.Itoa(i+1)).Font(theme.MonoFont).FontSize(core.FontSize(c, theme.CaptionSize)).FontFeatures("tnum").
-				TextColor(k.TextMuted).Width(digits*8+u*4).TextAlign(ui.End).Padding(u, u*2, 0, 0).Shrink(0)
-			spans, _ := internal.CodeSpans(k, opts.Language, ln.Text, s.blocks[i])
-			ui.RichText(c, spans...).Font(theme.MonoFont).NoWrap().Padding(u, u*2).AlignSelf(ui.Center)
+			ui.Text(strconv.Itoa(ln.n+1)).Style(s.Font(theme.MonoFont), s.FontSize(core.FontSize(theme.CaptionSize)), s.FontFeatures("tnum"),
+				s.TextColor(k.TextMuted), s.Width(s.Length(float32(ln.digits)*8+u*4)), s.TextAlign(s.End), s.Padding(u, u*2, 0, 0), s.NoShrink(true))
+			spans, _ := internal.CodeSpans(k, opts.Language, ln.Text, ln.block)
+			ui.Spans(spans).Style(s.Font(theme.MonoFont), s.NoWrap(true), s.Padding(u, u*2), s.AlignSelf(s.Center))
 		})
-	})
-	e.Background(k.Background).Border(theme.BorderWidth, k.Border).Radius(theme.ControlRadius)
-	return e
+	}).RowLabel(func(r blameViewRow) string { return r.Text })
+	return l.Style(s.Background(k.Background), s.BorderWidth(theme.BorderWidth), s.BorderColor(k.Border), s.Radius(theme.ControlRadius)).Element
 }
 
 // blameViewBlocks records where block comments are open.

@@ -1,11 +1,11 @@
-//go:build mujica_old
-
 package main
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/account"
@@ -13,27 +13,16 @@ import (
 	"github.com/ELY-Open-Source/MujicaUI/input"
 )
 
-type accountSwitchState struct {
-	account, space string
-	accounts       []account.Account
-	disabled       bool
-}
-
-func accountSwitcherDemo(c *ui.Context, log func(string)) {
-	d := ui.Local(c.Root(), "471", func() accountSwitchState {
-		return accountSwitchState{account: "a", accounts: []account.Account{
-			{ID: "a", Name: "Sakiko Togawa", Email: "sakiko@court"}, {ID: "b", Name: "Oblivionis", Email: "ob@mask"}}}
-	})
-	accountToggles(c, log, []string{"Disabled"}, &d.disabled)
-	r := account.AccountSwitcher(c, &d.account, d.accounts, account.AccountSwitcherOptions{Disabled: d.disabled})
-	if r.Changed() {
-		log("switched to " + d.account)
-	}
-	if r.Add() {
-		n := len(d.accounts) + 1
-		d.accounts = append(d.accounts, account.Account{ID: fmt.Sprint(n), Name: fmt.Sprintf("Guest %d", n)})
+func accountSwitcherDemo(log func(string)) {
+	current, disabled := ui.NewSignal("a"), ui.NewSignal(false)
+	accounts := ui.NewSignalFunc([]account.Account{
+		{ID: "a", Name: "Sakiko Togawa", Email: "sakiko@court"}, {ID: "b", Name: "Oblivionis", Email: "ob@mask"}}, nil)
+	accountToggles(log, []string{"Disabled"}, disabled)
+	account.AccountSwitcher(current, accounts, account.AccountSwitcherOptions{OnAdd: func() {
+		n := len(accounts.Peek()) + 1
+		accounts.Set(append(slices.Clone(accounts.Peek()), account.Account{ID: fmt.Sprint(n), Name: fmt.Sprintf("Guest %d", n)}))
 		log("add account")
-	}
+	}}).Disabled(disabled).OnChange(func() { log("switched to " + current.Peek()) })
 }
 
 var accountSpaces = []account.Workspace{
@@ -41,240 +30,172 @@ var accountSpaces = []account.Workspace{
 	{ID: "crychic", Name: "CRYCHIC", Detail: "Archived"}, {ID: "sumimi", Name: "sumimi", Detail: "2 members"},
 }
 
-func accountWorkspaceDemo(c *ui.Context, log func(string)) {
-	d := ui.Local(c.Root(), "472", func() accountSwitchState { return accountSwitchState{space: "ave"} })
-	accountToggles(c, log, []string{"Disabled"}, &d.disabled)
-	if account.WorkspaceSwitcher(c, &d.space, accountSpaces, account.WorkspaceSwitcherOptions{Disabled: d.disabled}).Changed() {
-		log("workspace " + d.space)
-	}
+func accountWorkspaceDemo(log func(string)) {
+	space, disabled := ui.NewSignal("ave"), ui.NewSignal(false)
+	accountToggles(log, []string{"Disabled"}, disabled)
+	account.WorkspaceSwitcher(space, accountSpaces).Disabled(disabled).OnChange(func() { log("workspace " + space.Peek()) })
 }
 
-type accountUserState struct {
-	status   account.UserStatus
-	disabled bool
+func accountUserMenuDemo(log func(string)) {
+	var online account.UserStatus
+	status, disabled := ui.NewSignal(online), ui.NewSignal(false)
+	accountToggles(log, []string{"Disabled"}, disabled)
+	account.UserMenu(status, account.UserMenuOptions{Name: "Sakiko Togawa", Email: "sakiko@court",
+		OnSettings: func() { log("open settings") },
+		OnSignOut:  func() { log("sign out") },
+	}).Disabled(disabled).OnChange(func() { log(fmt.Sprintf("status %d", status.Peek())) })
 }
 
-func accountUserMenuDemo(c *ui.Context, log func(string)) {
-	d := ui.Local(c.Root(), "473", func() accountUserState { return accountUserState{} })
-	accountToggles(c, log, []string{"Disabled"}, &d.disabled)
-	r := account.UserMenu(c, &d.status, account.UserMenuOptions{Name: "Sakiko Togawa", Email: "sakiko@court", Disabled: d.disabled})
-	if r.StatusChanged() {
-		log(fmt.Sprintf("status %d", d.status))
-	}
-	if r.Settings() {
-		log("open settings")
-	}
-	if r.SignOut() {
-		log("sign out")
-	}
-}
-
-type accountSessionsState struct {
-	sessions []account.Session
-	disabled bool
-}
-
-func accountSessionsDemo(c *ui.Context, log func(string)) {
-	d := ui.Local(c.Root(), "474", func() accountSessionsState {
-		return accountSessionsState{sessions: []account.Session{
-			{ID: "s1", Device: "MacBook Pro · Safari", Location: "Tokyo", LastActive: time.Now(), Current: true},
-			{ID: "s2", Device: "iPhone · App", Location: "Osaka", LastActive: time.Now().Add(-26 * time.Hour)},
-			{ID: "s3", Device: "Windows · Edge", Location: "Kyoto"},
-		}}
-	})
-	accountToggles(c, log, []string{"Disabled"}, &d.disabled)
-	r := account.SessionList(c, d.sessions, account.SessionListOptions{Disabled: d.disabled})
-	if id, ok := r.Revoked(); ok {
-		for i, s := range d.sessions {
-			if s.ID == id {
-				d.sessions = append(d.sessions[:i:i], d.sessions[i+1:]...)
-				break
-			}
-		}
+func accountSessionsDemo(log func(string)) {
+	now := ui.Current().Now()
+	sessions := ui.NewSignalFunc([]account.Session{
+		{ID: "s1", Device: "MacBook Pro · Safari", Location: "Tokyo", LastActive: now, Current: true},
+		{ID: "s2", Device: "iPhone · App", Location: "Osaka", LastActive: now.Add(-26 * time.Hour)},
+		{ID: "s3", Device: "Windows · Edge", Location: "Kyoto"},
+	}, nil)
+	disabled := ui.NewSignal(false)
+	accountToggles(log, []string{"Disabled"}, disabled)
+	account.SessionList(sessions, func(id string) {
+		sessions.Set(slices.DeleteFunc(slices.Clone(sessions.Peek()), func(v account.Session) bool { return v.ID == id }))
 		log("signed out " + id)
-	}
-	if r.OthersRevoked() {
-		d.sessions = d.sessions[:1]
+	}, func() {
+		sessions.Set(slices.Clone(sessions.Peek()[:1]))
 		log("signed out every other session")
-	}
+	}).Disabled(disabled)
 }
 
-type accountKeysState struct {
-	state            account.ApiKeyManagerState
-	keys             []account.APIKey
-	disabled, reject bool
-}
-
-func accountKeysDemo(c *ui.Context, log func(string)) {
-	d := ui.Local(c.Root(), "475", func() accountKeysState {
-		return accountKeysState{keys: []account.APIKey{{ID: "k1", Name: "Deploy bot", Prefix: "mk_live_9f2c", Created: time.Now().AddDate(0, -1, 0)}}}
-	})
-	accountToggles(c, log, []string{"Disabled", "Create fails"}, &d.disabled, &d.reject)
-	r := account.ApiKeyManager(c, &d.state, d.keys, account.ApiKeyManagerOptions{Disabled: d.disabled})
-	if name, ok := r.Create(); ok {
-		if d.reject {
-			d.state.Fail("Key limit reached.")
+func accountKeysDemo(log func(string)) {
+	c := ui.Current()
+	state := new(account.ApiKeyManagerState)
+	keys := ui.NewSignalFunc([]account.APIKey{{ID: "k1", Name: "Deploy bot", Prefix: "mk_live_9f2c", Created: c.Now().AddDate(0, -1, 0)}}, nil)
+	disabled, reject := ui.NewSignal(false), ui.NewSignal(false)
+	accountToggles(log, []string{"Disabled", "Create fails"}, disabled, reject)
+	account.ApiKeyManager(state, keys, func(name string) {
+		if reject.Peek() {
+			state.Fail("Key limit reached.")
 			log("create failed")
 			return
 		}
 		// The caller supplies the generated key.
-		n := len(d.keys) + 1
+		n := len(keys.Peek()) + 1
 		prefix := fmt.Sprintf("mk_live_%04x", n*7919)
-		d.keys = append(d.keys, account.APIKey{ID: fmt.Sprint("k", n), Name: name, Prefix: prefix, Created: time.Now()})
-		d.state.Reveal(fmt.Sprintf("%s_%x", prefix, time.Now().UnixNano()))
+		keys.Set(append(slices.Clone(keys.Peek()), account.APIKey{ID: fmt.Sprint("k", n), Name: name, Prefix: prefix, Created: c.Now()}))
+		state.Reveal(fmt.Sprintf("%s_%x", prefix, c.Now().UnixNano()))
 		log("created key " + name)
-	}
-	if id, ok := r.Revoked(); ok {
-		for i, k := range d.keys {
-			if k.ID == id {
-				d.keys = append(d.keys[:i:i], d.keys[i+1:]...)
-				break
-			}
-		}
+	}, func(id string) {
+		keys.Set(slices.DeleteFunc(slices.Clone(keys.Peek()), func(k account.APIKey) bool { return k.ID == id }))
 		log("revoked " + id)
-	}
+	}).Disabled(disabled)
 }
 
-type accountQuotaState struct{ calls float64 }
-
-func accountQuotaDemo(c *ui.Context, log func(string)) {
-	d := ui.Local(c.Root(), "476", func() accountQuotaState { return accountQuotaState{calls: 4200} })
-	if input.Slider(c, &d.calls, input.SliderOptions{Min: 0, Max: 12000, Step: 100, Label: "API calls used", ShowValue: true}).Changed() {
-		log(fmt.Sprintf("calls %.0f", d.calls))
-	}
-	ui.Box(c).Width(440).Children(func() {
-		account.UsageQuota(c, []account.QuotaItem{{Label: "API calls", Used: d.calls, Limit: 10000}, {Label: "Storage", Used: 9, Limit: 10, Unit: "GB"}},
-			account.UsageQuotaOptions{ResetAt: time.Now().Add(52 * time.Hour)})
+func accountQuotaDemo(log func(string)) {
+	calls := ui.NewSignal(4200.0)
+	reset := ui.Current().Now().Add(52 * time.Hour)
+	input.Slider(calls, input.SliderOptions{Min: 0, Max: 12000, Step: 100, Label: "API calls used", ShowValue: true}).
+		OnChange(func() { log(fmt.Sprintf("calls %.0f", calls.Peek())) })
+	ui.Box().Style(s.Width(440)).Children(func() {
+		account.UsageQuota(func() []account.QuotaItem {
+			return []account.QuotaItem{{ID: "api", Label: "API calls", Used: calls.Get(), Limit: 10000}, {ID: "disk", Label: "Storage", Used: 9, Limit: 10, Unit: "GB"}}
+		}, account.UsageQuotaOptions{ResetAt: func() time.Time { return reset }})
 	})
 }
 
-type accountWizardState struct {
-	step   int
-	theme  core.Mode
-	name   string
-	noSkip bool
-}
-
-func accountWizardDemo(c *ui.Context, log func(string)) {
-	d := ui.Local(c.Root(), "477", func() accountWizardState { return accountWizardState{} })
-	accountToggles(c, log, []string{"Hide Skip"}, &d.noSkip)
+func accountWizardDemo(log func(string)) {
+	step, theme := ui.NewSignal(0), ui.NewSignal(core.System)
+	name, noSkip := ui.NewSignal(""), ui.NewSignal(false)
+	accountToggles(log, []string{"Hide Skip"}, noSkip)
 	steps := []account.WizardStep{
-		{Title: "Welcome", Description: "Three short steps to set up your court."},
-		{Title: "Your name", Ready: func() bool { return d.name != "" }, Content: func() {
-			if input.TextInput(c, &d.name, input.TextInputOptions{Label: "Name", Placeholder: "Name"}).Changed() {
-				log("name changed")
-			}
+		{ID: "welcome", Title: "Welcome", Description: "Three short steps to set up your court."},
+		{ID: "name", Title: "Your name", Ready: func() bool { return name.Get() != "" }, Content: func() {
+			field, _ := input.TextInput(name, input.TextInputOptions{Label: "Name", Placeholder: "Name"})
+			field.OnChange(func() { log("name changed") })
 		}},
-		{Title: "Pick a theme", Content: func() {
-			if account.ThemeSelector(c, &d.theme, account.ThemeSelectorOptions{}).Changed() {
-				log("theme " + d.theme.String())
-			}
+		{ID: "theme", Title: "Pick a theme", Content: func() {
+			account.ThemeSelector(theme).OnChange(func() { log("theme " + theme.Peek().String()) })
 		}},
 	}
-	from := d.step
-	r := account.OnboardingWizard(c, &d.step, steps, account.OnboardingWizardOptions{NoSkip: d.noSkip})
-	if d.step != from {
-		log(fmt.Sprintf("step %d", d.step+1))
+	end := func(finished bool) {
+		log(fmt.Sprintf("finished %v skipped %v", finished, !finished))
+		step.Set(0)
 	}
-	if r.Finished() || r.Skipped() {
-		log(fmt.Sprintf("finished %v skipped %v", r.Finished(), r.Skipped()))
-		d.step = 0
-	}
-}
-
-type accountCoachState struct {
-	open, disabled bool
-	step           int
-}
-
-func accountCoachDemo(c *ui.Context, log func(string)) {
-	d := ui.Local(c.Root(), "478", func() accountCoachState { return accountCoachState{} })
-	accountToggles(c, log, []string{"Disabled anchor"}, &d.disabled)
-	if tradingAction(c, "Start tour") {
-		d.open, d.step = true, 0
-		log("tour started")
-	}
-	var compose, archive ui.Element
-	ui.Row(c).Gap(48).Padding(8).Children(func() {
-		compose = input.Button(c, "Compose", input.ButtonOptions{Disabled: d.disabled})
-		archive = input.Button(c, "Archive", input.ButtonOptions{Variant: input.Secondary})
+	ui.DynamicOn(noSkip.Get, func(hide bool) {
+		account.OnboardingWizard(step, steps, account.OnboardingWizardOptions{NoSkip: hide,
+			OnFinish: func() { end(true) },
+			OnSkip:   func() { end(false) },
+		}).OnChange(func() { log(fmt.Sprintf("step %d", step.Peek()+1)) })
 	})
-	if compose.Clicked() {
-		log("compose")
-	}
-	if archive.Clicked() {
-		log("archive")
-	}
-	from := d.step
-	r := account.Coachmark(c, &d.open, &d.step, []account.CoachmarkStep{
+}
+
+func accountCoachDemo(log func(string)) {
+	open, step, disabled := ui.NewSignal(false), ui.NewSignal(0), ui.NewSignal(false)
+	accountToggles(log, []string{"Disabled anchor"}, disabled)
+	last := 0
+	accountAction("Start tour", func() {
+		last = 0
+		step.Set(0)
+		open.Set(true)
+		log("tour started")
+	})
+	var compose, archive ui.Element
+	ui.Row().Style(s.Gap(48), s.Padding(8)).Children(func() {
+		compose = input.Button("Compose", func() { log("compose") }, input.ButtonOptions{}).Disabled(disabled)
+		archive = input.Button("Archive", func() { log("archive") },
+			input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Secondary }})
+	})
+	ui.Watch(step.Get, func(v, _ int) {
+		if v != last {
+			last = v
+			log(fmt.Sprintf("tip %d", v+1))
+		}
+	})
+	account.Coachmark(open, step, []account.CoachmarkStep{
 		{Anchor: compose, Title: "Write here", Body: "Start a new letter."},
 		{Anchor: archive, Title: "Keep it tidy", Body: "Archive threads you have finished."},
+	}, account.CoachmarkOptions{
+		OnAction: func(string) { log("tour finished") },
+		OnClose:  func() { log("tour dismissed") },
 	})
-	if d.step != from {
-		log(fmt.Sprintf("tip %d", d.step+1))
-	}
-	if r.Finished() {
-		log("tour finished")
-	}
-	if r.Dismissed() {
-		log("tour dismissed")
-	}
 }
 
-type accountWhatsNewState struct{ open, hide bool }
-
-func accountWhatsNewDemo(c *ui.Context, log func(string)) {
-	d := ui.Local(c.Root(), "479", func() accountWhatsNewState { return accountWhatsNewState{} })
-	if tradingAction(c, "Show what's new") {
-		d.open = true
+func accountWhatsNewDemo(log func(string)) {
+	open, hide := ui.NewSignal(false), ui.NewSignal(false)
+	accountAction("Show what's new", func() {
+		open.Set(true)
 		log("open")
-	}
+	})
 	releases := []account.Release{
-		{Version: "1.1", Date: "2026-10-05", Changes: []account.ReleaseChange{{Kind: account.ChangeNew, Text: "400 new components."}, {Kind: account.ChangeFixed, Text: "Snapshots no longer drift."}}},
-		{Version: "1.0", Date: "2026-09-01", Changes: []account.ReleaseChange{{Kind: account.ChangeImproved, Text: "Court-gothic theme."}}},
+		{ID: "1.1", Version: "1.1", Date: "2026-10-05", Changes: []account.ReleaseChange{{ID: "components", Kind: account.ChangeNew, Text: "400 new components."}, {ID: "drift", Kind: account.ChangeFixed, Text: "Snapshots no longer drift."}}},
+		{ID: "1.0", Version: "1.0", Date: "2026-09-01", Changes: []account.ReleaseChange{{ID: "theme", Kind: account.ChangeImproved, Text: "Court-gothic theme."}}},
 	}
-	was := d.open
-	if account.WhatsNewDialog(c, &d.open, &d.hide, releases, account.WhatsNewDialogOptions{}).Changed() {
-		log(fmt.Sprintf("don't show again %v", d.hide))
-	}
-	if was && !d.open {
-		log("closed")
-	}
+	account.WhatsNewDialog(open, hide, releases, account.WhatsNewDialogOptions{
+		OnAction: func(string) { log(fmt.Sprintf("don't show again %v", hide.Peek())) },
+		OnClose:  func() { log("closed") },
+	})
 }
 
-type accountFeedbackState struct {
-	state    account.FeedbackWidgetState
-	disabled bool
-}
-
-func accountFeedbackDemo(c *ui.Context, log func(string)) {
-	d := ui.Local(c.Root(), "480", func() accountFeedbackState { return accountFeedbackState{} })
-	done := *ui.Local(c.Root(), "480.done", func() chan string { return make(chan string, 1) })
-	select {
-	case e := <-done:
-		d.state.EndSubmit(e)
-		log("feedback sent")
-	default:
-	}
-	accountToggles(c, log, []string{"Disabled"}, &d.disabled)
-	before := d.state.Draft
-	r := account.FeedbackWidget(c, &d.state, account.FeedbackWidgetOptions{Disabled: d.disabled, Attachments: func() {
-		if tradingAction(c, "Attach screenshot") {
-			log("attach screenshot")
-		}
-	}})
-	if before.Kind != d.state.Draft.Kind {
-		log("type changed")
-	}
-	if before.Text != d.state.Draft.Text {
-		log("message changed")
-	}
-	if f, ok := r.Submitted(); ok {
+func accountFeedbackDemo(log func(string)) {
+	state := new(account.FeedbackWidgetState)
+	disabled := ui.NewSignal(false)
+	later := accountLater()
+	accountToggles(log, []string{"Disabled"}, disabled)
+	kind, text := state.Draft.Kind.Peek(), state.Draft.Text.Peek()
+	account.FeedbackWidget(state, func(f account.Feedback) {
 		log(fmt.Sprintf("send kind %d, %d characters", f.Kind, len([]rune(f.Text))))
-		go func() {
-			time.Sleep(600 * time.Millisecond)
-			done <- ""
-			c.Invalidate()
-		}()
-	}
+		later(600*time.Millisecond, func() {
+			state.EndSubmit("")
+			kind, text = state.Draft.Kind.Peek(), state.Draft.Text.Peek()
+			log("feedback sent")
+		})
+	}, account.FeedbackWidgetOptions{Attachments: func() {
+		accountAction("Attach screenshot", func() { log("attach screenshot") })
+	}}).Disabled(disabled).OnChange(func() {
+		if k := state.Draft.Kind.Peek(); k != kind {
+			kind = k
+			log("type changed")
+		}
+		if t := state.Draft.Text.Peek(); t != text {
+			text = t
+			log("message changed")
+		}
+	})
 }

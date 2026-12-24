@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package finance
 
 import (
@@ -9,12 +7,12 @@ import (
 	"math"
 	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/data"
 	"github.com/ELY-Open-Source/MujicaUI/input"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
@@ -55,114 +53,115 @@ type OrderBookOptions struct {
 	// Depth is the levels shown each side; zero means 8.
 	Depth int
 	// Groups are the offered aggregation steps; nil shows raw levels.
-	Groups   []float64
-	Disabled bool
+	Groups []float64
+	// OnClick runs with the clicked level's price and side.
+	OnClick func(price float64, side OrderSide)
 }
 
-// OrderBookState is an OrderBook's chosen grouping and its aggregated view.
-type OrderBookState struct {
-	// Group is the aggregation step; zero takes Groups[0].
-	Group float64
-	cache orderBookCache
+// orderBookLevel is one shown row: a level, the size up to it and the side's largest sum.
+type orderBookLevel struct {
+	BookLevel
+	cum, total float64
 }
 
-type orderBookCache struct {
-	key        bookKey
-	valid      bool
-	bids, asks []BookLevel
+type orderBookView struct {
+	asks, bids []string
+	rows       map[string]orderBookLevel
+	bid, ask   float64
 }
 
-// bookKey tells when a book or its grouping changed.
-type bookKey struct {
-	bid, ask *BookLevel
-	nb, na   int
-	version  int
-	group    float64
-}
-
-func bookKeyOf(book OrderBookData, group float64) bookKey {
-	first := func(ls []BookLevel) *BookLevel {
-		if len(ls) == 0 {
-			return nil
-		}
-		return &ls[0]
-	}
-	return bookKey{first(book.Bids), first(book.Asks), len(book.Bids), len(book.Asks), book.Version, group}
-}
-
-// OrderBookResult is a built OrderBook and its clicked level.
-type OrderBookResult struct {
-	Element ui.Element
-	price   float64
-	side    OrderSide
-}
-
-// Clicked returns the clicked level's price and side.
-func (r OrderBookResult) Clicked() (price float64, side OrderSide, ok bool) {
-	return r.price, r.side, r.side != 0
-}
-
-// OrderBook shows clickable asks over bids with depth bars.
-func OrderBook(c *ui.Context, s *OrderBookState, book OrderBookData, opts OrderBookOptions) OrderBookResult {
+// OrderBook shows clickable asks over bids with depth bars; group is the aggregation step, zero taking Groups[0].
+func OrderBook(group *ui.Signal[float64], book func() OrderBookData, opts OrderBookOptions) ui.Element {
 	dec := core.PriceDecimals("OrderBook", opts.Decimals)
 	if opts.SizeDecimals < 0 || opts.Depth < 0 {
 		panic("mujica: OrderBook SizeDecimals and Depth cannot be negative")
+	}
+	if group == nil {
+		panic("mujica: OrderBook requires non-nil group")
+	}
+	if book == nil {
+		panic("mujica: OrderBook requires non-nil book")
 	}
 	depth := opts.Depth
 	if depth == 0 {
 		depth = 8
 	}
-	if len(opts.Groups) > 0 && s.Group == 0 {
-		s.Group = opts.Groups[0]
+	groups := slices.Clone(opts.Groups)
+	ui.Watch(group.Get, func(step, _ float64) {
+		if step == 0 && len(groups) > 0 {
+			group.Set(groups[0])
+		}
+	})
+	view := ui.NewMemoFunc(func() orderBookView {
+		step := group.Get()
+		if step == 0 && len(groups) > 0 {
+			step = groups[0]
+		}
+		if step != 0 && !slices.Contains(groups, step) {
+			panic(fmt.Sprintf("mujica: OrderBook Group %v is not one of Groups", step))
+		}
+		b := book()
+		asks, bids := orderBookGroup(b.Asks, step, dec, true), orderBookGroup(b.Bids, step, dec, false)
+		asks, bids = asks[:min(depth, len(asks))], bids[:min(depth, len(bids))]
+		v := orderBookView{rows: map[string]orderBookLevel{}}
+		total := max(orderBookSum(asks), orderBookSum(bids))
+		add := func(side OrderSide, l BookLevel, cum float64) string {
+			key := fmt.Sprint(side, data.StatisticFormat(l.Price, dec))
+			v.rows[key] = orderBookLevel{l, cum, total}
+			return key
+		}
+		cum := orderBookSum(asks)
+		for i := len(asks) - 1; i >= 0; i-- {
+			v.asks = append(v.asks, add(SideSell, asks[i], cum))
+			cum -= asks[i].Size
+		}
+		cum = 0
+		for _, l := range bids {
+			cum += l.Size
+			v.bids = append(v.bids, add(SideBuy, l, cum))
+		}
+		if len(asks) > 0 && len(bids) > 0 {
+			v.bid, v.ask = bids[0].Price, asks[0].Price
+		}
+		return v
+	}, nil)
+	k := core.Tokens()
+	d := core.Density()
+	u := d.Unit()
+	root := ui.Column().Style(s.Gap(u), s.MinWidth(240)).Role(ui.RoleTable).Label(core.Msg("order_book.label"))
+	rows := func(side OrderSide, keys func() []string) {
+		col := core.TrendColor(side.sign())
+		word := core.Msg(fmt.Sprintf("order_book.side%d", side))
+		level := core.Msg("order_book.level")
+		ui.For(keys, func(key string) string { return key }, func(key string) {
+			orderBookRow(func() orderBookLevel { return view.Get().rows[key] }, col, word, level, side, dec, opts)
+		})
 	}
-	if s.Group != 0 && !slices.Contains(opts.Groups, s.Group) {
-		panic(fmt.Sprintf("mujica: OrderBook Group %v is not one of Groups", s.Group))
-	}
-	orderBookRefresh(s, book, dec)
-	k := core.Tokens(c)
-	d := core.Density(c)
-	var r OrderBookResult
-	r.Element = ui.Column(c).Gap(d.Unit()).MinWidth(240).Disabled(opts.Disabled).Role(ui.RoleTable).Label(core.Msg(c, "order_book.label"))
-	r.Element.Children(func() {
-		if len(opts.Groups) > 0 {
+	return root.Children(func() {
+		if len(groups) > 0 {
 			var choices []input.SelectOption[float64]
-			for _, g := range opts.Groups {
+			for _, g := range groups {
 				choices = append(choices, input.SelectOption[float64]{Value: g, Label: data.StatisticFormat(g, dec)})
 			}
-			ui.Row(c).Gap(d.Unit() * 2).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, core.Msg(c, "order_book.group")).TextColor(k.TextMuted).FontSize(core.FontSize(c, theme.CaptionSize))
-				if input.Select(c, &s.Group, choices, input.SelectOptions{Label: core.Msg(c, "order_book.group"), Disabled: opts.Disabled}).Changed() {
-					slog.Debug("mujica: order_book group", "step", s.Group)
-				}
+			ui.Row().Style(s.Gap(u*2), s.Align(s.Center)).Children(func() {
+				ui.Text(core.Msg("order_book.group")).Style(s.TextColor(k.TextMuted), s.FontSize(core.FontSize(theme.CaptionSize)))
+				input.Select(group, choices, input.SelectOptions{Label: core.Msg("order_book.group")}).OnChange(func() {
+					slog.Debug("mujica: order_book group", "step", group.Peek())
+					root.SetChanged()
+				})
 			})
 		}
-		asks := s.cache.asks[:min(depth, len(s.cache.asks))]
-		bids := s.cache.bids[:min(depth, len(s.cache.bids))]
-		total := max(orderBookSum(asks), orderBookSum(bids))
-		orderBookHeader(c)
-		list := ui.Column(c).FocusGroup(ui.Vertical)
-		list.Children(func() {
-			cum := orderBookSum(asks)
-			for i := len(asks) - 1; i >= 0; i-- {
-				orderBookRow(c, &r, asks[i], cum, total, SideSell, dec, opts.SizeDecimals)
-				cum -= asks[i].Size
-			}
-			if len(asks) > 0 && len(bids) > 0 {
-				ui.Row(c).Padding(d.Unit(), d.Unit()*2).BorderWidth(theme.BorderWidth, 0).BorderColor(k.Border).Children(func() {
-					SpreadIndicator(c, bids[0].Price, asks[0].Price, SpreadIndicatorOptions{Decimals: dec})
+		orderBookHeader()
+		ui.Column().FocusGroup(ui.Vertical).Children(func() {
+			rows(SideSell, func() []string { return view.Get().asks })
+			ui.Show(func() bool { v := view.Get(); return len(v.asks) > 0 && len(v.bids) > 0 }, func() {
+				ui.Row().Style(s.Padding(u, u*2), s.BorderWidth(theme.BorderWidth, 0), s.BorderColor(k.Border)).Children(func() {
+					SpreadIndicator(func() float64 { return view.Get().bid }, func() float64 { return view.Get().ask }, SpreadIndicatorOptions{Decimals: dec})
 				})
-			}
-			cum = 0
-			for _, l := range bids {
-				cum += l.Size
-				orderBookRow(c, &r, l, cum, total, SideBuy, dec, opts.SizeDecimals)
-			}
+			})
+			rows(SideBuy, func() []string { return view.Get().bids })
 		})
 	})
-	if r.side != 0 {
-		slog.Debug("mujica: order_book clicked", "side", r.side)
-	}
-	return r
 }
 
 func orderBookSum(ls []BookLevel) float64 {
@@ -174,58 +173,52 @@ func orderBookSum(ls []BookLevel) float64 {
 }
 
 // orderBookHeader names the columns.
-func orderBookHeader(c *ui.Context) {
-	k := core.Tokens(c)
-	d := core.Density(c)
-	ui.Row(c).Padding(0, d.Unit()*2).Children(func() {
+func orderBookHeader() {
+	k := core.Tokens()
+	u := core.Density().Unit()
+	ui.Row().Style(s.Padding(0, u*2)).Children(func() {
 		for i, key := range []string{"order_book.price", "order_book.size", "order_book.total"} {
-			t := ui.Text(c, core.Msg(c, key)).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted).Grow(1).Basis(0)
+			t := ui.Text(core.Msg(key)).Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(k.TextMuted), s.Grow(1), s.Basis(s.Length(0)))
 			if i > 0 {
-				t.TextAlign(ui.End)
+				t.Style(s.TextAlign(s.End))
 			}
 		}
 	})
 }
 
 // orderBookRow is one clickable level with its depth bar.
-func orderBookRow(c *ui.Context, r *OrderBookResult, l BookLevel, cum, total float64, side OrderSide, dec, sizeDec int) {
-	k := core.Tokens(c)
-	d := core.Density(c)
-	col := core.TrendColor(c, side.sign())
-	price := data.StatisticFormat(l.Price, dec)
-	b := ui.ButtonBase(c.Key(fmt.Sprint(side, price))).MinHeight(d.ControlHeight()).
-		Padding(0, d.Unit()*2).Radius(theme.ControlRadius).
-		Label(fmt.Sprintf(core.Msg(c, "order_book.level"), core.Msg(c, fmt.Sprintf("order_book.side%d", side)), price, data.StatisticFormat(l.Size, sizeDec)))
-	internal.Ring(b, k.Focus, theme.ControlRadius)
-	if b.Hovered() {
-		b.Background(k.SurfaceHover)
-	}
-	share := float32(0)
-	if total > 0 {
-		share = float32(cum / total)
-	}
-	b.Draw(func(p *ui.Painter, rect ui.Rect) {
-		w := rect.W * share
-		p.Fill(ui.Rect{X: rect.X + rect.W - w, Y: rect.Y + 2, W: w, H: rect.H - 4}, col.Alpha(0.14), 0)
+func orderBookRow(row func() orderBookLevel, col s.Color, word, level string, side OrderSide, dec int, opts OrderBookOptions) {
+	k := core.Tokens()
+	d := core.Density()
+	price := func() string { return data.StatisticFormat(row().Price, dec) }
+	size := func() string { return data.StatisticFormat(row().Size, opts.SizeDecimals) }
+	b := ui.ButtonBase().Style(s.MinHeight(d.ControlHeight()), s.Padding(0, d.Unit()*2), s.Radius(theme.ControlRadius),
+		s.Hover(s.Background(k.SurfaceHover))).
+		Label(func() string { return fmt.Sprintf(level, word, price(), size()) }).
+		OnClick(func() {
+			slog.Debug("mujica: order_book clicked", "side", side)
+			if opts.OnClick != nil {
+				opts.OnClick(row().Price, side)
+			}
+		})
+	ui.Effect(func() {
+		row()
+		b.Repaint()
+	})
+	b.Draw(func(p *ui.Painter, r ui.Rect) {
+		l := ui.Untrack(row)
+		if l.total <= 0 {
+			return
+		}
+		w := r.W * float32(l.cum/l.total)
+		p.Fill(ui.Rect{X: r.X + r.W - w, Y: r.Y + 2, W: w, H: r.H - 4}, col.Alpha(0.14), 0)
 	})
 	b.Children(func() {
-		ui.Text(c, price).TextColor(col).FontFeatures("tnum").FontWeight(600).Grow(1).Basis(0).SingleLine()
-		ui.Text(c, data.StatisticFormat(l.Size, sizeDec)).FontFeatures("tnum").TextAlign(ui.End).Grow(1).Basis(0).SingleLine()
-		ui.Text(c, data.StatisticFormat(cum, sizeDec)).FontFeatures("tnum").TextColor(k.TextMuted).TextAlign(ui.End).Grow(1).Basis(0).SingleLine()
+		cell := s.Of(s.FontFeatures("tnum"), s.Grow(1), s.Basis(s.Length(0)), s.SingleLine(true))
+		ui.Text(price).Style(cell, s.TextColor(col), s.FontWeight(600))
+		ui.Text(size).Style(cell, s.TextAlign(s.End))
+		ui.Text(func() string { return data.StatisticFormat(row().cum, opts.SizeDecimals) }).Style(cell, s.TextColor(k.TextMuted), s.TextAlign(s.End))
 	})
-	if b.Clicked() && !b.IsDisabled() {
-		r.price, r.side = l.Price, side
-	}
-}
-
-// orderBookRefresh regroups only when book or grouping changed.
-func orderBookRefresh(s *OrderBookState, book OrderBookData, dec int) {
-	key := bookKeyOf(book, s.Group)
-	if s.cache.valid && s.cache.key == key {
-		return
-	}
-	s.cache = orderBookCache{key: key, valid: true,
-		bids: orderBookGroup(book.Bids, s.Group, dec, false), asks: orderBookGroup(book.Asks, s.Group, dec, true)}
 }
 
 // orderBookGroup merges levels into group steps, best first.

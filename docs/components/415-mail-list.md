@@ -7,13 +7,17 @@
 ## 最小示例
 
 ```go
-var s data.ListState[string]
-mails := []messaging.MailItem{{ID: "1", From: "Sakiko", Subject: "Second act", Unread: true, Attachments: 1}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if r := messaging.MailList(c, &s, mails, messaging.MailListOptions{}); r.Starred != "" {
-		mails[0].Starred = !mails[0].Starred
-	}
+selected := ui.NewSignal("")
+mails := ui.NewSignalFunc([]messaging.MailItem{{ID: "1", From: "Sakiko", Subject: "Second act", Unread: true, Attachments: 1}},
+	func(_, _ []messaging.MailItem) bool { return false })
+view := func() {
+	core.Use(nil, func() {
+		messaging.MailList(selected, mails, messaging.MailListOptions{OnStar: func(id string) {
+			next := mails.Peek()
+			next[0].Starred = !next[0].Starred
+			mails.Set(next)
+		}})
+	})
 }
 ui.Render(view, 400, 300, 1)
 ```

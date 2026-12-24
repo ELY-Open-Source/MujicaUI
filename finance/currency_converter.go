@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package finance
 
 import (
@@ -8,6 +6,7 @@ import (
 	"math"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -17,42 +16,37 @@ import (
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
+// Currency is a code, its name and its decimals.
 type Currency struct {
 	Code, Name string
 	Decimals   int
 }
 
-// CurrencyConverterState is the amount and the pair being converted.
-type CurrencyConverterState struct {
-	Amount           float64
-	From, To         string
-	rate             float64
-	rateFrom, rateTo string
-	rateBound        bool
-}
-
 // CurrencyConverterOptions configure a CurrencyConverter.
 type CurrencyConverterOptions struct {
-	Rate float64
+	Rate func() float64
 	// RateFrom and RateTo identify refreshed rates, including equal rates.
-	RateFrom, RateTo string
-	RateTime         time.Time
-	Disabled         bool
+	RateFrom, RateTo func() string
+	RateTime         func() time.Time
+	// OnPairChange asks the caller for the new pair's rate.
+	OnPairChange func(from, to string)
+	// OnResult runs with the converted amount as it changes; NaN while there is no rate.
+	OnResult func(result float64)
 }
 
-type CurrencyConverterView struct {
-	Element ui.Element
-	Result  float64
-	// PairChanged asks the caller for the new pair's rate.
-	PairChanged bool
-}
+type currencyPair struct{ from, to string }
 
-func CurrencyConverter(c *ui.Context, s *CurrencyConverterState, currencies []Currency, opts CurrencyConverterOptions) CurrencyConverterView {
-	if s == nil || len(currencies) < 2 {
+// CurrencyConverter converts amount from one currency to another.
+func CurrencyConverter(amount *ui.Signal[float64], from, to *ui.Signal[string], currencies []Currency, opts CurrencyConverterOptions) ui.Element {
+	switch {
+	case amount == nil:
+		panic("mujica: CurrencyConverter requires non-nil amount")
+	case from == nil:
+		panic("mujica: CurrencyConverter requires non-nil from")
+	case to == nil:
+		panic("mujica: CurrencyConverter requires non-nil to")
+	case len(currencies) < 2:
 		panic("mujica: CurrencyConverter needs a state and two currencies")
-	}
-	if opts.Rate < 0 || math.IsNaN(opts.Rate) || math.IsInf(opts.Rate, 0) {
-		panic("mujica: CurrencyConverter Rate must be finite and not negative")
 	}
 	seen := map[string]bool{}
 	for _, cur := range currencies {
@@ -61,88 +55,141 @@ func CurrencyConverter(c *ui.Context, s *CurrencyConverterState, currencies []Cu
 		}
 		seen[cur.Code] = true
 	}
-	if s.Amount < 0 || math.IsNaN(s.Amount) || math.IsInf(s.Amount, 0) {
-		panic("mujica: currency amount must be finite and nonnegative")
-	}
-	from, to := currencyFind(currencies, s.From), currencyFind(currencies, s.To)
-	rate := opts.Rate
-	if !s.rateBound || s.rate != rate || opts.RateFrom != "" || opts.RateTo != "" {
-		s.rate, s.rateFrom, s.rateTo, s.rateBound = rate, s.From, s.To, true
-		if opts.RateFrom != "" || opts.RateTo != "" {
-			s.rateFrom, s.rateTo = opts.RateFrom, opts.RateTo
+	text := func(fn func() string) string {
+		if fn == nil {
+			return ""
 		}
+		return fn()
 	}
-	if s.From != s.rateFrom || s.To != s.rateTo {
-		rate = 0
+	given := func() float64 {
+		if opts.Rate == nil {
+			return 0
+		}
+		r := opts.Rate()
+		if r < 0 || math.IsNaN(r) || math.IsInf(r, 0) {
+			panic("mujica: CurrencyConverter Rate must be finite and not negative")
+		}
+		return r
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
+	// bound is the pair the rate is for.
+	bound := ui.NewSignal(currencyPair{})
+	type quote struct {
+		rate     float64
+		from, to string
+	}
+	ui.Watch(func() quote {
+		// Reading from keeps a binding when the rate and its names are fixed.
+		from.Get()
+		return quote{given(), text(opts.RateFrom), text(opts.RateTo)}
+	}, func(q, _ quote) {
+		if q.from != "" || q.to != "" {
+			bound.Set(currencyPair{q.from, q.to})
+			return
+		}
+		bound.Set(currencyPair{from.Peek(), to.Peek()})
+	})
+	held := ui.NewMemo(func() float64 {
+		v := amount.Get()
+		if v < 0 || math.IsNaN(v) || math.IsInf(v, 0) {
+			panic("mujica: currency amount must be finite and nonnegative")
+		}
+		return v
+	})
+	source := ui.NewMemo(func() Currency { return currencyFind(currencies, from.Get()) })
+	target := ui.NewMemo(func() Currency { return currencyFind(currencies, to.Get()) })
+	ui.Effect(func() { held.Get(); source.Get(); target.Get() })
+	rate := func() float64 {
+		if (currencyPair{from.Get(), to.Get()}) != bound.Get() {
+			return 0
+		}
+		return given()
+	}
+	result := func() float64 {
+		r := rate()
+		if r <= 0 {
+			return math.NaN()
+		}
+		return input.NumberInputSpec{Decimals: target.Get().Decimals}.Round(held.Get() * r)
+	}
+	if opts.OnResult != nil {
+		// NaN stays NaN: that is no change.
+		ui.WatchFunc(result, func(v, _ float64) { opts.OnResult(v) }, func(a, b float64) bool { return a == b || a != a && b != b })
+	}
+	k := core.Tokens()
+	u := core.Density().Unit()
 	options := make([]input.SelectOption[string], len(currencies))
 	for i, cur := range currencies {
 		options[i] = input.SelectOption[string]{Value: cur.Code, Label: cur.Code + " · " + cur.Name}
 	}
-	v := CurrencyConverterView{Result: math.NaN()}
-	if rate > 0 {
-		v.Result = input.NumberInputSpec{Decimals: to.Decimals}.Round(s.Amount * rate)
+	root := ui.Column().Style(s.Gap(u*3), s.Padding(u*4), s.Background(k.Surface), s.BorderWidth(theme.BorderWidth),
+		s.BorderColor(k.Border), s.Radius(theme.CardRadius))
+	changed := func() {
+		f, t := from.Peek(), to.Peek()
+		slog.Debug("mujica: currency_converter pair", "from", f, "to", t)
+		if opts.OnPairChange != nil {
+			opts.OnPairChange(f, t)
+		}
 	}
-	v.Element = ui.Column(c).Gap(u*3).Padding(u*4).Background(k.Surface).Border(theme.BorderWidth, k.Border).
-		Radius(theme.CardRadius).Disabled(opts.Disabled)
-	opts.Disabled = v.Element.IsDisabled()
-	if opts.Disabled {
-		copy := *s
-		s = &copy
+	pick := func(value *ui.Signal[string], label string) {
+		input.FormField(label, input.FormFieldOptions{}, func() ui.Element {
+			sel := input.Select(value, options, input.SelectOptions{Label: label})
+			sel.OnChange(func() {
+				root.SetChanged()
+				changed()
+			})
+			return sel
+		})
 	}
-	v.Element.Children(func() {
-		ui.Row(c).Gap(u * 2).AlignItems(ui.End).Wrap().Children(func() {
-			input.FormField(c, core.Msg(c, "currency_converter.amount"), input.FormFieldOptions{}, func() ui.Element {
-				r := input.NumberInput(c, &s.Amount, input.NumberInputOptions{Min: 0, Max: 1e15, Step: math.Pow(10, -float64(from.Decimals)),
-					Precision: from.Decimals, Label: core.Msg(c, "currency_converter.amount"), Disabled: opts.Disabled})
-				return r.Element.Width(170)
+	return root.Children(func() {
+		ui.Row().Style(s.Gap(u*2), s.Align(s.End), s.Wrap(true)).Children(func() {
+			amountLabel := core.Msg("currency_converter.amount")
+			ui.DynamicOn(func() int { return source.Get().Decimals }, func(dec int) {
+				input.FormField(amountLabel, input.FormFieldOptions{}, func() ui.Element {
+					field, _ := input.NumberInput(amount, input.NumberInputOptions{Min: 0, Max: 1e15, Step: math.Pow(10, -float64(dec)),
+						Precision: dec, Label: amountLabel})
+					field.OnChange(func() { root.SetChanged() })
+					return field.Style(s.Width(170))
+				})
 			})
-			input.FormField(c, core.Msg(c, "currency_converter.from"), input.FormFieldOptions{}, func() ui.Element {
-				r := input.Select(c, &s.From, options, input.SelectOptions{Label: core.Msg(c, "currency_converter.from"), Disabled: opts.Disabled})
-				v.PairChanged = v.PairChanged || r.Changed()
-				return r.Element
-			})
-			swap := core.IconAction(c, icons.Must("arrow-up-down"), core.Msg(c, "currency_converter.swap")).Rotate(90)
-			if swap.Clicked() && !swap.IsDisabled() {
-				s.From, s.To, v.PairChanged = s.To, s.From, true
+			pick(from, core.Msg("currency_converter.from"))
+			core.IconAction(icons.Must("arrow-up-down"), core.Msg("currency_converter.swap"), func() {
+				f, t := from.Peek(), to.Peek()
+				from.Set(t)
+				to.Set(f)
+				if f != t {
+					root.SetChanged()
+				}
+				changed()
+			}).Style(s.Rotate(90))
+			pick(to, core.Msg("currency_converter.to"))
+		})
+		noRate := core.Msg("currency_converter.no_rate")
+		ui.Show(func() bool { return rate() > 0 }, func() {
+			sum := func() string {
+				return data.StatisticFormat(held.Get(), source.Get().Decimals) + " " + source.Get().Code
 			}
-			input.FormField(c, core.Msg(c, "currency_converter.to"), input.FormFieldOptions{}, func() ui.Element {
-				r := input.Select(c, &s.To, options, input.SelectOptions{Label: core.Msg(c, "currency_converter.to"), Disabled: opts.Disabled})
-				v.PairChanged = v.PairChanged || r.Changed()
-				return r.Element
+			converted := func() string {
+				return data.StatisticFormat(result(), target.Get().Decimals) + " " + target.Get().Code
+			}
+			ui.Row().Style(s.Gap(u*2), s.Align(s.End)).Role(ui.RoleStatus).
+				Label(func() string { return sum() + " = " + converted() }).Children(func() {
+				ui.Text(func() string { return sum() + " =" }).Style(s.TextColor(k.TextMuted), s.FontFeatures("tnum"))
+				ui.Text(converted).Style(s.Font(theme.SerifFont), s.FontSize(core.FontSize(theme.H2Size)), s.TextColor(k.Text), s.FontFeatures("tnum"))
 			})
+			format := core.Msg("currency_converter.rate")
+			ui.Text(func() string {
+				note := fmt.Sprintf(format, source.Get().Code, rate(), target.Get().Code)
+				if opts.RateTime != nil {
+					if at := opts.RateTime(); !at.IsZero() {
+						note += " · " + at.Format("2006-01-02 15:04")
+					}
+				}
+				return note
+			}).Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(k.TextMuted))
+		}, func() {
+			ui.Text(noRate).Style(s.TextColor(k.TextMuted)).Role(ui.RoleStatus)
 		})
-		from, to = currencyFind(currencies, s.From), currencyFind(currencies, s.To)
-		if v.PairChanged {
-			v.Result = math.NaN()
-		} else if rate > 0 {
-			v.Result = input.NumberInputSpec{Decimals: to.Decimals}.Round(s.Amount * rate)
-		}
-		if rate == 0 || v.PairChanged {
-			ui.Text(c, core.Msg(c, "currency_converter.no_rate")).TextColor(k.TextMuted).Role(ui.RoleStatus)
-			return
-		}
-		ui.Row(c).Gap(u * 2).AlignItems(ui.End).Role(ui.RoleStatus).Label(fmt.Sprintf("%s %s = %s %s",
-			data.StatisticFormat(s.Amount, from.Decimals), from.Code, data.StatisticFormat(v.Result, to.Decimals), to.Code)).Children(func() {
-			ui.Text(c, data.StatisticFormat(s.Amount, from.Decimals)+" "+from.Code+" =").TextColor(k.TextMuted).FontFeatures("tnum")
-			ui.Text(c, data.StatisticFormat(v.Result, to.Decimals)+" "+to.Code).Font(theme.SerifFont).FontSize(core.FontSize(c, theme.H2Size)).
-				TextColor(k.Text).FontFeatures("tnum")
-		})
-		note := fmt.Sprintf(core.Msg(c, "currency_converter.rate"), from.Code, rate, to.Code)
-		if !opts.RateTime.IsZero() {
-			note += " · " + opts.RateTime.Format("2006-01-02 15:04")
-		}
-		ui.Text(c, note).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted)
 	})
-	if v.Element.IsDisabled() {
-		v.PairChanged = false
-	}
-	if v.PairChanged {
-		slog.Debug("mujica: currency_converter pair", "from", s.From, "to", s.To)
-	}
-	return v
 }
 
 // currencyFind returns the currency with code, panicking when absent.

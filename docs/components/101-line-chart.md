@@ -11,11 +11,10 @@ series := []chart.ChartSeries{
 	{Name: "Pews", Values: []float64{3, 5, math.NaN(), 4, 8}},
 	{Name: "Candles", Values: []float64{5, 2, 6, 7, 1}},
 }
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	chart.LineChart(c, series, chart.LineChartOptions{Frame: chart.ChartFrame{Label: "Chapel"}})
+view := func() {
+	chart.LineChart(series, chart.LineChartOptions{Frame: chart.ChartFrame{Label: "Chapel"}})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

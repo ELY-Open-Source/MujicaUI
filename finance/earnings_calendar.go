@@ -1,11 +1,10 @@
-//go:build mujica_old
-
 package finance
 
 import (
 	"cmp"
 	"math"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -32,58 +31,51 @@ type EarningsEvent struct {
 
 // EarningsCalendarOptions configure an EarningsCalendar.
 type EarningsCalendarOptions struct {
-	Version  int
-	Status   data.DataStatus
-	Error    string
-	Disabled bool
+	Version func() int
+	Status  func() data.DataStatus
+	Error   func() string
+	// OnRetry runs on a click on a failed load's retry.
+	OnRetry func()
 }
 
-func EarningsCalendar(c *ui.Context, s *data.DataTableState[string], events []EarningsEvent, opts EarningsCalendarOptions) data.DataTableView {
-	if s == nil {
-		panic("mujica: EarningsCalendar needs a state")
+// EarningsCalendar lists earnings reports; selected is the chosen event's ID.
+func EarningsCalendar[V ui.ListValue[EarningsEvent]](selected *ui.Signal[string], events V, opts EarningsCalendarOptions) ui.Element {
+	if selected == nil {
+		panic("mujica: EarningsCalendar requires non-nil selected")
+	}
+	if core.IsNil(events) {
+		panic("mujica: EarningsCalendar requires non-nil events")
 	}
 	cols := []data.DataColumn[EarningsEvent]{
-		{ID: "date", Title: core.Msg(c, "earnings_calendar.date"), Width: 110, Sortable: true,
+		{ID: "date", Title: core.Msg("earnings_calendar.date"), Width: 110, Sortable: true,
 			Compare: func(a, b EarningsEvent) int { return a.Date.Compare(b.Date) },
 			Text:    func(e EarningsEvent) string { return e.Date.String() }},
-		{ID: "timing", Title: core.Msg(c, "earnings_calendar.timing"), Width: 130, Sortable: true,
+		{ID: "timing", Title: core.Msg("earnings_calendar.timing"), Width: 130, Sortable: true,
 			Compare: func(a, b EarningsEvent) int { return cmp.Compare(a.Timing, b.Timing) },
-			Text:    func(e EarningsEvent) string { return core.Msg(c, earningsTimings[earningsTimingCheck(e.Timing)].key) },
-			Cell:    func(e EarningsEvent) { earningsTiming(c, e.Timing) }},
-		{ID: "symbol", Title: core.Msg(c, "earnings_calendar.symbol"), Width: 90, Sortable: true,
+			Text:    func(e EarningsEvent) string { return core.Msg(earningsTimings[earningsTimingCheck(e.Timing)].key) },
+			Cell:    func(e EarningsEvent) { earningsTiming(e.Timing) }},
+		{ID: "symbol", Title: core.Msg("earnings_calendar.symbol"), Width: 90, Sortable: true,
 			Compare: func(a, b EarningsEvent) int { return cmp.Compare(a.Symbol, b.Symbol) },
 			Text:    func(e EarningsEvent) string { return e.Symbol }},
-		{ID: "name", Title: core.Msg(c, "earnings_calendar.name"), Text: func(e EarningsEvent) string { return e.Name }},
-		{ID: "estimate", Title: core.Msg(c, "earnings_calendar.estimate"), Width: 90, Align: ui.End, Sortable: true,
+		{ID: "name", Title: core.Msg("earnings_calendar.name"), Text: func(e EarningsEvent) string { return e.Name }},
+		{ID: "estimate", Title: core.Msg("earnings_calendar.estimate"), Width: 90, Align: s.End, Sortable: true,
 			Compare: func(a, b EarningsEvent) int { return cmp.Compare(a.EPSEstimate, b.EPSEstimate) },
 			Text:    func(e EarningsEvent) string { return earningsValue(e.EPSEstimate) }},
-		{ID: "actual", Title: core.Msg(c, "earnings_calendar.actual"), Width: 90, Align: ui.End, Sortable: true,
+		{ID: "actual", Title: core.Msg("earnings_calendar.actual"), Width: 90, Align: s.End, Sortable: true,
 			Compare: func(a, b EarningsEvent) int { return cmp.Compare(a.EPSActual, b.EPSActual) },
 			Text:    func(e EarningsEvent) string { return earningsValue(e.EPSActual) }},
-		{ID: "surprise", Title: core.Msg(c, "earnings_calendar.surprise"), Width: 150, Align: ui.End,
+		{ID: "surprise", Title: core.Msg("earnings_calendar.surprise"), Width: 150, Align: s.End,
 			Text: func(e EarningsEvent) string { return earningsSurpriseText(e) },
 			Cell: func(e EarningsEvent) {
 				if d := e.EPSActual - e.EPSEstimate; !math.IsNaN(d) {
-					tradingSigned(c, d, earningsSurpriseText(e))
+					tradingSigned(d, earningsSurpriseText(e))
 				} else {
-					ui.Text(c, "—").TextColor(core.Tokens(c).TextMuted).FillWidth().TextAlign(ui.End)
+					ui.Text("—").Style(s.TextColor(core.Tokens().TextMuted), s.Width(s.Fill), s.TextAlign(s.End))
 				}
 			}},
 	}
-	var v data.DataTableView
-	col := ui.Column(c).MinHeight(0).Grow(1).Disabled(opts.Disabled)
-	opts.Disabled = col.IsDisabled()
-	if opts.Disabled {
-		copy := *s
-		s = &copy
-	}
-	col.Children(func() {
-		v = data.DataTable(c, s, events, data.DataTableOptions[EarningsEvent, string]{Columns: cols, Key: func(e EarningsEvent) string { return e.ID },
-			Version: opts.Version, Status: opts.Status, Error: opts.Error, Empty: core.Msg(c, "earnings_calendar.empty")})
-		v.Element.Grow(1)
-	})
-	v.Element = col
-	return v
+	return data.DataTable(selected, events, data.DataTableOptions[EarningsEvent, string]{Columns: cols, Key: func(e EarningsEvent) string { return e.ID },
+		Version: opts.Version, Status: opts.Status, Error: opts.Error, OnRetry: opts.OnRetry, Empty: func() string { return core.Msg("earnings_calendar.empty") }}).Style(s.Grow(1))
 }
 
 var earningsTimings = [3]struct{ key, icon string }{
@@ -98,12 +90,12 @@ func earningsTimingCheck(t EarningsTiming) EarningsTiming {
 }
 
 // earningsTiming shows the timing as an icon and words.
-func earningsTiming(c *ui.Context, t EarningsTiming) {
-	k := core.Tokens(c)
+func earningsTiming(t EarningsTiming) {
+	k := core.Tokens()
 	tm := earningsTimings[earningsTimingCheck(t)]
-	ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-		ui.Icon(c, icons.Must(tm.icon)).Size(14, 14).TextColor(k.TextMuted)
-		ui.Text(c, core.Msg(c, tm.key)).FontSize(core.FontSize(c, theme.CaptionSize)).SingleLine()
+	ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
+		ui.Icon(icons.Must(tm.icon)).Style(s.Size(14, 14), s.TextColor(k.TextMuted))
+		ui.Text(core.Msg(tm.key)).Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.SingleLine(true))
 	})
 }
 

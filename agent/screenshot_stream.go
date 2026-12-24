@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package agent
 
 import (
@@ -7,12 +5,12 @@ import (
 	"log/slog"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/icons"
 	"github.com/ELY-Open-Source/MujicaUI/input"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
@@ -33,97 +31,130 @@ type ScreenshotStreamState struct {
 // ScreenshotStreamOptions configure a ScreenshotStream.
 type ScreenshotStreamOptions struct {
 	// Height of the viewport; 280 DIPs when zero.
-	Height   float32
-	Disabled bool
+	Height float32
 }
 
 // ScreenshotStream shows screen frames live, paused or stepped.
-func ScreenshotStream(c *ui.Context, st *ScreenshotStreamState, frames []ScreenshotFrame, opts ScreenshotStreamOptions) core.ChoiceResult {
+func ScreenshotStream[V ui.ListValue[ScreenshotFrame]](st *ui.Signal[ScreenshotStreamState], frames V, opts ScreenshotStreamOptions) ui.Element {
 	if st == nil {
 		panic("mujica: ScreenshotStream needs a state")
 	}
+	read := core.List[ScreenshotFrame](frames)
+	if read == nil {
+		panic("mujica: ScreenshotStream requires non-nil frames")
+	}
 	if opts.Height < 0 {
 		panic("mujica: ScreenshotStream Height is negative")
-	}
-	for i, f := range frames {
-		if f.Image == nil {
-			panic(fmt.Sprintf("mujica: ScreenshotStream frame %d has no Image", i))
-		}
 	}
 	h := opts.Height
 	if h == 0 {
 		h = 280
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	n := len(frames)
-	if st.Index < 0 {
-		panic(fmt.Sprintf("mujica: ScreenshotStream Index %d is negative", st.Index))
+	all := ui.NewMemoFunc(func() []ScreenshotFrame {
+		v := read()
+		for i, f := range v {
+			if f.Image == nil {
+				panic(fmt.Sprintf("mujica: ScreenshotStream frame %d has no Image", i))
+			}
+		}
+		return v
+	}, nil)
+	count := func() int { return len(all.Get()) }
+	index := ui.NewMemo(func() int {
+		v := st.Get()
+		if v.Index < 0 {
+			panic(fmt.Sprintf("mujica: ScreenshotStream Index %d is negative", v.Index))
+		}
+		if !v.Paused || v.Index >= count() { // frames may be dropped while paused
+			return max(0, count()-1)
+		}
+		return v.Index
+	})
+	// The caller's state says which frame shows.
+	follow := func(i int) {
+		if v := st.Peek(); v.Index != i {
+			v.Index = i
+			st.Set(v)
+		}
 	}
-	if !st.Paused || st.Index >= n { // frames may be dropped while paused
-
-		st.Index = max(0, n-1)
+	c := ui.Current()
+	start := c.After(0, func() { follow(index.Peek()) })
+	ui.OnCleanup(start)
+	ui.Watch(index.Get, func(i, _ int) { follow(i) })
+	k := core.Tokens()
+	u := core.Density().Unit()
+	paused := func() bool { return st.Get().Paused }
+	frame := func() ScreenshotFrame {
+		if v := all.Get(); index.Get() < len(v) {
+			return v[index.Get()]
+		}
+		return ScreenshotFrame{}
 	}
-	var r core.ChoiceResult
-	r.Element = AgentCard(c).Disabled(opts.Disabled).Label(core.Msg(c, "screenshot_stream.label"))
-	locked := r.Element.IsDisabled()
+	root := AgentCard().Label(core.Msg("screenshot_stream.label"))
+	moved := func(v ScreenshotStreamState) {
+		st.Set(v)
+		slog.Debug("mujica: screenshot_stream move", "index", v.Index, "paused", v.Paused)
+		root.SetChanged()
+	}
 	step := func(d int) {
-		if n == 0 || locked {
-			return
+		if n := len(all.Peek()); n > 0 {
+			next := ScreenshotStreamState{Index: max(0, min(n-1, index.Peek()+d)), Paused: true}
+			if next != st.Peek() {
+				moved(next)
+			}
 		}
-		st.Index = max(0, min(n-1, st.Index+d))
-		st.Paused, r = true, core.NewChoiceResult(r.Element, true)
 	}
-	r.Element.Children(func() {
-		view := ui.Box(c).FillWidth().Height(h).Center().Clip().Radius(theme.ControlRadius).
-			Background(k.Background).Border(theme.BorderWidth, k.Border).Focusable().
-			Label(core.Msg(c, "screenshot_stream.label"))
-		internal.Ring(view, k.Focus, theme.ControlRadius)
-		view.Children(func() {
-			if n == 0 {
-				AgentCaption(c, core.Msg(c, "screenshot_stream.waiting"))
-				return
+	toggle := func() { moved(ScreenshotStreamState{Index: index.Peek(), Paused: !st.Peek().Paused}) }
+	return root.Children(func() {
+		view := ui.Box().Style(s.Width(s.Fill), s.Height(h), s.Align(s.Center), s.Justify(s.Center), s.Overflow(s.Clip),
+			s.Radius(theme.ControlRadius), s.Background(k.Background), s.BorderWidth(theme.BorderWidth), s.BorderColor(k.Border)).
+			Focusable().Label(core.Msg("screenshot_stream.label"))
+		view.OnKey(func(e ui.KeyEvent) bool {
+			if e.Mods != 0 {
+				return false
 			}
-			ui.Image(c, frames[st.Index].Image).Fill().Fit(ui.Contain).Label(frames[st.Index].Caption)
+			switch e.Key {
+			case ui.KeyLeft:
+				step(-1)
+			case ui.KeyRight:
+				step(1)
+			case ui.KeySpace:
+				toggle()
+			default:
+				return false
+			}
+			return true
 		})
-		if !locked {
-			switch {
-			case view.Shortcut(0, ui.KeyLeft):
-				step(-1)
-			case view.Shortcut(0, ui.KeyRight):
-				step(1)
-			case view.Shortcut(0, ui.KeySpace):
-				st.Paused, r = !st.Paused, core.NewChoiceResult(r.Element, true)
-			}
-		}
-		ui.Row(c).Gap(u * 2).AlignItems(ui.Center).Children(func() {
-			if core.IconAction(c, icons.Must("chevron-left"), core.Msg(c, "screenshot_stream.prev")).Disabled(locked || st.Index == 0).Clicked() {
-				step(-1)
-			}
-			pause := core.Msg(c, "screenshot_stream.pause")
-			if st.Paused {
-				pause = core.Msg(c, "screenshot_stream.live")
-			}
-			if input.Button(c, pause, input.ButtonOptions{Variant: input.Secondary, Disabled: locked || n == 0}).Clicked() && !locked {
-				st.Paused, r = !st.Paused, core.NewChoiceResult(r.Element, true)
-			}
-			if core.IconAction(c, icons.Must("chevron-right"), core.Msg(c, "screenshot_stream.next")).Disabled(locked || st.Index >= n-1).Clicked() {
-				step(1)
-			}
-			counter := fmt.Sprintf(core.Msg(c, "screenshot_stream.counter"), min(st.Index+1, n), n)
-			AgentCaption(c, counter).Role(ui.RoleStatus)
-			if n > 0 {
-				f := frames[st.Index]
-				ui.Text(c, f.Caption).SingleLine().Grow(1).Shrink(1)
-				AgentCaption(c, AgentDuration(f.At))
-			}
-			if !st.Paused && n > 0 {
-				AgentStatus(c, AgentRunning, AgentStatusOptions{Label: core.Msg(c, "screenshot_stream.following"), Still: true})
-			}
+		view.Children(func() {
+			ui.Show(func() bool { return count() == 0 }, func() {
+				AgentCaption(core.Msg("screenshot_stream.waiting"))
+			}, func() {
+				ui.Image(func() ui.ImageSource { return frame().Image }).Fit(ui.Contain).Style(s.Width(s.Fill), s.Height(s.Fill)).
+					Label(func() string { return frame().Caption })
+			})
+		})
+		ui.Row().Style(s.Gap(u*2), s.Align(s.Center)).Children(func() {
+			core.IconAction(icons.Must("chevron-left"), core.Msg("screenshot_stream.prev"), func() { step(-1) }).
+				Disabled(func() bool { return index.Get() == 0 })
+			pause, live := core.Msg("screenshot_stream.pause"), core.Msg("screenshot_stream.live")
+			input.Button(func() string {
+				if paused() {
+					return live
+				}
+				return pause
+			}, toggle, input.ButtonOptions{Variant: agentVariant(input.Secondary)}).Disabled(func() bool { return count() == 0 })
+			core.IconAction(icons.Must("chevron-right"), core.Msg("screenshot_stream.next"), func() { step(1) }).
+				Disabled(func() bool { return index.Get() >= count()-1 })
+			format := core.Msg("screenshot_stream.counter")
+			AgentCaption(func() string { return fmt.Sprintf(format, min(index.Get()+1, count()), count()) }).Role(ui.RoleStatus)
+			ui.Show(func() bool { return count() > 0 }, func() {
+				ui.Text(func() string { return frame().Caption }).Style(s.SingleLine(true), s.Grow(1), s.Shrink(1))
+				AgentCaption(func() string { return AgentDuration(frame().At) })
+			})
+			ui.Show(func() bool { return !paused() && count() > 0 }, func() {
+				AgentStatus(func() AgentState { return AgentRunning },
+					AgentStatusOptions{Label: core.Msg("screenshot_stream.following"), Still: true})
+			})
 		})
 	})
-	if r.Changed() {
-		slog.Debug("mujica: screenshot_stream move", "index", st.Index, "paused", st.Paused)
-	}
-	return r
 }

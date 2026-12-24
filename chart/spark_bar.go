@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package chart
 
 import (
@@ -18,8 +16,8 @@ type SparkBarOptions struct {
 	Format   func(v float64) string
 }
 
-// SparkBar draws signed inline bars and highlights the last.
-func SparkBar(c *ui.Context, values []float64, opts SparkBarOptions) ChartResult {
+// SparkBar draws followed values as signed inline bars and highlights the last.
+func SparkBar[V ui.ListValue[float64]](values V, opts SparkBarOptions) ui.Element {
 	if opts.BarWidth < 0 || math.IsNaN(float64(opts.BarWidth)) || math.IsInf(float64(opts.BarWidth), 0) {
 		panic("mujica: SparkBar BarWidth must be ≥ 0")
 	}
@@ -27,10 +25,15 @@ func SparkBar(c *ui.Context, values []float64, opts SparkBarOptions) ChartResult
 	if bw == 0 {
 		bw = 6
 	}
-	w, _ := c.Size()
-	frame := opts.Frame
-	if frame.Empty == "" {
-		frame.Empty = core.Msg(c, "spark_bar.empty")
+	c, frame := ui.Current(), opts.Frame
+	if frame.Empty == nil {
+		empty := core.Msg("spark_bar.empty")
+		frame.Empty = func() string { return empty }
 	}
-	return Sparkline(c, values, SparklineOptions{Frame: frame, Kind: SparklineBar, Width: min(max(28, float32(len(values))*(bw+1)+6), max(28, w-48)), Format: opts.Format})
+	list := core.List[float64](values)
+	width := func() float32 {
+		return min(max(28, float32(len(list()))*(bw+1)+6), max(28, c.Size().Get().Width-48))
+	}
+	kind := func() SparklineKind { return SparklineBar }
+	return sparkline(list, SparklineOptions{Frame: frame, Kind: kind, Format: opts.Format}, width)
 }

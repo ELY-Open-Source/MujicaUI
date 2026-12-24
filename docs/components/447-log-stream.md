@@ -7,15 +7,12 @@
 ## 最小示例
 
 ```go
-lines := []code.LogLine{{Level: code.LogInfo, Text: "server ready"}, {Level: code.LogWarn, Text: "slow query"}}
-var state devtools.LogStreamState
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if devtools.LogStream(c, lines, &state, devtools.LogStreamOptions{}).Changed() {
-		fmt.Println("filter changed")
-	}
+view := func() {
+	lines := []code.LogLine{{ID: "1", Level: code.LogInfo, Text: "server ready"}, {ID: "2", Level: code.LogWarn, Text: "slow query"}}
+	state := ui.NewSignal(devtools.LogStreamState{})
+	devtools.LogStream(lines, state, devtools.LogStreamOptions{}).OnChange(func() { fmt.Println("filter changed") })
 }
-ui.Render(view, 720, 480, 1)
+ui.Render(func() { core.Use(nil, view) }, 720, 480, 1)
 ```
 
 ## 参数

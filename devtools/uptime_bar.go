@@ -1,11 +1,10 @@
-//go:build mujica_old
-
 package devtools
 
 import (
 	"fmt"
 	"math"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/chart"
@@ -28,8 +27,13 @@ type UptimeBarOptions struct {
 	Degraded, Down float64
 }
 
+type uptimeData struct {
+	days  []UptimeDay
+	cache uptimeCache
+}
+
 // UptimeBar shows daily availability with pointer and keyboard readouts.
-func UptimeBar(c *ui.Context, days []UptimeDay, opts UptimeBarOptions) chart.ChartResult {
+func UptimeBar[V ui.ListValue[UptimeDay]](days V, opts UptimeBarOptions) ui.Element {
 	deg, down := opts.Degraded, opts.Down
 	if deg == 0 {
 		deg = 0.999
@@ -40,23 +44,23 @@ func UptimeBar(c *ui.Context, days []UptimeDay, opts UptimeBarOptions) chart.Cha
 	if !(down < deg && deg <= 1 && down > 0) {
 		panic("mujica: UptimeBar needs 0 < Down < Degraded <= 1")
 	}
-
+	read := core.List[UptimeDay](days)
+	if read == nil {
+		panic(fmt.Sprintf("mujica: UptimeBar %q requires non-nil days", opts.Frame.Label))
+	}
 	if opts.Frame.Height == 0 {
 		opts.Frame.Height = 36
 	}
-	k := core.Tokens(c)
-	ch := chart.NewChart(c, opts.Frame)
-	n := len(days)
-	cache := ui.Local(ch.Res.Element, "mujica.uptime", func() uptimeCache { return uptimeCache{} })
-	if cache.key != chart.ChartID(days) {
-		for i, d := range days {
+	all := ui.NewMemoFunc(func() *uptimeData {
+		list := read()
+		for i, d := range list {
 			if !math.IsNaN(d.Uptime) && (d.Uptime < 0 || d.Uptime > 1) {
 				panic(fmt.Sprintf("mujica: UptimeBar day %d outside 0..1", i))
 			}
 		}
-		cache.key, cache.width = chart.ChartID(days), -1
-	}
-	band := func(r ui.Rect) internal.Band { return internal.Band{N: n, R0: r.X, R1: r.X + r.W, Pad: 0.25} }
+		return &uptimeData{days: list, cache: uptimeCache{width: -1}}
+	}, nil)
+	ui.Effect(func() { all.Get() })
 	level := func(v float64) int { // 0 ok, 1 degraded, 2 down, 3 no data
 		switch {
 		case math.IsNaN(v):
@@ -68,62 +72,66 @@ func UptimeBar(c *ui.Context, days []UptimeDay, opts UptimeBarOptions) chart.Cha
 		}
 		return 0
 	}
-	pal := internal.Palette(k)
-	words := [...]string{core.Msg(c, "uptime_bar.ok"), core.Msg(c, "uptime_bar.degraded"), core.Msg(c, "uptime_bar.down"), core.Msg(c, "uptime_bar.nodata")}
-	res, _ := ch.Build(chart.ChartSpec{
-		Marks: n,
-		Draw: func(p *ui.Painter, r ui.Rect, active int) {
-			b := band(r)
-			cache.prepare(days, max(1, int(math.Ceil(float64(r.W*p.Scale())))))
-			for _, slot := range cache.slots {
-				d := days[slot.index]
-				x, w := internal.Snap(p, b.Start(slot.first)), max(b.Start(slot.last)+b.Width()-b.Start(slot.first), 1)
-				lv := level(d.Uptime)
-				col := [...]ui.Color{pal[2], pal[3], k.Danger, k.TextMuted}[lv]
-				// Shorter bars distinguish degraded days and outages.
-				h := r.H * [...]float32{1, 0.75, 0.5, 1}[lv]
-				bar := ui.Rect{X: x, Y: r.Y + r.H - h, W: w, H: h}
-				if lv == 3 {
-					p.Stroke(bar, col, 1, 1)
-				} else {
-					p.Fill(bar, col, 1)
+	k := core.Tokens()
+	words := [...]string{core.Msg("uptime_bar.ok"), core.Msg("uptime_bar.degraded"), core.Msg("uptime_bar.down"), core.Msg("uptime_bar.nodata")}
+	return chart.Chart(opts.Frame, func() chart.ChartSpec {
+		data := all.Get()
+		n := len(data.days)
+		pal := internal.Palette(core.Resolved())
+		band := func(r ui.Rect) internal.Band { return internal.Band{N: n, R0: r.X, R1: r.X + r.W, Pad: 0.25} }
+		return chart.ChartSpec{
+			Marks: n,
+			Draw: func(p *ui.Painter, r ui.Rect, active int) {
+				b := band(r)
+				data.cache.prepare(data.days, max(1, int(math.Ceil(float64(r.W*p.Scale())))))
+				for _, slot := range data.cache.slots {
+					d := data.days[slot.index]
+					x, w := uptimeSnap(p, b.Start(slot.first)), max(b.Start(slot.last)+b.Width()-b.Start(slot.first), 1)
+					lv := level(d.Uptime)
+					col := [...]s.Color{pal[2], pal[3], k.Danger, k.TextMuted}[lv]
+					// Shorter bars distinguish degraded days and outages.
+					h := r.H * [...]float32{1, 0.75, 0.5, 1}[lv]
+					bar := ui.Rect{X: x, Y: r.Y + r.H - h, W: w, H: h}
+					if lv == 3 {
+						p.Border(bar, col, 1, 1)
+					} else {
+						p.Fill(bar, col, 1)
+					}
+					if active >= slot.first && active <= slot.last {
+						p.Border(ui.Rect{X: x - 2, Y: r.Y - 2, W: w + 4, H: r.H + 4}, k.Focus, 1.5, 2)
+					}
 				}
-				if active >= slot.first && active <= slot.last {
-					p.Stroke(ui.Rect{X: x - 2, Y: r.Y - 2, W: w + 4, H: r.H + 4}, k.Focus, 2, 1.5)
+			},
+			Pick: func(r ui.Rect, x, _ float32) int {
+				b := band(r)
+				return max(0, min(n-1, int((x-r.X)/b.Step())))
+			},
+			Readout: func(i int) string {
+				d := data.days[i]
+				text := fmt.Sprintf("%s · %s", d.Date.String(), words[level(d.Uptime)])
+				if !math.IsNaN(d.Uptime) {
+					text += fmt.Sprintf(" · %.2f%%", d.Uptime*100)
 				}
-			}
-		},
-		Pick: func(r ui.Rect, x, _ float32) int {
-			b := band(r)
-			return max(0, min(n-1, int((x-r.X)/b.Step())))
-		},
-		Readout: func(i int) string {
-			d := days[i]
-			s := fmt.Sprintf("%s · %s", d.Date.String(), words[level(d.Uptime)])
-			if !math.IsNaN(d.Uptime) {
-				s += fmt.Sprintf(" · %.2f%%", d.Uptime*100)
-			}
-			if d.Note != "" {
-				s += " · " + d.Note
-			}
-			return s
-		},
+				if d.Note != "" {
+					text += " · " + d.Note
+				}
+				return text
+			},
+		}
 	})
-	return res
 }
 
 type uptimeSlot struct{ first, last, index int }
 type uptimeCache struct {
-	key   string
 	width int
 	slots []uptimeSlot
 }
 
-func (s *uptimeCache) prepare(days []UptimeDay, width int) {
-	if s.width == width {
+func (c *uptimeCache) prepare(days []UptimeDay, width int) {
+	if c.width == width {
 		return
 	}
-	s.width, s.slots = width, s.slots[:0]
+	c.width, c.slots = width, c.slots[:0]
 	n := len(days)
 	for first := 0; first < n; {
 		last := min(n-1, max(first, ((first*width/n+1)*n-1)/width))
@@ -133,7 +141,13 @@ func (s *uptimeCache) prepare(days []UptimeDay, width int) {
 				index = i
 			}
 		}
-		s.slots = append(s.slots, uptimeSlot{first, last, index})
+		c.slots = append(c.slots, uptimeSlot{first, last, index})
 		first = last + 1
 	}
+}
+
+// uptimeSnap rounds v to a quarter of a physical pixel.
+func uptimeSnap(p *ui.Painter, v float32) float32 {
+	g := 4 * p.Scale()
+	return float32(math.Round(float64(v*g))) / g
 }

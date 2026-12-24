@@ -1,26 +1,23 @@
-//go:build mujica_old
-
 package messaging
 
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/input"
 )
 
 func TestCallControlsClicksAndShortcuts(t *testing.T) {
 	st := CallState{Muted: true}
 	var k callCalls
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Padding(20).AlignItems(ui.Start).Children(func() {
-			CallControls(c, st, k.opts())
-			input.Button(c, "Elsewhere", input.ButtonOptions{})
+	tt := mediaOpen(t, 500, 200, func() {
+		ui.Column().Style(s.Padding(20), s.Align(s.Start)).Children(func() {
+			CallControls(func() CallState { return st }, k.opts())
+			input.Button("Elsewhere", func() {}, input.ButtonOptions{})
 		})
-	}, 500, 200)
+	})
 	for _, name := range []string{"Unmute", "Turn camera off", "Share screen", "Leave"} {
 		if err := tt.Click(name); err != nil {
 			t.Fatal(err)
@@ -41,26 +38,43 @@ func TestCallControlsClicksAndShortcuts(t *testing.T) {
 	}
 }
 
+func TestCallControlsFollowsState(t *testing.T) {
+	st := ui.NewSignal(CallState{})
+	var k callCalls
+	tt := mediaOpen(t, 500, 200, func() { CallControls(st.Get, k.opts()) })
+	st.Set(CallState{Muted: true, CameraOff: true, Sharing: true})
+	tt.Frame()
+	for _, name := range []string{"Unmute", "Turn camera on", "Stop sharing"} {
+		if err := tt.Click(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(k.mute) != 1 || k.mute[0] || len(k.camera) != 1 || k.camera[0] || len(k.share) != 1 || k.share[0] {
+		t.Fatalf("clicks %+v", k)
+	}
+}
+
 func TestCallControlsDisabled(t *testing.T) {
 	var k callCalls
-	o := k.opts()
-	o.Disabled = true
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		CallControls(c, CallState{}, o)
-	}, 500, 200)
+	tt := mediaOpen(t, 500, 200, func() {
+		CallControls(func() CallState { return CallState{} }, k.opts()).Disabled(true)
+	})
 	_ = tt.Click("Mute")
 	tt.Key(ui.Cmd, ui.KeyD)
 	tt.Key(ui.Cmd|ui.Shift, ui.KeyH)
 	if len(k.mute) != 0 || k.hang != 0 {
 		t.Fatalf("disabled controls reported %+v", k)
 	}
-	mediaPanics(t, "no callbacks", func(c *ui.Context) { CallControls(c, CallState{}, CallControlsOptions{}) })
+	mediaPanics(t, "mujica: CallControls needs every callback", func() {
+		CallControls(func() CallState { return CallState{} }, CallControlsOptions{})
+	})
 }
 
 func TestCallControlsSnapshot(t *testing.T) {
 	var k callCalls
-	snapshot(t, "call_controls", 420, 120, func(c *ui.Context) {
-		ui.Column(c).Padding(20).AlignItems(ui.Start).Children(func() { CallControls(c, CallState{Muted: true, Sharing: true}, k.opts()) })
+	snapshot(t, "call_controls", 420, 120, func() {
+		ui.Column().Style(s.Padding(20), s.Align(s.Start)).Children(func() {
+			CallControls(func() CallState { return CallState{Muted: true, Sharing: true} }, k.opts())
+		})
 	})
 }

@@ -7,9 +7,10 @@
 ## 最小示例
 
 ```go
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	chart.TrendIndicator(c, 12.5, chart.TrendIndicatorOptions{Precision: 1, Unit: "%", Note: "vs Lent"})
+view := func() {
+	core.Use(nil, func() {
+		chart.TrendIndicator(12.5, chart.TrendIndicatorOptions{Precision: 1, Unit: "%", Note: "vs Lent"})
+	})
 }
 ui.Render(view, 400, 100, 1)
 ```

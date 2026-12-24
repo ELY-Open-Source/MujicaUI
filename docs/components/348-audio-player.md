@@ -7,16 +7,16 @@
 ## 最小示例
 
 ```go
-st := media.AudioState{Title: "Overture", Duration: 3 * time.Minute}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	media.AudioPlayer(c, st, media.AudioPlayerOptions{
-		OnPlay:  func() { st.Playing = true },
-		OnPause: func() { st.Playing = false },
-		OnSeek:  func(d time.Duration) { st.Position = d },
+st := ui.NewSignal(media.AudioState{Title: "Overture", Duration: 3 * time.Minute})
+set := func(change func(*media.AudioState)) { v := st.Peek(); change(&v); st.Set(v) }
+view := func() {
+	media.AudioPlayer(st.Get, media.AudioPlayerOptions{
+		OnPlay:  func() { set(func(v *media.AudioState) { v.Playing = true }) },
+		OnPause: func() { set(func(v *media.AudioState) { v.Playing = false }) },
+		OnSeek:  func(d time.Duration) { set(func(v *media.AudioState) { v.Position = d }) },
 	})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

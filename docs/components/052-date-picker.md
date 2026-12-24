@@ -7,16 +7,13 @@
 ## 最小示例
 
 ```go
-due := core.Date{Year: 2026, Month: time.October, Day: 5}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	opts := datetime.DatePickerOptions{Label: "Due date", Clearable: true,
-		Min: core.Date{Year: 2026, Month: time.January, Day: 1}}
-	if datetime.DatePicker(c, &due, opts).Changed() {
-		fmt.Println("due", due)
-	}
+due := ui.NewSignal(core.Date{Year: 2026, Month: time.October, Day: 5})
+view := func() {
+	first := core.Date{Year: 2026, Month: time.January, Day: 1}
+	root, _ := datetime.DatePicker(due, datetime.DatePickerOptions{Label: "Due date", Clearable: true,
+		Min: func() core.Date { return first }})
+	root.OnChange(func() { fmt.Println("due", due.Peek()) })
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

@@ -7,13 +7,11 @@
 ## 最小示例
 
 ```go
-quote := finance.IndexQuote{Name: "S&P 500", Price: 5751.07, Change: 51.13, ChangePercent: 0.9, Series: []float64{5700, 5730, 5720, 5751}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := finance.IndexCard(c, quote, finance.IndexCardOptions{Clickable: true})
-	if r.Changed() {
-		fmt.Println(quote.Name)
-	}
+q := finance.IndexQuote{Name: "S&P 500", Price: 5751.07, Change: 51.13, ChangePercent: 0.9}
+view := func() {
+	core.Use(nil, func() {
+		finance.IndexCard(func() finance.IndexQuote { return q }, finance.IndexCardOptions{OnClick: func() { fmt.Println(q.Name) }})
+	})
 }
 ui.Render(view, 960, 440, 1)
 ```

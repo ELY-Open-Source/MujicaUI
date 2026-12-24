@@ -7,19 +7,18 @@
 ## 最小示例
 
 ```go
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	x := chart.ChartAxis(c, chart.ChartAxisOptions{Max: 10})
-	y := chart.ChartAxis(c, chart.ChartAxisOptions{Side: chart.SideLeft, Max: 100})
-	hair := chart.ChartCrosshair(c, chart.ChartCrosshairOptions{X: &x, Y: &y})
-	ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) {
+view := func() {
+	x := chart.ChartAxis(chart.ChartAxisOptions{Max: 10})
+	y := chart.ChartAxis(chart.ChartAxisOptions{Side: chart.SideLeft, Max: 100})
+	hair := chart.ChartCrosshair(chart.ChartCrosshairOptions{X: &x, Y: &y})
+	ui.Box().Style(s.Size(s.Fill, s.Fill)).Draw(func(p *ui.Painter, r ui.Rect) {
 		plot := ui.Rect{X: r.X + 60, Y: r.Y + 20, W: r.W - 80, H: r.H - 60}
 		x.Draw(p, plot)
 		y.Draw(p, plot)
 		hair.Draw(p, plot, x.Map(plot, 5), y.Map(plot, 70))
 	})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

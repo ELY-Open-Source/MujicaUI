@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package feedback
 
 import (
@@ -8,6 +6,7 @@ import (
 	"strconv"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -23,18 +22,20 @@ type BlinkHighlightOptions struct {
 	Duration time.Duration
 }
 
-type blinkState struct {
-	value float64
-	dir   int
-	at    time.Time
-	set   bool
-}
-
 // BlinkHighlight tints value once on change and marks its direction.
-func BlinkHighlight(c *ui.Context, value float64, opts BlinkHighlightOptions) ui.Element {
-	if math.IsNaN(value) || math.IsInf(value, 0) || opts.Duration < 0 {
-		panic("mujica: BlinkHighlight needs a finite value and a non-negative Duration")
+func BlinkHighlight[V ui.FloatValue](value V, opts BlinkHighlightOptions) ui.Element {
+	const invalid = "mujica: BlinkHighlight needs a finite value and a non-negative Duration"
+	if core.IsNil(value) || opts.Duration < 0 {
+		panic(invalid)
 	}
+	read := core.Num(value)
+	at := ui.NewMemo(func() float64 {
+		v := read()
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			panic(invalid)
+		}
+		return v
+	})
 	d := opts.Duration
 	if d == 0 {
 		d = theme.StateDuration
@@ -43,44 +44,72 @@ func BlinkHighlight(c *ui.Context, value float64, opts BlinkHighlightOptions) ui
 	if format == nil {
 		format = func(v float64) string { return strconv.FormatFloat(v, 'f', 2, 64) }
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	row := ui.Row(c).AlignItems(ui.Center).Gap(u).Padding(0, u*1.5).Radius(theme.ControlRadius).Shrink(0)
-	st := ui.Local(row, "blink", func() blinkState { return blinkState{} })
-	now := c.Now()
-	if st.set && value != st.value {
-		st.dir = 1
-		if value < st.value {
-			st.dir = -1
+	c := ui.Current()
+	k := core.Tokens()
+	u := core.Density().Unit()
+	dir := ui.NewSignal(0)
+	var when time.Time
+	last := ui.Untrack(at.Get)
+	follow(value, at.Get, func(v, _ float64) {
+		if v == last {
+			return
 		}
-		st.at = now
-		slog.Debug("mujica: blink highlight", "from", st.value, "to", value)
-	}
-	st.value, st.set = value, true
-	if c.Preferences().ReduceMotion {
-		st.at = time.Time{}
-	}
-	col := k.Success
-	icon, word := "arrow-up", "blink_highlight.up"
-	if st.dir < 0 {
-		col, icon, word = k.Danger, "arrow-down", "blink_highlight.down"
-	}
-	name := format(value)
-	if st.dir != 0 {
-		name += ", " + core.Msg(c, word)
-	}
-	row.Label(name)
-	if dur := core.Motion(c, d); st.dir != 0 && !st.at.IsZero() && dur > 0 {
-		if p := float32(now.Sub(st.at)) / float32(dur); p < 1 {
-			row.Background(col.Alpha(0.22 * (1 - p)))
-			row.DrawOver(func(*ui.Painter, ui.Rect) { c.AnimationFrame() })
+		way := 1
+		if v < last {
+			way = -1
 		}
+		slog.Debug("mujica: blink highlight", "from", last, "to", v)
+		last, when = v, c.Now()
+		if c.Preferences().ReduceMotion {
+			when = time.Time{}
+		}
+		dir.Set(way)
+	})
+	look := func(way int) (s.Color, string) {
+		if way < 0 {
+			return k.Danger, "arrow-down"
+		}
+		return k.Success, "arrow-up"
 	}
-	row.Children(func() {
-		ui.Text(c, format(value)).FontFeatures("tnum").SingleLine()
-		if st.dir != 0 {
-			ui.Icon(c, icons.Must(icon)).Size(12, 12).TextColor(col)
+	up, down := core.Msg("blink_highlight.up"), core.Msg("blink_highlight.down")
+	name := func() string {
+		text := format(at.Get())
+		switch dir.Get() {
+		case 1:
+			text += ", " + up
+		case -1:
+			text += ", " + down
+		}
+		return text
+	}
+	row := ui.Row().Style(s.Align(s.Center), s.Gap(u), s.PaddingX(u*1.5), s.Radius(theme.ControlRadius), s.Shrink(0)).Label(name)
+	row.Draw(func(p *ui.Painter, r ui.Rect) {
+		if dir.Peek() == 0 || p.ReduceMotion() {
+			return
+		}
+		if t := float32(p.Now().Sub(when)) / float32(d); t < 1 {
+			col, _ := look(dir.Peek())
+			p.Fill(r, col.Alpha(0.22*(1-t)), theme.ControlRadius)
+			p.AnimationFrame()
 		}
 	})
-	return row
+	ui.Effect(func() {
+		at.Get()
+		dir.Get()
+		// A highlight stopped by Reduce Motion does not come back.
+		if c.Preferences().ReduceMotion {
+			when = time.Time{}
+		}
+		row.Repaint()
+	})
+	return row.Children(func() {
+		ui.Text(func() string { return format(at.Get()) }).Style(s.FontFeatures("tnum"), s.SingleLine(true))
+		ui.DynamicOn(dir.Get, func(way int) {
+			if way == 0 {
+				return
+			}
+			col, icon := look(way)
+			ui.Icon(icons.Must(icon)).Style(s.Size(12, 12), s.TextColor(col))
+		})
+	})
 }

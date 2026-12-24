@@ -7,12 +7,11 @@
 ## 最小示例
 
 ```go
-var strokes [][]input.SignaturePoint
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if input.SignaturePad(c, &strokes, input.SignaturePadOptions{}).Changed() {
-		_ = input.SignaturePath(strokes) // SVG path data to store
-	}
+strokes := ui.NewSignalFunc([][]input.SignaturePoint{}, nil)
+view := func() {
+	input.SignaturePad(strokes, input.SignaturePadOptions{}).OnChange(func() {
+		fmt.Println(input.SignaturePath(strokes.Peek())) // SVG path data to store
+	})
 }
 ```
 

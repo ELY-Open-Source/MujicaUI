@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package media
 
 import (
@@ -10,63 +8,71 @@ import (
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/data"
 	"github.com/ELY-Open-Source/MujicaUI/input"
+	"github.com/ELY-Open-Source/MujicaUI/internal/snaptest"
 )
 
 func lightboxImages() []data.ViewerImage {
 	return []data.ViewerImage{
-		{Source: mediaTestBitmap(160, 90), Alt: "The grand hall"},
-		{Source: mediaTestBitmap(90, 160), Alt: "The east tower"},
-		{Source: mediaTestBitmap(120, 120), Alt: "The garden"},
+		{ID: "hall", Source: mediaTestBitmap(160, 90), Alt: "The grand hall"},
+		{ID: "tower", Source: mediaTestBitmap(90, 160), Alt: "The east tower"},
+		{ID: "garden", Source: mediaTestBitmap(120, 120), Alt: "The garden"},
 	}
 }
 
 func TestLightboxBrowseAndClose(t *testing.T) {
-	open, index, n := false, 0, 0
+	open, index, n, closed := ui.NewSignal(false), ui.NewSignal(0), 0, 0
 	images := lightboxImages()
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if input.Button(c, "Open gallery", input.ButtonOptions{}).Clicked() {
-			open = true
-		}
-		if Lightbox(c, &open, &index, images).Changed() {
-			n++
-		}
-	}, 640, 480)
+	tt := snaptest.Open(t, 640, 480, core.Settings{}, ui.TesterOptions{}, func() {
+		input.Button("Open gallery", func() { open.Set(true) }, input.ButtonOptions{})
+		Lightbox(open, index, images, LightboxOptions{OnChange: func(int) { n++ }, OnClose: func() { closed++ }})
+	})
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyEnter)
-	if !open || !tt.HasText("The grand hall") || !tt.HasText("1 of 3") {
+	if !open.Peek() || !tt.HasText("The grand hall") || !tt.HasText("1 of 3") {
 		t.Fatalf("not open: %v", tt.Texts())
 	}
 	tt.Key(0, ui.KeyRight)
 	tt.Key(0, ui.KeyRight)
 	tt.Key(0, ui.KeyRight)
-	if index != 2 || n != 2 || !tt.HasText("The garden") {
-		t.Fatalf("index %d changes %d", index, n)
+	if index.Peek() != 2 || n != 2 || !tt.HasText("The garden") {
+		t.Fatalf("index %d changes %d", index.Peek(), n)
 	}
 	if err := tt.Click("Previous image"); err != nil {
 		t.Fatal(err)
 	}
-	if index != 1 {
-		t.Fatalf("previous: %d", index)
+	if index.Peek() != 1 {
+		t.Fatalf("previous: %d", index.Peek())
+	}
+	index.Set(0)
+	tt.Frame()
+	if n != 3 || !tt.HasText("The grand hall") {
+		t.Fatalf("the app's index: changes %d, texts %v", n, tt.Texts())
 	}
 	tt.Key(0, ui.KeyEscape)
-	if open {
+	if open.Peek() || closed != 1 {
 		t.Fatal("Escape did not close")
 	}
 	if !tt.Focused("Open gallery") {
 		t.Fatal("focus not restored to the opener")
 	}
+	open.Set(true)
+	tt.Frame()
+	open.Set(false)
+	tt.Frame()
+	if closed != 1 || tt.HasText("1 of 3") {
+		t.Fatalf("the app's own closing: closed %d", closed)
+	}
 }
 
 func TestLightboxBadIndex(t *testing.T) {
-	open, index := true, 5
-	mediaPanics(t, "index", func(c *ui.Context) { Lightbox(c, &open, &index, lightboxImages()) })
+	open, index := ui.NewSignal(true), ui.NewSignal(5)
+	mediaPanics(t, "index", func() { Lightbox(open, index, lightboxImages(), LightboxOptions{}) })
 }
 
 func TestLightboxSnapshot(t *testing.T) {
-	open, index := true, 0
+	open, index := ui.NewSignal(true), ui.NewSignal(0)
 	images := lightboxImages()
-	snapshot(t, "lightbox", 520, 360, func(c *ui.Context) {
-		Lightbox(c, &open, &index, images)
+	snapshot(t, "lightbox", 520, 360, func() {
+		Lightbox(open, index, images, LightboxOptions{})
 	})
 }

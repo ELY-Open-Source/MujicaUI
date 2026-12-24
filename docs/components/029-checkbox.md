@@ -7,10 +7,18 @@
 ## 最小示例
 
 ```go
-input.CheckboxGroup(c, "Notifications", []input.CheckboxItem{
-	{Label: "Mail", Value: &mail},
-	{Label: "Calendar", Value: &calendar},
-}, input.CheckboxGroupOptions{})
+mail, calendar := ui.NewSignal(true), ui.NewSignal(false)
+items := []input.CheckboxItem{
+	{ID: "mail", Label: "Mail", Value: mail},
+	{ID: "calendar", Label: "Calendar", Value: calendar},
+}
+view := func() {
+	core.Use(nil, func() {
+		input.CheckboxGroup("Notifications", items).OnChange(func() {
+			fmt.Println("mail", mail.Peek(), "calendar", calendar.Peek())
+		})
+	})
+}
 ```
 
 签名：

@@ -1,12 +1,12 @@
-//go:build mujica_old
-
 package files
 
 import (
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/code"
@@ -32,91 +32,127 @@ type PreviewFile struct {
 
 // FilePreviewOptions configure a FilePreview.
 type FilePreviewOptions struct {
-	// Status shows the caller's read in progress or failed.
-	Status data.DataStatus
-	Error  string
-}
-
-// FilePreviewResult exposes the panel and requested actions.
-type FilePreviewResult struct {
-	Element ui.Element
-	// Closed, Opened and Retried report requested actions.
-	Closed, Opened, Retried bool
+	// Status follows and shows the caller's read in progress or failed.
+	Status func() data.DataStatus
+	Error  func() string
+	// OnClose, OnOpen and OnRetry run as the user asks for them.
+	OnClose, OnOpen, OnRetry func()
 }
 
 var filePreviewLanguages = map[string]string{"go": "go", "js": "javascript", "ts": "typescript", "py": "python", "json": "json", "sh": "shell", "sql": "sql"}
 
-type previewCodeState struct {
-	viewer code.CodeViewerState
-	text   string
-	lines  []string
+// previewLook is what decides the body of a preview.
+type previewLook struct {
+	status         data.DataStatus
+	name, language string
+	image          ui.ImageSource
+	code, text     bool
 }
 
-// FilePreview presents images, text, code or unsupported-type copy.
-func FilePreview(c *ui.Context, f PreviewFile, opts FilePreviewOptions) FilePreviewResult {
-	if f.Name == "" {
-		panic("mujica: FilePreview needs a Name")
+func previewKind(f PreviewFile) previewLook {
+	lang := f.Language
+	if lang == "" {
+		lang = filePreviewLanguages[fileExt(f.Name)]
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	var res FilePreviewResult
-	res.Element = code.CodePanel(c).Role(ui.RoleGroup).Label(fmt.Sprintf(core.Msg(c, "file_preview.label"), f.Name))
-	codeState := ui.Local(res.Element, "file_preview.code", func() previewCodeState { return previewCodeState{} })
-	if res.Element.Shortcut(0, ui.KeyEscape) && !res.Element.IsDisabled() {
-		res.Closed = true
+	l := previewLook{name: f.Name, image: f.Image}
+	switch {
+	case f.Image != nil:
+	case lang != "" || FileKindOf(f.Name) == FileCode:
+		if lang == "" {
+			lang = fileExt(f.Name)
+		}
+		l.code, l.language = true, lang
+	case f.Text != "" || FileKindOf(f.Name) == FileText:
+		l.text = true
 	}
-	res.Element.Children(func() {
-		code.CodeHeader(c, func() {
-			FileIcon(c, f.Name, FileIconOptions{})
-			ui.Text(c, f.Name).FontWeight(600).SingleLine().MinWidth(0).Shrink(1)
-			if f.Size > 0 {
-				ui.Text(c, code.ProcessListBytes(uint64(f.Size))).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted).Shrink(0)
+	return l
+}
+
+// FilePreview presents images, text, code or unsupported-type copy; file follows.
+func FilePreview(file func() PreviewFile, opts FilePreviewOptions) ui.Element {
+	if file == nil {
+		panic("mujica: FilePreview requires non-nil file")
+	}
+	read := func() PreviewFile {
+		f := file()
+		if f.Name == "" {
+			panic("mujica: FilePreview needs a Name")
+		}
+		return f
+	}
+	u := core.Density().Unit()
+	label := core.Msg("file_preview.label")
+	name := func() string { return read().Name }
+	root := code.CodePanel().Role(ui.RoleGroup).Label(func() string { return fmt.Sprintf(label, name()) })
+	run := func(action string, fn func()) func() {
+		return func() {
+			slog.Debug("mujica: file_preview action", "closed", action == "close", "opened", action == "open")
+			if fn != nil {
+				fn()
 			}
-			ui.Spacer(c)
-			if input.Button(c, core.Msg(c, "file_preview.open"), input.ButtonOptions{Variant: input.Ghost}).MinHeight(theme.MinHitSize).Clicked() {
-				res.Opened = true
-			}
-			if core.IconAction(c, icons.Must("x"), core.Msg(c, "file_preview.close")).Clicked() {
-				res.Closed = true
-			}
+		}
+	}
+	closing := run("close", opts.OnClose)
+	root.OnShortcut(0, ui.KeyEscape, closing)
+	look := ui.NewMemoFunc(func() previewLook {
+		l := previewKind(read())
+		if opts.Status != nil {
+			l.status = opts.Status()
+		}
+		return l
+	}, func(a, b previewLook) bool { return a == b })
+	viewer := ui.NewSignalFunc(code.CodeViewerState{Line: -1}, nil)
+	return root.Children(func() {
+		code.CodeHeader(func() {
+			FileIcon(name, FileIconOptions{})
+			ui.Text(name).Style(s.FontWeight(600), s.SingleLine(true), s.MinWidth(0), s.Shrink(1))
+			ui.Show(func() bool { return read().Size > 0 }, func() {
+				ui.Text(func() string { return code.ProcessListBytes(uint64(max(read().Size, 0))) }).
+					Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(core.Tokens().TextMuted), s.NoShrink(true))
+			})
+			ui.Spacer()
+			input.Button(core.Msg("file_preview.open"), run("open", opts.OnOpen),
+				input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Ghost }}).Style(s.MinHeight(theme.MinHitSize))
+			core.IconAction(icons.Must("x"), core.Msg("file_preview.close"), closing)
 		})
-		body := ui.Column(c).Grow(1).MinHeight(u * 40).Padding(u * 3)
-		body.Children(func() {
-			if opts.Status != data.DataReady {
-				res.Retried = data.DataPlaceholder(c, opts.Status, opts.Error, "", "")
-				return
-			}
-			lang := f.Language
-			if lang == "" {
-				lang = filePreviewLanguages[fileExt(f.Name)]
-			}
-			switch {
-			case f.Image != nil:
-				ui.Box(c).Grow(1).Center().Clip().Children(func() {
-					display.Image(c, f.Image, display.ImageOptions{Alt: f.Name}).Element.MaxWidthPercent(100).MaxHeightPercent(100)
-				})
-			case lang != "" || FileKindOf(f.Name) == FileCode:
-				if codeState.lines == nil || codeState.text != f.Text {
-					codeState.text, codeState.lines = f.Text, strings.Split(f.Text, "\n")
+		ui.Column().Style(s.Grow(1), s.MinHeight(u*40), s.Padding(u*3)).Children(func() {
+			ui.DynamicOn(look.Get, func(l previewLook) {
+				if l.status != data.DataReady {
+					data.DataPlaceholder(opts.Status, opts.Error, nil, "", opts.OnRetry)
+					return
 				}
-				if lang == "" {
-					lang = fileExt(f.Name)
-				}
-				code.CodeViewer(c, codeState.lines, &codeState.viewer, code.CodeViewerOptions{Language: lang, Label: f.Name}).Element.Grow(1)
-			case f.Text != "" || FileKindOf(f.Name) == FileText:
-				layout.ScrollArea(c, nil, layout.ScrollAreaOptions{Label: f.Name}, func() {
-					ui.Text(c, f.Text).Font(theme.MonoFont).FontSize(core.FontSize(c, code.CodeSize)).Selectable()
-				}).Grow(1)
-			default:
-				ui.Column(c).Grow(1).Center().Gap(u * 2).Children(func() {
-					FileIcon(c, f.Name, FileIconOptions{Size: 48})
-					ui.Text(c, fmt.Sprintf(core.Msg(c, "file_preview.unsupported"), strings.ToUpper(fileExt(f.Name)))).TextColor(k.TextMuted).Role(ui.RoleStatus)
-				})
-			}
+				previewBody(l, read, viewer)
+			})
 		})
 	})
-	if res.Closed || res.Opened {
-		slog.Debug("mujica: file_preview action", "closed", res.Closed, "opened", res.Opened)
+}
+
+// previewBody shows a file that was read.
+func previewBody(l previewLook, read func() PreviewFile, viewer *ui.Signal[code.CodeViewerState]) {
+	u := core.Density().Unit()
+	text := func() string { return read().Text }
+	switch {
+	case l.image != nil:
+		ui.Box().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Overflow(s.Clip)).Children(func() {
+			display.Image(func() ui.ImageSource { return l.image }, display.ImageOptions{Alt: l.name}).Style(s.MaxWidth(s.Percent(100)), s.MaxHeight(s.Percent(100)))
+		})
+	case l.code:
+		previewCode(l, text, viewer)
+	case l.text:
+		layout.ScrollArea(nil, layout.ScrollAreaOptions{Label: l.name}, func() {
+			ui.Text(text).Style(s.Font(theme.MonoFont), s.FontSize(core.FontSize(code.CodeSize))).Selectable()
+		}).Style(s.Grow(1))
+	default:
+		ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(u*2)).Children(func() {
+			FileIcon(l.name, FileIconOptions{Size: 48})
+			ui.Text(fmt.Sprintf(core.Msg("file_preview.unsupported"), strings.ToUpper(fileExt(l.name)))).
+				Style(s.TextColor(core.Tokens().TextMuted)).Role(ui.RoleStatus)
+		})
 	}
-	return res
+}
+
+// previewCode shows text as highlighted lines, split again as it changes.
+func previewCode(l previewLook, text func() string, state *ui.Signal[code.CodeViewerState]) {
+	lines := ui.NewMemoFunc(func() []string { return strings.Split(text(), "\n") }, slices.Equal)
+	code.CodeViewer(lines, state, code.CodeViewerOptions{Language: func() string { return l.language }, Label: l.name}).Style(s.Grow(1))
 }

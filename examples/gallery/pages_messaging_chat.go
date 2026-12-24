@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package main
 
 import (
@@ -7,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/chat"
@@ -15,133 +14,115 @@ import (
 	"github.com/ELY-Open-Source/MujicaUI/messaging"
 )
 
-func chatMessageDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		continued, edited, own, reply, reactions bool
-		reacted                                  bool
-	}
-	s := ui.Local(c.Root(), "402", func() state { return state{continued: true, edited: true, reply: true, reactions: true} })
-	mediaCheck(c, log, &s.continued, "Merge consecutive messages")
-	mediaCheck(c, log, &s.edited, "Edited")
-	mediaCheck(c, log, &s.own, "Own message")
-	mediaCheck(c, log, &s.reply, "Reply slot")
-	mediaCheck(c, log, &s.reactions, "Reaction slot")
+func chatMessageDemo(log func(string)) {
+	continued, edited, own := ui.NewSignal(true), ui.NewSignal(true), ui.NewSignal(false)
+	reply, reactions, reacted := ui.NewSignal(true), ui.NewSignal(true), ui.NewSignal(false)
+	mediaCheck(log, continued, "Merge consecutive messages")
+	mediaCheck(log, edited, "Edited")
+	mediaCheck(log, own, "Own message")
+	mediaCheck(log, reply, "Reply slot")
+	mediaCheck(log, reactions, "Reaction slot")
 	at := time.Date(2026, 10, 5, 21, 7, 0, 0, time.Local)
-	messaging.ChatMessage(c, messaging.ChatEntry{Author: "Uika", Time: at, Text: "Rehearsal at nine.", Own: s.own}, messaging.ChatMessageOptions{})
-	opts := messaging.ChatMessageOptions{Continued: s.continued}
-	if s.reply {
-		opts.Reply = func() {
-			if chat.QuoteReply(c, "Sakiko", "When do we start?").Clicked() {
-				log("jump to quoted message")
+	type look struct{ continued, edited, own, reply, reactions bool }
+	ui.DynamicOn(func() look { return look{continued.Get(), edited.Get(), own.Get(), reply.Get(), reactions.Get()} }, func(l look) {
+		messaging.ChatMessage(messaging.ChatEntry{ID: "1", Author: "Uika", Time: at, Text: "Rehearsal at nine.", Own: l.own}, messaging.ChatMessageOptions{})
+		opts := messaging.ChatMessageOptions{Continued: l.continued}
+		if l.reply {
+			opts.Reply = func() {
+				chat.QuoteReply("Sakiko", "When do we start?", func() { log("jump to quoted message") })
 			}
 		}
-	}
-	if s.reactions {
-		opts.Reactions = func() {
-			if input.Toggle(c, &s.reacted, "Like", input.ToggleOptions{}).Changed() {
-				log(fmt.Sprintf("reaction %v", s.reacted))
+		if l.reactions {
+			opts.Reactions = func() {
+				input.Toggle(reacted, "Like", input.ToggleOptions{}).OnChange(func() { log(fmt.Sprintf("reaction %v", reacted.Peek())) })
 			}
 		}
-	}
-	messaging.ChatMessage(c, messaging.ChatEntry{Author: "Uika", Time: at.Add(time.Minute), Text: "Bring the masks.", Own: s.own, Edited: s.edited}, opts)
+		messaging.ChatMessage(messaging.ChatEntry{ID: "2", Author: "Uika", Time: at.Add(time.Minute), Text: "Bring the masks.", Own: l.own, Edited: l.edited}, opts)
+	})
 }
 
-func unreadDividerDemo(c *ui.Context, log func(string)) {
-	count := ui.Local(c.Root(), "403", func() float64 { return 3 })
-	if input.NumberInput(c, count, input.NumberInputOptions{Min: 0, Max: 999, Step: 1, Label: "Unread count"}).Changed() {
-		log(fmt.Sprintf("unread %.0f", *count))
-	}
-	messaging.UnreadDivider(c, int(*count))
-	inputSection(c, "Zero count", func() { messaging.UnreadDivider(c, 0) })
+func unreadDividerDemo(log func(string)) {
+	count := ui.NewSignal(3.0)
+	root, _ := input.NumberInput(count, input.NumberInputOptions{Min: 0, Max: 999, Step: 1, Label: "Unread count"})
+	root.OnChange(func() { log(fmt.Sprintf("unread %.0f", count.Peek())) })
+	messaging.UnreadDivider(func() int { return int(count.Get()) })
+	inputSection("Zero count", func() { messaging.UnreadDivider(func() int { return 0 }) })
 }
 
-func readReceiptDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		receipt messaging.ReceiptState
-		readers bool
-		max     float64
-	}
-	s := ui.Local(c.Root(), "404", func() state { return state{receipt: messaging.ReceiptRead, readers: true, max: 3} })
+func readReceiptDemo(log func(string)) {
+	receipt := ui.NewSignal(messaging.ReceiptRead)
+	readers := ui.NewSignal(true)
+	limit := ui.NewSignal(3.0)
 	items := []input.SelectOption[messaging.ReceiptState]{{Value: messaging.ReceiptSent, Label: "Sent"}, {Value: messaging.ReceiptDelivered, Label: "Delivered"}, {Value: messaging.ReceiptRead, Label: "Read"}}
-	if input.Select(c, &s.receipt, items, input.SelectOptions{Label: "Receipt"}).Changed() {
-		log(fmt.Sprintf("receipt %d", s.receipt))
-	}
-	mediaCheck(c, log, &s.readers, "Reader avatars")
-	if input.NumberInput(c, &s.max, input.NumberInputOptions{Min: 1, Max: 4, Step: 1, Label: "Max avatars"}).Changed() {
-		log(fmt.Sprintf("max %.0f", s.max))
-	}
-	opts := messaging.ReadReceiptOptions{Max: int(s.max)}
-	if s.readers {
-		opts.Readers = []display.AvatarItem{{Name: "Uika"}, {Name: "Mutsumi"}, {Name: "Umiri"}, {Name: "Nyamu"}}
-	}
-	messaging.ReadReceipt(c, s.receipt, opts)
+	input.Select(receipt, items, input.SelectOptions{Label: "Receipt"}).OnChange(func() { log(fmt.Sprintf("receipt %d", receipt.Peek())) })
+	mediaCheck(log, readers, "Reader avatars")
+	root, _ := input.NumberInput(limit, input.NumberInputOptions{Min: 1, Max: 4, Step: 1, Label: "Max avatars"})
+	root.OnChange(func() { log(fmt.Sprintf("max %.0f", limit.Peek())) })
+	messaging.ReadReceipt(receipt.Get, messaging.ReadReceiptOptions{
+		Max: func() int { return int(limit.Get()) },
+		Readers: func() []display.AvatarItem {
+			if !readers.Get() {
+				return nil
+			}
+			return []display.AvatarItem{{ID: "uika", Name: "Uika"}, {ID: "mutsumi", Name: "Mutsumi"}, {ID: "umiri", Name: "Umiri"}, {ID: "nyamu", Name: "Nyamu"}}
+		}})
 }
 
-func emojiPickerDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		recent   []string
-		tone     int
-		picked   string
-		disabled bool
-	}
-	s := ui.Local(c.Root(), "412", func() state { return state{} })
-	mediaCheck(c, log, &s.disabled, "Disabled")
-	if r := messaging.EmojiPicker(c, messaging.EmojiPickerOptions{Recent: &s.recent, Tone: &s.tone, Disabled: s.disabled}); r.Picked != "" {
-		s.picked = r.Picked
-		log("emoji " + r.Picked)
-	}
-	ui.Text(c, "Picked: "+s.picked)
+func emojiPickerDemo(log func(string)) {
+	recent := ui.NewSignalFunc([]string(nil), nil)
+	tone := ui.NewSignal(0)
+	picked := ui.NewSignal("")
+	disabled := ui.NewSignal(false)
+	mediaCheck(log, disabled, "Disabled")
+	messaging.EmojiPicker(func(emoji string) {
+		picked.Set(emoji)
+		log("emoji " + emoji)
+	}, messaging.EmojiPickerOptions{Recent: recent, Tone: tone}).Disabled(disabled)
+	ui.Text(func() string { return "Picked: " + picked.Get() })
 }
 
-func pinnedMessagesDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		pins     []messaging.ChatEntry
-		disabled bool
-		jump     string
-	}
+func pinnedMessagesDemo(log func(string)) {
 	newPins := func() []messaging.ChatEntry {
 		return []messaging.ChatEntry{{ID: "a", Author: "Sakiko", Text: "Rehearsal moves to nine."}, {ID: "b", Author: "Uika", Text: "Masks are in the hall."}}
 	}
-	s := ui.Local(c.Root(), "413", func() state { return state{pins: newPins()} })
-	mediaCheck(c, log, &s.disabled, "Disabled")
-	if input.Button(c, "Restore pins", input.ButtonOptions{Variant: input.Secondary}).Clicked() {
-		s.pins = newPins()
+	pins := ui.NewSignalFunc(newPins(), nil)
+	disabled := ui.NewSignal(false)
+	jump := ui.NewSignal("")
+	mediaCheck(log, disabled, "Disabled")
+	input.Button("Restore pins", func() {
+		pins.Set(newPins())
 		log("pins restored")
-	}
-	r := messaging.PinnedMessages(c, s.pins, messaging.PinnedMessagesOptions{Disabled: s.disabled, Height: 180})
-	if r.Jump != "" {
-		s.jump = r.Jump
-		log("jump " + r.Jump)
-	}
-	if r.Unpinned != "" {
-		s.pins = slices.DeleteFunc(slices.Clone(s.pins), func(m messaging.ChatEntry) bool { return m.ID == r.Unpinned })
-		log("unpin " + r.Unpinned)
-	}
-	ui.Text(c, "Jump target: "+s.jump)
+	}, messagingSecondary())
+	messaging.PinnedMessages(pins, messaging.PinnedMessagesOptions{Height: 180,
+		OnJump: func(id string) {
+			jump.Set(id)
+			log("jump " + id)
+		},
+		OnUnpin: func(id string) {
+			pins.Set(slices.DeleteFunc(slices.Clone(pins.Peek()), func(m messaging.ChatEntry) bool { return m.ID == id }))
+			log("unpin " + id)
+		}}).Disabled(disabled)
+	ui.Text(func() string { return "Jump target: " + jump.Get() })
 }
 
-func threadPanelDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		open, disabled bool
-		replies        []messaging.ChatEntry
-	}
-	s := ui.Local(c.Root(), "414", func() state {
-		return state{open: true, replies: []messaging.ChatEntry{{ID: "1", Author: "Uika", Text: "Overture first."}}}
-	})
-	mediaCheck(c, log, &s.disabled, "Disabled")
-	if input.Button(c, "Open thread", input.ButtonOptions{Disabled: s.disabled}).Clicked() {
-		s.open = true
+func threadPanelDemo(log func(string)) {
+	open, disabled := ui.NewSignal(true), ui.NewSignal(false)
+	replies := ui.NewSignalFunc([]messaging.ChatEntry{{ID: "1", Author: "Uika", Text: "Overture first."}}, nil)
+	mediaCheck(log, disabled, "Disabled")
+	input.Button("Open thread", func() {
+		open.Set(true)
 		log("thread opened")
-	}
-	before := s.open
-	ui.Row(c).Height(420).Children(func() {
-		r := messaging.ThreadPanel(c, &s.open, messaging.ChatEntry{ID: "root", Author: "Sakiko", Text: "Set list for Friday?"}, s.replies, messaging.ThreadPanelOptions{Disabled: s.disabled})
-		if r.Sent != "" {
-			s.replies = append(s.replies, messaging.ChatEntry{ID: fmt.Sprint(len(s.replies) + 1), Author: "Me", Text: r.Sent, Own: true})
-			log("reply sent")
+	}, input.ButtonOptions{}).Disabled(disabled)
+	ui.Watch(open.Get, func(now, prev bool) {
+		if prev && !now {
+			log("thread closed")
 		}
 	})
-	if before && !s.open {
-		log("thread closed")
-	}
+	ui.Row().Style(s.Height(420)).Disabled(disabled).Children(func() {
+		messaging.ThreadPanel(open, messaging.ChatEntry{ID: "root", Author: "Sakiko", Text: "Set list for Friday?"}, replies, func(text string) {
+			all := replies.Peek()
+			replies.Set(append(slices.Clone(all), messaging.ChatEntry{ID: fmt.Sprint(len(all) + 1), Author: "Me", Text: text, Own: true}))
+			log("reply sent")
+		}, messaging.ThreadPanelOptions{})
+	})
 }

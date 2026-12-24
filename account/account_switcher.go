@@ -1,19 +1,16 @@
-//go:build mujica_old
-
 package account
 
 import (
 	"fmt"
 	"log/slog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
-	"github.com/ELY-Open-Source/MujicaUI/data"
 	"github.com/ELY-Open-Source/MujicaUI/display"
 	"github.com/ELY-Open-Source/MujicaUI/icons"
 	"github.com/ELY-Open-Source/MujicaUI/input"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/overlay"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
@@ -26,133 +23,124 @@ type Account struct {
 
 // AccountSwitcherOptions configure an AccountSwitcher.
 type AccountSwitcherOptions struct {
-	Disabled bool
+	// OnAdd runs as the user asks to sign in another account.
+	OnAdd func()
 }
-
-// AccountSwitcherResult reports account changes and addition requests.
-type AccountSwitcherResult struct {
-	Element ui.Element
-	changed bool
-	add     bool
-}
-
-// Changed reports a switch to another account.
-func (r AccountSwitcherResult) Changed() bool { return r.changed }
-
-// Add reports a request to sign in another account.
-func (r AccountSwitcherResult) Add() bool { return r.add }
 
 // AccountSwitcher offers account switching and an addition action.
-func AccountSwitcher(c *ui.Context, current *string, accounts []Account, opts AccountSwitcherOptions) AccountSwitcherResult {
-	var cur *Account
-	for i := range accounts {
-		if accounts[i].ID == "" || accounts[i].Name == "" {
-			panic("mujica: Account needs an ID and a Name")
+func AccountSwitcher[V ui.ListValue[Account]](current *ui.Signal[string], accounts V, opts AccountSwitcherOptions) ui.Element {
+	if current == nil {
+		panic(fmt.Sprintf("mujica: %s requires non-nil %s", "AccountSwitcher", "current signal"))
+	}
+	if core.IsNil(accounts) {
+		panic(fmt.Sprintf("mujica: %s requires non-nil %s", "AccountSwitcher", "accounts"))
+	}
+	read := core.List[Account](accounts)
+	id := func(a Account) string { return a.ID }
+	items := ui.NewMemoFunc(func() []Account {
+		all := read()
+		for _, a := range all {
+			if a.ID == "" || a.Name == "" {
+				panic("mujica: Account needs an ID and a Name")
+			}
 		}
-		if accounts[i].ID == *current {
-			cur = &accounts[i]
+		core.Unique(all, id, "mujica: AccountSwitcher")
+		return all
+	}, nil)
+	cur := ui.NewMemo(func() Account {
+		want := current.Get()
+		for _, a := range items.Get() {
+			if a.ID == want {
+				return a
+			}
+		}
+		panic(fmt.Sprintf("mujica: AccountSwitcher current %q is not an account", want))
+	})
+	menu, large := ui.NewSignal(false), ui.NewSignal(false)
+	b := accountTrigger(func() string { return cur.Get().Name }, func() string { return cur.Get().Email },
+		func() *ui.Bitmap { return cur.Get().Avatar })
+	open := func() {
+		if len(items.Get()) > 8 {
+			large.Set(true)
+		} else {
+			menu.Set(true)
 		}
 	}
-	if cur == nil {
-		panic(fmt.Sprintf("mujica: AccountSwitcher current %q is not an account", *current))
+	b.OnClick(open).OnShortcut(0, ui.KeyDown, open)
+	pick := func(to string) {
+		if to != current.Peek() {
+			current.Set(to)
+			b.SetChanged()
+			slog.Debug("mujica: account_switcher switched")
+		}
 	}
-	var r AccountSwitcherResult
-	b := accountTrigger(c, cur.Name, cur.Email, cur.Avatar, opts.Disabled)
-	r.Element = b
-	open := ui.Local(b, "open", func() bool { return false })
-	if b.IsDisabled() {
-		*open = false
-	} else if b.Clicked() || b.Shortcut(0, ui.KeyDown) {
-		*open = true
+	add := func() {
+		slog.Debug("mujica: account_switcher add")
+		if opts.OnAdd != nil {
+			opts.OnAdd()
+		}
 	}
-	if len(accounts) > 8 {
-		accountSwitcherLarge(c, b, open, current, accounts, &r)
-		return r
-	}
-	overlay.PopupMenuOpen(c, b, open, func(m *overlay.PopupMenu) {
-		m.Group(core.Msg(c, "account_switcher.accounts"), func() {
-			for _, a := range accounts {
-				on := a.ID == *current
+	overlay.PopupMenuOpen(b, menu, func(m *overlay.PopupMenu) {
+		m.Group(core.Msg("account_switcher.accounts"), func() {
+			ui.For(items.Get, id, func(a Account) {
 				label := a.Name
 				if a.Email != "" {
 					label += " · " + a.Email
 				}
-				ui.Column(c.Key(a.ID)).Shrink(0).Children(func() {
-					if m.Check(label, &on, overlay.PopupMenuItemOptions{}) && a.ID != *current && !b.IsDisabled() {
-						*current, r.changed = a.ID, true
-						slog.Debug("mujica: account_switcher switched")
-					}
-				})
-			}
+				on := ui.NewSignal(a.ID == current.Peek())
+				m.Check(label, on, overlay.PopupMenuItemOptions{}).OnChange(func() { pick(a.ID) })
+			})
 		})
 		m.Separator()
-		if m.Item(core.Msg(c, "account_switcher.add"), overlay.PopupMenuItemOptions{}) && !b.IsDisabled() {
-			r.add = true
-			slog.Debug("mujica: account_switcher add")
-		}
+		m.Item(core.Msg("account_switcher.add"), overlay.PopupMenuItemOptions{}, add)
 	})
-	return r
+	core.CloseBlocked(b, large, nil, func() {
+		overlay.Popover(b, large, overlay.PopoverOptions{Label: core.Msg("account_switcher.accounts"), Width: 320}, func() {
+			accountSwitcherLarge(items.Get, current, func(to string) {
+				large.Set(false)
+				pick(to)
+			}, func() {
+				large.Set(false)
+				add()
+			})
+		})
+	})
+	return b
 }
 
-func accountSwitcherLarge(c *ui.Context, b ui.Element, open *bool, current *string, accounts []Account, r *AccountSwitcherResult) {
-	overlay.Popover(c, b, open, overlay.PopoverOptions{Label: core.Msg(c, "account_switcher.accounts"), Width: 320}, func() {
-		cursor := ui.Local(b, "cursor", func() int { return -1 })
-		rows := ui.Local(b, "list", func() ui.ListState { return ui.ListState{} })
-		rows.Key = func(i int) any { return accounts[i].ID }
-		rows.Label = func(i int) string { return accounts[i].Name }
-		rows.Selected = cursor
-		restore := data.DataSelectTheme(c, 0)
-		list := core.AutoFocus(c, ui.List(c, rows, len(accounts), func(i int) {
-			a := accounts[i]
-			row := workspaceRow(c, Workspace{ID: a.ID, Name: a.Name, Detail: a.Email}, a.ID == *current, i == *cursor)
-			if row.Focused() && !b.IsDisabled() {
-				*cursor = i
+func accountSwitcherLarge(items func() []Account, current *ui.Signal[string], pick func(id string), add func()) {
+	cursor := ui.NewSignal("")
+	list := ui.List(items, func(a Account) string { return a.ID }, func(a Account, _ ui.ListRow) {
+		row := workspaceRow(Workspace{ID: a.ID, Name: a.Name, Detail: a.Email},
+			func() bool { return current.Get() == a.ID }, func() bool { return cursor.Get() == a.ID })
+		row.OnClick(func() { pick(a.ID) })
+		row.OnFocus(func(on bool) {
+			if on {
+				cursor.Set(a.ID)
 			}
-			if row.Clicked() && !row.IsDisabled() && !b.IsDisabled() {
-				r.changed, *current, *open = a.ID != *current, a.ID, false
-			}
-		}).Height(280).MinHeight(0))
-
-		restore()
-		internal.Ring(list, core.Tokens(c).Focus, theme.ControlRadius)
-		if list.Changed() && !b.IsDisabled() {
-			list.Focus()
-		}
-		if list.Submitted() && !b.IsDisabled() && *cursor >= 0 && *cursor < len(accounts) {
-			id := accounts[*cursor].ID
-			r.changed, *current, *open = id != *current, id, false
-		}
-		if input.Button(c, core.Msg(c, "account_switcher.add"), input.ButtonOptions{Variant: input.Ghost}).Clicked() && !b.IsDisabled() {
-			r.add, *open = true, false
-		}
+		})
 	})
-	if r.changed || r.add {
-		slog.Debug("mujica: account_switcher action", "changed", r.changed, "add", r.add)
-	}
+	list.Select(cursor).RowLabel(func(a Account) string { return a.Name })
+	list.OnActivate(func(a Account) { pick(a.ID) })
+	list.Style(s.Height(280), s.MinHeight(0), s.Radius(theme.ControlRadius)).Label(core.Msg("account_switcher.accounts")).AutoFocus()
+	list.OnChange(func() { list.Focus() })
+	input.Button(core.Msg("account_switcher.add"), add, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Ghost }})
 }
 
 // accountTrigger displays an avatar, name and detail.
-func accountTrigger(c *ui.Context, name, detail string, avatar *ui.Bitmap, disabled bool) ui.Element {
-	k := core.Tokens(c)
-	d := core.Density(c)
-	b := ui.ButtonBase(c).Role(ui.RoleMenuButton).MinHeight(d.ControlHeight()+d.Unit()*2).Padding(d.Unit(), d.Unit()*3, d.Unit(), d.Unit()*2).
-		Gap(d.Unit() * 2).Radius(theme.ControlRadius).Justify(ui.Start).Disabled(disabled).Label(name).Transition(core.ColorFade)
-	internal.Ring(b, k.Focus, theme.ControlRadius)
-	switch {
-	case b.Pressed():
-		b.Background(k.Selection)
-	case b.Hovered():
-		b.Background(k.SurfaceHover)
-	}
-	b.Children(func() {
-		display.Avatar(c, name, display.AvatarOptions{Image: avatar, Size: 28})
-		ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-			ui.Text(c, name).FontWeight(600).SingleLine().Ellipsis("…")
-			if detail != "" {
-				ui.Text(c, detail).TextColor(k.TextMuted).FontSize(core.FontSize(c, theme.CaptionSize)).SingleLine().Ellipsis("…")
-			}
+func accountTrigger(name, detail func() string, avatar func() *ui.Bitmap) ui.Element {
+	k, d := core.Tokens(), core.Density()
+	b := ui.ButtonBase().Role(ui.RoleMenuButton).Label(name).Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.Start),
+		s.MinHeight(d.ControlHeight()+d.Unit()*2), s.Padding(d.Unit(), d.Unit()*3, d.Unit(), d.Unit()*2), s.Gap(d.Unit()*2),
+		s.Radius(theme.ControlRadius), s.Hover(s.Background(k.SurfaceHover)), s.Pressed(s.Background(k.Selection)), core.ColorFade)
+	return b.Children(func() {
+		display.Avatar(name, display.AvatarOptions{Image: avatar, Size: 28})
+		ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+			ui.Text(name).Style(s.FontWeight(600), s.SingleLine(true), s.Ellipsis("…"))
+			ui.Show(func() bool { return detail() != "" }, func() {
+				ui.Text(detail).Style(s.TextColor(k.TextMuted), s.FontSize(core.FontSize(theme.CaptionSize)), s.SingleLine(true), s.Ellipsis("…"))
+			})
 		})
-		ui.Icon(c, icons.Must("chevron-down")).Size(14, 14).TextColor(k.TextMuted)
+		ui.Icon(icons.Must("chevron-down")).Style(s.Size(14, 14), s.TextColor(k.TextMuted))
 	})
-	return b
 }

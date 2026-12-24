@@ -1,12 +1,12 @@
-//go:build mujica_old
-
 package chat
 
 import (
+	"fmt"
+
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
@@ -19,34 +19,35 @@ type LinkPreview struct {
 	Thumbnail                ui.ImageSource
 }
 
-// LinkPreviewCard shows a link's site, title, description and thumbnail; Clicked opens it.
-func LinkPreviewCard(c *ui.Context, p LinkPreview) ui.Element {
+// LinkPreviewCard shows a link's site, title, description and thumbnail; onOpen opens it.
+func LinkPreviewCard(p LinkPreview, onOpen func()) ui.Element {
 	if p.URL == "" || p.Title == "" {
 		panic("mujica: LinkPreviewCard needs URL and Title")
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	b := ui.ButtonBase(c).MaxWidth(420).Gap(u*3).Padding(u*2).AlignItems(ui.Start).Justify(ui.Start).
-		Radius(theme.CardRadius).Background(k.Surface).Border(theme.BorderWidth, k.Border).Label(p.Title).Tooltip(p.URL).Transition(core.ColorFade)
-	internal.Ring(b, k.Focus, theme.CardRadius)
-	if b.Hovered() {
-		b.Background(k.SurfaceHover)
+	if onOpen == nil {
+		panic(fmt.Sprintf("mujica: LinkPreviewCard %q requires non-nil onOpen", p.Title))
 	}
-	b.Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(u).Children(func() {
+	k := core.Tokens()
+	u := core.Density().Unit()
+	b := ui.ButtonBase().Style(s.Direction(s.Horizontal), s.MaxWidth(420), s.Gap(u*3), s.Padding(u*2), s.Align(s.Start), s.Justify(s.Start),
+		s.Radius(theme.CardRadius), s.Background(k.Surface), s.BorderWidth(theme.BorderWidth), s.BorderColor(k.Border),
+		s.Hover(s.Background(k.SurfaceHover)), core.ColorFade).Label(p.Title).Tooltip(p.URL)
+	b.OnClick(onOpen)
+	return b.Children(func() {
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(u)).Children(func() {
 			site := p.Site
 			if site == "" {
 				site = p.URL
 			}
-			ui.Text(c, site).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted).SingleLine()
-			ui.Text(c, p.Title).FontWeight(600).TextColor(k.AccentText).MaxLines(2)
+			caption := s.Of(s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(k.TextMuted))
+			ui.Text(site).Style(caption, s.SingleLine(true))
+			ui.Text(p.Title).Style(s.FontWeight(600), s.TextColor(k.AccentText), s.MaxLines(2))
 			if p.Description != "" {
-				ui.Text(c, p.Description).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted).MaxLines(2)
+				ui.Text(p.Description).Style(caption, s.MaxLines(2))
 			}
 		})
 		if p.Thumbnail != nil {
-			ui.Image(c, p.Thumbnail).Fit(ui.Cover).Size(64, 64).Radius(theme.ControlRadius).Shrink(0)
+			ui.Image(func() ui.ImageSource { return p.Thumbnail }).Fit(ui.Cover).Style(s.Size(64, 64), s.Radius(theme.ControlRadius), s.NoShrink(true))
 		}
 	})
-	return b
 }

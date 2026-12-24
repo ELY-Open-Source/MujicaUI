@@ -8,17 +8,17 @@
 
 ```go
 statuses := []project.WorkflowStatus{{ID: "todo", Name: "To do", Group: project.StatusUnstarted}, {ID: "done", Name: "Done", Group: project.StatusCompleted}}
-tasks := []project.Task{{ID: "ENG-1", Title: "Plan the release", Status: "todo"}}
-filter := project.TaskShowAll
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := project.TaskList(c, tasks, &filter, project.TaskListOptions{GroupBy: project.TaskGroupStatus, Statuses: statuses})
-	if id, ok := r.Changed(); ok {
-		log.Println("edit", id)
-	}
-	if id, ok := r.Opened(); ok {
-		log.Println("open", id)
-	}
+tasks := ui.NewSignalFunc([]project.Task{{ID: "ENG-1", Title: "Plan the release", Status: "todo"}}, nil)
+filter := ui.NewSignal(project.TaskShowAll)
+view := func() {
+	core.Use(nil, func() {
+		project.TaskList(tasks, filter, project.TaskListOptions{
+			GroupBy:  func() project.TaskGrouping { return project.TaskGroupStatus },
+			Statuses: statuses,
+			OnEdit:   func(id string) { log.Println("edit", id) },
+			OnOpen:   func(id string) { log.Println("open", id) },
+		})
+	})
 }
 ui.Render(view, 1000, 700, 1)
 ```

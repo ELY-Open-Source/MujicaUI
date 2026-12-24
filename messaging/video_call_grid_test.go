@@ -1,23 +1,19 @@
-//go:build mujica_old
-
 package messaging
 
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 func TestVideoCallGridTilesAndSpeaker(t *testing.T) {
-	people := []CallParticipant{{ID: "1", Name: "Sakiko", Speaking: true}, {ID: "2", Name: "Uika", Muted: true, Frame: mediaTestBitmap(32, 18)},
-		{ID: "3", Name: "Mutsumi", CameraOff: true}, {ID: "4", Name: "Umiri"}, {ID: "5", Name: "Nyamu"}}
+	people := ui.NewSignalFunc([]CallParticipant{{ID: "1", Name: "Sakiko", Speaking: true}, {ID: "2", Name: "Uika", Muted: true, Frame: mediaTestBitmap(32, 18)},
+		{ID: "3", Name: "Mutsumi", CameraOff: true}, {ID: "4", Name: "Umiri"}, {ID: "5", Name: "Nyamu"}}, nil)
 	var rects []ui.Rect
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Width(600).Children(func() { VideoCallGrid(c, people, VideoCallGridOptions{}) })
-	}, 700, 600)
+	tt := mediaOpen(t, 700, 600, func() {
+		ui.Column().Style(s.Width(600)).Children(func() { VideoCallGrid(people, VideoCallGridOptions{}) })
+	})
 	for _, name := range []string{"Sakiko, speaking", "Uika, muted", "Mutsumi, camera off", "Umiri", "Nyamu"} {
 		r, ok := tt.Find(name)
 		if !ok {
@@ -33,15 +29,22 @@ func TestVideoCallGridTilesAndSpeaker(t *testing.T) {
 	if !tt.Focused("Uika, muted") {
 		t.Fatal("arrows do not move between tiles")
 	}
-	mediaPanics(t, "duplicate", func(c *ui.Context) {
-		VideoCallGrid(c, []CallParticipant{{ID: "a", Name: "A"}, {ID: "a", Name: "B"}}, VideoCallGridOptions{})
+	next := append([]CallParticipant(nil), people.Peek()...)
+	next[1].Muted, next[1].Speaking = false, true
+	people.Set(next)
+	tt.Frame()
+	if !tt.Focused("Uika, speaking") {
+		t.Fatalf("a changed tile lost the focus or its look: %v", tt.Texts())
+	}
+	mediaPanics(t, "mujica: VideoCallGrid participants need unique IDs and names: a", func() {
+		VideoCallGrid([]CallParticipant{{ID: "a", Name: "A"}, {ID: "a", Name: "B"}}, VideoCallGridOptions{})
 	})
 }
 
 func TestVideoCallGridSnapshot(t *testing.T) {
 	people := []CallParticipant{{ID: "1", Name: "Sakiko", Speaking: true, Frame: mediaTestBitmap(160, 90)}, {ID: "2", Name: "Uika", Muted: true},
 		{ID: "3", Name: "Mutsumi", CameraOff: true}, {ID: "4", Name: "Umiri", Frame: mediaTestBitmap(90, 160)}}
-	snapshot(t, "video_call_grid", 520, 340, func(c *ui.Context) {
-		ui.Column(c).Padding(20).Width(480).Children(func() { VideoCallGrid(c, people, VideoCallGridOptions{}) })
+	snapshot(t, "video_call_grid", 520, 340, func() {
+		ui.Column().Style(s.Padding(20), s.Width(480)).Children(func() { VideoCallGrid(people, VideoCallGridOptions{}) })
 	})
 }

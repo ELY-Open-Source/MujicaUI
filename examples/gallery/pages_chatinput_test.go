@@ -1,13 +1,13 @@
-//go:build mujica_old
-
 package main
 
 import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -26,10 +26,19 @@ func chatinputDemoTester(t *testing.T, id string, mode core.Mode) (*ui.Tester, *
 		t.Fatalf("missing page %s", id)
 	}
 	events := new([]string)
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{Mode: mode})
-		ui.Scroll(c).Fill().Padding(24).Gap(16).Children(func() { p.Demo(c, func(s string) { *events = append(*events, s) }) })
+	tt := ui.NewTester(func() {
+		core.Use(func() core.Settings { return core.Settings{Mode: mode} }, func() {
+			ui.Column().Style(s.Size(s.Fill, s.Fill), s.Overflow(s.Scroll), s.Padding(24), s.Gap(16)).Children(func() {
+				p.Demo(func(s string) { *events = append(*events, s) })
+			})
+		})
 	}, 900, 800)
+	t.Cleanup(func() {
+		if at := slices.Concat(tt.Untracked(), tt.OwnedWrites(), tt.StaticEffects(), tt.StoreWrites()); len(at) > 0 {
+			t.Errorf("reports %q", at)
+		}
+		tt.Close()
+	})
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
 	return tt, events
 }

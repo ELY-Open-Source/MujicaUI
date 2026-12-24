@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package chat
 
 import (
@@ -10,7 +8,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
-	"github.com/ELY-Open-Source/MujicaUI/input"
 )
 
 // ContextKind is what a piece of context is.
@@ -49,74 +46,88 @@ type ContextItem struct {
 
 // ContextMentionOptions configure a ContextMentionMenu.
 type ContextMentionOptions struct {
-	// Loading indicates caller-owned asynchronous fetching.
-	Loading bool
+	// Loading follows caller-owned asynchronous fetching.
+	Loading func() bool
+	// OnQuery takes the mention text as it opens or changes, to request fresh results.
+	OnQuery func(query string)
 }
 
-// ContextMentionResult carries the popup, query and chosen item.
-type ContextMentionResult struct {
-	Element      ui.Element
-	query        string
-	queryChanged bool
-	chosen       ContextItem
-	ok           bool
-}
-
-// Query returns mention text; QueryChanged requests fresh results.
-func (r ContextMentionResult) Query() string      { return r.query }
-func (r ContextMentionResult) QueryChanged() bool { return r.queryChanged }
-
-// Chosen returns the selected item and consumes its trigger.
-func (r ContextMentionResult) Chosen() (ContextItem, bool) { return r.chosen, r.ok }
-
-// ContextMentionMenu groups results for the active mention query. The caller filters results synchronously or asynchronously.
-func ContextMentionMenu(c *ui.Context, composer input.InputResult, value *string, items []ContextItem, opts ContextMentionOptions) ContextMentionResult {
-	if !composer.Element.Valid() || !composer.Input.Valid() || value == nil {
+// ContextMentionMenu groups results for the active mention query; onChoose takes the chosen item, after its trigger is consumed; composer and in are what PromptComposer returned for value.
+func ContextMentionMenu[V ui.ListValue[ContextItem]](composer, in ui.Element, value *ui.Signal[string], items V, onChoose func(item ContextItem), opts ContextMentionOptions) {
+	if !composer.Valid() || !in.Valid() || value == nil {
 		panic("mujica: ContextMentionMenu needs composer and value")
 	}
-	data := ui.Local(composer.Element, "mention-data", func() mentionMenuData { return mentionMenuData{} })
-	locale := core.CurrentLocale(c)
-	if !data.built || locale != data.locale || !slices.Equal(data.items, items) {
-		data.built, data.locale = true, locale
-		data.items = append(data.items[:0], items...)
-		data.rows, data.order = data.rows[:0], data.order[:0]
-
+	read := core.List[ContextItem](items)
+	if _, fixed := any(items).([]ContextItem); read == nil && !fixed {
+		panic("mujica: ContextMentionMenu requires non-nil items")
+	}
+	if onChoose == nil {
+		panic("mujica: ContextMentionMenu requires non-nil onChoose")
+	}
+	// grouped holds the items in file, doc, web order.
+	grouped := ui.NewMemoFunc(func() []ContextItem {
+		all := read()
+		var out []ContextItem
 		for kind := ContextFile; kind <= ContextWeb; kind++ {
-			for i, it := range items {
+			for _, it := range all {
 				if it.ID == "" || it.Label == "" {
 					panic("mujica: ContextItem needs ID and Label")
 				}
 				if it.Kind == kind {
-					data.rows = append(data.rows, slashMenuRow{label: it.Label, detail: it.Detail, icon: kind.icon(), group: core.Msg(c, kind.group())})
-					data.order = append(data.order, i)
+					out = append(out, it)
 				}
 			}
 		}
-		if len(data.order) != len(items) {
+		if len(out) != len(all) {
 			panic("mujica: unknown ContextKind")
 		}
+		return out
+	}, slices.Equal[[]ContextItem])
+	ui.Untrack(grouped.Get)
+	query := func() (string, bool) {
+		text := value.Get()
+		at := contextMentionAt(text)
+		if at < 0 {
+			return "", false
+		}
+		return text[at+1:], true
 	}
-	rows, order := data.rows, data.order
-	st := ui.Local(composer.Element, slashMenuKey{"mention"}, func() slashMenuState { return slashMenuState{} })
-	at := contextMentionAt(*value)
-	var r ContextMentionResult
-	if at >= 0 {
-		r.query = (*value)[at+1:]
+	type request struct {
+		query string
+		on    bool
 	}
 	// Opening or changing queries requests caller-owned results.
-	r.queryChanged = at >= 0 && !composer.Element.IsDisabled() && composer.Input.Focused() && (r.query != st.query || !st.open && st.dismissed == nil)
-	empty := core.Msg(c, "context_mention_menu.empty")
-	if opts.Loading {
-		empty = core.Msg(c, "context_mention_menu.loading")
-	}
-	i, _, panel := slashMenuShow(c, composer, st, r.query, at >= 0, rows, slashMenuOptions{empty: empty, label: core.Msg(c, "context_mention_menu.label"), loading: opts.Loading})
-	r.Element = panel
-	if i >= 0 {
-		r.chosen, r.ok = items[order[i]], true
-		*value = (*value)[:at]
-		slog.Debug("mujica: context_mention_menu choose", "id", r.chosen.ID)
-	}
-	return r
+	off := core.Disabled(composer)
+	ui.Watch(func() request {
+		q, typing := query()
+		return request{q, typing && in.Focused() && !off()}
+	}, func(now, _ request) {
+		if now.on && opts.OnQuery != nil {
+			opts.OnQuery(now.query)
+		}
+	})
+	slashMenuShow(composer, in, slashMenu{
+		query: query,
+		rows: func() []slashMenuRow {
+			var rows []slashMenuRow
+			for _, it := range grouped.Get() {
+				rows = append(rows, slashMenuRow{key: it.ID, label: it.Label, detail: it.Detail, icon: it.Kind.icon(), group: core.Msg(it.Kind.group())})
+			}
+			return rows
+		},
+		pick: func(i int, _ slashMenuHow) {
+			it := grouped.Peek()[i]
+			value.Set(value.Peek()[:contextMentionAt(value.Peek())])
+			composer.SetChanged()
+			slog.Debug("mujica: context_mention_menu choose", "id", it.ID)
+			onChoose(it)
+		},
+		name:    "ContextMentionMenu",
+		empty:   core.Msg("context_mention_menu.empty"),
+		label:   core.Msg("context_mention_menu.label"),
+		loading: opts.Loading,
+		busy:    core.Msg("context_mention_menu.loading"),
+	})
 }
 
 // contextMentionAt returns where the trailing "@query" starts, or -1.
@@ -126,12 +137,4 @@ func contextMentionAt(s string) int {
 		return -1
 	}
 	return at
-}
-
-type mentionMenuData struct {
-	built  bool
-	locale core.Locale
-	items  []ContextItem
-	rows   []slashMenuRow
-	order  []int
 }

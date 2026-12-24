@@ -1,30 +1,27 @@
-//go:build mujica_old
-
 package media
 
 import (
 	"image"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
+	"github.com/ELY-Open-Source/MujicaUI/internal/snaptest"
 )
 
-func cameraTester(frame *CameraFrame, mirror *bool, disabled bool, n *int) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Padding(20).Width(320).Children(func() {
-			if CameraPreview(c, *frame, mirror, CameraPreviewOptions{Disabled: disabled}).Changed() {
-				*n++
-			}
+func cameraTester(t *testing.T, frame *ui.Signal[CameraFrame], mirror *ui.Signal[bool], disabled bool, n *int) *ui.Tester {
+	return snaptest.Open(t, 400, 260, core.Settings{}, ui.TesterOptions{}, func() {
+		ui.Column().Style(s.Padding(20), s.Width(320)).Disabled(disabled).Children(func() {
+			CameraPreview(frame.Get, mirror, CameraPreviewOptions{}).OnChange(func() { *n++ })
 		})
-	}, 400, 260)
+	})
 }
 
 func TestCameraPreviewNoSignalAndMirror(t *testing.T) {
-	frame, mirror, n := CameraFrame{}, false, 0
-	tt := cameraTester(&frame, &mirror, false, &n)
+	frame, mirror, n := ui.NewSignal(CameraFrame{}), ui.NewSignal(false), 0
+	tt := cameraTester(t, frame, mirror, false, &n)
 	if !tt.HasText("No signal") {
 		t.Fatalf("texts %v", tt.Texts())
 	}
@@ -36,10 +33,15 @@ func TestCameraPreviewNoSignalAndMirror(t *testing.T) {
 		t.Fatal("preview not focusable")
 	}
 	tt.Key(0, ui.KeyM)
-	if mirror || n != 2 {
-		t.Fatalf("mirror %v changes %d", mirror, n)
+	if mirror.Peek() || n != 2 {
+		t.Fatalf("mirror %v changes %d", mirror.Peek(), n)
 	}
-	frame = CameraFrame{Image: mediaTestImage(32, 18), Seq: 1}
+	mirror.Set(true)
+	tt.Frame()
+	if !tt.Checked("Mirror") || n != 2 {
+		t.Fatalf("the app's mirror changed %d", n)
+	}
+	frame.Set(CameraFrame{Image: mediaTestImage(32, 18), Seq: 1})
 	tt.Frame()
 	if tt.HasText("No signal") {
 		t.Fatal("frame did not replace No signal")
@@ -47,12 +49,12 @@ func TestCameraPreviewNoSignalAndMirror(t *testing.T) {
 }
 
 func TestCameraPreviewDisabled(t *testing.T) {
-	frame, mirror, n := CameraFrame{}, false, 0
-	tt := cameraTester(&frame, &mirror, true, &n)
+	frame, mirror, n := ui.NewSignal(CameraFrame{}), ui.NewSignal(false), 0
+	tt := cameraTester(t, frame, mirror, true, &n)
 	_ = tt.Click("Mirror")
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyM)
-	if mirror || n != 0 {
+	if mirror.Peek() || n != 0 {
 		t.Fatal("disabled preview flipped")
 	}
 }
@@ -65,14 +67,14 @@ func TestCameraBitmapMirrors(t *testing.T) {
 			flipped.Set(7-x, y, img.At(x, y))
 		}
 	}
-	got := ui.Render(func(c *ui.Context) {
-		ui.Image(c, cameraBitmap(img, true)).Size(8, 8)
+	got := ui.Render(func() {
+		ui.Image(cameraBitmap(img, true)).Style(s.Size(8, 8))
 	}, 8, 8, 1)
-	want := ui.Render(func(c *ui.Context) {
-		ui.Image(c, ui.NewBitmap(flipped)).Size(8, 8)
+	want := ui.Render(func() {
+		ui.Image(ui.NewBitmap(flipped)).Style(s.Size(8, 8))
 	}, 8, 8, 1)
-	if got.RGBAAt(1, 6) != want.RGBAAt(1, 6) || got.RGBAAt(1, 6) == ui.Render(func(c *ui.Context) {
-		ui.Image(c, ui.NewBitmap(img)).Size(8, 8)
+	if got.RGBAAt(1, 6) != want.RGBAAt(1, 6) || got.RGBAAt(1, 6) == ui.Render(func() {
+		ui.Image(ui.NewBitmap(img)).Style(s.Size(8, 8))
 	}, 8, 8, 1).RGBAAt(1, 6) {
 		t.Fatal("mirrored bitmap is not flipped")
 	}
@@ -80,11 +82,12 @@ func TestCameraBitmapMirrors(t *testing.T) {
 
 func TestCameraPreviewSnapshot(t *testing.T) {
 	img := mediaTestImage(160, 90)
-	m1, m2 := true, false
-	snapshot(t, "camera_preview", 560, 180, func(c *ui.Context) {
-		ui.Row(c).Padding(20).Gap(12).Children(func() {
-			ui.Column(c).Grow(1).Children(func() { CameraPreview(c, CameraFrame{Image: img}, &m1, CameraPreviewOptions{}) })
-			ui.Column(c).Grow(1).Children(func() { CameraPreview(c, CameraFrame{}, &m2, CameraPreviewOptions{}) })
+	m1, m2 := ui.NewSignal(true), ui.NewSignal(false)
+	live, none := ui.NewSignal(CameraFrame{Image: img}), ui.NewSignal(CameraFrame{})
+	snapshot(t, "camera_preview", 560, 180, func() {
+		ui.Row().Style(s.Padding(20), s.Gap(12)).Children(func() {
+			ui.Column().Style(s.Grow(1)).Children(func() { CameraPreview(live.Get, m1, CameraPreviewOptions{}) })
+			ui.Column().Style(s.Grow(1)).Children(func() { CameraPreview(none.Get, m2, CameraPreviewOptions{}) })
 		})
 	})
 }

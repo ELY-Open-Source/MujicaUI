@@ -1,13 +1,13 @@
-//go:build mujica_old
-
 package chat
 
 import (
 	"log/slog"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -24,34 +24,27 @@ type PromptTemplate struct {
 
 // PromptLibraryOptions configure a PromptLibrary.
 type PromptLibraryOptions struct {
-	Label    string
-	Disabled bool
+	Label string
 }
 
-// PromptLibraryState holds category, query, chosen template and variable values.
+// PromptLibraryState holds category, query, chosen template and variable values; nil signals are made at the first build.
 type PromptLibraryState struct {
 	// Category filters templates; empty shows all.
-	Category string
-	Query    string
-	Selected string
-	Values   map[string]string
-	shown    promptLibraryShown
+	Category *ui.Signal[string]
+	Query    *ui.Signal[string]
+	Selected *ui.Signal[string]
+	Values   *ui.Signal[map[string]string]
 }
 
-// promptLibraryShown caches filtered templates until data, query or category change.
-type promptLibraryShown struct {
-	src             []PromptTemplate
-	query, category string
-	ids             []int
-	cats            []string
-	built           bool
-}
-
-// PromptLibraryView is a built PromptLibrary and inserted text.
-type PromptLibraryView struct {
-	Element ui.Element
-	// Inserted is the filled template, or empty.
-	Inserted string
+func (st *PromptLibraryState) init() {
+	for _, p := range []**ui.Signal[string]{&st.Category, &st.Query, &st.Selected} {
+		if *p == nil {
+			*p = ui.NewSignal("")
+		}
+	}
+	if st.Values == nil {
+		st.Values = ui.NewSignalFunc(map[string]string{}, maps.Equal[map[string]string, map[string]string])
+	}
 }
 
 var promptLibraryVar = regexp.MustCompile(`\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}`)
@@ -74,149 +67,175 @@ func PromptLibraryFill(body string, values map[string]string) string {
 	})
 }
 
-// PromptLibrary browses, previews, fills and inserts prompt templates.
-func PromptLibrary(c *ui.Context, s *PromptLibraryState, templates []PromptTemplate, opts PromptLibraryOptions) PromptLibraryView {
-	if s == nil {
+// PromptLibrary browses, previews, fills and inserts prompt templates; onInsert takes the filled text.
+func PromptLibrary[V ui.ListValue[PromptTemplate]](st *PromptLibraryState, templates V, onInsert func(text string), opts PromptLibraryOptions) ui.Element {
+	if st == nil {
 		panic("mujica: PromptLibrary needs a state")
 	}
-	if s.Values == nil {
-		s.Values = map[string]string{}
+	if core.IsNil(templates) {
+		panic(chatName("PromptLibrary", opts.Label) + " requires non-nil templates")
 	}
-	k := core.Tokens(c)
-	d := core.Density(c)
-	promptLibraryFilter(&s.shown, templates, s.Query, s.Category)
-	row := ui.Row(c).Gap(d.Unit() * 4).AlignItems(ui.Stretch).Role(ui.RoleGroup).Label(opts.Label).Disabled(opts.Disabled)
-	v := PromptLibraryView{Element: row}
-	row.Children(func() {
-		ui.Column(c).Width(150).Shrink(0).Gap(2).FocusGroup(ui.Vertical).Children(func() {
-			promptLibraryCategory(c, k, s, "", core.Msg(c, "prompt_library.all"))
-			for _, cat := range s.shown.cats {
-				promptLibraryCategory(c, k, s, cat, cat)
+	if onInsert == nil {
+		panic(chatName("PromptLibrary", opts.Label) + " requires non-nil onInsert")
+	}
+	st.init()
+	read := core.List[PromptTemplate](templates)
+	key := func(t PromptTemplate) string { return t.ID }
+	all := func() []PromptTemplate {
+		list := read()
+		for _, t := range list {
+			if t.ID == "" || t.Title == "" {
+				panic("mujica: PromptTemplate needs an ID and a Title")
 			}
+		}
+		core.Unique(list, key, chatName("PromptLibrary", opts.Label))
+		return list
+	}
+	shown := ui.NewMemoFunc(func() []PromptTemplate {
+		q, category := strings.ToLower(strings.TrimSpace(st.Query.Get())), st.Category.Get()
+		var out []PromptTemplate
+		for _, t := range all() {
+			if (category == "" || t.Category == category) && (q == "" || strings.Contains(strings.ToLower(t.Title+"\n"+t.Body), q)) {
+				out = append(out, t)
+			}
+		}
+		return out
+	}, slices.Equal[[]PromptTemplate])
+	cats := ui.NewMemoFunc(func() []string {
+		out := []string{}
+		for _, t := range all() {
+			if t.Category != "" && !slices.Contains(out, t.Category) {
+				out = append(out, t.Category)
+			}
+		}
+		return out
+	}, slices.Equal[[]string])
+	k := core.Tokens()
+	d := core.Density()
+	root := ui.Row().Style(s.Gap(d.Unit()*4), s.Align(s.Stretch)).Role(ui.RoleGroup).Label(opts.Label)
+	pick := func(sig *ui.Signal[string], v, what string) {
+		if sig.Peek() != v {
+			sig.Set(v)
+			slog.Debug("mujica: prompt_library "+what, "id", v)
+			root.SetChanged()
+		}
+	}
+	return root.Children(func() {
+		ui.Column().Style(s.Width(150), s.NoShrink(true), s.Gap(2)).FocusGroup(ui.Vertical).Children(func() {
+			category := func(cat, label string) {
+				selectableRow(label, func() bool { return st.Category.Get() == cat }, func() { pick(st.Category, cat, "category") })
+			}
+			category("", core.Msg("prompt_library.all"))
+			ui.For(cats, func(c string) string { return c }, func(c string) { category(c, c) })
 		})
-		ui.Column(c).Width(240).Shrink(0).Gap(d.Unit() * 2).Children(func() {
-			input.SearchInput(c, &s.Query, input.SearchInputOptions{Placeholder: core.Msg(c, "prompt_library.search"), Disabled: opts.Disabled})
-			ui.Scroll(c).MaxHeight(320).Children(func() {
-				ui.Column(c).Gap(2).FocusGroup(ui.Vertical).Children(func() {
-					if len(s.shown.ids) == 0 {
-						ui.Text(c, core.Msg(c, "prompt_library.no_results")).TextColor(k.TextMuted).Padding(d.Unit() * 2)
-					}
-					for _, i := range s.shown.ids {
-						t := templates[i]
-						if selectableRow(c, k, t.ID, t.Title, s.Selected == t.ID) && s.Selected != t.ID {
-							s.Selected = t.ID
-							slog.Debug("mujica: prompt_library select", "id", t.ID)
-						}
-					}
+		ui.Column().Style(s.Width(240), s.NoShrink(true), s.Gap(d.Unit()*2)).Children(func() {
+			search, _ := input.SearchInput(st.Query, input.SearchInputOptions{Placeholder: core.Msg("prompt_library.search")})
+			search.OnChange(func() { root.SetChanged() })
+			ui.ScrollView().Style(s.MaxHeight(320)).Children(func() {
+				ui.Column().Style(s.Gap(2)).FocusGroup(ui.Vertical).Children(func() {
+					ui.Show(func() bool { return len(shown.Get()) == 0 }, func() {
+						ui.Text(core.Msg("prompt_library.no_results")).Style(s.TextColor(k.TextMuted), s.Padding(d.Unit()*2))
+					})
+					ui.For(shown, key, func(t PromptTemplate) {
+						selectableRow(t.Title, func() bool { return st.Selected.Get() == t.ID }, func() { pick(st.Selected, t.ID, "select") })
+					})
 				})
 			})
 		})
-		ui.Column(c).Grow(1).MinWidth(200).Gap(d.Unit() * 2).Children(func() {
-			i := slices.IndexFunc(templates, func(t PromptTemplate) bool { return t.ID == s.Selected })
-			if i < 0 {
-				ui.Text(c, core.Msg(c, "prompt_library.pick")).TextColor(k.TextMuted)
-				return
-			}
-			v.Inserted = promptLibraryPreview(c, k, s, templates[i], opts.Disabled)
+		ui.Column().Style(s.Grow(1), s.MinWidth(200), s.Gap(d.Unit()*2)).Children(func() {
+			chosen := ui.NewMemo(func() PromptTemplate {
+				list := all()
+				if i := slices.IndexFunc(list, func(t PromptTemplate) bool { return t.ID == st.Selected.Get() }); i >= 0 {
+					return list[i]
+				}
+				return PromptTemplate{}
+			})
+			ui.DynamicOn(chosen.Get, func(t PromptTemplate) {
+				if t.ID == "" {
+					ui.Text(core.Msg("prompt_library.pick")).Style(s.TextColor(k.TextMuted))
+					return
+				}
+				promptLibraryPreview(root, st, t, onInsert)
+			})
 		})
 	})
-	if v.Inserted != "" {
-		slog.Debug("mujica: prompt_library insert", "id", s.Selected)
-	}
-	return v
-}
-
-func promptLibraryFilter(sh *promptLibraryShown, templates []PromptTemplate, query, category string) {
-	same := sh.built && sh.query == query && sh.category == category && len(sh.src) == len(templates) &&
-		(len(templates) == 0 || &sh.src[0] == &templates[0])
-	if same {
-		return
-	}
-	*sh = promptLibraryShown{src: templates, query: query, category: category, built: true}
-	q := strings.ToLower(strings.TrimSpace(query))
-	for i, t := range templates {
-		if t.ID == "" || t.Title == "" {
-			panic("mujica: PromptTemplate needs an ID and a Title")
-		}
-		if t.Category != "" && !slices.Contains(sh.cats, t.Category) {
-			sh.cats = append(sh.cats, t.Category)
-		}
-		if category != "" && t.Category != category {
-			continue
-		}
-		if q == "" || strings.Contains(strings.ToLower(t.Title+"\n"+t.Body), q) {
-			sh.ids = append(sh.ids, i)
-		}
-	}
-}
-
-func promptLibraryCategory(c *ui.Context, k theme.Tokens, s *PromptLibraryState, cat, label string) {
-	if selectableRow(c, k, "cat:"+cat, label, s.Category == cat) && s.Category != cat {
-		s.Category = cat
-	}
 }
 
 // selectableRow is a focusable row marked chosen with a diamond.
-func selectableRow(c *ui.Context, k theme.Tokens, key, label string, chosen bool) bool {
-	d := core.Density(c)
-	b := ui.ButtonBase(c.Key(key)).MinHeight(d.ControlHeight()).Padding(0, d.Unit()*2).Gap(d.Unit() * 2).Justify(ui.Start).
-		Radius(theme.ControlRadius).Label(label).Selected(chosen)
-	b.Background(ui.Transparent).TextColor(k.Text)
-	internal.Ring(b, k.Focus, theme.ControlRadius)
-	switch {
-	case chosen:
-		b.Background(k.Selection).TextColor(k.AccentText)
-	case b.Hovered():
-		b.Background(k.SurfaceHover)
-	}
+func selectableRow(label string, chosen func() bool, onClick func()) {
+	k := core.Tokens()
+	d := core.Density()
+	b := ui.ButtonBase().Label(label).Selected(chosen).OnClick(onClick)
+	b.Style(s.MinHeight(d.ControlHeight()), s.Padding(0, d.Unit()*2), s.Gap(d.Unit()*2), s.Justify(s.Start), s.Radius(theme.ControlRadius),
+		s.TextColor(k.Text), s.Hover(s.Background(k.SurfaceHover)),
+		s.Checked(s.Background(k.Selection), s.TextColor(k.AccentText)))
 	b.Children(func() {
-		ui.Box(c).Size(8, 8).Shrink(0).Draw(func(p *ui.Painter, r ui.Rect) {
-			if chosen {
+		mark := ui.Box().Style(s.Size(8, 8), s.NoShrink(true))
+		mark.Draw(func(p *ui.Painter, r ui.Rect) {
+			if ui.Untrack(chosen) {
 				p.FillPath(internal.Diamond(r.X+4, r.Y+4, 8), k.AccentText)
 			}
 		})
-		ui.Text(c, label).SingleLine()
+		ui.Effect(func() {
+			chosen()
+			mark.Repaint()
+		})
+		ui.Text(label).Style(s.SingleLine(true))
 	})
-	return b.Clicked() && !b.IsDisabled()
 }
 
 // promptLibraryPreview shows the body, variable fields and Insert.
-func promptLibraryPreview(c *ui.Context, k theme.Tokens, s *PromptLibraryState, t PromptTemplate, disabled bool) string {
-	d := core.Density(c)
+func promptLibraryPreview(root ui.Element, st *PromptLibraryState, t PromptTemplate, onInsert func(string)) {
+	k := core.Tokens()
+	d := core.Density()
 	vars := PromptLibraryVariables(t.Body)
-	ui.Text(c, t.Title).Font(theme.SerifFont).FontSize(core.FontSize(c, theme.H3Size)).TextColor(k.Text)
-	missing := false
-	var spans []ui.Span
-	at := 0
-	for _, m := range promptLibraryVar.FindAllStringSubmatchIndex(t.Body, -1) {
-		spans = append(spans, ui.Span{Text: t.Body[at:m[0]]})
-		name := t.Body[m[2]:m[3]]
-		if val := s.Values[name]; val != "" {
-			spans = append(spans, ui.Span{Text: val, Weight: 600, Color: k.AccentText})
-		} else {
-			missing = true
-			spans = append(spans, ui.Span{Text: "[" + name + "]", Background: k.Selection, Color: k.AccentText, Underline: true})
-		}
-		at = m[1]
+	ui.Text(t.Title).Style(s.Font(theme.SerifFont), s.FontSize(core.FontSize(theme.H3Size)), s.TextColor(k.Text))
+	missing := func() bool {
+		values := st.Values.Get()
+		return slices.ContainsFunc(vars, func(name string) bool { return values[name] == "" })
 	}
-	spans = append(spans, ui.Span{Text: t.Body[at:]})
-	ui.Column(c).Padding(d.Unit()*3).Background(k.Background).Border(theme.BorderWidth, k.Border).Radius(theme.ControlRadius).
-		Children(func() { ui.RichText(c, spans...).Selectable() })
-	for _, name := range vars {
-		val := s.Values[name]
-		ui.Column(c.Key("var:" + name)).Children(func() {
-			input.FormField(c, name, input.FormFieldOptions{Required: true}, func() ui.Element {
-				r := input.TextInput(c, &val, input.TextInputOptions{Label: name, Disabled: disabled})
-				if r.Changed() {
-					s.Values[name] = val
-				}
-				return r.Element
+	ui.Column().Style(s.Padding(d.Unit()*3), s.Background(k.Background), s.BorderWidth(theme.BorderWidth), s.BorderColor(k.Border), s.Radius(theme.ControlRadius)).
+		Children(func() {
+			ui.Dynamic(func() {
+				values := st.Values.Get()
+				ui.RichText(func() {
+					at := 0
+					for _, m := range promptLibraryVar.FindAllStringSubmatchIndex(t.Body, -1) {
+						ui.Text(t.Body[at:m[0]])
+						name := t.Body[m[2]:m[3]]
+						if val := values[name]; val != "" {
+							ui.Text(val).Style(s.FontWeight(600), s.TextColor(k.AccentText))
+						} else {
+							ui.Text("["+name+"]").Style(s.Background(k.Selection), s.TextColor(k.AccentText), s.Underline(true))
+						}
+						at = m[1]
+					}
+					ui.Text(t.Body[at:])
+				}).Selectable()
 			})
 		})
+	for _, name := range vars {
+		val := ui.NewSignal(st.Values.Peek()[name])
+		ui.Watch(func() string { return st.Values.Get()[name] }, func(v, _ string) { val.Set(v) })
+		input.FormField(name, input.FormFieldOptions{Required: true}, func() ui.Element {
+			field, _ := input.TextInput(val, input.TextInputOptions{Label: name})
+			field.OnChange(func() {
+				next := maps.Clone(st.Values.Peek())
+				if next == nil {
+					next = map[string]string{}
+				}
+				next[name] = val.Peek()
+				st.Values.Set(next)
+				root.SetChanged()
+			})
+			return field
+		})
 	}
-	insert := input.Button(c, core.Msg(c, "prompt_library.insert"), input.ButtonOptions{Icon: icons.Must("plus"), Disabled: missing || disabled}).Clicked()
-	if insert && !missing {
-		return PromptLibraryFill(t.Body, s.Values)
-	}
-	return ""
+	input.Button(core.Msg("prompt_library.insert"), func() {
+		if ui.Untrack(missing) {
+			return
+		}
+		slog.Debug("mujica: prompt_library insert", "id", t.ID)
+		onInsert(PromptLibraryFill(t.Body, st.Values.Peek()))
+	}, input.ButtonOptions{Icon: func() *ui.SVG { return icons.Must("plus") }}).Disabled(missing)
 }

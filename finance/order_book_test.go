@@ -1,10 +1,9 @@
-//go:build mujica_old
-
 package finance
 
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -18,13 +17,10 @@ func orderBookSample() OrderBookData {
 }
 
 func TestOrderBookClickReportsPrice(t *testing.T) {
-	var s OrderBookState
 	var price float64
 	var side OrderSide
-	tt := tradingTester(core.GreenUp, 400, 500, func(c *ui.Context) {
-		if p, sd, ok := OrderBook(c, &s, orderBookSample(), OrderBookOptions{}).Clicked(); ok {
-			price, side = p, sd
-		}
+	tt := tradingTester(t, core.GreenUp, 400, 500, func() {
+		OrderBook(ui.NewSignal(0.0), orderBookSample, OrderBookOptions{OnClick: func(p float64, sd OrderSide) { price, side = p, sd }})
 	})
 	if err := tt.Click("Ask 100.02, size 2"); err != nil {
 		t.Fatal(err)
@@ -43,85 +39,77 @@ func TestOrderBookClickReportsPrice(t *testing.T) {
 }
 
 func TestOrderBookGroupsLevelsByTicks(t *testing.T) {
-	s := OrderBookState{Group: 0.05}
-	tt := tradingTester(core.GreenUp, 400, 500, func(c *ui.Context) {
-		OrderBook(c, &s, orderBookSample(), OrderBookOptions{Groups: []float64{0.01, 0.05, 0.1}})
+	group, changes := ui.NewSignal(0.05), 0
+	tt := tradingTester(t, core.GreenUp, 400, 500, func() {
+		OrderBook(group, orderBookSample, OrderBookOptions{Groups: []float64{0.01, 0.05, 0.1}}).OnChange(func() { changes++ })
 	})
 	// Bids round down, asks round up.
-	want := []BookLevel{{100.00, 5}, {99.95, 3}, {99.90, 6}}
-	for i, l := range want {
-		if s.cache.bids[i] != l {
-			t.Fatalf("bids %v", s.cache.bids)
+	for _, name := range []string{"Bid 100.00, size 5", "Bid 99.95, size 3", "Bid 99.90, size 6", "Ask 100.05, size 3", "Ask 100.10, size 6"} {
+		if _, ok := tt.Find(name); !ok {
+			t.Fatalf("missing %q in %q", name, tt.Texts())
 		}
 	}
-	if s.cache.asks[0] != (BookLevel{100.05, 3}) || s.cache.asks[1] != (BookLevel{100.10, 6}) {
-		t.Fatalf("asks %v", s.cache.asks)
+	group.Set(0.1)
+	tt.Frame()
+	if _, ok := tt.Find("Bid 99.90, size 9"); !ok || changes != 0 {
+		t.Fatalf("set from outside: %d %q", changes, tt.Texts())
 	}
-	if !tt.HasText("99.95") {
-		t.Fatalf("texts %q", tt.Texts())
+	_ = tt.Click("Group")
+	_ = tt.Click("0.01")
+	if group.Peek() != 0.01 || changes != 1 {
+		t.Fatalf("picked %v changes %d", group.Peek(), changes)
 	}
 }
 
-func TestOrderBookAggregatesOnlyOnChange(t *testing.T) {
-	var s OrderBookState
-	book := orderBookSample()
-	tt := tradingTester(core.GreenUp, 400, 500, func(c *ui.Context) { OrderBook(c, &s, book, OrderBookOptions{}) })
-	first := &s.cache.bids[0]
+func TestOrderBookFollowsBook(t *testing.T) {
+	book := ui.NewSignalFunc(orderBookSample(), nil)
+	tt := tradingTester(t, core.GreenUp, 400, 500, func() { OrderBook(ui.NewSignal(0.0), book.Get, OrderBookOptions{}) })
+	next := orderBookSample()
+	next.Bids[0].Size = 9
+	book.Set(next)
 	tt.Frame()
-	if &s.cache.bids[0] != first {
-		t.Fatal("regrouped without a change")
-	}
-	book.Bids[0].Size = 9
-	book.Version++
-	tt.Frame()
-	if s.cache.bids[0].Size != 9 {
-		t.Fatal("version change ignored")
+	if _, ok := tt.Find("Bid 100.00, size 9"); !ok {
+		t.Fatalf("new book ignored: %q", tt.Texts())
 	}
 }
 
 func TestOrderBookDisabledAndBadGroup(t *testing.T) {
-	var s OrderBookState
 	clicked := false
-	tt := tradingTester(core.GreenUp, 400, 500, func(c *ui.Context) {
-		_, _, clicked = OrderBook(c, &s, orderBookSample(), OrderBookOptions{Disabled: true}).Clicked()
+	tt := tradingTester(t, core.GreenUp, 400, 500, func() {
+		OrderBook(ui.NewSignal(0.0), orderBookSample, OrderBookOptions{OnClick: func(float64, OrderSide) { clicked = true }}).Disabled(true)
 	})
 	_ = tt.Click("Bid 100.00, size 5")
 	if clicked {
 		t.Fatal("disabled book clicked")
 	}
-	defer func() {
-		if recover() == nil {
-			t.Fatal("off-tick group accepted")
-		}
-	}()
-	bad := OrderBookState{Group: 0.015}
-	tradingTester(core.GreenUp, 100, 100, func(c *ui.Context) {
-		OrderBook(c, &bad, orderBookSample(), OrderBookOptions{Groups: []float64{0.015}})
+	marketsPanic(t, func() {
+		OrderBook(ui.NewSignal(0.015), orderBookSample, OrderBookOptions{Groups: []float64{0.015}})
 	})
 }
 
 func TestOrderBookSnapshot(t *testing.T) {
-	snapshot(t, "order_book", 320, 420, func(c *ui.Context) {
-		ui.Column(c).Padding(16).Children(func() {
-			s := ui.Local(c.Root(), "snap", func() OrderBookState { return OrderBookState{} })
-			OrderBook(c, s, orderBookSample(), OrderBookOptions{Depth: 4, Groups: []float64{0.01, 0.05}})
+	group := ui.NewSignal(0.0)
+	snapshot(t, "order_book", 320, 420, func() {
+		ui.Column().Style(s.Padding(16)).Children(func() {
+			OrderBook(group, orderBookSample, OrderBookOptions{Depth: 4, Groups: []float64{0.01, 0.05}})
 		})
 	})
 }
 
 // A 100,000-level book builds only the shown depth.
 func TestOrderBookLargeBook(t *testing.T) {
-	var s OrderBookState
 	book := OrderBookData{}
 	for i := range 100_000 {
 		book.Bids = append(book.Bids, BookLevel{Price: 1000 - float64(i)/100, Size: 1})
 		book.Asks = append(book.Asks, BookLevel{Price: 1000.01 + float64(i)/100, Size: 1})
 	}
-	tt := tradingTester(core.GreenUp, 400, 900, func(c *ui.Context) { OrderBook(c, &s, book, OrderBookOptions{}) })
+	tt := tradingTester(t, core.GreenUp, 400, 900, func() {
+		OrderBook(ui.NewSignal(0.0), func() OrderBookData { return book }, OrderBookOptions{})
+	})
 	if n := len(tt.Texts()); n > 80 {
 		t.Fatalf("built %d texts", n)
 	}
-	if len(s.cache.bids) != 100_000 || s.cache.bids[0].Price != 1000 {
-		t.Fatalf("bids %d", len(s.cache.bids))
+	if !tt.HasText("1,000.00") {
+		t.Fatalf("best bid missing: %q", tt.Texts())
 	}
 }

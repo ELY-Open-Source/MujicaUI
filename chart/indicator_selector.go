@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package chart
 
 import (
@@ -8,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -17,104 +16,161 @@ import (
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
-// IndicatorSelectorOptions configure an IndicatorSelector.
-type IndicatorSelectorOptions struct {
-	Disabled bool
-}
-
 // IndicatorSelector searches, adds, removes, and configures chart indicators.
-func IndicatorSelector(c *ui.Context, overlays *[]IndicatorOverlay, panes *IndicatorPanes, opts IndicatorSelectorOptions) core.ChoiceResult {
+func IndicatorSelector(overlays *ui.Signal[[]IndicatorOverlay], panes *ui.Signal[IndicatorPanes]) ui.Element {
 	if overlays == nil || panes == nil {
 		panic("mujica: IndicatorSelector needs overlays and panes")
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	changed := false
-	box := ui.Row(c).Disabled(opts.Disabled)
-	box.Children(func() {
-		open := ui.Local(box, "indicator_selector.open", func() bool { return false })
-		query := ui.Local(box, "indicator_selector.query", func() string { return "" })
-		if box.IsDisabled() {
-			*open = false
+	k, u := core.Tokens(), core.Density().Unit()
+	height := core.Density().ControlHeight()
+	caption := core.FontSize(theme.CaptionSize)
+	open, query := ui.NewSignal(false), ui.NewSignal("")
+	words := indicatorWords{core.Msg("indicator_selector.title"), core.Msg("indicator_selector.search"), core.Msg("indicator_selector.available"),
+		core.Msg("indicator_selector.pane"), core.Msg("indicator_selector.overlay"), core.Msg("indicator_selector.add"), core.Msg("indicator_selector.add_named"),
+		core.Msg("indicator_selector.none"), core.Msg("indicator_selector.active"), core.Msg("indicator_pane.remove")}
+	button := core.Msg("indicator_selector.button")
+	count := func() int { return len(overlays.Get()) + len(panes.Get().Panes) }
+	box := ui.Row()
+	muted := s.Of(s.FontSize(caption), s.TextColor(k.TextMuted))
+	return box.Children(func() {
+		trigger := input.Button(func() string { return fmt.Sprintf(button, count()) }, func() { open.Set(!open.Peek()) },
+			input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Secondary }, Icon: func() *ui.SVG { return icons.Must("plus") }})
+		popover := func(content func()) {
+			overlay.Popover(trigger, open, overlay.PopoverOptions{Title: func() string { return words.title }, Width: 340}, content)
 		}
-		label := fmt.Sprintf(core.Msg(c, "indicator_selector.button"), len(*overlays)+len(panes.Panes))
-		trigger := input.Button(c, label, input.ButtonOptions{Variant: input.Secondary, Icon: icons.Must("plus")})
-		if trigger.Clicked() {
-			*open = !*open
-		}
-		overlay.Popover(c, trigger, open, overlay.PopoverOptions{Title: core.Msg(c, "indicator_selector.title"), Width: 340}, func() {
-			input.TextInput(c, query, input.TextInputOptions{Placeholder: core.Msg(c, "indicator_selector.search"), Label: core.Msg(c, "indicator_selector.search"), Clearable: true})
-			ui.Text(c, core.Msg(c, "indicator_selector.available")).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted).Margin(u, 0, 0, 0)
-			found := 0
-			for kind := IndicatorMA; kind <= IndicatorOBV; kind++ {
-				name := kind.String()
-				if q := strings.TrimSpace(*query); q != "" && !strings.Contains(strings.ToLower(name), strings.ToLower(q)) {
-					continue
-				}
-				found++
-				ui.Row(c.Key(name)).AlignItems(ui.Center).Gap(u * 2).MinHeight(core.Density(c).ControlHeight()).Children(func() {
-					ui.Text(c, name).FontWeight(600).Width(56)
-					where := "indicator_selector.pane"
-					if indicatorInfo[kind].overlay {
-						where = "indicator_selector.overlay"
+		content := func() {
+			input.TextInput(query, input.TextInputOptions{Placeholder: words.search, Label: words.search, Clearable: true})
+			ui.Text(words.available).Style(muted, s.Margin(u, 0, 0, 0))
+			found := func() []IndicatorKind {
+				q := strings.ToLower(strings.TrimSpace(query.Get()))
+				var out []IndicatorKind
+				for kind := IndicatorMA; kind <= IndicatorOBV; kind++ {
+					if strings.Contains(strings.ToLower(kind.String()), q) {
+						out = append(out, kind)
 					}
-					ui.Text(c, core.Msg(c, where)).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted).Grow(1)
-					if input.Button(c, core.Msg(c, "indicator_selector.add"), input.ButtonOptions{Variant: input.Ghost, Label: fmt.Sprintf(core.Msg(c, "indicator_selector.add_named"), name)}).Clicked() {
-						if indicatorInfo[kind].overlay {
-							*overlays = append(slices.Clone(*overlays), IndicatorOverlay{Kind: kind, Params: kind.DefaultParams()})
+				}
+				return out
+			}
+			ui.For(found, func(kind IndicatorKind) IndicatorKind { return kind }, func(kind IndicatorKind) {
+				name, info := kind.String(), indicatorInfo[kind]
+				ui.Row().Style(s.Align(s.Center), s.Gap(u*2), s.MinHeight(height)).Children(func() {
+					ui.Text(name).Style(s.FontWeight(600), s.Width(56))
+					where := words.pane
+					if info.overlay {
+						where = words.overlay
+					}
+					ui.Text(where).Style(muted, s.Grow(1))
+					input.Button(words.add, func() {
+						if info.overlay {
+							overlays.Set(append(slices.Clone(overlays.Peek()), IndicatorOverlay{Kind: kind, Params: kind.DefaultParams()}))
 						} else {
-							panes.Panes = append(slices.Clone(panes.Panes), IndicatorPaneSpec{Kind: kind, Params: kind.DefaultParams()})
+							next := panes.Peek()
+							next.Panes = append(slices.Clone(next.Panes), IndicatorPaneSpec{Kind: kind, Params: kind.DefaultParams()})
+							panes.Set(next)
 						}
-						changed = true
 						slog.Debug("mujica: indicator_selector add", "kind", name)
-					}
+						box.SetChanged()
+					}, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Ghost }, Label: fmt.Sprintf(words.addNamed, name)})
 				})
-			}
-			if found == 0 {
-				ui.Text(c, core.Msg(c, "indicator_selector.none")).TextColor(k.TextMuted)
-			}
-			if len(*overlays)+len(panes.Panes) == 0 {
-				return
-			}
-			ui.Text(c, core.Msg(c, "indicator_selector.active")).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted).Margin(u*2, 0, 0, 0)
-			remove := -1
-			for i := range *overlays {
-				if indicatorSelectorActive(c, u, fmt.Sprint("o", i), (*overlays)[i].Kind, &(*overlays)[i].Params, &changed) {
-					remove = i
-				}
-			}
-			if remove >= 0 {
-				*overlays = slices.Delete(slices.Clone(*overlays), remove, remove+1)
-				changed = true
-			}
-			remove = -1
-			for i := range panes.Panes {
-				if indicatorSelectorActive(c, u, fmt.Sprint("p", i), panes.Panes[i].Kind, &panes.Panes[i].Params, &changed) {
-					remove = i
-				}
-			}
-			if remove >= 0 {
-				panes.Panes = slices.Delete(slices.Clone(panes.Panes), remove, remove+1)
-				changed = true
-			}
-		})
+			})
+			ui.Show(func() bool { return len(found()) == 0 }, func() { ui.Text(words.none).Style(s.TextColor(k.TextMuted)) })
+			ui.Show(func() bool { return count() > 0 }, func() {
+				ui.Text(words.active).Style(muted, s.Margin(u*2, 0, 0, 0))
+				indicatorSelectorOverlays(box, overlays, words.remove, u)
+				indicatorSelectorPanes(box, panes, words.remove, u)
+			})
+		}
+		core.CloseBlocked(trigger, open, nil, func() { popover(content) })
 	})
-	return core.NewChoiceResult(box, changed)
 }
 
-// indicatorSelectorActive edits parameters and reports removal of an indicator.
-func indicatorSelectorActive(c *ui.Context, u float32, key string, kind IndicatorKind, params *[]float64, changed *bool) bool {
-	removed := false
-	ui.Row(c.Key(key)).AlignItems(ui.Center).Gap(u * 2).Wrap().Children(func() {
-		ui.Text(c, kind.String()).FontWeight(600).Width(56)
-		if len(kind.DefaultParams()) > 0 && IndicatorParamsField(c, kind, params).Changed() {
-			*changed = true
+type indicatorWords struct{ title, search, available, pane, overlay, add, addNamed, none, active, remove string }
+
+// indicatorKeys names each indicator by kind and its place among its kind.
+func indicatorKeys(kinds []IndicatorKind) []string {
+	seen := map[IndicatorKind]int{}
+	out := make([]string, len(kinds))
+	for i, k := range kinds {
+		out[i] = fmt.Sprintf("%s#%d", k, seen[k])
+		seen[k]++
+	}
+	return out
+}
+
+func indicatorSelectorOverlays(box ui.Element, overlays *ui.Signal[[]IndicatorOverlay], remove string, u float32) {
+	keys := func() []string {
+		var kinds []IndicatorKind
+		for _, o := range overlays.Get() {
+			kinds = append(kinds, o.Kind)
 		}
-		ui.Spacer(c)
-		if core.IconAction(c, icons.Must("x"), fmt.Sprintf(core.Msg(c, "indicator_pane.remove"), indicatorName(kind, *params))).Clicked() {
-			removed = true
-			slog.Debug("mujica: indicator_selector remove", "kind", kind)
-		}
+		return indicatorKeys(kinds)
+	}
+	ui.For(keys, func(key string) string { return key }, func(key string) {
+		at := func() int { return slices.Index(ui.Untrack(keys), key) }
+		o := ui.Untrack(overlays.Get)[at()]
+		indicatorSelectorActive(box, u, remove, o.Kind, func() []float64 {
+			if i := slices.Index(keys(), key); i >= 0 {
+				return overlays.Get()[i].Params
+			}
+			return o.Params
+		}, func(p []float64) {
+			next := slices.Clone(overlays.Peek())
+			next[at()].Params = p
+			overlays.Set(next)
+		}, func() {
+			i := at()
+			overlays.Set(slices.Delete(slices.Clone(overlays.Peek()), i, i+1))
+		})
 	})
-	return removed
+}
+
+func indicatorSelectorPanes(box ui.Element, panes *ui.Signal[IndicatorPanes], remove string, u float32) {
+	keys := func() []string {
+		var kinds []IndicatorKind
+		for _, p := range panes.Get().Panes {
+			kinds = append(kinds, p.Kind)
+		}
+		return indicatorKeys(kinds)
+	}
+	ui.For(keys, func(key string) string { return key }, func(key string) {
+		at := func() int { return slices.Index(ui.Untrack(keys), key) }
+		spec := ui.Untrack(panes.Get).Panes[at()]
+		edit := func(f func(list []IndicatorPaneSpec, i int) []IndicatorPaneSpec) {
+			next, i := panes.Peek(), at()
+			next.Panes = f(slices.Clone(next.Panes), i)
+			panes.Set(next)
+		}
+		indicatorSelectorActive(box, u, remove, spec.Kind, func() []float64 {
+			if i := slices.Index(keys(), key); i >= 0 {
+				return panes.Get().Panes[i].Params
+			}
+			return spec.Params
+		}, func(p []float64) {
+			edit(func(list []IndicatorPaneSpec, i int) []IndicatorPaneSpec { list[i].Params = p; return list })
+		}, func() {
+			edit(func(list []IndicatorPaneSpec, i int) []IndicatorPaneSpec { return slices.Delete(list, i, i+1) })
+		})
+	})
+}
+
+// indicatorSelectorActive edits the parameters of one indicator and removes it.
+func indicatorSelectorActive(box ui.Element, u float32, remove string, kind IndicatorKind, params func() []float64, set func([]float64), drop func()) {
+	ui.Row().Style(s.Align(s.Center), s.Gap(u*2), s.Wrap(true)).Children(func() {
+		ui.Text(kind.String()).Style(s.FontWeight(600), s.Width(56))
+		if len(kind.DefaultParams()) > 0 {
+			own := ui.NewSignalFunc(ui.Untrack(params), slices.Equal[[]float64])
+			ui.Watch(func() string { return fmt.Sprint(params()) }, func(string, string) { own.Set(ui.Untrack(params)) })
+			field := IndicatorParamsField(kind, own)
+			field.OnChange(func() {
+				set(own.Peek())
+				box.SetChanged()
+			})
+		}
+		ui.Spacer()
+		core.IconAction(icons.Must("x"), func() string { return fmt.Sprintf(remove, indicatorName(kind, indicatorParams(kind, params()))) }, func() {
+			slog.Debug("mujica: indicator_selector remove", "kind", kind)
+			drop()
+			box.SetChanged()
+		})
+	})
 }

@@ -1,23 +1,17 @@
-//go:build mujica_old
-
 package git
 
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 func TestBranchSelectorSearchAndChoose(t *testing.T) {
-	sel, changes := "main", 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if BranchSelector(c, &sel, branchSample(), BranchSelectorOptions{}).Changed() {
-			changes++
-		}
-	}, 600, 500)
+	sel, changes := ui.NewSignal("main"), 0
+	tt := show(t, 600, 500, func() {
+		BranchSelector(sel, branchSample(), BranchSelectorOptions{}).OnChange(func() { changes++ })
+	})
 	if err := tt.Click("Branch: main"); err != nil {
 		t.Fatal(err)
 	}
@@ -29,15 +23,15 @@ func TestBranchSelectorSearchAndChoose(t *testing.T) {
 		t.Fatalf("filter: %q", tt.Texts())
 	}
 	tt.Key(0, ui.KeyEnter)
-	if sel != "origin/release" || changes != 1 || tt.HasText("Remote") {
-		t.Fatalf("Enter chose %q changes %d", sel, changes)
+	if sel.Peek() != "origin/release" || changes != 1 || tt.HasText("Remote") {
+		t.Fatalf("Enter chose %q changes %d", sel.Peek(), changes)
 	}
 	_ = tt.Click("Branch: origin/release")
 	tt.Key(0, ui.KeyDown)
 	tt.Key(0, ui.KeyDown)
 	tt.Key(0, ui.KeyEnter)
-	if sel != "fix/blame" {
-		t.Fatalf("arrows chose %q", sel)
+	if sel.Peek() != "fix/blame" {
+		t.Fatalf("arrows chose %q", sel.Peek())
 	}
 	_ = tt.Click("Branch: fix/blame")
 	tt.Key(0, ui.KeyEscape)
@@ -47,25 +41,21 @@ func TestBranchSelectorSearchAndChoose(t *testing.T) {
 }
 
 func TestBranchSelectorCreateAndDisabled(t *testing.T) {
-	sel, created, disabled := "main", "", false
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		r := BranchSelector(c, &sel, branchSample(), BranchSelectorOptions{AllowCreate: true, Disabled: disabled})
-		if name, ok := r.Created(); ok {
-			created = name
-		}
-	}, 600, 500)
+	sel, created, disabled := ui.NewSignal("main"), "", ui.NewSignal(false)
+	tt := show(t, 600, 500, func() {
+		BranchSelector(sel, branchSample(), BranchSelectorOptions{AllowCreate: true, OnCreate: func(name string) { created = name }}).Disabled(disabled.Get)
+	})
 	_ = tt.Click("Branch: main")
 	tt.Type("feature/new")
 	if !tt.HasText("Create branch “feature/new”") {
 		t.Fatalf("create row: %q", tt.Texts())
 	}
 	tt.Key(0, ui.KeyEnter)
-	if created != "feature/new" || sel != "main" {
-		t.Fatalf("created %q sel %q", created, sel)
+	if created != "feature/new" || sel.Peek() != "main" {
+		t.Fatalf("created %q sel %q", created, sel.Peek())
 	}
 	_ = tt.Click("Branch: main")
-	disabled = true
+	disabled.Set(true)
 	tt.Frame()
 	if tt.HasText("Local") {
 		t.Fatal("popup stayed open on a disabled selector")
@@ -76,11 +66,20 @@ func TestBranchSelectorCreateAndDisabled(t *testing.T) {
 	}
 }
 
+func TestBranchSelectorFollows(t *testing.T) {
+	sel := ui.NewSignal("main")
+	tt := show(t, 600, 200, func() { BranchSelector(sel, branchSample(), BranchSelectorOptions{}) })
+	sel.Set("fix/blame")
+	tt.Frame()
+	if _, ok := tt.Find("Branch: fix/blame"); !ok || !tt.HasText("fix/blame") {
+		t.Fatalf("look did not follow: %q", tt.Texts())
+	}
+}
+
 func TestBranchSelectorSnapshot(t *testing.T) {
-	snapshotAfter(t, "branch_selector", 420, 420, func(c *ui.Context) {
-		sel := ui.Local(c.Root(), "sel", func() string { return "main" })
-		ui.Column(c).Padding(16).AlignItems(ui.Start).Children(func() {
-			BranchSelector(c, sel, branchSample(), BranchSelectorOptions{AllowCreate: true})
+	snapshotAfter(t, "branch_selector", 420, 420, func() {
+		ui.Column().Style(s.Padding(16), s.Align(s.Start)).Children(func() {
+			BranchSelector(ui.NewSignal("main"), branchSample(), BranchSelectorOptions{AllowCreate: true})
 		})
 	}, func(tt *ui.Tester) {
 		_ = tt.Click("Branch: main")

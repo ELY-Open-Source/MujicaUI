@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package chart
 
 import (
@@ -8,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -110,7 +109,7 @@ type VolumeProfileOptions struct {
 }
 
 // VolumeProfile draws volume distribution, value area, and POC.
-func VolumeProfile(c *ui.Context, bins []ProfileBin, opts VolumeProfileOptions) ChartResult {
+func VolumeProfile[V ui.ListValue[ProfileBin]](bins V, opts VolumeProfileOptions) ui.Element {
 	frac := opts.ValueArea
 	if frac == 0 {
 		frac = 0.7
@@ -119,8 +118,26 @@ func VolumeProfile(c *ui.Context, bins []ProfileBin, opts VolumeProfileOptions) 
 		panic("mujica: VolumeProfile ValueArea must be in (0, 1]")
 	}
 	dec := core.PriceDecimals("VolumeProfile", opts.Decimals)
-	ch := NewChart(c, opts.Frame)
-	k := core.Tokens(c)
+	ch := NewChart(opts.Frame)
+	return ch.Build(volumeProfileSpec(ch, core.List[ProfileBin](bins), frac, dec, new(int)))
+}
+
+// volumeProfileSpec is the chart of followed bins; drawn counts the bins painted.
+func volumeProfileSpec(ch *chart, list func() []ProfileBin, frac float64, dec int, drawn *int) func() ChartSpec {
+	k := core.Tokens()
+	size := core.FontSize(theme.CaptionSize)
+	volume := core.Msg("candlestick_chart.volume")
+	names := map[string]string{}
+	for _, key := range []string{"volume_profile.value_area", "volume_profile.other", "volume_profile.poc", "volume_profile.vah", "volume_profile.val"} {
+		names[key] = core.Msg(key)
+	}
+	return func() ChartSpec {
+		bins := list()
+		return volumeProfileMarks(ch, bins, frac, dec, drawn, k, size, volume, names)
+	}
+}
+
+func volumeProfileMarks(ch *chart, bins []ProfileBin, frac float64, dec int, drawn *int, k theme.Tokens, size float32, volume string, names map[string]string) ChartSpec {
 	va := ChartMemo(ch, "va", [2]any{ChartID(bins), frac}, func() [4]float64 {
 		vmax := 0.0
 		for i, b := range bins {
@@ -137,9 +154,7 @@ func VolumeProfile(c *ui.Context, bins []ProfileBin, opts VolumeProfileOptions) 
 	})
 	poc, vlo, vhi, vmax := int(va[0]), int(va[1]), int(va[2]), va[3]
 	inArea, outArea := k.AccentText, k.TextMuted
-	keys := []ChartLegendItem{{Name: core.Msg(c, "volume_profile.value_area"), Color: inArea, Shape: 1}, {Name: core.Msg(c, "volume_profile.other"), Color: outArea, Shape: 4}}
-	drawn := ui.Local(ch.Res.Element, "mujica.profile.drawn", func() int { return 0 })
-	size := core.FontSize(c, theme.CaptionSize)
+	keys := []ChartLegendItem{{Name: names["volume_profile.value_area"], Color: inArea, Shape: 1}, {Name: names["volume_profile.other"], Color: outArea, Shape: 4}}
 	geom := func(r ui.Rect) (ui.Rect, internal.Linear, internal.Linear) {
 		plot := ChartInset(r, 60, 26)
 		return plot, internal.Linear{D0: 0, D1: max(vmax, 1), R0: float64(plot.X), R1: float64(plot.X + plot.W)},
@@ -154,7 +169,7 @@ func VolumeProfile(c *ui.Context, bins []ProfileBin, opts VolumeProfileOptions) 
 	}
 	spec.Pick = func(r ui.Rect, x, y float32) int {
 		plot, _, ys := geom(r)
-		if !plot.Contains(x, y) {
+		if !plot.Contains(ui.Point{X: x, Y: y}) {
 			return -1
 		}
 		v := ys.Invert(y)
@@ -166,12 +181,12 @@ func VolumeProfile(c *ui.Context, bins []ProfileBin, opts VolumeProfileOptions) 
 	}
 	spec.Readout = func(i int) string {
 		b := bins[i]
-		parts := []string{core.PriceUngrouped(b.Low, dec) + "–" + core.PriceUngrouped(b.High, dec), core.Msg(c, "candlestick_chart.volume") + " " + data.StatisticFormat(b.Volume, 0)}
+		parts := []string{core.PriceUngrouped(b.Low, dec) + "–" + core.PriceUngrouped(b.High, dec), volume + " " + data.StatisticFormat(b.Volume, 0)}
 		if i == poc {
-			parts = append(parts, core.Msg(c, "volume_profile.poc"))
+			parts = append(parts, names["volume_profile.poc"])
 		}
 		if i >= vlo && i <= vhi {
-			parts = append(parts, core.Msg(c, "volume_profile.value_area"))
+			parts = append(parts, names["volume_profile.value_area"])
 		}
 		return strings.Join(parts, " · ")
 	}
@@ -198,21 +213,42 @@ func VolumeProfile(c *ui.Context, bins []ProfileBin, opts VolumeProfileOptions) 
 			if i >= vlo && i <= vhi {
 				p.Fill(bar, inArea, 0)
 			} else {
-				p.Stroke(bar, outArea, 0, 1)
+				p.Border(bar, outArea, 1, 0)
 			}
 			if i == active {
-				p.Stroke(ui.Rect{X: bar.X - 1, Y: bar.Y - 1, W: bar.W + 2, H: bar.H + 2}, k.Text, 0, 1.5)
+				p.Border(ui.Rect{X: bar.X - 1, Y: bar.Y - 1, W: bar.W + 2, H: bar.H + 2}, k.Text, 1.5, 0)
 			}
 		}
 		for _, line := range []struct {
 			v   float64
 			key string
 		}{{(bins[poc].Low + bins[poc].High) / 2, "volume_profile.poc"}, {bins[vhi].High, "volume_profile.vah"}, {bins[vlo].Low, "volume_profile.val"}} {
-			y := internal.Snap(p, ys.Map(line.v))
+			y := chartSnap(p, ys.Map(line.v))
 			p.Line(plot.X, y, plot.X+plot.W, y, 1, k.Warning)
-			mktTag(p, plot.X+plot.W, y, core.Msg(c, line.key)+" "+core.PriceUngrouped(line.v, dec), size, k.Warning, k.Surface)
+			mktTag(p, plot.X+plot.W, y, names[line.key]+" "+core.PriceUngrouped(line.v, dec), size, k.Warning, k.Surface)
 		}
 	}
-	res, _ := ch.Build(spec)
-	return res
+	return spec
+}
+
+// mktTag centers a price label on the right edge.
+func mktTag(p *ui.Painter, right, y float32, str string, size float32, fg, bg s.Color) {
+	l := p.ShapeText(str, s.FontSize(size), 0)
+	b := ui.Rect{X: right - l.Width - 8, Y: y - l.Height/2 - 2, W: l.Width + 8, H: l.Height + 4}
+	p.Fill(b, bg, theme.ControlRadius)
+	p.Border(b, fg, 1, theme.ControlRadius)
+	p.Text(l, b.X+4, b.Y+2, fg)
+}
+
+// volumeShort writes a volume tick as 1.2K, 3M or 4B.
+func volumeShort(v, step float64) string {
+	for _, u := range []struct {
+		div  float64
+		unit string
+	}{{1e9, "B"}, {1e6, "M"}, {1e3, "K"}} {
+		if math.Abs(v) >= u.div {
+			return internal.FormatTick(v/u.div, step/u.div) + u.unit
+		}
+	}
+	return internal.FormatTick(v, step)
 }

@@ -1,27 +1,18 @@
-//go:build mujica_old
-
 package account
 
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestUserMenuStatusSettingsSignOut(t *testing.T) {
-	status := UserStatusOnline
+	status := ui.NewSignal(UserStatusOnline)
 	var changes, settings, leaves int
-	tt := accountTester(500, 400, func(c *ui.Context) {
-		r := UserMenu(c, &status, UserMenuOptions{Name: "Sakiko Togawa", Email: "sakiko@court"})
-		if r.StatusChanged() {
-			changes++
-		}
-		if r.Settings() {
-			settings++
-		}
-		if r.SignOut() {
-			leaves++
-		}
+	tt := accountTester(t, 500, 400, func() {
+		UserMenu(status, UserMenuOptions{Name: "Sakiko Togawa", Email: "sakiko@court",
+			OnSettings: func() { settings++ }, OnSignOut: func() { leaves++ }}).OnChange(func() { changes++ })
 	})
 	if err := tt.Click("Sakiko Togawa, Online"); err != nil {
 		t.Fatal(err)
@@ -30,8 +21,8 @@ func TestUserMenuStatusSettingsSignOut(t *testing.T) {
 		t.Fatalf("header: %q", tt.Texts())
 	}
 	_ = tt.Click("Do not disturb")
-	if status != UserStatusBusy || changes != 1 {
-		t.Fatalf("status %v", status)
+	if status.Peek() != UserStatusBusy || changes != 1 {
+		t.Fatalf("status %v", status.Peek())
 	}
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyDown)
@@ -41,38 +32,41 @@ func TestUserMenuStatusSettingsSignOut(t *testing.T) {
 	if settings != 1 || leaves != 1 {
 		t.Fatalf("settings %d sign out %d", settings, leaves)
 	}
+	status.Set(UserStatusAway)
+	tt.Frame()
+	if _, ok := tt.Find("Sakiko Togawa, Away"); !ok || changes != 1 {
+		t.Fatalf("outside set: %d %q", changes, tt.Texts())
+	}
 }
 
 func TestUserMenuSnapshot(t *testing.T) {
-	snapshot(t, "user_menu", 220, 90, func(c *ui.Context) {
-		ui.Row(c).Padding(20).Gap(16).Children(func() {
-			for s := UserStatusOnline; s <= UserStatusInvisible; s++ {
-				st := s
-				ui.Box(c.Key(int(s))).Children(func() { UserMenu(c, &st, UserMenuOptions{Name: "Sakiko Togawa"}) })
+	snapshot(t, "user_menu", 220, 90, func() {
+		ui.Row().Style(s.Padding(20), s.Gap(16)).Children(func() {
+			for v := UserStatusOnline; v <= UserStatusInvisible; v++ {
+				UserMenu(ui.NewSignal(v), UserMenuOptions{Name: "Sakiko Togawa"})
 			}
 		})
 	})
 }
 
 func TestUserMenuDisabledAndInvalidStatus(t *testing.T) {
-	status, disabled, actions := UserStatusOnline, false, 0
-	tt := accountTester(600, 500, func(c *ui.Context) {
-		ui.Column(c).Disabled(disabled).Children(func() {
-			r := UserMenu(c, &status, UserMenuOptions{Name: "User"})
-			if r.StatusChanged() || r.Settings() || r.SignOut() {
-				actions++
-			}
+	status, disabled, actions := ui.NewSignal(UserStatusOnline), ui.NewSignal(false), 0
+	act := func() { actions++ }
+	tt := accountTester(t, 600, 500, func() {
+		ui.Column().Disabled(disabled.Get).Children(func() {
+			UserMenu(status, UserMenuOptions{Name: "User", OnSettings: act, OnSignOut: act}).OnChange(act)
 		})
 	})
 	if err := tt.Click("User, Online"); err != nil {
 		t.Fatal(err)
 	}
-	disabled = true
+	disabled.Set(true)
+	tt.Frame()
 	tt.Key(0, ui.KeyDown)
 	tt.Key(0, ui.KeyEnter)
-	if status != UserStatusOnline || actions != 0 || tt.HasText("Sign out") {
+	if status.Peek() != UserStatusOnline || actions != 0 || tt.HasText("Sign out") {
 		t.Fatal("disabled user menu acts")
 	}
-	status = UserStatus(99)
-	accountPanics(t, func(c *ui.Context) { UserMenu(c, &status, UserMenuOptions{Name: "User"}) })
+	bad := ui.NewSignal(UserStatus(99))
+	accountPanics(t, func() { UserMenu(bad, UserMenuOptions{Name: "User"}) })
 }

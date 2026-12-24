@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package code
 
 import (
@@ -42,9 +40,10 @@ type TerminalState struct {
 	selOn    bool
 	matches  []terminalMatch
 	current  int
-	version  int
-	shaped   map[string][]ui.Glyph
-	preedit  string
+	// version follows the text and the view, marks the search highlights.
+	version, marks ui.Signal[int]
+	shaped         map[string][]ui.Glyph
+	preedit        string
 }
 
 type terminalMatch struct {
@@ -52,9 +51,12 @@ type terminalMatch struct {
 	n   int
 }
 
+// changed wakes what shows the state.
+func (s *TerminalState) changed() { s.version.Set(s.version.Peek() + 1) }
+
 func (s *TerminalState) init() {
 	if s.screen == nil {
-		s.Resize(80, 24)
+		s.resize(80, 24)
 	}
 	if s.limit == 0 {
 		s.limit = 1000
@@ -72,6 +74,11 @@ func (s *TerminalState) Cursor() (col, row int) { return s.cx, s.cy }
 
 // Resize sets the grid size, keeping the cursor in view.
 func (s *TerminalState) Resize(cols, rows int) {
+	s.resize(cols, rows)
+	s.changed()
+}
+
+func (s *TerminalState) resize(cols, rows int) {
 	if cols < 1 || rows < 1 {
 		panic("mujica: TerminalState size must be at least 1×1")
 	}
@@ -97,7 +104,6 @@ func (s *TerminalState) Resize(cols, rows int) {
 	}
 	s.cols, s.rows = cols, rows
 	s.cx, s.cy = min(s.cx, cols-1), min(max(s.cy, 0), rows-1)
-	s.version++
 }
 
 // Write feeds PTY output; call it on the UI thread.
@@ -112,7 +118,7 @@ func (s *TerminalState) Write(data string) {
 			n, ok := s.escape(data[i:])
 			if !ok {
 				s.pending = data[i:]
-				s.version++
+				s.changed()
 				return
 			}
 			i += n
@@ -136,7 +142,7 @@ func (s *TerminalState) Write(data string) {
 			i += n
 		}
 	}
-	s.version++
+	s.changed()
 }
 
 func (s *TerminalState) put(r rune) {
@@ -307,6 +313,7 @@ func (s *TerminalState) Select(a, b TerminalPos) {
 		a, b = b, a
 	}
 	s.sel, s.selOn = [2]TerminalPos{a, b}, true
+	s.changed()
 }
 
 // Selection returns the selected text, lines joined by newlines.
@@ -346,6 +353,7 @@ func (s *TerminalState) selected(p TerminalPos) bool {
 func (s *TerminalState) ScrollBack(n int) {
 	s.init()
 	s.offset = max(0, min(s.offset+n, len(s.back)))
+	s.changed()
 }
 
 // Offset returns how many lines the view is scrolled back.

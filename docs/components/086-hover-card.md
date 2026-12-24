@@ -7,14 +7,13 @@
 ## 最小示例
 
 ```go
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	b := input.Button(c, "Lady Sakiko", input.ButtonOptions{Variant: input.Ghost})
-	overlay.HoverCard(c, b, overlay.HoverCardOptions{}, func() {
-		ui.Text(c, "Keyboardist of the court.")
+view := func() {
+	b := input.Button("Lady Sakiko", func() { fmt.Println("profile") }, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Ghost }})
+	overlay.HoverCard(b, overlay.HoverCardOptions{}, func() {
+		ui.Text("Keyboardist of the court.")
 	})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 签名：`func HoverCard(c *ui.Context, anchor ui.Element, opts HoverCardOptions, content func()) ui.Element`，返回卡片，未显示时为 nil。

@@ -1,50 +1,72 @@
-//go:build mujica_old
-
 package finance
 
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
-func optionChainTester(s *OptionChainState, strikes []OptionStrike, opts OptionChainOptions, got *OptionChainView) *ui.Tester {
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Padding(10).Height(420).Children(func() {
-			v := OptionChain(c, s, []string{"Oct 17", "Nov 21"}, strikes, opts)
-			if v.Changed || v.Submitted || v.ExpiryChanged {
-				*got = v
-			}
+type optionChainProbe struct {
+	state              *ui.Signal[OptionChainState]
+	expiry             string
+	submitted, changes int
+}
+
+func (p *optionChainProbe) tester(t *testing.T, strikes []OptionStrike, spot float64, disabled bool) *ui.Tester {
+	t.Helper()
+	tt := tradingTester(t, core.GreenUp, 780, 440, func() {
+		ui.Column().Style(s.Height(s.Length(420)), s.Width(s.Fill)).Children(func() {
+			OptionChain(p.state, []string{"Oct 17", "Nov 21"}, strikes, OptionChainOptions{Spot: func() float64 { return spot },
+				OnExpiry: func(e string) { p.expiry = e }, OnSubmit: func() { p.submitted++ }}).
+				Disabled(disabled).OnChange(func() { p.changes++ })
 		})
-	}, 780, 440)
+	})
 	// Rows show once the list has been laid out.
+	tt.Frame()
 	tt.Frame()
 	return tt
 }
 
+func newOptionChainProbe() *optionChainProbe {
+	return &optionChainProbe{state: ui.NewSignal(OptionChainState{})}
+}
+
 func TestOptionChainChooseByClickAndKeys(t *testing.T) {
-	var s OptionChainState
-	var got OptionChainView
-	tt := optionChainTester(&s, mktStrikes(), OptionChainOptions{Spot: 100.4}, &got)
-	tt.Frame()
+	p := newOptionChainProbe()
+	tt := p.tester(t, mktStrikes(), 100.4, false)
 	optionChainClick(t, tt, "102.00", OptionPut)
-	if !s.Chosen || s.Strike != 102 || s.Side != OptionPut || !got.Changed {
-		t.Fatalf("state %+v", s)
+	if st := p.state.Peek(); !st.Chosen || st.Strike != 102 || st.Side != OptionPut || p.changes == 0 {
+		t.Fatalf("state %+v", st)
 	}
 	tt.Key(0, ui.KeyLeft)
-	if s.Side != OptionCall || s.Strike != 102 {
-		t.Fatalf("Left kept side %v", s.Side)
+	if st := p.state.Peek(); st.Side != OptionCall || st.Strike != 102 {
+		t.Fatalf("Left kept side %+v", st)
 	}
 	tt.Key(0, ui.KeyDown)
-	if s.Strike != 103 {
-		t.Fatalf("Down chose %v", s.Strike)
+	if p.state.Peek().Strike != 103 {
+		t.Fatalf("Down chose %v", p.state.Peek().Strike)
 	}
 	tt.Key(0, ui.KeyEnter)
-	if !got.Submitted {
-		t.Fatal("Enter did not submit")
+	if p.submitted != 1 {
+		t.Fatalf("Enter submitted %d", p.submitted)
+	}
+	// A double click is two presses on one contract.
+	optionChainClick(t, tt, "101.00", OptionCall)
+	tt.ClickCount(optionChainPoint(t, tt, "101.00", OptionCall), 2)
+	if p.submitted != 2 {
+		t.Fatalf("double click submitted %d", p.submitted)
+	}
+	n := p.changes
+	next := p.state.Peek()
+	next.Strike = 99
+	p.state.Set(next)
+	tt.Frame()
+	tt.Key(0, ui.KeyDown)
+	if p.state.Peek().Strike != 100 || p.changes != n+1 {
+		t.Fatalf("set from outside: %+v changes %d", p.state.Peek(), p.changes-n)
 	}
 }
 
@@ -53,57 +75,48 @@ func TestOptionChainMarksInTheMoneyAndCenters(t *testing.T) {
 	for i := range 300 {
 		strikes = append(strikes, OptionStrike{Strike: float64(i) + 0.5})
 	}
-	var s OptionChainState
-	var got OptionChainView
-	tt := optionChainTester(&s, strikes, OptionChainOptions{Spot: 200}, &got)
-	tt.Frame()
+	tt := newOptionChainProbe().tester(t, strikes, 200, false)
 	if !tt.HasText("200.50") || tt.HasText("Call 5.50") {
 		t.Fatalf("not centered on the spot: %q", tt.Texts())
 	}
 	if n := len(tt.Texts()); n > 400 {
 		t.Fatalf("built %d texts for 300 strikes", n)
 	}
-	if !tt.HasText("Call 199.50: bid 0.00, ask 0.00, last 0.00, in the money") || tt.HasText("Put 199.50: bid 0.00, ask 0.00, last 0.00, in the money") {
-		t.Fatal("in-the-money marks wrong")
+	if _, ok := tt.Find("Call 199.50: bid 0.00, ask 0.00, last 0.00, in the money"); !ok {
+		t.Fatal("call not marked")
+	}
+	if _, ok := tt.Find("Put 199.50: bid 0.00, ask 0.00, last 0.00, in the money"); ok {
+		t.Fatal("put marked")
 	}
 }
 
 func TestOptionChainExpiryAndDisabled(t *testing.T) {
-	var s OptionChainState
-	var got OptionChainView
-	tt := optionChainTester(&s, mktStrikes(), OptionChainOptions{Spot: 100}, &got)
+	p := newOptionChainProbe()
+	tt := p.tester(t, mktStrikes(), 100, false)
 	_ = tt.Click("Oct 17")
 	_ = tt.Click("Nov 21")
-	if s.Expiry != "Nov 21" || !got.ExpiryChanged {
-		t.Fatalf("expiry %q", s.Expiry)
+	if p.state.Peek().Expiry != "Nov 21" || p.expiry != "Nov 21" {
+		t.Fatalf("expiry %q", p.state.Peek().Expiry)
 	}
-	var d OptionChainState
-	got = OptionChainView{}
-	tt = optionChainTester(&d, mktStrikes(), OptionChainOptions{Spot: 100, Disabled: true}, &got)
+	d := newOptionChainProbe()
+	tt = d.tester(t, mktStrikes(), 100, true)
 	optionChainClick(t, tt, "102.00", OptionPut)
-	if d.Chosen || got.Changed {
+	if d.state.Peek().Chosen || d.changes != 0 {
 		t.Fatal("disabled chain chose")
 	}
 }
 
 func TestOptionChainRejectsUnsortedStrikes(t *testing.T) {
-	defer func() {
-		if recover() == nil {
-			t.Fatal("no panic")
-		}
-	}()
-	var s OptionChainState
-	ui.Render(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		OptionChain(c, &s, []string{"x"}, []OptionStrike{{Strike: 2}, {Strike: 1}}, OptionChainOptions{})
-	}, 100, 100, 1)
+	marketsPanic(t, func() {
+		OptionChain(ui.NewSignal(OptionChainState{}), []string{"x"}, []OptionStrike{{Strike: 2}, {Strike: 1}}, OptionChainOptions{})
+	})
 }
 
 func TestOptionChainSnapshot(t *testing.T) {
-	snapshot(t, "option_chain", 760, 400, func(c *ui.Context) {
-		s := &OptionChainState{Strike: 99, Side: OptionCall, Chosen: true}
-		ui.Column(c).Padding(16).Height(400).Children(func() {
-			OptionChain(c, s, []string{"Oct 17", "Nov 21"}, mktStrikes(), OptionChainOptions{Spot: 100.4})
+	state := ui.NewSignal(OptionChainState{Strike: 99, Side: OptionCall, Chosen: true})
+	snapshot(t, "option_chain", 760, 400, func() {
+		ui.Column().Style(s.Padding(16), s.Height(s.Length(400))).Children(func() {
+			OptionChain(state, []string{"Oct 17", "Nov 21"}, mktStrikes(), OptionChainOptions{Spot: func() float64 { return 100.4 }})
 		})
 	})
 }
@@ -111,24 +124,40 @@ func TestOptionChainSnapshot(t *testing.T) {
 // optionChainClick clicks the call or put half of the row for strike.
 func optionChainClick(t *testing.T, tt *ui.Tester, strike string, side OptionSide) {
 	t.Helper()
+	tt.ClickAt(optionChainPoint(t, tt, strike, side))
+}
+
+func optionChainPoint(t *testing.T, tt *ui.Tester, strike string, side OptionSide) ui.Point {
+	t.Helper()
 	r, ok := tt.Find(strike)
 	if !ok {
 		t.Fatalf("%q not shown", strike)
 	}
-	x := r.X + r.W*0.2
+	// The strike column is in the middle of the row.
+	x := r.X + r.W/2 - 200
 	if side == OptionPut {
-		x = r.X + r.W*0.8
+		x = r.X + r.W/2 + 200
 	}
-	tt.ClickAt(x, r.Y+r.H/2)
+	return ui.Point{X: x, Y: r.Y + r.H/2}
 }
 
 func TestOptionChainSameStrikeOtherSide(t *testing.T) {
-	var s OptionChainState
-	var got OptionChainView
-	tt := optionChainTester(&s, mktStrikes(), OptionChainOptions{Spot: 100}, &got)
+	p := newOptionChainProbe()
+	tt := p.tester(t, mktStrikes(), 100, false)
 	optionChainClick(t, tt, "102.00", OptionCall)
 	optionChainClick(t, tt, "102.00", OptionPut)
-	if s.Strike != 102 || s.Side != OptionPut {
-		t.Fatalf("contract %+v", s)
+	if st := p.state.Peek(); st.Strike != 102 || st.Side != OptionPut {
+		t.Fatalf("contract %+v", st)
+	}
+}
+
+func TestOptionChainLarge(t *testing.T) {
+	strikes := make([]OptionStrike, 100_000)
+	for i := range strikes {
+		strikes[i] = OptionStrike{Strike: float64(i)}
+	}
+	tt := newOptionChainProbe().tester(t, strikes, 50000, false)
+	if n := len(tt.Texts()); n > 300 {
+		t.Fatalf("built %d texts", n)
 	}
 }

@@ -1,80 +1,69 @@
-//go:build mujica_old
-
 package chat
 
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
-var chipTexts = []string{"Plan a ball", "Write a sonnet", "Explain the minuet"}
+var chipTexts = []Suggestion{{ID: "ball", Text: "Plan a ball"}, {ID: "sonnet", Text: "Write a sonnet"}, {ID: "minuet", Text: "Explain the minuet"}}
 
 func TestSuggestionChipsFill(t *testing.T) {
-	input := "draft"
-	var last SuggestionChipsView
-	tt := chatTester(500, 200, func(c *ui.Context) {
-		if v := SuggestionChips(c, &input, chipTexts, SuggestionChipsOptions{Label: "Suggestions"}); v.Chosen != "" {
-			last = v
-		}
+	input, changes, sends := ui.NewSignal("draft"), 0, 0
+	var field ui.Element
+	tt := open(t, 500, 200, func() {
+		SuggestionChips(input, chipTexts, SuggestionChipsOptions{Label: "Suggestions", OnSend: func(string) { sends++ }}).OnChange(func() { changes++ })
+		field = ui.Text(input)
 	})
 	_ = tt.Click("Write a sonnet")
-	if input != "Write a sonnet" || last.Sent {
-		t.Fatalf("input %q sent %v", input, last.Sent)
+	if input.Peek() != "Write a sonnet" || sends != 0 || changes != 1 {
+		t.Fatalf("input %q sends %d changes %d", input.Peek(), sends, changes)
+	}
+	input.Set("outside")
+	tt.Frame()
+	if !field.Valid() || !tt.HasText("outside") || changes != 1 {
+		t.Fatalf("outside set: %q changes %d", tt.Texts(), changes)
 	}
 }
 
 func TestSuggestionChipsSendAndKeys(t *testing.T) {
-	input := "draft"
-	var last SuggestionChipsView
-	tt := chatTester(500, 200, func(c *ui.Context) {
-		if v := SuggestionChips(c, &input, chipTexts, SuggestionChipsOptions{Send: true}); v.Chosen != "" {
-			last = v
-		}
+	input, got := ui.NewSignal("draft"), ""
+	tt := open(t, 500, 200, func() {
+		SuggestionChips(input, chipTexts, SuggestionChipsOptions{Send: true, OnSend: func(text string) { got = text }})
 	})
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyRight)
 	tt.Key(0, ui.KeyRight)
 	tt.Key(0, ui.KeyEnter)
-	if last.Chosen != "Explain the minuet" || !last.Sent || input != "draft" {
-		t.Fatalf("chose %+v input %q", last, input)
+	if got != "Explain the minuet" || input.Peek() != "draft" {
+		t.Fatalf("chose %q input %q", got, input.Peek())
 	}
 }
 
 func TestSuggestionChipsDisabled(t *testing.T) {
-	input := ""
-	tt := chatTester(500, 200, func(c *ui.Context) {
-		SuggestionChips(c, &input, chipTexts, SuggestionChipsOptions{Disabled: true})
-	})
+	input := ui.NewSignal("")
+	tt := open(t, 500, 200, func() { SuggestionChips(input, chipTexts, SuggestionChipsOptions{}).Disabled(true) })
 	_ = tt.Click("Plan a ball")
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyEnter)
-	if input != "" {
-		t.Fatalf("disabled chips filled %q", input)
+	if input.Peek() != "" {
+		t.Fatalf("disabled chips filled %q", input.Peek())
 	}
 }
 
 func TestSuggestionChipsRejectEmpty(t *testing.T) {
-	defer func() {
-		if recover() == nil {
-			t.Fatal("no panic")
-		}
-	}()
-	in := ""
-	ui.Render(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		SuggestionChips(c, &in, []string{""}, SuggestionChipsOptions{})
-	}, 100, 100, 1)
+	mustPanic(t, "mujica: SuggestionChips with an empty suggestion", func() {
+		render(func() { SuggestionChips(ui.NewSignal(""), []Suggestion{{ID: "a"}}, SuggestionChipsOptions{}) })
+	})
 }
 
 func TestSuggestionChipsSnapshot(t *testing.T) {
-	snapshot(t, "suggestion_chips", 520, 120, func(c *ui.Context) {
-		in := ""
-		ui.Column(c).Padding(16).Gap(8).Children(func() {
-			SuggestionChips(c, &in, chipTexts, SuggestionChipsOptions{})
-			SuggestionChips(c, &in, chipTexts[:2], SuggestionChipsOptions{Send: true, Disabled: true})
+	in := ui.NewSignal("")
+	snapshot(t, "suggestion_chips", 520, 120, func() {
+		ui.Column().Style(s.Padding(16), s.Gap(8)).Children(func() {
+			SuggestionChips(in, chipTexts, SuggestionChipsOptions{})
+			SuggestionChips(in, chipTexts[:2], SuggestionChipsOptions{Send: true, OnSend: func(string) {}}).Disabled(true)
 		})
 	})
 }

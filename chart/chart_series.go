@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package chart
 
 import (
@@ -29,7 +27,11 @@ type ChartMemoEntry struct {
 
 // ChartMemo recomputes f only when the comparable deps change.
 func ChartMemo[T any](ch *chart, name string, deps any, f func() T) T {
-	m := ui.Local(ch.Res.Element, "mujica.memo."+name, func() ChartMemoEntry { return ChartMemoEntry{} })
+	m := ch.memo[name]
+	if m == nil {
+		m = &ChartMemoEntry{}
+		ch.memo[name] = m
+	}
 	if m.Val == nil || m.deps != deps {
 		m.deps, m.Val = deps, f()
 	}
@@ -178,9 +180,9 @@ func chartYDomain(series []ChartSeries, hidden func(string) bool, withZero bool)
 }
 
 // ChartValue formats v, or names a missing value.
-func ChartValue(c *ui.Context, v float64, format func(float64) string) string {
+func ChartValue(v float64, format func(float64) string) string {
 	if math.IsNaN(v) {
-		return core.Msg(c, "chart.missing")
+		return core.Msg("chart.missing")
 	}
 	if format != nil {
 		return format(v)
@@ -218,4 +220,10 @@ func chartVisibleIndices(n, limit, active int) []int {
 		out = append(out, active)
 	}
 	return out
+}
+
+// chartSnap rounds v to a quarter of a device pixel.
+func chartSnap(p *ui.Painter, v float32) float32 {
+	g := 4 * p.Scale()
+	return float32(math.Round(float64(v*g))) / g
 }

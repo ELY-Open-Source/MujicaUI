@@ -1,10 +1,9 @@
-//go:build mujica_old
-
 package chat
 
 import (
 	"log/slog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -36,17 +35,8 @@ const (
 // MessageActionsOptions configure MessageActions.
 type MessageActionsOptions struct {
 	// Feedback holds the rating; nil hides like and dislike.
-	Feedback *MessageFeedback
+	Feedback *ui.Signal[MessageFeedback]
 }
-
-// MessageActionsResult is the toolbar's element and the action chosen this frame.
-type MessageActionsResult struct {
-	Element ui.Element
-	action  MessageAction
-}
-
-// Action returns the action the user chose this frame.
-func (r MessageActionsResult) Action() (MessageAction, bool) { return r.action, r.action != 0 }
 
 // messageActionIcons names each action's icon and copy key.
 var messageActionIcons = map[MessageAction][2]string{
@@ -78,37 +68,38 @@ func messageActionsFor(role MessageRole, rated bool) []MessageAction {
 }
 
 // MessageActions is a toolbar of the actions a role's message offers; arrows move between them.
-func MessageActions(c *ui.Context, role MessageRole, opts MessageActionsOptions) MessageActionsResult {
-	var r MessageActionsResult
-	r.Element = ui.Row(c).Gap(core.Density(c).Unit()).AlignItems(ui.Center).FocusGroup(ui.Horizontal).
-		Role(ui.RoleToolbar).Label(core.Msg(c, "message_actions.label"))
-	disabled := r.Element.IsDisabled()
-	r.Element.Children(func() {
+func MessageActions(role MessageRole, onAction func(action MessageAction), opts MessageActionsOptions) ui.Element {
+	if onAction == nil {
+		panic("mujica: MessageActions requires non-nil onAction")
+	}
+	root := ui.Row().Style(s.Gap(core.Density().Unit()), s.Align(s.Center)).FocusGroup(ui.Horizontal).
+		Role(ui.RoleToolbar).Label(core.Msg("message_actions.label"))
+	act := func(a MessageAction) {
+		slog.Debug("mujica: message_actions action", "action", a)
+		onAction(a)
+	}
+	return root.Children(func() {
 		for _, a := range messageActionsFor(role, opts.Feedback != nil) {
 			ic := messageActionIcons[a]
-			hit := false
-			if a == ActionLike || a == ActionDislike {
-				want := FeedbackLiked
-				if a == ActionDislike {
-					want = FeedbackDisliked
-				}
-				on := *opts.Feedback == want
-				if codeBlockToggle(c, ic[0], core.Msg(c, ic[1]), &on) && !disabled {
-					hit = true
-					if on {
-						*opts.Feedback = want
-					} else {
-						*opts.Feedback = FeedbackNone
-					}
-				}
-			} else {
-				hit = core.IconAction(c, icons.Must(ic[0]), core.Msg(c, ic[1])).Tooltip(core.Msg(c, ic[1])).Clicked() && !disabled
+			if a != ActionLike && a != ActionDislike {
+				core.IconAction(icons.Must(ic[0]), core.Msg(ic[1]), func() { act(a) }).Tooltip(core.Msg(ic[1]))
+				continue
 			}
-			if hit {
-				r.action = a
-				slog.Debug("mujica: message_actions action", "action", a)
+			want := FeedbackLiked
+			if a == ActionDislike {
+				want = FeedbackDisliked
 			}
+			on := ui.NewSignal(ui.Untrack(opts.Feedback.Get) == want)
+			ui.Watch(func() bool { return opts.Feedback.Get() == want }, func(now, _ bool) { on.Set(now) })
+			codeBlockToggle(ic[0], core.Msg(ic[1]), on).OnChange(func() {
+				if on.Peek() {
+					opts.Feedback.Set(want)
+				} else {
+					opts.Feedback.Set(FeedbackNone)
+				}
+				root.SetChanged()
+				act(a)
+			})
 		}
 	})
-	return r
 }

@@ -1,22 +1,15 @@
-//go:build mujica_old
-
 package chat
 
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 func TestCapabilityCardsExample(t *testing.T) {
 	got := ""
-	tt := chatTester(900, 400, func(c *ui.Context) {
-		if v := CapabilityCards(c, chatCards(), CapabilityCardsOptions{}); v.Example != "" {
-			got = v.Example
-		}
-	})
+	tt := open(t, 900, 400, func() { CapabilityCards(chatCards(), func(ex string) { got = ex }, CapabilityCardsOptions{}) })
 	if !tt.HasText("Banquets, seating and schedules.") {
 		t.Fatal("description missing")
 	}
@@ -37,13 +30,9 @@ func TestCapabilityCardsExample(t *testing.T) {
 
 func TestCapabilityCardsColumnsAndDisabled(t *testing.T) {
 	got := ""
-	built := false
-	tt := chatTester(900, 600, func(c *ui.Context) {
-		v := CapabilityCards(c, chatCards(), CapabilityCardsOptions{Columns: 1, Disabled: true})
-		built = v.Element.Valid()
-		if v.Example != "" {
-			got = v.Example
-		}
+	var cards ui.Element
+	tt := open(t, 900, 600, func() {
+		cards = CapabilityCards(chatCards(), func(ex string) { got = ex }, CapabilityCardsOptions{Columns: 1}).Disabled(true)
 	})
 	_ = tt.Click("“Explain the minuet”")
 	tt.Key(0, ui.KeyTab)
@@ -53,25 +42,19 @@ func TestCapabilityCardsColumnsAndDisabled(t *testing.T) {
 	}
 	a, _ := tt.Find("Write")
 	b, _ := tt.Find("Plan")
-	if b.Y <= a.Y || !built {
+	if b.Y <= a.Y || !cards.Valid() {
 		t.Fatalf("one column should stack cards: %v %v", a, b)
 	}
 }
 
 func TestCapabilityCardsNeedTitles(t *testing.T) {
-	defer func() {
-		if recover() == nil {
-			t.Fatal("no panic")
-		}
-	}()
-	ui.Render(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		CapabilityCards(c, []CapabilityCard{{}}, CapabilityCardsOptions{})
-	}, 100, 100, 1)
+	mustPanic(t, "mujica: CapabilityCard needs a Title", func() {
+		render(func() { CapabilityCards([]CapabilityCard{{}}, func(string) {}, CapabilityCardsOptions{}) })
+	})
 }
 
 func TestCapabilityCardsSnapshot(t *testing.T) {
-	snapshot(t, "capability_cards", 860, 200, func(c *ui.Context) {
-		ui.Column(c).Padding(16).Children(func() { CapabilityCards(c, chatCards(), CapabilityCardsOptions{}) })
+	snapshot(t, "capability_cards", 860, 200, func() {
+		ui.Column().Style(s.Padding(16)).Children(func() { CapabilityCards(chatCards(), func(string) {}, CapabilityCardsOptions{}) })
 	})
 }

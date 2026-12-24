@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package feedback
 
 import (
@@ -7,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -14,42 +13,41 @@ import (
 )
 
 func TestSkeletonSizes(t *testing.T) {
-	var text, circle, rect, fixed ui.Rect
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{Density: theme.Compact})
-		ui.Column(c).Width(300).AlignItems(ui.Start).Children(func() {
-			text = Skeleton(c, SkeletonOptions{Lines: 3}).Bounds()
-			circle = Skeleton(c, SkeletonOptions{Shape: SkeletonCircle}).Bounds()
-			rect = Skeleton(c, SkeletonOptions{Shape: SkeletonRect}).Bounds()
-			fixed = Skeleton(c, SkeletonOptions{Shape: SkeletonRect, Width: 120, Height: 80}).Bounds()
+	var text, circle, rect, fixed ui.Element
+	tt := ui.NewTester(func() {
+		core.Use(func() core.Settings { return core.Settings{Density: theme.Compact} }, func() {
+			ui.Column().Style(s.Width(300), s.Align(s.Start)).Children(func() {
+				text = Skeleton(SkeletonOptions{Lines: 3})
+				circle = Skeleton(SkeletonOptions{Shape: SkeletonCircle})
+				rect = Skeleton(SkeletonOptions{Shape: SkeletonRect})
+				fixed = Skeleton(SkeletonOptions{Shape: SkeletonRect, Width: 120, Height: 80})
+			})
 		})
 	}, 400, 400)
 	tt.Frame()
-	if text.W != 300 || text.H != 63 {
-		t.Errorf("text %v", text)
+	if r := text.Bounds(); r.W != 300 || r.H != 63 {
+		t.Errorf("text %v", r)
 	}
-	if circle.W != 40 || circle.H != 40 {
-		t.Errorf("circle %v", circle)
+	if r := circle.Bounds(); r.W != 40 || r.H != 40 {
+		t.Errorf("circle %v", r)
 	}
-	if rect.W != 300 || rect.H != 28 {
-		t.Errorf("rect %v", rect)
+	if r := rect.Bounds(); r.W != 300 || r.H != 28 {
+		t.Errorf("rect %v", r)
 	}
-	if fixed.W != 120 || fixed.H != 80 {
-		t.Errorf("fixed %v", fixed)
+	if r := fixed.Bounds(); r.W != 120 || r.H != 80 {
+		t.Errorf("fixed %v", r)
 	}
 }
 
 func TestSkeletonStaticUnderReducedMotion(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		Skeleton(c, SkeletonOptions{Shape: SkeletonRect})
-	}, 200, 100)
+	tt := motionFrames(t, func() { Skeleton(SkeletonOptions{Shape: SkeletonRect}) }, 200, 100)
 	a := encode(t, tt.Image())
 	tt.Advance(300 * time.Millisecond)
 	if bytes.Equal(a, encode(t, tt.Image())) {
 		t.Fatal("skeleton did not pulse")
 	}
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
+	tt.Frame()
 	a = encode(t, tt.Image())
 	tt.Advance(300 * time.Millisecond)
 	if !bytes.Equal(a, encode(t, tt.Image())) {
@@ -58,27 +56,19 @@ func TestSkeletonStaticUnderReducedMotion(t *testing.T) {
 }
 
 func TestSkeletonPanicsOnNegativeSize(t *testing.T) {
-	defer func() {
-		if recover() == nil {
-			t.Fatal("no panic")
-		}
-	}()
-	ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		Skeleton(c, SkeletonOptions{Lines: -1})
-	}, 200, 100)
+	mustPanic(t, "negative lines", func() { Skeleton(SkeletonOptions{Lines: -1}) })
 }
 
 func TestSkeletonSnapshot(t *testing.T) {
-	snapshot(t, "skeleton", 420, 200, func(c *ui.Context) {
-		ui.Column(c).Padding(20).Gap(16).Children(func() {
-			ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-				Skeleton(c, SkeletonOptions{Shape: SkeletonCircle})
-				ui.Column(c).Grow(1).Children(func() {
-					Skeleton(c, SkeletonOptions{Lines: 2})
+	snapshot(t, "skeleton", 420, 200, func() {
+		ui.Column().Style(s.Padding(20), s.Gap(16)).Children(func() {
+			ui.Row().Style(s.Gap(12), s.Align(s.Center)).Children(func() {
+				Skeleton(SkeletonOptions{Shape: SkeletonCircle})
+				ui.Column().Style(s.Grow(1)).Children(func() {
+					Skeleton(SkeletonOptions{Lines: 2})
 				})
 			})
-			Skeleton(c, SkeletonOptions{Shape: SkeletonRect, Height: 72})
+			Skeleton(SkeletonOptions{Shape: SkeletonRect, Height: 72})
 		})
 	})
 }

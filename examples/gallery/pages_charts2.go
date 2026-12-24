@@ -1,14 +1,12 @@
-//go:build mujica_old
-
 package main
 
 import (
 	"fmt"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/chart"
-	"github.com/ELY-Open-Source/MujicaUI/data"
 	"github.com/ELY-Open-Source/MujicaUI/input"
 )
 
@@ -32,43 +30,29 @@ var charts2Pages = []page{
 	{ID: "140", Name: "ChartEmptyState", ZhName: "图表占位", Category: c2Category, Demo: c2EmptyDemo, Code: c2ChartEmptyStateCode, Keys: "Tab reaches Retry; Enter or Space retries."},
 }
 
-func c2Check(c *ui.Context, value *bool, label string, log func(string)) {
-	if input.Checkbox(c, value, label, input.CheckboxOptions{}).Changed() {
-		log(fmt.Sprintf("%s = %v", label, *value))
-	}
+// c2Check is a check box that logs; callers may add to its OnChange.
+func c2Check(value *ui.Signal[bool], label string, log func(string)) ui.Element {
+	el := input.Checkbox(value, label, input.CheckboxOptions{})
+	return el.OnChange(func() { log(fmt.Sprintf("%s = %v", label, value.Peek())) })
 }
 
-func c2Number(c *ui.Context, value *float64, label string, lo, hi, step float64, log func(string)) {
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, label)
-		r := input.NumberInput(c, value, input.NumberInputOptions{Label: label, Min: lo, Max: hi, Step: step})
-		r.Element.Width(150)
-		if r.Changed() {
-			log(fmt.Sprintf("%s = %g", label, *value))
-		}
+func c2Number(value *ui.Signal[float64], label string, lo, hi, step float64, log func(string)) {
+	ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+		ui.Text(label)
+		root, _ := input.NumberInput(value, input.NumberInputOptions{Label: label, Min: lo, Max: hi, Step: step})
+		root.Style(s.Width(150)).OnChange(func() { log(fmt.Sprintf("%s = %g", label, value.Peek())) })
 	})
 }
 
-func c2Select(c *ui.Context, value *string, label string, choices []string, log func(string)) {
+func c2Select(value *ui.Signal[string], label string, choices []string, log func(string)) {
 	items := make([]input.SelectOption[string], len(choices))
-	for i, s := range choices {
-		items[i] = input.SelectOption[string]{Value: s, Label: s}
+	for i, choice := range choices {
+		items[i] = input.SelectOption[string]{Value: choice, Label: choice}
 	}
-	r := input.Select(c, value, items, input.SelectOptions{Label: label})
-	r.Element.Width(160)
-	if r.Changed() {
-		log(label + " = " + *value)
-	}
+	input.Select(value, items, input.SelectOptions{Label: label}).Style(s.Width(160)).OnChange(func() { log(label + " = " + value.Peek()) })
 }
 
-func c2Frame(c *ui.Context, label string, status *string, log func(string)) (chart.ChartFrame, bool) {
-	c2Select(c, status, "Status", c1Statuses, log)
-	f := chart.ChartFrame{Label: label}
-	if *status == "Loading" {
-		f.Status = data.DataLoading
-	}
-	if *status == "Failed" {
-		f.Status, f.Error = data.DataFailed, "The archive did not answer"
-	}
-	return f, *status != "Empty"
+func c2Frame(label string, status *ui.Signal[string], log func(string)) (chart.ChartFrame, func() bool) {
+	c2Select(status, "Status", c1Statuses, log)
+	return c1Status(label, status), func() bool { return status.Get() != "Empty" }
 }

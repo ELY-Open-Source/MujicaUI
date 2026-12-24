@@ -1,10 +1,9 @@
-//go:build mujica_old
-
 package git
 
 import (
 	"log/slog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -13,24 +12,17 @@ import (
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
-// CommitGraphState is a CommitGraph's selection and its lane layout.
-type CommitGraphState struct {
-	List data.ListState[string]
-	rows []commitGraphRow
-	// lanes is the widest the graph gets.
-	lanes int
-	src   *Commit
-	n     int
-}
-
 // CommitGraphOptions configure a CommitGraph.
 type CommitGraphOptions struct {
 	// TimeFormat lays out commit times; empty means "2006-01-02 15:04".
 	TimeFormat string
 	// MaxLanes caps the graph width in lanes; zero means 8.
 	MaxLanes int
-	Status   data.DataStatus
-	Error    string
+	// Status and Error follow and show the load state.
+	Status func() data.DataStatus
+	Error  func() string
+	// OnSubmit runs on Enter or a double click on a commit.
+	OnSubmit func(Commit)
 }
 
 // commitGraphLink joins lane from to lane to within a row.
@@ -48,8 +40,15 @@ type commitGraphLane struct {
 	color int
 }
 
+// commitGraphPlan is the lane layout of a history.
+type commitGraphPlan struct {
+	rows map[string]commitGraphRow
+	// lanes is the widest the graph gets.
+	lanes int
+}
+
 // CommitGraph shows commits with branch lanes; give it a height.
-func CommitGraph(c *ui.Context, s *CommitGraphState, commits []Commit, opts CommitGraphOptions) GitListResult {
+func CommitGraph[V ui.ListValue[Commit]](selected *ui.Signal[string], commits V, opts CommitGraphOptions) ui.Element {
 	maxLanes := opts.MaxLanes
 	if maxLanes == 0 {
 		maxLanes = 8
@@ -57,36 +56,48 @@ func CommitGraph(c *ui.Context, s *CommitGraphState, commits []Commit, opts Comm
 	if maxLanes < 0 {
 		panic("mujica: CommitGraph MaxLanes is negative")
 	}
-	var first *Commit
-	if len(commits) > 0 {
-		first = &commits[0]
-	}
-	if first != s.src || len(commits) != s.n {
-		s.rows, s.lanes = commitGraphLayout(commits)
-		s.src, s.n = first, len(commits)
-		slog.Debug("mujica: commit graph layout", "commits", len(commits), "lanes", s.lanes)
-	}
+	gitListCheck("CommitGraph", selected, commits, "commits")
+	read := core.List[Commit](commits)
+	plan := ui.NewMemoFunc(func() commitGraphPlan {
+		all := read()
+		rows, lanes := commitGraphLayout(all)
+		p := commitGraphPlan{map[string]commitGraphRow{}, lanes}
+		for i, cm := range all {
+			p.rows[cm.Hash] = rows[i]
+		}
+		slog.Debug("mujica: commit graph layout", "commits", len(all), "lanes", lanes)
+		return p
+	}, nil)
 	layout := gitTimeLayout(opts.TimeFormat)
-	lane := core.Density(c).Unit() * 4
-	width := float32(min(max(s.lanes, 1), maxLanes)) * lane
-	h := core.Density(c).ControlHeight()
-	v := data.List(c, &s.List, len(commits), data.ListOptions[string]{
-		Key:    func(i int) string { return gitCommitHash(commits[i]) },
-		Label:  func(i int) string { return commits[i].Subject },
-		Status: opts.Status, Error: opts.Error, Empty: core.Msg(c, "commit_list.empty"),
-	}, func(i int) {
-		row := s.rows[i]
-		ui.Box(c).Size(width, h).Shrink(0).Clip().Role(ui.RoleNone).Draw(func(p *ui.Painter, r ui.Rect) {
-			commitGraphDraw(p, core.Tokens(c), r, row, lane)
+	k := core.Tokens()
+	lane := core.Density().Unit() * 4
+	width := func() s.Length { return s.Length(float32(min(max(plan.Get().lanes, 1), maxLanes)) * lane) }
+	h := core.Density().ControlHeight()
+	empty := core.Msg("commit_list.empty")
+	e := data.List(selected, commits, data.ListOptions[Commit, string]{
+		Key:    gitCommitHash,
+		Label:  func(cm Commit) string { return cm.Subject },
+		Status: opts.Status, Error: opts.Error, Empty: func() string { return empty },
+		OnSubmit: func(cm Commit) {
+			slog.Debug("mujica: commit graph choose", "hash", cm.Hash, "open", true)
+			if opts.OnSubmit != nil {
+				opts.OnSubmit(cm)
+			}
+		},
+	}, func(cm Commit) {
+		graph := ui.Box().Style(s.Width(width), s.Height(s.Length(h)), s.NoShrink(true), s.Overflow(s.Clip)).Role(ui.RoleNone).
+			Draw(func(p *ui.Painter, r ui.Rect) {
+				if row, ok := plan.Peek().rows[cm.Hash]; ok {
+					commitGraphDraw(p, k, r, row, lane)
+				}
+			})
+		ui.Effect(func() {
+			plan.Get()
+			graph.Repaint()
 		})
-		commitListRow(c, commits[i], layout)
+		commitListRow(cm, layout)
 	})
-	res := GitListResult{Element: v.Element, changed: v.Changed(), submitted: v.Submitted()}
-	if res.changed || res.submitted {
-		key, _ := s.List.Selected()
-		slog.Debug("mujica: commit graph choose", "hash", key, "open", res.submitted)
-	}
-	return res
+	return e.OnChange(func() { slog.Debug("mujica: commit graph choose", "hash", selected.Peek(), "open", false) })
 }
 
 // commitGraphLayout gives each commit a lane and parent links.
@@ -163,14 +174,14 @@ func commitGraphLayout(commits []Commit) ([]commitGraphRow, int) {
 }
 
 // commitGraphColors are the lane colors; place also tells lanes apart.
-func commitGraphColors(k theme.Tokens) [6]ui.Color {
-	return [6]ui.Color{k.AccentText, k.Info, k.Success, k.Warning, k.Danger, k.TextMuted}
+func commitGraphColors(k theme.Tokens) [6]s.Color {
+	return [6]s.Color{k.AccentText, k.Info, k.Success, k.Warning, k.Danger, k.TextMuted}
 }
 
 func commitGraphDraw(p *ui.Painter, k theme.Tokens, r ui.Rect, row commitGraphRow, lane float32) {
 	cols := commitGraphColors(k)
-	x := func(j int) float32 { return internal.Snap(p, r.X+lane/2+float32(j)*lane) }
-	top, mid, bot := internal.Snap(p, r.Y), internal.Snap(p, r.Y+r.H/2), internal.Snap(p, r.Y+r.H)
+	x := func(j int) float32 { return r.X + lane/2 + float32(j)*lane }
+	top, mid, bot := r.Y, r.Y+r.H/2, r.Y+r.H
 	seg := func(l commitGraphLink, y0, y1 float32) {
 		var path ui.Path
 		xa, xb := x(l.from), x(l.to)

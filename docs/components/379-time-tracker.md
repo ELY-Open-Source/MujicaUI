@@ -7,12 +7,14 @@
 ## 最小示例
 
 ```go
-var state project.TimeTrackerState
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if project.TimeTracker(c, &state, project.TimeTrackerOptions{}).Changed() {
-		log.Println("tracked", state.Total(c.Now()))
-	}
+state := ui.NewSignalFunc(project.TimeTrackerState{}, nil)
+view := func() {
+	core.Use(nil, func() {
+		c := ui.Current()
+		project.TimeTracker(state, project.TimeTrackerOptions{}).OnChange(func() {
+			log.Println("tracked", state.Peek().Total(c.Now()))
+		})
+	})
 }
 ui.Render(view, 1000, 700, 1)
 ```

@@ -7,9 +7,12 @@
 ## 最小示例
 
 ```go
-chat.ThinkingBlock(c, &open, chat.ThinkingBlockOptions{Elapsed: 12 * time.Second}, func() {
-	ui.Text(c, "Weigh the guest list.")
-})
+open := ui.NewSignal(false)
+view := func() {
+	chat.ThinkingBlock(open, chat.ThinkingBlockOptions{Elapsed: func() time.Duration { return 12 * time.Second }}, func() {
+		ui.Text("Weigh the guest list.")
+	})
+}
 ```
 
 签名：`func ThinkingBlock(c *ui.Context, open *bool, opts ThinkingBlockOptions, content func()) ChoiceResult`

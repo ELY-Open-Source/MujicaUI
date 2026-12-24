@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package project
 
 import (
@@ -8,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -20,221 +19,245 @@ import (
 // AssigneePickerOptions configure an AssigneePicker.
 type AssigneePickerOptions struct {
 	// Max limits selections; zero allows any number.
-	Max      int
-	Disabled bool
-	Label    string
-	// Version changes when members or selection change in place.
-	Version int
-}
-
-type assigneeState struct {
-	first            *ProjectMember
-	n, version       int
-	ready, open      bool
-	query, filtered  string
-	options, shown   []input.SelectOption[string]
-	members          map[string]ProjectMember
-	selected         map[string]bool
-	selectedFirst    *string
-	selectedN, count int
-	list             ui.ListState
-	focus            string
+	Max   int
+	Label string
 }
 
 // AssigneePicker searches and selects members, showing their avatars.
-func AssigneePicker(c *ui.Context, ids *[]string, members []ProjectMember, opts AssigneePickerOptions) core.ChoiceResult {
+func AssigneePicker(ids *ui.Signal[[]string], members []ProjectMember, opts AssigneePickerOptions) ui.Element {
+	projectRequire("AssigneePicker", opts.Label, "ids", ids)
 	if opts.Max < 0 {
 		panic("mujica: AssigneePicker Max must be non-negative")
 	}
-	d, k := core.Density(c), core.Tokens(c)
-	label := opts.Label
-	if label == "" {
-		label = core.Msg(c, "assignee_picker.label")
+	byID := make(map[string]ProjectMember, len(members))
+	options := make([]input.SelectOption[string], len(members))
+	for i, m := range members {
+		if _, exists := byID[m.ID]; exists || m.ID == "" {
+			panic("mujica: AssigneePicker needs unique non-empty IDs")
+		}
+		byID[m.ID] = m
+		options[i] = input.SelectOption[string]{Value: m.ID, Label: m.Name}
 	}
-	row := ui.Row(c).Gap(d.Unit() * 2).AlignItems(ui.Center).Disabled(opts.Disabled)
-	st := ui.Local(row, "assignees", func() assigneeState { return assigneeState{} })
-	var first *ProjectMember
-	var selectedFirst *string
-	if len(members) > 0 {
-		first = &members[0]
-	}
-	if len(*ids) > 0 {
-		selectedFirst = &(*ids)[0]
-	}
-	dataChanged := !st.ready || st.first != first || st.n != len(members) || st.version != opts.Version
-	if dataChanged {
-		st.first, st.n, st.version, st.ready = first, len(members), opts.Version, true
-		st.members = make(map[string]ProjectMember, len(members))
-		st.options = make([]input.SelectOption[string], len(members))
-		for i, m := range members {
-			if _, exists := st.members[m.ID]; exists || m.ID == "" {
-				panic("mujica: AssigneePicker needs unique non-empty IDs")
-			}
-			st.members[m.ID] = m
-			st.options[i] = input.SelectOption[string]{Value: m.ID, Label: m.Name}
-		}
-		st.shown = nil
-	}
-	before := *ids
-	var trigger ui.Element
-	row.Children(func() {
-		if len(*ids) > 0 {
-			items := make([]display.AvatarItem, min(3, len(*ids)))
-			for i := range items {
-				items[i] = display.AvatarItem{Name: st.members[(*ids)[i]].Name}
-			}
-			display.AvatarGroup(c, items, display.AvatarGroupOptions{Max: 3, Size: 28})
-		}
-		trigger = ui.ButtonBase(c).Disabled(row.IsDisabled()).Role(ui.RolePopUpButton).Label(label)
-		if trigger.IsDisabled() {
-			st.open = false
-		}
-		if !trigger.IsDisabled() && (trigger.Clicked() || !st.open && trigger.Shortcut(0, ui.KeyDown)) {
-			st.open, st.query = !st.open, ""
-		}
-		if len(*ids) > 0 && !trigger.IsDisabled() && trigger.Shortcut(0, ui.KeyBackspace) {
-			*ids = slices.Clone((*ids)[:len(*ids)-1])
-		}
-		input.SelectField(c, trigger, st.open, func() {
-			options := make([]input.SelectOption[string], min(2, len(*ids)))
-			for i := range options {
-				options[i] = input.SelectOption[string]{Value: (*ids)[i], Label: st.members[(*ids)[i]].Name}
-			}
-			input.MultiSelectTags(c, ids, options, input.MultiSelectOptions{MaxTags: 2, Disabled: trigger.IsDisabled(), Placeholder: core.Msg(c, "assignee_picker.placeholder")})
-		})
-		ui.PopoverBase(c, trigger, &st.open, func(panel ui.Element) {
-			input.SelectPanel(c, panel)
-			ww, wh := c.Size()
-			panel.MinWidth(min(ww-8, trigger.Bounds().W)).MaxWidth(max(1, ww-8)).MaxHeight(max(1, wh-8))
-			ui.Scroll(c).MaxHeight(max(1, wh-24)).Children(func() {
-				search := input.SelectSearch(c, &st.query, core.Msg(c, "multi_select.search"))
-				q := strings.ToLower(strings.TrimSpace(st.query))
-				if st.shown == nil || st.filtered != q {
-					st.shown = make([]input.SelectOption[string], 0)
-					for _, o := range st.options {
-						if strings.Contains(strings.ToLower(o.Label), q) {
-							st.shown = append(st.shown, o)
-						}
-					}
-					st.filtered = q
-					st.list.ScrollTo(0, ui.Start)
-					dataChanged = true
-				}
-				if dataChanged || st.selectedFirst != selectedFirst || st.selectedN != len(*ids) || st.selected == nil {
-					st.selected = make(map[string]bool, len(*ids))
-					for _, id := range *ids {
-						if _, ok := st.members[id]; !ok {
-							panic("mujica: AssigneePicker selection contains an unknown ID")
-						}
-						if st.selected[id] {
-							panic("mujica: AssigneePicker selection contains duplicate IDs")
-						}
-						st.selected[id] = true
-					}
-					st.selectedFirst, st.selectedN, st.count = selectedFirst, len(*ids), 0
-					for _, o := range st.shown {
-						if st.selected[o.Value] {
-							st.count++
-						}
-					}
-				}
-				if len(st.shown) == 0 {
-					input.SelectNote(c, core.Msg(c, "multi_select.no_results"))
-					return
-				}
-				on, full := st.count == len(st.shown), opts.Max > 0 && len(*ids) >= opts.Max
-				mark := internal.Unchecked
-				if on {
-					mark = internal.Checked
-				} else if st.count > 0 {
-					mark = internal.Mixed
-				}
-				var all ui.Element
-				ui.Row(c).MinHeight(d.ControlHeight()).Children(func() {
-					all = input.MultiSelectCheck(c, k, &on, mark, core.Msg(c, "multi_select.all"), full && st.count == 0)
-				})
-				if search.Shortcut(0, ui.KeyDown) {
-					all.Focus()
-				}
-				if all.Changed() && !all.IsDisabled() {
-					*ids = input.MultiSelectAll(*ids, st.shown, on, opts.Max)
-				}
-				if all.Shortcut(0, ui.KeyDown) && !all.IsDisabled() {
-					for i, o := range st.shown {
-						if full && !st.selected[o.Value] {
-							continue
-						}
-						st.focus = o.Value
-						st.list.ScrollIntoView(i)
-						c.Invalidate()
-						break
-					}
-				}
-				st.list.Key = func(i int) any { return st.shown[i].Value }
-				ui.List(c, &st.list, len(st.shown), func(i int) {
-					o := st.shown[i]
-					selected := st.selected[o.Value]
-					state := internal.Unchecked
-					if selected {
-						state = internal.Checked
-					}
-					var cb ui.Element
-					ui.Row(c).MinHeight(d.ControlHeight()).Children(func() { cb = input.MultiSelectCheck(c, k, &selected, state, o.Label, full && !selected) })
-					if st.focus == o.Value && !cb.IsDisabled() {
-						cb.Focus()
-						st.focus = ""
-					}
-					if cb.Changed() && !cb.IsDisabled() {
-						*ids = input.MultiSelectSet(*ids, o.Value, selected)
-					}
-					if cb.IsDisabled() {
-						return
-					}
-					to := i
-					switch {
-					case cb.Shortcut(0, ui.KeyDown):
-						to = assigneeNext(st, i, 1, full)
-					case cb.Shortcut(0, ui.KeyUp):
-						to = assigneeNext(st, i, -1, full)
-					case cb.Shortcut(0, ui.KeyHome):
-						to = assigneeNext(st, -1, 1, full)
-					case cb.Shortcut(0, ui.KeyEnd):
-						to = assigneeNext(st, len(st.shown), -1, full)
-					}
-					if to != i {
-						st.focus = st.shown[to].Value
-						st.list.ScrollIntoView(to)
-						c.Invalidate()
-					}
-				}).Height(min(240, min(float32(len(st.shown))*d.ControlHeight(), max(d.ControlHeight(), wh-140)))).Padding(4)
-				if opts.Max > 0 {
-					ui.Text(c, fmt.Sprintf(core.Msg(c, "multi_select.limit"), len(*ids), opts.Max)).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted)
-				}
-			})
-		})
-	})
-	changed := !slices.Equal(before, *ids)
-	if dataChanged && !st.open {
-		for _, id := range *ids {
-			if _, ok := st.members[id]; !ok {
+	ui.Effect(func() {
+		seen := map[string]bool{}
+		for _, id := range ids.Get() {
+			if _, ok := byID[id]; !ok {
 				panic("mujica: AssigneePicker selection contains an unknown ID")
 			}
+			if seen[id] {
+				panic("mujica: AssigneePicker selection contains duplicate IDs")
+			}
+			seen[id] = true
+		}
+	})
+	d := core.Density()
+	label := opts.Label
+	if label == "" {
+		label = core.Msg("assignee_picker.label")
+	}
+	open := ui.NewSignal(false)
+	row := ui.Row().Style(s.Gap(d.Unit()*2), s.Align(s.Center))
+	report := func() {
+		slog.Debug("mujica: assignee_picker change", "count", len(ids.Peek()))
+		row.SetChanged()
+	}
+	edit := func(v []string) {
+		if !slices.Equal(v, ids.Peek()) {
+			ids.Set(v)
+			report()
 		}
 	}
-	if changed {
-		st.selected = nil
-		slog.Debug("mujica: assignee_picker change", "count", len(*ids))
-		c.Invalidate()
-	}
-	return core.NewChoiceResult(row, changed)
+	return row.Children(func() {
+		items := func() []display.AvatarItem {
+			chosen := ids.Get()
+			out := make([]display.AvatarItem, min(3, len(chosen)))
+			for i := range out {
+				out[i] = display.AvatarItem{ID: chosen[i], Name: byID[chosen[i]].Name}
+			}
+			return out
+		}
+		ui.Show(func() bool { return len(ids.Get()) > 0 }, func() {
+			display.AvatarGroup(items, display.AvatarGroupOptions{Max: 3, Size: 28})
+		})
+		trigger := ui.ButtonBase().Role(ui.RolePopUpButton).Label(label).OnClick(func() { open.Set(!open.Peek()) })
+		trigger.OnKey(func(ev ui.KeyEvent) bool {
+			chosen := ids.Peek()
+			switch {
+			case ev.Mods != 0:
+				return false
+			case ev.Key == ui.KeyDown && !open.Peek():
+				open.Set(true)
+			case ev.Key == ui.KeyBackspace && len(chosen) > 0:
+				edit(slices.Clone(chosen[:len(chosen)-1]))
+			default:
+				return false
+			}
+			return true
+		})
+		input.SelectField(trigger, open.Get, func() {
+			tagged := func() []input.SelectOption[string] {
+				chosen := ids.Get()
+				out := make([]input.SelectOption[string], min(2, len(chosen)))
+				for i := range out {
+					out[i] = input.SelectOption[string]{Value: chosen[i], Label: byID[chosen[i]].Name}
+				}
+				return out
+			}
+			input.MultiSelectTags(ids, tagged, input.MultiSelectOptions{MaxTags: 2,
+				Placeholder: core.Msg("assignee_picker.placeholder")}).OnChange(report)
+		})
+		size := trigger.Size()
+		window := ui.Current().Size()
+		core.CloseBlocked(trigger, open, nil, func() {
+			ui.PopoverBase(trigger, open, func(panel ui.Element) {
+				input.SelectPanel(panel, label).Style(
+					s.MinWidth(func() float32 { return min(window.Get().Width-8, size.Get().Width) }),
+					s.MaxWidth(func() float32 { return max(1, window.Get().Width-8) }),
+					s.MaxHeight(func() float32 { return max(1, window.Get().Height-8) }))
+				height := func() float32 { return window.Get().Height }
+				assigneePopup(ids, options, opts.Max, height, edit)
+			}, ui.Placement{Offset: 4})
+		})
+	})
 }
 
-// assigneeNext skips choices disabled by the selection limit.
-func assigneeNext(st *assigneeState, from, direction int, full bool) int {
-	for i := from + direction; i >= 0 && i < len(st.shown); i += direction {
-		if !full || st.selected[st.shown[i].Value] {
-			return i
-		}
+// assigneePopup is made anew on each opening, and its query with it; its list is virtualized.
+func assigneePopup(ids *ui.Signal[[]string], options []input.SelectOption[string], limit int, height func() float32, edit func([]string)) {
+	d, k := core.Density(), core.Tokens()
+	query, focus := ui.NewSignal(""), ui.NewSignal("")
+	labels := make(map[string]string, len(options))
+	for _, o := range options {
+		labels[o.Value] = o.Label
 	}
-	return from
+	shown := ui.NewMemoFunc(func() []input.SelectOption[string] {
+		q := strings.ToLower(strings.TrimSpace(query.Get()))
+		return slices.DeleteFunc(slices.Clone(options), func(o input.SelectOption[string]) bool { return !strings.Contains(strings.ToLower(o.Label), q) })
+	}, nil)
+	rows := ui.NewMemoFunc(func() []string {
+		out := make([]string, len(shown.Get()))
+		for i, o := range shown.Get() {
+			out[i] = o.Value
+		}
+		return out
+	}, nil)
+	selected := ui.NewMemoFunc(func() map[string]bool {
+		out := map[string]bool{}
+		for _, id := range ids.Get() {
+			out[id] = true
+		}
+		return out
+	}, nil)
+	count := ui.NewMemo(func() int {
+		n := 0
+		for _, id := range rows.Get() {
+			if selected.Get()[id] {
+				n++
+			}
+		}
+		return n
+	})
+	full := func() bool { return limit > 0 && len(ids.Get()) >= limit }
+	state := ui.NewMemo(func() internal.CheckState {
+		switch n := count.Get(); {
+		case n == len(rows.Get()):
+			return internal.Checked
+		case n > 0:
+			return internal.Mixed
+		}
+		return internal.Unchecked
+	})
+	allOff := func() bool { return full() && count.Get() == 0 }
+	var list *ui.ListElement[string, string]
+	var all ui.Element
+	// next skips choices disabled by the selection limit.
+	next := func(from, direction int) int {
+		at, chosen, stop := rows.Peek(), ids.Peek(), limit > 0 && len(ids.Peek()) >= limit
+		for i := from + direction; i >= 0 && i < len(at); i += direction {
+			if !stop || slices.Contains(chosen, at[i]) {
+				return i
+			}
+		}
+		return from
+	}
+	goTo := func(i int) {
+		focus.Set(rows.Peek()[i])
+		list.ScrollTo(i, 0)
+	}
+	row := func(id string, r ui.ListRow) {
+		var cb ui.Element
+		ui.Row().Style(s.MinHeight(d.ControlHeight())).Children(func() {
+			cb = input.MultiSelectCheck(func() internal.CheckState {
+				if selected.Get()[id] {
+					return internal.Checked
+				}
+				return internal.Unchecked
+			}, labels[id], func(on bool) { edit(input.MultiSelectSet(ids.Peek(), id, on)) }).
+				Disabled(func() bool { return full() && !selected.Get()[id] })
+		})
+		cb.OnKey(func(ev ui.KeyEvent) bool {
+			if ev.Mods != 0 {
+				return false
+			}
+			i := r.Index()
+			to := i
+			switch ev.Key {
+			case ui.KeyDown:
+				to = next(i, 1)
+			case ui.KeyUp:
+				to = next(i, -1)
+			case ui.KeyHome:
+				to = next(-1, 1)
+			case ui.KeyEnd:
+				to = next(len(rows.Peek()), -1)
+			default:
+				return false
+			}
+			if to != i {
+				goTo(to)
+			}
+			return true
+		})
+		ui.Watch(func() bool { return focus.Get() == id }, func(here, _ bool) {
+			if here {
+				cb.Focus()
+				focus.Set("")
+			}
+		})
+	}
+	ui.ScrollView().Style(s.MaxHeight(func() float32 { return max(1, height()-24) })).Children(func() {
+		search := input.SelectSearch(query, core.Msg("multi_select.search"))
+		search.OnKey(func(ev ui.KeyEvent) bool {
+			if ev.Key != ui.KeyDown || ev.Mods != 0 || len(rows.Peek()) == 0 || allOff() {
+				return false
+			}
+			all.Focus()
+			return true
+		})
+		ui.Show(func() bool { return len(rows.Get()) == 0 }, func() { input.SelectNote(core.Msg("multi_select.no_results")) }, func() {
+			ui.Row().Style(s.MinHeight(d.ControlHeight())).Children(func() {
+				all = input.MultiSelectCheck(state.Get, core.Msg("multi_select.all"), func(on bool) {
+					edit(input.MultiSelectAll(ids.Peek(), shown.Peek(), on, limit))
+				}).Disabled(allOff)
+			})
+			all.OnKey(func(ev ui.KeyEvent) bool {
+				if ev.Key != ui.KeyDown || ev.Mods != 0 {
+					return false
+				}
+				if to := next(-1, 1); to >= 0 {
+					goTo(to)
+				}
+				return true
+			})
+			list = ui.List(rows.Get, func(id string) string { return id }, row)
+			list.Style(s.Padding(4), s.Height(func() float32 {
+				// The 8 is the padding, which would else cut the last row.
+				return min(240, 8+min(float32(len(rows.Get()))*d.ControlHeight(), max(d.ControlHeight(), height()-140)))
+			}))
+			ui.Watch(query.Get, func(_, _ string) { list.ScrollTo(0, s.Start) })
+			if limit > 0 {
+				ui.Text(func() string { return fmt.Sprintf(core.Msg("multi_select.limit"), len(ids.Get()), limit) }).
+					Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(k.TextMuted))
+			}
+		})
+	})
 }

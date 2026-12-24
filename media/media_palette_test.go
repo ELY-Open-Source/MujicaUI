@@ -1,11 +1,9 @@
-//go:build mujica_old
-
 package media
 
 import (
 	"testing"
 
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
@@ -13,7 +11,7 @@ import (
 // TestMediaChartInksContrast keeps every chart ink at 3:1 against Surface in both themes.
 func TestMediaChartInksContrast(t *testing.T) {
 	for _, k := range []theme.Tokens{theme.Light(), theme.Dark()} {
-		inks := map[string]ui.Color{
+		inks := map[string]s.Color{
 			"played (AccentText)": k.AccentText, "unplayed (TextMuted)": k.TextMuted, "cursor (Text)": k.Text,
 			"mic safe": micZone(k, 0), "mic loud": micZone(k, micSegments*7/10), "mic clip": micZone(k, micSegments-1),
 		}

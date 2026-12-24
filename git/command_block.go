@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package git
 
 import (
@@ -7,6 +5,7 @@ import (
 	"log/slog"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/agent"
@@ -22,29 +21,32 @@ type CommandBlockOptions struct {
 	Prompt string
 	// MaxOutputHeight scrolls longer output; zero means 320 DIPs.
 	MaxOutputHeight float32
+	// OnCopy runs after "command" or "output" is copied.
+	OnCopy func(what string)
 }
 
-// CommandBlockResult is a built CommandBlock and its events.
-type CommandBlockResult struct {
-	Element ui.Element
-	toggled bool
-	copied  string
-}
-
-// Toggled reports the output was shown or hidden this frame.
-func (r CommandBlockResult) Toggled() bool { return r.toggled }
-
-// Copied returns "command" or "output" when copied.
-func (r CommandBlockResult) Copied() (string, bool) { return r.copied, r.copied != "" }
-
-// CommandBlock shows a command run; *open shows its output.
-func CommandBlock(c *ui.Context, run agent.CommandRun, open *bool, opts CommandBlockOptions) CommandBlockResult {
-	if run.Command == "" {
-		panic("mujica: CommandBlock needs a Command")
+// CommandBlock shows a command run; open shows its output.
+func CommandBlock(run func() agent.CommandRun, open *ui.Signal[bool], opts CommandBlockOptions) ui.Element {
+	if run == nil {
+		panic("mujica: CommandBlock requires non-nil run")
 	}
-	if run.Duration < 0 || opts.MaxOutputHeight < 0 {
+	if open == nil {
+		panic("mujica: CommandBlock requires non-nil open")
+	}
+	if opts.MaxOutputHeight < 0 {
 		panic("mujica: CommandBlock Duration and MaxOutputHeight must not be negative")
 	}
+	get := func() agent.CommandRun {
+		r := run()
+		if r.Command == "" {
+			panic("mujica: CommandBlock needs a Command")
+		}
+		if r.Duration < 0 {
+			panic("mujica: CommandBlock Duration and MaxOutputHeight must not be negative")
+		}
+		return r
+	}
+	ui.Untrack(get)
 	prompt := opts.Prompt
 	if prompt == "" {
 		prompt = "$"
@@ -53,90 +55,88 @@ func CommandBlock(c *ui.Context, run agent.CommandRun, open *bool, opts CommandB
 	if maxH == 0 {
 		maxH = 320
 	}
-	k := core.Tokens(c)
-	d := core.Density(c)
+	k := core.Tokens()
+	d := core.Density()
 	u := d.Unit()
-	box := ui.Column(c).AlignItems(ui.Stretch).Background(k.Surface).Border(theme.BorderWidth, k.Border).Radius(theme.CardRadius).Clip()
-	res := CommandBlockResult{Element: box}
-	box.Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(u).Padding(0, u*2, 0, 0).MinHeight(d.ControlHeight()).Children(func() {
-			was := *open
-			tr := ui.CollapsibleBase(c, open).Trigger
-			if box.IsDisabled() {
-				*open = was
-			}
-			if *open != was {
-				res.toggled = true
-				slog.Debug("mujica: command block toggle", "open", *open)
-			}
-			tr.Grow(1).MinWidth(0).MinHeight(d.ControlHeight()).AlignItems(ui.Center).Gap(u*2).Padding(0, u*3).
-				Radius(theme.ControlRadius).Label(prompt + " " + run.Command).Cursor(ui.CursorPointer)
-			internal.Ring(tr, k.Focus, theme.ControlRadius)
-			if tr.Hovered() {
-				tr.Background(k.SurfaceHover)
-			}
-			tr.Transition(core.ColorFade)
-			turn := tr.Animate("mujica.turn", commandBlockTurn(*open), core.Motion(c, theme.StateDuration))
-			tr.Children(func() {
-				ui.Icon(c, icons.Must("chevron-right")).Size(14, 14).Shrink(0).Rotate(turn).TextColor(k.TextMuted)
-				ui.Text(c, prompt).Font(theme.MonoFont).TextColor(k.Ornament.Mix(k.Text, 0.35)).Shrink(0)
-				spans, _ := internal.CodeSpans(k, "shell", run.Command, false)
-				ui.RichText(c, spans...).Font(theme.MonoFont).SingleLine().MinWidth(0)
-			})
-			commandBlockStatus(c, run)
-			if core.IconAction(c, icons.Must("copy"), core.Msg(c, "command_block.copy_command")).Clicked() && !box.IsDisabled() {
-				c.WriteClipboard(run.Command)
-				res.copied = "command"
-			}
-			if core.IconAction(c, icons.Must("file-text"), core.Msg(c, "command_block.copy_output")).Disabled(run.Output == "").Clicked() && !box.IsDisabled() {
-				c.WriteClipboard(internal.StripAnsi(run.Output))
-				res.copied = "output"
-			}
-		})
-		if *open {
-			ui.Box(c).Height(1).Background(k.Border).Role(ui.RoleNone)
-			out := ui.ScrollBoth(c).MaxHeight(maxH).Padding(u*3, u*4).Background(k.Background).Label(core.Msg(c, "command_block.output"))
-			out.Children(func() {
-				if run.Output == "" {
-					ui.Text(c, core.Msg(c, "command_block.no_output")).TextColor(k.TextMuted).FontSize(core.FontSize(c, theme.CaptionSize))
-					return
-				}
-				AnsiText(c, run.Output, AnsiTextOptions{})
-			})
+	box := ui.Column().Style(s.Align(s.Stretch), s.Background(k.Surface), s.BorderWidth(theme.BorderWidth), s.BorderColor(k.Border),
+		s.Radius(theme.CardRadius), s.Overflow(s.Clip))
+	clip := func(what, text string) {
+		ui.Current().WriteClipboard(text)
+		slog.Debug("mujica: command block copy", "what", what)
+		if opts.OnCopy != nil {
+			opts.OnCopy(what)
 		}
-	})
-	if res.copied != "" {
-		slog.Debug("mujica: command block copy", "what", res.copied)
 	}
-	return res
+	command := func() string { return get().Command }
+	noOutput := func() bool { return get().Output == "" }
+	return box.Children(func() {
+		var p *ui.CollapsibleParts
+		ui.Row().Style(s.Align(s.Center), s.Gap(u), s.Padding(0, u*2, 0, 0), s.MinHeight(d.ControlHeight())).Children(func() {
+			p = ui.CollapsibleBase(open)
+			tr := p.Trigger.Style(s.Grow(1), s.MinWidth(0), s.MinHeight(d.ControlHeight()), s.Align(s.Center), s.Justify(s.Start), s.Gap(u*2),
+				s.Padding(0, u*3), s.Radius(theme.ControlRadius), s.Cursor(s.CursorPointer), s.Hover(s.Background(k.SurfaceHover))).
+				Label(func() string { return prompt + " " + command() })
+			tr.OnChange(func() {
+				slog.Debug("mujica: command block toggle", "open", open.Peek())
+				box.SetChanged()
+			}).Children(func() {
+				ui.Icon(icons.Must("chevron-right")).Style(s.Size(14, 14), s.NoShrink(true), s.TextColor(k.TextMuted),
+					core.Motion(&ui.Transition{Pose: true, Animation: ui.Animation{Duration: theme.StateDuration}}), s.When(open, s.Rotate(90)))
+				ui.Text(prompt).Style(s.Font(theme.MonoFont), s.TextColor(gitOrnamentText), s.NoShrink(true))
+				ui.Spans(func() []ui.Span {
+					spans, _ := internal.CodeSpans(k, "shell", command(), false)
+					return spans
+				}).Style(s.Font(theme.MonoFont), s.SingleLine(true), s.MinWidth(0))
+			})
+			commandBlockStatus(get)
+			core.IconAction(icons.Must("copy"), core.Msg("command_block.copy_command"), func() { clip("command", get().Command) })
+			core.IconAction(icons.Must("file-text"), core.Msg("command_block.copy_output"), func() { clip("output", internal.StripAnsi(get().Output)) }).
+				Disabled(noOutput)
+		})
+		p.Panel(func(panel ui.Element) {
+			ui.Box().Style(s.Height(1), s.NoShrink(true), s.Background(k.Border)).Role(ui.RoleNone)
+			ui.ScrollView().Style(s.MaxHeight(s.Length(maxH)), s.Padding(u*3, u*4), s.Background(k.Background), s.Overflow(s.Scroll)).
+				Focusable().FocusRingOffset(-2).Label(core.Msg("command_block.output")).Children(func() {
+				ui.Show(noOutput, func() {
+					ui.Text(core.Msg("command_block.no_output")).Style(s.TextColor(k.TextMuted), s.FontSize(core.FontSize(theme.CaptionSize)))
+				}, func() { AnsiText(func() string { return get().Output }, AnsiTextOptions{}) })
+			})
+		})
+	})
+}
+
+func gitOrnamentText() s.Color {
+	r := core.Resolved()
+	return r.Ornament.Mix(r.Text, 0.35)
 }
 
 // commandBlockStatus shows running, success or failure with icon and words.
-func commandBlockStatus(c *ui.Context, run agent.CommandRun) {
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	ui.Row(c).AlignItems(ui.Center).Gap(u * 1.5).Shrink(0).FontSize(core.FontSize(c, theme.CaptionSize)).Children(func() {
-		if run.Running {
-			core.Spinner(c, core.SpinnerOptions{Label: core.Msg(c, "command_block.running"), ShowLabel: true, Size: 12})
-			return
-		}
-		icon, col := "circle-check", k.Success
-		if run.ExitCode != 0 {
-			icon, col = "circle-x", k.Danger
-		}
-		ui.Row(c).Gap(u).AlignItems(ui.Center).TextColor(col).Children(func() {
-			ui.Icon(c, icons.Must(icon)).Size(14, 14)
-			ui.Text(c, fmt.Sprintf(core.Msg(c, "command_block.exit"), run.ExitCode)).FontFeatures("tnum").SingleLine()
-		})
-		ui.Text(c, commandBlockDuration(run.Duration)).TextColor(k.TextMuted).FontFeatures("tnum").SingleLine()
-	})
-}
-
-func commandBlockTurn(open bool) float32 {
-	if open {
-		return 90
+func commandBlockStatus(get func() agent.CommandRun) {
+	k := core.Tokens()
+	u := core.Density().Unit()
+	type status struct {
+		running bool
+		exit    int
+		d       time.Duration
 	}
-	return 0
+	ui.Row().Style(s.Align(s.Center), s.Gap(u*1.5), s.NoShrink(true), s.FontSize(core.FontSize(theme.CaptionSize))).Children(func() {
+		ui.DynamicOn(func() status { r := get(); return status{r.Running, r.ExitCode, r.Duration} }, func(st status) {
+			if st.running {
+				label := core.Msg("command_block.running")
+				core.Spinner(core.SpinnerOptions{Label: func() string { return label }, ShowLabel: true, Size: 12})
+				return
+			}
+			icon, col := "circle-check", k.Success
+			if st.exit != 0 {
+				icon, col = "circle-x", k.Danger
+			}
+			ui.Row().Style(s.Gap(u), s.Align(s.Center), s.TextColor(col)).Children(func() {
+				ui.Icon(icons.Must(icon)).Style(s.Size(14, 14))
+				ui.Text(fmt.Sprintf(core.Msg("command_block.exit"), st.exit)).Style(s.FontFeatures("tnum"), s.SingleLine(true))
+			})
+			ui.Text(commandBlockDuration(st.d)).Style(s.TextColor(k.TextMuted), s.FontFeatures("tnum"), s.SingleLine(true))
+		})
+	})
 }
 
 // commandBlockDuration prints milliseconds, seconds or minutes.

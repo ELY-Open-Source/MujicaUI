@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package media_test
 
 import (

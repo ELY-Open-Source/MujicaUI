@@ -1,38 +1,32 @@
-//go:build mujica_old
-
 package messaging
 
 import (
 	"strings"
 	"testing"
+	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
-	"github.com/ELY-Open-Source/MujicaUI/data"
 )
 
 func TestMailListSelectStarOpen(t *testing.T) {
-	var s data.ListState[string]
+	sel, set := ui.NewSignal(""), ui.NewSet[string]()
 	mails := mailTestItems(6)
 	var opened, starred []string
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		r := MailList(c, &s, mails, MailListOptions{})
-		if r.Opened != "" {
-			opened = append(opened, r.Opened)
-		}
-		if r.Starred != "" {
-			starred = append(starred, r.Starred)
-		}
-	}, 600, 500)
+	changes := 0
+	tt := mediaOpen(t, 600, 500, func() {
+		MailList(sel, mails, MailListOptions{Selection: set, OnOpen: func(id string) { opened = append(opened, id) },
+			OnStar: func(id string) { starred = append(starred, id) }}).OnChange(func() { changes++ })
+	})
 	if err := tt.Click("Subject 0"); err != nil {
 		t.Fatal(err)
 	}
 	r2, _ := tt.Find("Subject 2")
-	tt.ClickAtWith(ui.Cmd, r2.X+4, r2.Y+4)
-	if s.Selection.Len() != 2 || !s.Selection.Has("m0") || !s.Selection.Has("m2") {
-		t.Fatalf("selection %d", s.Selection.Len())
+	tt.HoldModifiers(ui.Cmd)
+	tt.ClickAt(ui.Point{X: r2.X + 4, Y: r2.Y + 4})
+	tt.HoldModifiers(0)
+	if set.Len() != 2 || !set.Has("m0") || !set.Has("m2") || changes == 0 {
+		t.Fatalf("selection %d, changes %d", set.Len(), changes)
 	}
 	if err := tt.Click("Star Subject 3"); err != nil {
 		t.Fatal(err)
@@ -47,13 +41,31 @@ func TestMailListSelectStarOpen(t *testing.T) {
 	}
 }
 
+func TestMailListFollowsOutside(t *testing.T) {
+	sel := ui.NewSignal("")
+	mails := ui.NewSignalFunc(mailTestItems(2), func(_, _ []MailItem) bool { return false })
+	var starred []string
+	tt := mediaOpen(t, 600, 500, func() {
+		MailList(sel, mails, MailListOptions{OnStar: func(id string) { starred = append(starred, id) }})
+	})
+	mails.Set(mailTestItems(3))
+	sel.Set("m2")
+	tt.Frame()
+	if !tt.HasText("Subject 2") {
+		t.Fatalf("texts %v", tt.Texts())
+	}
+	if err := tt.Click("Subject 2"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(0, ui.KeyS)
+	if len(starred) != 1 || starred[0] != "m2" {
+		t.Fatalf("starred %v", starred)
+	}
+}
+
 func TestMailListBuildsOnlyVisible(t *testing.T) {
-	var s data.ListState[string]
 	mails := mailTestItems(100000)
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		MailList(c, &s, mails, MailListOptions{})
-	}, 600, 500)
+	tt := mediaOpen(t, 600, 500, func() { MailList(ui.NewSignal(""), mails, MailListOptions{}) })
 	tt.Frame()
 	built := 0
 	for _, x := range tt.Texts() {
@@ -64,20 +76,23 @@ func TestMailListBuildsOnlyVisible(t *testing.T) {
 	if built == 0 || built > 40 {
 		t.Fatalf("built %d rows of 100000", built)
 	}
+	r, _ := tt.Find("Subject 3")
+	tt.Scroll(ui.Point{X: r.X, Y: r.Y}, 0, 20000)
+	tt.Advance(time.Second)
+	if tt.HasText("Subject 0") || !strings.Contains(strings.Join(tt.Texts(), " "), "Subject ") {
+		t.Fatalf("no far rows after a scroll: %v", tt.Texts())
+	}
 }
 
 func TestMailListDisabled(t *testing.T) {
-	var s data.ListState[string]
+	sel, set := ui.NewSignal(""), ui.NewSet[string]()
 	starred := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if MailList(c, &s, mailTestItems(3), MailListOptions{Disabled: true}).Starred != "" {
-			starred++
-		}
-	}, 600, 400)
+	tt := mediaOpen(t, 600, 400, func() {
+		MailList(sel, mailTestItems(3), MailListOptions{Selection: set, OnStar: func(string) { starred++ }}).Disabled(true)
+	})
 	_ = tt.Click("Star Subject 0")
 	_ = tt.Click("Subject 1")
-	if starred != 0 || s.Selection.Len() != 0 {
+	if starred != 0 || set.Len() != 0 || sel.Peek() != "" {
 		t.Fatal("disabled list reacted")
 	}
 }
@@ -88,8 +103,8 @@ func TestMailListSnapshot(t *testing.T) {
 		{ID: "2", From: "Uika Misumi", Subject: "Costumes", Snippet: "Fittings on Thursday.", Starred: true},
 		{ID: "3", From: "Umiri Yahata", Subject: "Venue", Snippet: "The hall is booked."},
 	}
-	snapshot(t, "mail_list", 480, 260, func(c *ui.Context) {
-		s := ui.Local(c.Root(), "mail", func() *data.ListState[string] { return &data.ListState[string]{} })
-		ui.Column(c).Padding(20).Width(440).Children(func() { MailList(c, *s, mails, MailListOptions{Height: 220}) })
+	sel := ui.NewSignal("")
+	snapshot(t, "mail_list", 480, 260, func() {
+		ui.Column().Style(s.Padding(20), s.Width(440)).Children(func() { MailList(sel, mails, MailListOptions{Height: 220}) })
 	})
 }

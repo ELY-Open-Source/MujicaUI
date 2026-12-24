@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package chart
 
 import (
@@ -10,8 +8,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 // DrawingTool selects annotation creation or selection behavior.
@@ -52,6 +48,25 @@ type DrawingTools struct {
 	pending *Drawing
 	undo    [][]Drawing
 	moving  bool
+	down    bool
+	lastX   float32
+	lastY   float32
+	rev     *ui.Signal[int]
+}
+
+// changes counts edits; call it in a component body before a binding reads it.
+func (d *DrawingTools) changes() *ui.Signal[int] {
+	if d.rev == nil {
+		d.rev = ui.NewSignal(0)
+	}
+	return d.rev
+}
+
+// changed tells the bindings that follow the drawings.
+func (d *DrawingTools) changed() {
+	if d.rev != nil {
+		d.rev.Set(d.rev.Peek() + 1)
+	}
 }
 
 // fibLevels lists Fibonacci retracement ratios.
@@ -76,6 +91,7 @@ func (d *DrawingTools) Undo() bool {
 	d.Items, d.undo = d.undo[n-1], d.undo[:n-1]
 	d.sel, d.pending = 0, nil
 	slog.Debug("mujica: drawing_tools undo", "items", len(d.Items))
+	d.changed()
 	return true
 }
 
@@ -88,6 +104,7 @@ func (d *DrawingTools) Delete() bool {
 	d.Items = slices.Delete(slices.Clone(d.Items), d.sel-1, d.sel)
 	d.sel = 0
 	slog.Debug("mujica: drawing_tools delete")
+	d.changed()
 	return true
 }
 
@@ -99,6 +116,7 @@ func (d *DrawingTools) Clear() bool {
 	d.save()
 	d.Items, d.sel, d.pending = nil, 0, nil
 	slog.Debug("mujica: drawing_tools clear")
+	d.changed()
 	return true
 }
 
@@ -127,77 +145,126 @@ func (d *DrawingTools) xy(m *mktCore, g mktGeom, pt DrawingPoint) (float32, floa
 	return g.x(m, i), g.ys.Map(m.val(pt.Price))
 }
 
-// input places, selects, moves, and deletes chart annotations.
-func (d *DrawingTools) input(m *mktCore, plot ui.Element, g mktGeom, x, y float32, over, held bool, dx, dy float32) bool {
+// check panics on a tool outside the list.
+func (d *DrawingTools) check() {
 	if d.Tool < ToolSelect || d.Tool > ToolText {
 		panic(fmt.Sprintf("mujica: unknown DrawingTool %d", d.Tool))
 	}
 	if d.pending != nil && d.pending.Tool != d.Tool {
 		d.pending, d.moving = nil, false
 	}
-	if plot.Shortcut(ui.Alt, ui.KeyEnter) && !d.Locked && len(d.Items) > 0 {
+}
+
+// key selects, moves and deletes annotations; it reports whether it took ev.
+func (d *DrawingTools) key(m *mktCore, ev ui.KeyEvent) bool {
+	d.check()
+	step := map[ui.Key][2]int{ui.KeyLeft: {-1, 0}, ui.KeyRight: {1, 0}, ui.KeyUp: {0, 1}, ui.KeyDown: {0, -1}}
+	v, arrow := step[ev.Key]
+	s := d.sel - 1
+	switch {
+	case ev.Mods == ui.Alt && ev.Key == ui.KeyEnter && !d.Locked && len(d.Items) > 0:
 		d.sel = d.sel%len(d.Items) + 1
 		m.st.alertFocus = -1
-		m.c.Announce(fmt.Sprintf(core.Msg(m.c, "drawing_tools.selected"), d.sel))
-	}
-	if plot.Shortcut(ui.Cmd, ui.KeyZ) {
-		d.Undo()
-	}
-	if d.Locked {
+		ui.Current().Announce(fmt.Sprintf(m.words.selected, d.sel))
+		d.changed()
+	case ev.Mods == ui.Cmd && ev.Key == ui.KeyZ:
+		if d.Undo() {
+			m.ch.root.SetChanged()
+		}
+	case d.Locked:
 		d.pending, d.moving = nil, false
 		return false
-	}
-	if plot.Shortcut(0, ui.KeyDelete) || plot.Shortcut(0, ui.KeyBackspace) {
-		d.Delete()
-	}
-	if plot.Shortcut(0, ui.KeyEscape) {
-		d.pending, d.sel = nil, 0
-	}
-	if s := d.sel - 1; s >= 0 && s < len(d.Items) {
-		step := map[ui.Key][2]int{ui.KeyLeft: {-1, 0}, ui.KeyRight: {1, 0}, ui.KeyUp: {0, 1}, ui.KeyDown: {0, -1}}
-		for key, v := range step {
-			if plot.Shortcut(ui.Alt, key) {
-				d.save()
-				d.nudge(m, s, v[0], float64(v[1])*g.step/10)
-			}
+	case ev.Mods == 0 && (ev.Key == ui.KeyDelete || ev.Key == ui.KeyBackspace):
+		if d.Delete() {
+			m.ch.root.SetChanged()
 		}
-	}
-	if !over && !held {
+	case ev.Mods == 0 && ev.Key == ui.KeyEscape && (d.pending != nil || d.sel != 0):
+		d.pending, d.sel = nil, 0
+		d.changed()
+	case ev.Mods == ui.Alt && arrow && s >= 0 && s < len(d.Items):
+		g := m.geom(m.local())
+		d.save()
+		d.nudge(m, s, v[0], float64(v[1])*g.step/10)
+		d.changed()
+		m.ch.root.SetChanged()
+	default:
 		return false
 	}
-	if plot.Clicked() && d.Tool != ToolSelect {
-		pt := d.point(m, g, x, y)
-		d.place(m, pt)
-		return true
-	}
-	if d.pending != nil {
+	return true
+}
+
+// hover moves the end of a pending annotation with the pointer.
+func (d *DrawingTools) hover(m *mktCore, g mktGeom, x, y float32) {
+	if d.pending != nil && !d.Locked && m.to > m.from {
 		d.pending.B = d.point(m, g, x, y)
-		return true
 	}
-	if d.Tool != ToolSelect {
-		return held
+}
+
+// pointer places, selects and drags annotations; it reports whether the press is its own.
+func (d *DrawingTools) pointer(m *mktCore, g mktGeom, ev ui.PointerEvent) bool {
+	d.check()
+	if d.Locked {
+		d.pending, d.moving, d.down = nil, false, false
+		return false
 	}
-	switch {
-	case held && !d.moving:
-		hit := d.hit(m, g, x-dx, y-dy)
+	if m.to <= m.from {
+		return false
+	}
+	switch ev.Kind {
+	case ui.PointerPress:
+		if ev.Button != 0 {
+			return false
+		}
+		d.down, d.lastX, d.lastY = true, ev.X, ev.Y
+		if d.Tool != ToolSelect {
+			return true
+		}
+		hit := d.hit(m, g, ev.X, ev.Y)
 		if hit < 0 {
 			d.sel = 0
+			d.changed()
 			return false
 		}
 		d.sel, d.moving = hit+1, true
 		d.save()
-	case !held:
-		d.moving = false
-		if plot.Clicked() {
-			d.sel = d.hit(m, g, x, y) + 1
+		d.changed()
+		return true
+	case ui.PointerMove:
+		if !d.down {
+			return false
 		}
-		return false
+		dx, dy := ev.X-d.lastX, ev.Y-d.lastY
+		d.lastX, d.lastY = ev.X, ev.Y
+		if d.pending != nil {
+			d.hover(m, g, ev.X, ev.Y)
+			d.changed()
+			return true
+		}
+		if d.Tool != ToolSelect {
+			return true
+		}
+		if !d.moving {
+			return false
+		}
+		if dx != 0 || dy != 0 {
+			steps := int(math.Round(float64(dx / g.band.Step())))
+			d.nudge(m, d.sel-1, steps, m.priceAt(g.ys.Invert(ev.Y))-m.priceAt(g.ys.Invert(ev.Y-dy)))
+			d.changed()
+			m.ch.root.SetChanged()
+		}
+		return true
+	case ui.PointerRelease:
+		was := d.down
+		d.down, d.moving = false, false
+		inside := ui.Rect{W: m.local().W, H: m.local().H}.Contains(ui.Point{X: ev.X, Y: ev.Y})
+		if was && d.Tool != ToolSelect && inside {
+			d.place(m, d.point(m, g, ev.X, ev.Y))
+			return true
+		}
+	case ui.PointerCancel:
+		d.down, d.moving = false, false
 	}
-	if dx != 0 || dy != 0 {
-		steps := int(math.Round(float64(dx / g.band.Step())))
-		d.nudge(m, d.sel-1, steps, m.priceAt(g.ys.Invert(y))-m.priceAt(g.ys.Invert(y-dy)))
-	}
-	return true
+	return false
 }
 
 // nudge moves annotations by candles and price.
@@ -255,12 +322,15 @@ func (d *DrawingTools) place(m *mktCore, pt DrawingPoint) {
 			item.A = d.pending.A
 		}
 		if d.Tool == ToolText && item.Text == "" {
-			item.Text = core.Msg(m.c, "drawing_tools.note")
+			item.Text = m.words.note
 		}
 		d.save()
 		d.Items = append(slices.Clone(d.Items), item)
 		d.sel, d.pending, d.Tool = len(d.Items), nil, ToolSelect
 		slog.Debug("mujica: drawing_tools add", "tool", item.Tool)
+		d.changed()
+		m.ch.root.SetChanged()
+		return
 	}
-	m.c.Invalidate()
+	d.changed()
 }

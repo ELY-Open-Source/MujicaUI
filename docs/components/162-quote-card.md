@@ -9,12 +9,11 @@
 ## 最小示例
 
 ```go
-quote := finance.Quote{Symbol: "MUJC", Name: "Ave Mujica Holdings", Price: 412.08, Change: -5.62, ChangePercent: -1.35}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	finance.QuoteCard(c, quote, finance.QuoteCardOptions{})
+quote := ui.NewSignal(finance.Quote{Symbol: "MUJC", Name: "Ave Mujica Holdings", Price: 412.08, Change: -5.62, ChangePercent: -1.35})
+view := func() {
+	finance.QuoteCard(quote.Get, finance.QuoteCardOptions{})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

@@ -7,16 +7,15 @@
 ## 最小示例
 
 ```go
-open := true
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := input.Banner(c, &open, "Maintenance tonight at 22:00.", input.BannerOptions{
-		Severity: core.SeverityWarning,
-		Action:   "Details",
+open := ui.NewSignal(true)
+view := func() {
+	core.Use(nil, func() {
+		input.Banner(open, "Maintenance tonight at 22:00.", input.BannerOptions{
+			Severity: func() core.Severity { return core.SeverityWarning },
+			Action:   func() string { return "Details" },
+			OnAction: func() { log.Println("show the details") },
+		})
 	})
-	if r.Action {
-		// show the details
-	}
 }
 ```
 

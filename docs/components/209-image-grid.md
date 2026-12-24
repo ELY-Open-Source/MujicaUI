@@ -7,8 +7,11 @@
 ## 最小示例
 
 ```go
-if i, ok := chat.ImageGrid(c, []chat.GridImage{{Source: pic, Alt: "Portrait"}}).Retried(); ok {
-	fmt.Println("reload", i)
+pic := ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="4" height="3"/>`))
+view := func() {
+	chat.ImageGrid([]chat.GridImage{{ID: "portrait", Source: pic, Alt: "Portrait"}}, chat.ImageGridOptions{
+		OnRetry: func(id string) { fmt.Println("reload", id) },
+	})
 }
 ```
 

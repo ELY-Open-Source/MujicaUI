@@ -9,15 +9,11 @@
 ## 最小示例
 
 ```go
-saved := account.Profile{Name: "Sakiko", Bio: "Keyboard."}
-profile := saved
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if account.ProfileEditor(c, &profile, account.ProfileEditorOptions{Saved: saved}).Save() {
-		saved = profile
-	}
-}
-ui.Render(view, 400, 300, 1)
+saved := ui.NewSignal(account.Profile{Name: "Sakiko", Bio: "Keyboard."})
+profile := ui.NewSignal(saved.Peek())
+render(func() {
+	account.ProfileEditor(profile, account.ProfileEditorOptions{Saved: saved.Get, OnSave: func() { saved.Set(profile.Peek()) }})
+})
 ```
 
 ## 参数

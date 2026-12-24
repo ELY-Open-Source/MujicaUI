@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package account
 
 import (
@@ -8,12 +6,12 @@ import (
 	"runtime"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/display"
 	"github.com/ELY-Open-Source/MujicaUI/icons"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
@@ -24,14 +22,14 @@ type Shortcut struct {
 }
 
 // IsZero reports an empty shortcut.
-func (s Shortcut) IsZero() bool { return s == Shortcut{} }
+func (sc Shortcut) IsZero() bool { return sc == Shortcut{} }
 
 // keys returns platform-ordered key names.
-func (s Shortcut) keys() []string {
+func (sc Shortcut) keys() []string {
 	var out []string
 	mac := runtime.GOOS == "darwin"
 	add := func(m ui.Modifiers, name string) {
-		if s.Mods&m != 0 {
+		if sc.Mods&m != 0 {
 			out = append(out, name)
 		}
 	}
@@ -46,15 +44,15 @@ func (s Shortcut) keys() []string {
 		add(ui.Alt, "alt")
 		add(ui.Shift, "shift")
 	}
-	return append(out, shortcutKeyName(s.Key))
+	return append(out, shortcutKeyName(sc.Key))
 }
 
 // String spells s as keys joined by "+", as "ctrl+shift+K".
-func (s Shortcut) String() string {
-	if s.IsZero() {
+func (sc Shortcut) String() string {
+	if sc.IsZero() {
 		return ""
 	}
-	return strings.Join(s.keys(), "+")
+	return strings.Join(sc.keys(), "+")
 }
 
 // shortcutKeyName is the Kbd name of key.
@@ -83,139 +81,143 @@ var shortcutNames = map[ui.Key]string{
 }
 
 // shortcutKbd displays keycaps or a muted unassigned mark.
-func shortcutKbd(c *ui.Context, s Shortcut) {
-	if s.IsZero() {
-		ui.Text(c, "—").TextColor(core.Tokens(c).TextMuted)
-		return
-	}
-	display.Kbd(c, s.keys()...)
+func shortcutKbd(value func() Shortcut) {
+	ui.Show(func() bool { return value().IsZero() }, func() {
+		ui.Text("—").Style(s.TextColor(core.Tokens().TextMuted))
+	}, func() {
+		display.Kbd(func() []string {
+			if v := value(); !v.IsZero() {
+				return v.keys()
+			}
+			return nil
+		})
+	})
 }
 
 // ShortcutBinding names an action that already owns a shortcut.
 type ShortcutBinding struct {
+	ID       string
 	Action   string
 	Shortcut Shortcut
 }
 
 // ShortcutRecorderOptions configure a ShortcutRecorder.
 type ShortcutRecorderOptions struct {
-	// Taken lists occupied shortcuts; conflicts preserve the previous value.
-	Taken []ShortcutBinding
+	// Taken follows: occupied shortcuts; conflicts preserve the previous value.
+	Taken func() []ShortcutBinding
 	// Label names the recorder, as the action it sets.
-	Label    string
-	Disabled bool
+	Label string
 }
 
 type shortcutRecorderState struct {
-	recording, needMod bool
-	caught             *Shortcut
-	conflict           string
+	recording, needMod ui.Signal[bool]
+	conflict           ui.Signal[string]
 }
 
 // ShortcutRecorder records key combinations; Escape cancels.
-func ShortcutRecorder(c *ui.Context, value *Shortcut, opts ShortcutRecorderOptions) core.ChoiceResult {
+func ShortcutRecorder(value *ui.Signal[Shortcut], opts ShortcutRecorderOptions) ui.Element {
 	if opts.Label == "" {
 		panic("mujica: ShortcutRecorder needs a Label")
 	}
-	d := core.Density(c)
-	var r core.ChoiceResult
-	r.Element = ui.Column(c).Gap(d.Unit()).AlignItems(ui.Start).Disabled(opts.Disabled)
-	r.Element.Children(func() {
-		b := ui.ButtonBase(c).MinHeight(d.ControlHeight()).MinWidth(160).Padding(0, d.Unit()*3).Gap(d.Unit() * 2).
-			Radius(theme.ControlRadius).Justify(ui.SpaceBetween)
-		st := ui.Local(b, "rec", func() shortcutRecorderState { return shortcutRecorderState{} })
-		disabled := b.IsDisabled()
-		if disabled || !b.Focused() {
-			st.recording, st.caught = false, nil
+	if value == nil {
+		panic(fmt.Sprintf("mujica: %s %q requires non-nil %s", "ShortcutRecorder", opts.Label, "value signal"))
+	}
+	k, d := core.Tokens(), core.Density()
+	st := &shortcutRecorderState{}
+	root := ui.Column().Style(s.Gap(d.Unit()), s.Align(s.Start))
+	conflict := core.Msg("shortcut_recorder.conflict")
+	record := func(sc Shortcut) {
+		st.recording.Set(false)
+		st.conflict.Set("")
+		if sc == value.Peek() {
+			return
 		}
-		if st.caught != nil {
-			s := *st.caught
-			st.caught, st.recording, st.conflict = nil, false, ""
-			for _, t := range opts.Taken {
-				if t.Shortcut == s && s != *value {
-					st.conflict = fmt.Sprintf(core.Msg(c, "shortcut_recorder.conflict"), s.String(), t.Action)
+		if opts.Taken != nil {
+			for _, t := range opts.Taken() {
+				if t.Shortcut == sc {
+					st.conflict.Set(fmt.Sprintf(conflict, sc.String(), t.Action))
 				}
 			}
-			if st.conflict == "" && s != *value {
-				*value, r = s, core.NewChoiceResult(r.Element, true)
-				slog.Debug("mujica: shortcut_recorder set", "shortcut", s.String())
-			}
 		}
-		if b.Clicked() && !disabled {
-			st.recording, st.conflict, st.needMod = true, "", false
+		if st.conflict.Peek() != "" {
+			return
+		}
+		value.Set(sc)
+		root.SetChanged()
+		slog.Debug("mujica: shortcut_recorder set", "shortcut", sc.String())
+	}
+	return root.Children(func() {
+		b := ui.ButtonBase().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.SpaceBetween), s.MinHeight(d.ControlHeight()),
+			s.MinWidth(160), s.Padding(0, d.Unit()*3), s.Gap(d.Unit()*2), s.Radius(theme.ControlRadius), s.Background(k.Surface),
+			s.BorderWidth(theme.BorderWidth), s.BorderColor(s.Palette.Border), s.Hover(s.Background(k.SurfaceHover)),
+			s.When(st.recording.Get, s.Background(k.Selection), s.BorderColor(k.AccentText)))
+		b.OnClick(func() {
+			st.conflict.Set("")
+			st.needMod.Set(false)
+			st.recording.Set(true)
 			slog.Debug("mujica: shortcut_recorder recording")
-		}
-		if st.recording {
-			b.HandleInput(func(ev ui.InputEvent) bool {
-				if disabled {
-					return false
-				}
-				return shortcutRecorderKey(st, ev)
-			})
-		}
-		shortcutRecorderLook(c, b, st, *value, opts.Label)
-		shortcutRecorderNote(c, st)
+		})
+		b.OnFocus(func(on bool) {
+			if !on {
+				st.recording.Set(false)
+			}
+		})
+		b.OnKey(func(ev ui.KeyEvent) bool {
+			return st.recording.Peek() && shortcutRecorderKey(st, ev, record)
+		})
+		shortcutRecorderLook(b, st, value, opts.Label)
+		shortcutRecorderNote(st)
 	})
-	return r
 }
 
 // shortcutRecorderKey captures keys during recording.
-func shortcutRecorderKey(st *shortcutRecorderState, ev ui.InputEvent) bool {
+func shortcutRecorderKey(st *shortcutRecorderState, ev ui.KeyEvent, record func(Shortcut)) bool {
 	switch {
-	case ev.Kind == ui.InputText:
-		return true
-	case ev.Kind != ui.InputKeyDown || ev.Key == ui.KeyUnknown:
+	case ev.Key == ui.KeyUnknown:
 		return false
 	case ev.Key == ui.KeyTab && ev.Mods&^ui.Shift == 0:
 		return false
 	case ev.Key == ui.KeyEscape && ev.Mods == 0:
-		st.recording = false
+		st.recording.Set(false)
 	case ev.Mods&^ui.Shift == 0 && !(ev.Key >= ui.KeyF1 && ev.Key <= ui.KeyF12):
-		st.needMod = true
+		st.needMod.Set(true)
 	default:
-		s := Shortcut{ev.Mods, ev.Key}
-		st.caught = &s
+		record(Shortcut{ev.Mods, ev.Key})
 	}
 	return true
 }
 
 // shortcutRecorderLook displays the shortcut or recording prompt.
-func shortcutRecorderLook(c *ui.Context, b ui.Element, st *shortcutRecorderState, value Shortcut, name string) {
-	k := core.Tokens(c)
-	internal.Ring(b, k.Focus, theme.ControlRadius)
-	label := name + ": " + value.String()
-	if value.IsZero() {
-		label = name + ": " + core.Msg(c, "shortcut_recorder.none")
-	}
-	b.Label(label)
-	bg, border := k.Surface, k.ControlBorder
-	if st.recording {
-		bg, border = k.Selection, k.AccentText
-	} else if b.Hovered() {
-		bg = k.SurfaceHover
-	}
-	b.Background(bg).Border(theme.BorderWidth, border)
-	b.Children(func() {
-		if st.recording {
-			ui.Text(c, core.Msg(c, "shortcut_recorder.press")).TextColor(k.AccentText).SingleLine()
-		} else {
-			shortcutKbd(c, value)
+func shortcutRecorderLook(b ui.Element, st *shortcutRecorderState, value *ui.Signal[Shortcut], name string) {
+	k := core.Tokens()
+	none := core.Msg("shortcut_recorder.none")
+	b.Label(func() string {
+		if v := value.Get(); !v.IsZero() {
+			return name + ": " + v.String()
 		}
-		ui.Icon(c, icons.Must("command")).Size(14, 14).TextColor(k.TextMuted)
+		return name + ": " + none
+	})
+	b.Children(func() {
+		ui.Show(st.recording.Get, func() {
+			ui.Text(core.Msg("shortcut_recorder.press")).Style(s.TextColor(k.AccentText), s.SingleLine(true))
+		}, func() { shortcutKbd(value.Get) })
+		ui.Icon(icons.Must("command")).Style(s.Size(14, 14), s.TextColor(k.TextMuted))
 	})
 }
 
 // shortcutRecorderNote displays conflict and modifier guidance.
-func shortcutRecorderNote(c *ui.Context, st *shortcutRecorderState) {
-	text := st.conflict
-	if st.needMod && st.recording {
-		text = core.Msg(c, "shortcut_recorder.needs_modifier")
+func shortcutRecorderNote(st *shortcutRecorderState) {
+	needs := core.Msg("shortcut_recorder.needs_modifier")
+	text := func() string {
+		if st.needMod.Get() && st.recording.Get() {
+			return needs
+		}
+		return st.conflict.Get()
 	}
-	if text == "" {
-		return
-	}
-	ui.Row(c).Gap(4).AlignItems(ui.Center).TextColor(core.Tokens(c).Warning).Role(ui.RoleStatus).Children(func() {
-		ui.Icon(c, icons.Must("triangle-alert")).Size(14, 14)
-		ui.Text(c, text).FontSize(core.FontSize(c, theme.CaptionSize))
+	ui.Show(func() bool { return text() != "" }, func() {
+		ui.Row().Style(s.Gap(4), s.Align(s.Center), s.TextColor(core.Tokens().Warning)).Role(ui.RoleStatus).Children(func() {
+			ui.Icon(icons.Must("triangle-alert")).Style(s.Size(14, 14))
+			ui.Text(text).Style(s.FontSize(core.FontSize(theme.CaptionSize)))
+		})
 	})
 }

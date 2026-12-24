@@ -1,12 +1,12 @@
-//go:build mujica_old
-
 package main
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -16,138 +16,120 @@ import (
 
 var calColors = []string{"Accent", "Info", "Success", "Warning", "Danger", "Neutral"}
 
-func calChipDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		color                      string
-		inline, selected, disabled bool
-	}
-	s := ui.Local(c.Root(), "426", func() state { return state{color: "Accent"} })
-	dtSection(c, "EventChip", func() {
-		dtControls(c, func() {
-			input.Select(c, &s.color, calOptions(calColors), input.SelectOptions{Label: "Color"})
-			input.Checkbox(c, &s.inline, "Inline", input.CheckboxOptions{})
-			input.Checkbox(c, &s.selected, "Selected", input.CheckboxOptions{})
-			input.Checkbox(c, &s.disabled, "Disabled", input.CheckboxOptions{})
+func calChipDemo(log func(string)) {
+	color := ui.NewSignal("Accent")
+	inline, selected, disabled := ui.NewSignal(false), ui.NewSignal(false), ui.NewSignal(false)
+	dtSection("EventChip", func() {
+		dtControls(func() {
+			input.Select(color, calOptions(calColors), input.SelectOptions{Label: "Color"})
+			input.Checkbox(inline, "Inline", input.CheckboxOptions{})
+			input.Checkbox(selected, "Selected", input.CheckboxOptions{})
+			input.Checkbox(disabled, "Disabled", input.CheckboxOptions{})
 		})
-		ev := calSample()[0]
-		for i, n := range calColors {
-			if n == s.color {
-				ev.Color = datetime.EventColor(i)
-			}
+		base := calSample(ui.Current().Now())[0]
+		ev := func() datetime.CalendarEvent {
+			e := base
+			e.Color = datetime.EventColor(slices.Index(calColors, color.Get()))
+			return e
 		}
-		ui.Box(c).Width(240).Children(func() {
-			if datetime.EventChip(c, ev, datetime.EventChipOptions{Location: time.Local, Inline: s.inline, Selected: s.selected, Disabled: s.disabled}).Clicked() {
-				log("clicked " + ev.Title)
-			}
+		ui.Box().Style(s.Width(240)).Children(func() {
+			ui.DynamicOn(inline.Get, func(flat bool) {
+				opts := datetime.EventChipOptions{Location: time.Local, Inline: flat, Selected: selected.Get}
+				datetime.EventChip(ev, func() { log("clicked " + base.Title) }, opts).Disabled(disabled.Get)
+			})
 		})
 	})
 }
 
-func calEditorDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		ev       datetime.CalendarEvent
-		disabled bool
-	}
-	s := ui.Local(c.Root(), "427", func() state { return state{ev: calSample()[0]} })
-	dtSection(c, "EventEditor", func() {
-		dtControls(c, func() { input.Checkbox(c, &s.disabled, "Disabled", input.CheckboxOptions{}) })
-		r := datetime.EventEditor(c, &s.ev, datetime.EventEditorOptions{Location: time.Local, Disabled: s.disabled})
-		if r.Saved() {
-			log(fmt.Sprintf("saved %q %s, %d guests", s.ev.Title, s.ev.Start.Format("Jan 2 15:04"), len(s.ev.Attendees)))
-		}
-		if r.Canceled() {
-			log("canceled")
-		}
+func calEditorDemo(log func(string)) {
+	ev := ui.NewSignalFunc(calSample(ui.Current().Now())[0], nil)
+	disabled := ui.NewSignal(false)
+	dtSection("EventEditor", func() {
+		dtControls(func() { input.Checkbox(disabled, "Disabled", input.CheckboxOptions{}) })
+		datetime.EventEditor(ev, datetime.EventEditorOptions{Location: time.Local,
+			OnSave: func() {
+				e := ev.Peek()
+				log(fmt.Sprintf("saved %q %s, %d guests", e.Title, e.Start.Format("Jan 2 15:04"), len(e.Attendees)))
+			},
+			OnCancel: func() { log("canceled") }}).Disabled(disabled.Get)
 	})
 }
 
-func calPopoverDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		open, readOnly, disabled bool
-	}
-	s := ui.Local(c.Root(), "428", func() state { return state{} })
-	dtSection(c, "EventPopover", func() {
-		dtControls(c, func() {
-			input.Checkbox(c, &s.readOnly, "Read-only", input.CheckboxOptions{})
-			input.Checkbox(c, &s.disabled, "Disabled", input.CheckboxOptions{})
+func calPopoverDemo(log func(string)) {
+	open, readOnly, disabled := ui.NewSignal(false), ui.NewSignal(false), ui.NewSignal(false)
+	now := ui.Current().Now()
+	dtSection("EventPopover", func() {
+		dtControls(func() {
+			input.Checkbox(readOnly, "Read-only", input.CheckboxOptions{})
+			input.Checkbox(disabled, "Disabled", input.CheckboxOptions{})
 		})
-		ev := calSample()[0]
-		ev.Attendees = []datetime.Attendee{{Name: "Sakiko", Status: datetime.AttendeeAccepted, Organizer: true}, {Name: "Mutsumi"}}
-		ev.Reminders = []time.Duration{15 * time.Minute}
-		ui.Box(c).Width(240).Children(func() {
-			chip := datetime.EventChip(c, ev, datetime.EventChipOptions{Location: time.Local, Disabled: s.disabled})
-			if chip.Clicked() {
-				s.open = true
+		e := calSample(now)[0]
+		e.Attendees = []datetime.Attendee{{ID: "sakiko", Name: "Sakiko", Status: datetime.AttendeeAccepted, Organizer: true}, {ID: "mutsumi", Name: "Mutsumi"}}
+		e.Reminders = []time.Duration{15 * time.Minute}
+		ev := func() datetime.CalendarEvent { return e }
+		ui.Box().Style(s.Width(240)).Children(func() {
+			chip := datetime.EventChip(ev, func() {
+				open.Set(true)
 				log("opened popover")
-			}
-			r := datetime.EventPopover(c, chip, &s.open, ev, datetime.EventPopoverOptions{Location: time.Local, ReadOnly: s.readOnly, Disabled: s.disabled})
-			if r.Edit() {
-				log("edit " + ev.ID)
-			}
-			if r.Delete() {
-				log("delete " + ev.ID)
-			}
+			}, datetime.EventChipOptions{Location: time.Local}).Disabled(disabled.Get)
+			datetime.EventPopover(chip, open, ev, datetime.EventPopoverOptions{Location: time.Local, ReadOnly: readOnly.Get, Disabled: disabled.Get,
+				OnEdit:   func() { log("edit " + e.ID) },
+				OnDelete: func() { log("delete " + e.ID) }})
 		})
 	})
 }
 
-func calNowDemo(c *ui.Context, log func(string)) {
-	dtSection(c, "CurrentTimeIndicator", func() {
-		k := core.Tokens(c)
-		ui.Box(c).Size(320, 240).Border(1, k.Border).Children(func() {
-			datetime.CurrentTimeIndicator(c, datetime.CurrentTimeIndicatorOptions{Location: time.Local})
+func calNowDemo(func(string)) {
+	dtSection("CurrentTimeIndicator", func() {
+		ui.Box().Style(s.Size(320, 240), s.BorderWidth(1), s.BorderColor(core.Tokens().Border)).Children(func() {
+			datetime.CurrentTimeIndicator(datetime.CurrentTimeIndicatorOptions{Location: time.Local})
 		})
 	})
 }
 
-func calRecurrenceDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		rule     datetime.Recurrence
-		disabled bool
+func calRecurrenceDemo(log func(string)) {
+	rule := ui.NewSignalFunc(datetime.Recurrence{}, nil)
+	disabled := ui.NewSignal(false)
+	start := dtToday()
+	dtSection("RecurrenceEditor", func() {
+		dtControls(func() { input.Checkbox(disabled, "Disabled", input.CheckboxOptions{}) })
+		opts := datetime.RecurrenceEditorOptions{Start: func() core.Date { return start }}
+		datetime.RecurrenceEditor(rule, opts).Disabled(disabled.Get).OnChange(func() {
+			r := rule.Peek()
+			log(datetime.RecurrenceSummary(r) + strings.TrimSpace(" "+datetime.RecurrenceProblem(r, start)))
+		})
+	})
+}
+
+func calAvailabilityDemo(log func(string)) {
+	grid := func(seed int) [][]bool {
+		g := make([][]bool, 5)
+		for i := range g {
+			g[i] = make([]bool, 18)
+			for j := range g[i] {
+				g[i][j] = (i*7+j*3+seed)%4 == 0
+			}
+		}
+		return g
 	}
-	s := ui.Local(c.Root(), "430", func() state { return state{} })
-	dtSection(c, "RecurrenceEditor", func() {
-		dtControls(c, func() { input.Checkbox(c, &s.disabled, "Disabled", input.CheckboxOptions{}) })
-		r := datetime.RecurrenceEditor(c, &s.rule, datetime.RecurrenceEditorOptions{Start: core.DateOf(time.Now()), Disabled: s.disabled})
-		if r.Changed() {
-			log(datetime.RecurrenceSummary(c, s.rule) + strings.TrimSpace(" "+r.Problem()))
-		}
-	})
-}
-
-func calAvailabilityDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		mine, theirs   [][]bool
-		days           []core.Date
-		others, frozen bool
-	}
-	s := ui.Local(c.Root(), "431", func() state {
-		today := core.DateOf(time.Now())
-		grid := func(seed int) [][]bool {
-			g := make([][]bool, 5)
-			for i := range g {
-				g[i] = make([]bool, 18)
-				for j := range g[i] {
-					g[i][j] = (i*7+j*3+seed)%4 == 0
-				}
-			}
-			return g
-		}
-		days := []core.Date{today, today.AddDays(1), today.AddDays(2), today.AddDays(3), today.AddDays(4)}
-		return state{mine: grid(2), theirs: grid(1), days: days, others: true}
-	})
-	dtSection(c, "AvailabilityPicker", func() {
-		dtControls(c, func() {
-			input.Checkbox(c, &s.others, "Show Mutsumi", input.CheckboxOptions{})
-			input.Checkbox(c, &s.frozen, "Disabled", input.CheckboxOptions{})
+	today := dtToday()
+	days := []core.Date{today, today.AddDays(1), today.AddDays(2), today.AddDays(3), today.AddDays(4)}
+	mine, theirs := ui.NewSignalFunc(grid(2), nil), grid(1)
+	others, frozen := ui.NewSignal(true), ui.NewSignal(false)
+	dtSection("AvailabilityPicker", func() {
+		dtControls(func() {
+			input.Checkbox(others, "Show Mutsumi", input.CheckboxOptions{})
+			input.Checkbox(frozen, "Disabled", input.CheckboxOptions{})
 		})
-		var others []datetime.AvailabilityPerson
-		if s.others {
-			others = []datetime.AvailabilityPerson{{Name: "Mutsumi", Free: s.theirs}}
-		}
-		if datetime.AvailabilityPicker(c, &s.mine, datetime.AvailabilityPickerOptions{Days: s.days, Others: others, Disabled: s.frozen}).Changed() {
+		opts := datetime.AvailabilityPickerOptions{Days: days, Others: func() []datetime.AvailabilityPerson {
+			if !others.Get() {
+				return nil
+			}
+			return []datetime.AvailabilityPerson{{Name: "Mutsumi", Free: theirs}}
+		}}
+		datetime.AvailabilityPicker(mine, opts).Disabled(frozen.Get).OnChange(func() {
 			n := 0
-			for _, d := range s.mine {
+			for _, d := range mine.Peek() {
 				for _, v := range d {
 					if v {
 						n++
@@ -155,67 +137,61 @@ func calAvailabilityDemo(c *ui.Context, log func(string)) {
 				}
 			}
 			log(fmt.Sprintf("%d free slots", n))
-		}
-	})
-}
-
-func calTimezoneDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		zone     string
-		disabled bool
-	}
-	s := ui.Local(c.Root(), "432", func() state { return state{zone: "Asia/Shanghai"} })
-	dtSection(c, "TimezoneSelect", func() {
-		dtControls(c, func() { input.Checkbox(c, &s.disabled, "Disabled", input.CheckboxOptions{}) })
-		if datetime.TimezoneSelect(c, &s.zone, datetime.TimezoneSelectOptions{Disabled: s.disabled}).Changed() {
-			log("zone " + s.zone)
-		}
-	})
-}
-
-func calReminderDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		v        []time.Duration
-		max      string
-		disabled bool
-	}
-	s := ui.Local(c.Root(), "433", func() state { return state{v: []time.Duration{15 * time.Minute}, max: "0"} })
-	dtSection(c, "ReminderPicker", func() {
-		dtControls(c, func() {
-			input.Select(c, &s.max, calOptions([]string{"0", "2", "3"}), input.SelectOptions{Label: "Max (0 = any)"})
-			input.Checkbox(c, &s.disabled, "Disabled", input.CheckboxOptions{})
 		})
-		if limit := calAtoi(s.max); limit > 0 && len(s.v) > limit {
-			s.v = s.v[:limit]
-		}
-		if datetime.ReminderPicker(c, &s.v, datetime.ReminderPickerOptions{Max: calAtoi(s.max), Disabled: s.disabled}).Changed() {
-			log(fmt.Sprint("reminders ", s.v))
-		}
 	})
 }
 
-func calAttendeeDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		list      []datetime.Attendee
-		removable bool
-	}
+func calTimezoneDemo(log func(string)) {
+	zone, disabled := ui.NewSignal("Asia/Shanghai"), ui.NewSignal(false)
+	dtSection("TimezoneSelect", func() {
+		dtControls(func() { input.Checkbox(disabled, "Disabled", input.CheckboxOptions{}) })
+		datetime.TimezoneSelect(zone, datetime.TimezoneSelectOptions{}).Disabled(disabled.Get).
+			OnChange(func() { log("zone " + zone.Peek()) })
+	})
+}
+
+func calReminderDemo(log func(string)) {
+	v := ui.NewSignalFunc([]time.Duration{15 * time.Minute}, slices.Equal[[]time.Duration])
+	limit, disabled := ui.NewSignal("0"), ui.NewSignal(false)
+	dtSection("ReminderPicker", func() {
+		dtControls(func() {
+			input.Select(limit, calOptions([]string{"0", "2", "3"}), input.SelectOptions{Label: "Max (0 = any)"}).OnChange(func() {
+				if n := calAtoi(limit.Peek()); n > 0 && len(v.Peek()) > n {
+					v.Set(v.Peek()[:n:n])
+				}
+			})
+			input.Checkbox(disabled, "Disabled", input.CheckboxOptions{})
+		})
+		ui.DynamicOn(limit.Get, func(n string) {
+			datetime.ReminderPicker(v, datetime.ReminderPickerOptions{Max: calAtoi(n)}).Disabled(disabled.Get).
+				OnChange(func() { log(fmt.Sprint("reminders ", v.Peek())) })
+		})
+	})
+}
+
+func calAttendeeDemo(log func(string)) {
 	people := func() []datetime.Attendee {
-		return []datetime.Attendee{{Name: "Sakiko Togawa", Status: datetime.AttendeeAccepted, Organizer: true},
-			{Name: "Mutsumi Wakaba", Status: datetime.AttendeeTentative}, {Name: "Uika Misumi", Status: datetime.AttendeeDeclined},
-			{Name: "Nyamu Yuutenji", Email: "nyamu@example.com"}}
+		return []datetime.Attendee{{ID: "sakiko", Name: "Sakiko Togawa", Status: datetime.AttendeeAccepted, Organizer: true},
+			{ID: "mutsumi", Name: "Mutsumi Wakaba", Status: datetime.AttendeeTentative}, {ID: "uika", Name: "Uika Misumi", Status: datetime.AttendeeDeclined},
+			{ID: "nyamu", Name: "Nyamu Yuutenji", Email: "nyamu@example.com"}}
 	}
-	s := ui.Local(c.Root(), "434", func() state { return state{list: people(), removable: true} })
-	dtSection(c, "AttendeeList", func() {
-		dtControls(c, func() {
-			input.Checkbox(c, &s.removable, "Removable", input.CheckboxOptions{})
-			if input.Button(c, "Reset", input.ButtonOptions{Variant: input.Secondary}).Clicked() {
-				s.list = people()
+	list := ui.NewSignalFunc(people(), nil)
+	removable := ui.NewSignal(true)
+	dtSection("AttendeeList", func() {
+		dtControls(func() {
+			input.Checkbox(removable, "Removable", input.CheckboxOptions{})
+			input.Button("Reset", func() {
+				list.Set(people())
 				log("reset")
-			}
+			}, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Secondary }})
 		})
-		if i, ok := datetime.AttendeeList(c, s.list, datetime.AttendeeListOptions{Removable: s.removable}).Removed(); ok {
-			log("removed " + s.list[i].Name)
-			s.list = append(s.list[:i:i], s.list[i+1:]...)
-		}
+		ui.DynamicOn(removable.Get, func(can bool) {
+			datetime.AttendeeList(list.Get, datetime.AttendeeListOptions{Removable: can, OnRemove: func(id string) {
+				all := list.Peek()
+				i := slices.IndexFunc(all, func(a datetime.Attendee) bool { return a.ID == id })
+				log("removed " + all[i].Name)
+				list.Set(slices.Delete(slices.Clone(all), i, i+1))
+			}})
+		})
 	})
 }

@@ -1,11 +1,10 @@
-//go:build mujica_old
-
 package finance
 
 import (
 	"fmt"
 	"math"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/chart"
@@ -20,11 +19,12 @@ type SentimentGaugeOptions struct {
 	// Label names the index, such as "Fear & Greed".
 	Label string
 	// Size is the dial width; zero is 240 DIPs.
-	Size   float32
-	Status data.DataStatus
-	Error  string
-	Empty  bool
-	Retry  func()
+	Size float32
+	// Status, Error and Empty follow the caller's loading.
+	Status  func() data.DataStatus
+	Error   func() string
+	Empty   func() bool
+	OnRetry func()
 }
 
 var sentimentBands = [5]string{"sentiment_gauge.extreme_fear", "sentiment_gauge.fear", "sentiment_gauge.neutral",
@@ -32,10 +32,20 @@ var sentimentBands = [5]string{"sentiment_gauge.extreme_fear", "sentiment_gauge.
 
 func sentimentBand(v float64) int { return min(4, int(v/20)) }
 
-func SentimentGauge(c *ui.Context, value float64, opts SentimentGaugeOptions) ui.Element {
-	if math.IsNaN(value) || value < 0 || value > 100 {
-		panic("mujica: SentimentGauge value must be in 0..100")
+// SentimentGauge shows value, 0 to 100, on a dial of fear and greed.
+func SentimentGauge[V ui.FloatValue](value V, opts SentimentGaugeOptions) ui.Element {
+	if core.IsNil(value) {
+		panic("mujica: SentimentGauge requires non-nil value")
 	}
+	read := core.Num(value)
+	at := ui.NewMemo(func() float64 {
+		v := read()
+		if math.IsNaN(v) || v < 0 || v > 100 {
+			panic("mujica: SentimentGauge value must be in 0..100")
+		}
+		return v
+	})
+	at.Peek()
 	if math.IsNaN(float64(opts.Size)) || math.IsInf(float64(opts.Size), 0) || opts.Size != 0 && opts.Size < 48 {
 		panic("mujica: SentimentGauge Size is negative")
 	}
@@ -43,67 +53,94 @@ func SentimentGauge(c *ui.Context, value float64, opts SentimentGaugeOptions) ui
 	if w == 0 {
 		w = 240
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
+	status := func() data.DataStatus {
+		if opts.Status == nil {
+			return data.DataReady
+		}
+		return opts.Status()
+	}
+	empty := func() bool { return opts.Empty != nil && opts.Empty() }
+	errText := func() string {
+		if opts.Error == nil {
+			return ""
+		}
+		return opts.Error()
+	}
+	k, u := core.Tokens(), core.Density().Unit()
 	dialHeight := max(w/2+8, u*30)
-	band := sentimentBand(value)
-	word := core.Msg(c, sentimentBands[band])
-	label := fmt.Sprintf("%.0f, %s", value, word)
-	if opts.Status == data.DataLoading || opts.Status == data.DataLoadingMore || opts.Status == data.DataUnloaded {
-		label = core.Msg(c, "list.loading")
-	} else if opts.Status == data.DataFailed {
-		label = data.DataError(c, opts.Error)
-	} else if opts.Empty {
-		label = core.Msg(c, "chart.empty")
+	var words [5]string
+	for i, key := range sentimentBands {
+		words[i] = core.Msg(key)
 	}
-	if opts.Label != "" {
-		label = opts.Label + ": " + label
-	}
-	pal := internal.Palette(k)
-	cols := [5]ui.Color{pal[0], pal[3], pal[5], pal[1], pal[2]}
-	size := core.FontSize(c, theme.CaptionSize)
-	col := ui.Column(c).Gap(u).AlignItems(ui.Center).Role(ui.RoleMeter).Label(label).Focusable()
-	internal.Ring(col, k.Focus, theme.ControlRadius)
-	if !col.IsDisabled() {
-		for _, key := range []ui.Key{ui.KeyLeft, ui.KeyRight, ui.KeyUp, ui.KeyDown, ui.KeyHome, ui.KeyEnd} {
-			if col.Shortcut(0, key) {
-				c.Announce(label)
+	word := func() string { return words[sentimentBand(at.Get())] }
+	loading, noData, failed := core.Msg("list.loading"), core.Msg("chart.empty"), core.Msg("list.failed")
+	label := func() string {
+		text := fmt.Sprintf("%.0f, %s", at.Get(), word())
+		switch st := status(); {
+		case st == data.DataLoading || st == data.DataLoadingMore || st == data.DataUnloaded:
+			text = loading
+		case st == data.DataFailed:
+			if text = errText(); text == "" {
+				text = failed
 			}
+		case empty():
+			text = noData
 		}
-	}
-	col.Children(func() {
 		if opts.Label != "" {
-			ui.Text(c, opts.Label).Font(theme.SerifFont).TextColor(k.TextMuted)
+			text = opts.Label + ": " + text
 		}
-		if opts.Status != data.DataReady || opts.Empty {
-			ui.Box(c).Size(w, dialHeight).Children(func() {
-				ui.Column(c).Fill().Children(func() {
-					if data.DataPlaceholder(c, opts.Status, opts.Error, "", core.Msg(c, "chart.empty")) && opts.Retry != nil {
-						opts.Retry()
-					}
+		return text
+	}
+	size := core.FontSize(theme.CaptionSize)
+	root := ui.Column().Style(s.Gap(u), s.Align(s.Center), s.Radius(theme.ControlRadius)).Role(ui.RoleMeter).Label(label).Focusable()
+	c := ui.Current()
+	for _, key := range []ui.Key{ui.KeyLeft, ui.KeyRight, ui.KeyUp, ui.KeyDown, ui.KeyHome, ui.KeyEnd} {
+		root.OnShortcut(0, key, func() { c.Announce(ui.Untrack(label)) })
+	}
+	return root.Children(func() {
+		if opts.Label != "" {
+			ui.Text(opts.Label).Style(s.Font(theme.SerifFont), s.TextColor(k.TextMuted))
+		}
+		ui.Show(func() bool { return status() != data.DataReady || empty() }, func() {
+			ui.Box().Style(s.Size(w, s.Px(dialHeight))).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+					data.DataPlaceholder(status, errText, nil, noData, opts.OnRetry)
 				})
 			})
-			ui.Box(c).Height(core.FontSize(c, theme.H1Size)*theme.LineHeight + u + core.FontSize(c, theme.BodySize)*theme.LineHeight)
-			return
-		}
-		ui.Box(c).Size(w, dialHeight).Draw(func(p *ui.Painter, r ui.Rect) {
-			cx, cy := r.X+r.W/2, r.Y+r.W/2
-			outer, inner := r.W/2-2, r.W/2-18
-			for i := range 5 {
-				a0 := -math.Pi/2 + float64(i)*math.Pi/5
-				p.FillPath(internal.Sector(cx, cy, inner, outer, a0+0.012, a0+math.Pi/5-0.012), cols[i])
-			}
-			a := -math.Pi/2 + value/100*math.Pi
-			tx, ty := internal.Polar(cx, cy, inner-6, a)
-			var needle ui.Path
-			needle.MoveTo(internal.Snap(p, cx), internal.Snap(p, cy)).LineTo(internal.Snap(p, tx), internal.Snap(p, ty))
-			p.StrokePath(&needle, 2.5, k.Text)
-			p.FillPath(internal.Diamond(internal.Snap(p, cx), internal.Snap(p, cy), 10), k.Text)
-			chart.ChartText(p, "0", r.X+2, cy+4, size, k.TextMuted, 0, 0)
-			chart.ChartText(p, "100", r.X+r.W-2, cy+4, size, k.TextMuted, 1, 0)
+			ui.Box().Style(s.Height(core.FontSize(theme.H1Size)*theme.LineHeight + u + core.FontSize(theme.BodySize)*theme.LineHeight))
+		}, func() {
+			dial := ui.Box().Style(s.Size(w, s.Px(dialHeight)))
+			dial.Draw(func(p *ui.Painter, r ui.Rect) {
+				pal := internal.Palette(core.Resolved())
+				cols := [5]s.Color{pal[0], pal[3], pal[5], pal[1], pal[2]}
+				cx, cy := r.X+r.W/2, r.Y+r.W/2
+				outer, inner := r.W/2-2, r.W/2-18
+				for i := range 5 {
+					a0 := -math.Pi/2 + float64(i)*math.Pi/5
+					p.FillPath(internal.Sector(cx, cy, inner, outer, a0+0.012, a0+math.Pi/5-0.012), cols[i])
+				}
+				a := -math.Pi/2 + at.Peek()/100*math.Pi
+				tx, ty := internal.Polar(cx, cy, inner-6, a)
+				var needle ui.Path
+				needle.MoveTo(financeSnap(p, cx), financeSnap(p, cy)).LineTo(financeSnap(p, tx), financeSnap(p, ty))
+				p.StrokePath(&needle, 2.5, k.Text)
+				p.FillPath(internal.Diamond(financeSnap(p, cx), financeSnap(p, cy), 10), k.Text)
+				chart.ChartText(p, "0", r.X+2, cy+4, size, k.TextMuted, 0, 0)
+				chart.ChartText(p, "100", r.X+r.W-2, cy+4, size, k.TextMuted, 1, 0)
+			})
+			ui.Effect(func() {
+				at.Get()
+				dial.Repaint()
+			})
+			ui.Text(func() string { return fmt.Sprintf("%.0f", at.Get()) }).Style(s.Font(theme.SerifFont),
+				s.FontSize(core.FontSize(theme.H1Size)), s.TextColor(k.Text), s.FontFeatures("tnum"))
+			ui.Text(word).Style(s.FontWeight(600), s.TextColor(k.Text))
 		})
-		ui.Text(c, fmt.Sprintf("%.0f", value)).Font(theme.SerifFont).FontSize(core.FontSize(c, theme.H1Size)).TextColor(k.Text).FontFeatures("tnum")
-		ui.Text(c, word).FontWeight(600).TextColor(k.Text)
 	})
-	return col
+}
+
+// financeSnap rounds v to a quarter of a pixel.
+func financeSnap(p *ui.Painter, v float32) float32 {
+	g := 4 * p.Scale()
+	return float32(math.Round(float64(v*g))) / g
 }

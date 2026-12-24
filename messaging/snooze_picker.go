@@ -1,17 +1,16 @@
-//go:build mujica_old
-
 package messaging
 
 import (
 	"log/slog"
+	"slices"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/datetime"
 	"github.com/ELY-Open-Source/MujicaUI/input"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
@@ -19,11 +18,10 @@ import (
 type SnoozePickerOptions struct {
 	// Location is the user's time zone; nil means local.
 	Location *time.Location
-	// MorningHour defaults to 9; valid values are 0–23.
-	MorningHour int
-	// Now defaults to the frame clock.
-	Now      time.Time
-	Disabled bool
+	// MorningHour follows; nil or zero means 9, valid values are 0–23.
+	MorningHour func() int
+	// Now defaults to the window's clock.
+	Now time.Time
 }
 
 // SnoozeChoice pairs a message key with a reminder time.
@@ -56,89 +54,120 @@ func SnoozeChoices(now time.Time, morning int) []SnoozeChoice {
 	return append(out, SnoozeChoice{"snooze_picker.nextWeek", at(monday)})
 }
 
-type snoozeState struct {
-	custom bool
-	pick   time.Time
+// snoozeClock follows fixed, or else the window's clock by the minute.
+func snoozeClock(fixed time.Time, loc *time.Location) func() time.Time {
+	if !fixed.IsZero() {
+		return func() time.Time { return fixed.In(loc) }
+	}
+	c := ui.Current()
+	now := ui.NewSignal(c.Now().In(loc))
+	look := func() { now.Set(c.Now().In(loc).Truncate(time.Minute)) }
+	var stop func()
+	var wait func()
+	wait = func() {
+		stop = c.After(c.Now().Truncate(time.Minute).Add(time.Minute).Sub(c.Now()), func() {
+			look()
+			wait()
+		})
+	}
+	wait()
+	// The timer stands still while the computer sleeps.
+	ui.AfterFrame(look)
+	ui.OnCleanup(func() { stop() })
+	return now.Get
 }
 
-type snoozeKey struct{}
-
 // SnoozePicker offers shortcuts and custom reminder times.
-func SnoozePicker(c *ui.Context, until *time.Time, opts SnoozePickerOptions) core.ChoiceResult {
-	if opts.MorningHour < 0 || opts.MorningHour > 23 {
-		panic("mujica: SnoozePicker MorningHour outside 0..23")
+func SnoozePicker(until *ui.Signal[time.Time], opts SnoozePickerOptions) ui.Element {
+	if until == nil {
+		panic("mujica: SnoozePicker requires non-nil until")
 	}
 	loc := opts.Location
 	if loc == nil {
 		loc = time.Local
 	}
-	morning := opts.MorningHour
-	if morning == 0 {
-		morning = 9
-	}
-	k := core.Tokens(c)
-	d := core.Density(c)
-	u := d.Unit()
-	now := opts.Now
-	if now.IsZero() {
-		now = c.Now()
-	}
-	now = now.In(loc)
-	old := *until
-	col := ui.Column(c).Width(300).Padding(u).FocusGroup(ui.Vertical).Role(ui.RoleList).Label(core.Msg(c, "snooze_picker.label")).
-		Disabled(opts.Disabled)
-	st := ui.Local(col, snoozeKey{}, func() *snoozeState { return &snoozeState{} })
-	s := *st
-	col.Children(func() {
-		row := func(name, when string, on bool) bool {
-			b := ui.ButtonBase(c).MinHeight(d.ControlHeight()).Justify(ui.Start).Gap(u*2).Padding(0, u*3).Radius(theme.ControlRadius).
-				Role(ui.RoleListItem).Label(name + ", " + when).Selected(on).Background(ui.Transparent).Transition(core.ColorFade)
-			internal.Ring(b, k.Focus, theme.ControlRadius)
-			switch {
-			case on:
-				b.Background(k.Selection).BorderWidth(0, 0, 0, 3).BorderColor(k.AccentText)
-			case b.Hovered():
-				b.Background(k.SurfaceHover)
-			}
-			b.Children(func() {
-				ui.Text(c, name).Grow(1).SingleLine()
-				ui.Text(c, when).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted).FontFeatures("tnum").SingleLine()
-			})
-			return b.Clicked() && !b.IsDisabled()
+	morning := ui.NewMemo(func() int {
+		h := 0
+		if opts.MorningHour != nil {
+			h = opts.MorningHour()
 		}
-		for _, ch := range SnoozeChoices(now, morning) {
-			ui.Box(c.Key(ch.Key)).Children(func() {
-				if row(core.Msg(c, ch.Key), snoozeWhen(c, now, ch.At), until.Equal(ch.At)) {
-					*until, s.custom = ch.At, false
-				}
-			})
+		if h < 0 || h > 23 {
+			panic("mujica: SnoozePicker MorningHour outside 0..23")
 		}
-		ui.Box(c).Height(1).Margin(u, 0).Background(k.Border)
-		if row(core.Msg(c, "snooze_picker.custom"), "", s.custom) {
-			s.custom = !s.custom
-			if s.pick.IsZero() {
-				s.pick = SnoozeChoices(now, morning)[0].At
-			}
+		if h == 0 {
+			return 9
 		}
-		if s.custom {
-			ui.Column(c).Gap(u * 2).Padding(u * 2).Children(func() {
-				datetime.DateTimePicker(c, &s.pick, datetime.DateTimePickerOptions{Location: loc, Min: now, Label: core.Msg(c, "snooze_picker.custom"), Disabled: opts.Disabled})
-				if input.Button(c, core.Msg(c, "snooze_picker.set"), input.ButtonOptions{Disabled: !s.pick.After(now)}).Clicked() {
-					*until = s.pick
-				}
-			})
-		}
+		return h
 	})
-	changed := !until.Equal(old)
-	if changed {
-		slog.Debug("mujica: snooze_picker set", "until", *until)
+	k := core.Tokens()
+	d := core.Density()
+	u := d.Unit()
+	now := snoozeClock(opts.Now, loc)
+	choices := ui.NewMemoFunc(func() []SnoozeChoice { return SnoozeChoices(now(), morning.Get()) }, slices.Equal)
+	custom, pick := ui.NewSignal(false), ui.NewSignal(time.Time{})
+	col := ui.Column().Style(s.Width(300), s.Padding(u)).FocusGroup(ui.Vertical).Role(ui.RoleList).Label(core.Msg("snooze_picker.label"))
+	set := func(at time.Time) {
+		if at.Equal(until.Peek()) {
+			return
+		}
+		until.Set(at)
+		slog.Debug("mujica: snooze_picker set", "until", at)
+		col.SetChanged()
 	}
-	return core.NewChoiceResult(col, changed)
+	row := func(name string, when func() string, on func() bool, click func()) {
+		b := ui.ButtonBase().Style(s.Direction(s.Horizontal), s.MinHeight(d.ControlHeight()), s.Align(s.Center), s.Justify(s.Start),
+			s.Gap(u*2), s.Padding(0, u*3), s.Radius(theme.ControlRadius), s.Background(s.Transparent), core.ColorFade,
+			s.Hover(s.Background(k.SurfaceHover)), s.When(on, s.Background(k.Selection), s.BorderWidth(0, 0, 0, 3), s.BorderColor(k.AccentText),
+				s.Hover(s.Background(k.Selection)))).
+			Role(ui.RoleListItem).Label(func() string { return name + ", " + when() }).Selected(on)
+		b.OnClick(click)
+		b.Children(func() {
+			ui.Text(name).Style(s.Grow(1), s.SingleLine(true))
+			ui.Text(when).Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(k.TextMuted), s.FontFeatures("tnum"), s.SingleLine(true))
+		})
+	}
+	return col.Children(func() {
+		ui.For(func() []string {
+			var keys []string
+			for _, ch := range choices.Get() {
+				keys = append(keys, ch.Key)
+			}
+			return keys
+		}, func(key string) string { return key }, func(key string) {
+			at := func() time.Time {
+				for _, ch := range choices.Get() {
+					if ch.Key == key {
+						return ch.At
+					}
+				}
+				return time.Time{}
+			}
+			when := func() string { return snoozeWhen(now(), at()) }
+			row(core.Msg(key), when, func() bool { return until.Get().Equal(at()) }, func() {
+				custom.Set(false)
+				set(ui.Untrack(at))
+			})
+		})
+		ui.Box().Style(s.Height(1), s.Margin(u, 0), s.Background(k.Border))
+		row(core.Msg("snooze_picker.custom"), func() string { return "" }, custom.Get, func() {
+			if pick.Peek().IsZero() {
+				pick.Set(ui.Untrack(choices.Get)[0].At)
+			}
+			custom.Set(!custom.Peek())
+		})
+		ui.Show(custom.Get, func() {
+			ui.Column().Style(s.Gap(u*2), s.Padding(u*2)).Children(func() {
+				datetime.DateTimePicker(pick, datetime.DateTimePickerOptions{Location: loc, Min: now, Label: core.Msg("snooze_picker.custom")})
+				input.Button(core.Msg("snooze_picker.set"), func() { set(pick.Peek()) }, input.ButtonOptions{}).
+					Disabled(func() bool { return !pick.Get().After(now()) })
+			})
+		})
+	})
 }
 
-func snoozeWhen(c *ui.Context, now, t time.Time) string {
+func snoozeWhen(now, t time.Time) string {
 	if t.Year() == now.Year() && t.YearDay() == now.YearDay() {
 		return t.Format("15:04")
 	}
-	return core.MessagingDate(c, t, "snooze_picker.when")
+	return core.MessagingDate(t, "snooze_picker.when")
 }

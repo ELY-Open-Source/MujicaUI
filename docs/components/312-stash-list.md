@@ -7,15 +7,14 @@
 ## 最小示例
 
 ```go
-var state data.ListState[string]
+selected := ui.NewSignal("")
 stashes := []git.Stash{{Ref: "stash@{0}", Message: "WIP on main", Branch: "main"}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := git.StashList(c, &state, stashes, git.StashListOptions{})
-	r.Element.Height(200)
-	if action, ref, ok := r.Action(); ok {
-		_, _ = action, ref // run git stash apply, pop or drop
-	}
+view := func() {
+	core.Use(nil, func() {
+		git.StashList(selected, stashes, git.StashListOptions{OnAction: func(action, ref string) {
+			_, _ = action, ref // run git stash apply, pop or drop
+		}}).Style(s.Height(200))
+	})
 }
 ui.Render(view, 400, 300, 1)
 ```

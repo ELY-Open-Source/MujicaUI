@@ -1,10 +1,9 @@
-//go:build mujica_old
-
 package chart
 
 import (
 	"math"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -29,14 +28,14 @@ type ChartCrosshairPart struct {
 }
 
 // ChartCrosshair draws crossed lines and axis readouts.
-func ChartCrosshair(c *ui.Context, opts ChartCrosshairOptions) ChartCrosshairPart {
+func ChartCrosshair(opts ChartCrosshairOptions) ChartCrosshairPart {
 	if opts.X == nil && opts.Y == nil || opts.Reach < 0 || math.IsNaN(float64(opts.Reach)) || math.IsInf(float64(opts.Reach), 0) {
 		panic("mujica: ChartCrosshair needs an axis and Reach ≥ 0")
 	}
 	if opts.Reach == 0 {
 		opts.Reach = 24
 	}
-	return ChartCrosshairPart{opts: opts, k: core.Tokens(c), size: core.FontSize(c, theme.CaptionSize), pad: core.Density(c).Unit()}
+	return ChartCrosshairPart{opts: opts, k: core.Tokens(), size: core.FontSize(theme.CaptionSize), pad: core.Density().Unit()}
 }
 
 // Snap returns the nearest point within Reach, or -1.
@@ -48,7 +47,7 @@ func (h ChartCrosshairPart) Snap(n int, at func(i int) (x, y float32), x, y floa
 func (h ChartCrosshairPart) Draw(p *ui.Painter, plot ui.Rect, x, y float32) {
 	k := h.k
 	if a := h.opts.X; a != nil {
-		xx := internal.Snap(p, x)
+		xx := chartSnap(p, x)
 		p.Line(xx, plot.Y, xx, plot.Y+plot.H, 1, k.TextMuted)
 		at := plot.Y + plot.H
 		if a.opts.Side == SideTop {
@@ -57,7 +56,7 @@ func (h ChartCrosshairPart) Draw(p *ui.Painter, plot ui.Rect, x, y float32) {
 		h.pill(p, a.readout(a.Invert(plot, x)), x, at, true, a.opts.Side == SideTop)
 	}
 	if a := h.opts.Y; a != nil {
-		yy := internal.Snap(p, y)
+		yy := chartSnap(p, y)
 		p.Line(plot.X, yy, plot.X+plot.W, yy, 1, k.TextMuted)
 		at := plot.X
 		if a.opts.Side == SideRight {
@@ -69,7 +68,8 @@ func (h ChartCrosshairPart) Draw(p *ui.Painter, plot ui.Rect, x, y float32) {
 
 // pill paints a value tag outside the plot.
 func (h ChartCrosshairPart) pill(p *ui.Painter, s string, x, y float32, across, far bool) {
-	w, ht := p.MeasureText(0, ui.Span{Text: s, Size: h.size})
+	l := p.ShapeText(s, style.FontSize(h.size), 0)
+	w, ht := l.Width, l.Height
 	box := ui.Rect{W: w + 2*h.pad, H: ht + h.pad}
 	switch {
 	case across && far:
@@ -82,5 +82,5 @@ func (h ChartCrosshairPart) pill(p *ui.Painter, s string, x, y float32, across, 
 		box.X, box.Y = x-box.W-2, y-box.H/2
 	}
 	p.Fill(box, h.k.Text, theme.ControlRadius)
-	p.Text(box.X+h.pad, box.Y+h.pad/2, s, h.size, h.k.Surface)
+	p.Text(l, box.X+h.pad, box.Y+h.pad/2, h.k.Surface)
 }

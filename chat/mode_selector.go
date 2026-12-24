@@ -1,15 +1,13 @@
-//go:build mujica_old
-
 package chat
 
 import (
 	"log/slog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/icons"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
@@ -35,59 +33,62 @@ var chatModes = [...][2]string{
 type ModeSelectorOptions struct {
 	// IconsOnly hides the labels, which then name the icons.
 	IconsOnly bool
-	Disabled  bool
 }
 
 // ModeSelector switches conversation modes through clicks or arrow keys.
-func ModeSelector(c *ui.Context, mode *ChatMode, opts ModeSelectorOptions) core.ChoiceResult {
-	if mode == nil || *mode < ModeChat || *mode > ModeAgent {
+func ModeSelector(mode *ui.Signal[ChatMode], opts ModeSelectorOptions) ui.Element {
+	if mode == nil {
 		panic("mujica: unknown ChatMode")
 	}
-	k, u := core.Tokens(c), core.Density(c).Unit()
-	old, pick := *mode, int(*mode)
-	wrapper := ui.Row(c).Shrink(0).Disabled(opts.Disabled)
-	var track ui.Element
-	wrapper.Children(func() {
-		parts := ui.SegmentedBase(c, &pick, len(chatModes))
-		track = parts.Track.Padding(2).Gap(2).Radius(theme.ControlRadius+2).Background(k.Background).
-			Border(theme.BorderWidth, k.ControlBorder).MinHeight(core.Density(c).ControlHeight()).Label(core.Msg(c, "mode_selector.label"))
-		track.Children(func() {
+	k, d := core.Tokens(), core.Density()
+	u := d.Unit()
+	checked := func() int {
+		m := mode.Get()
+		if m < ModeChat || m > ModeAgent {
+			panic("mujica: unknown ChatMode")
+		}
+		return int(m)
+	}
+	pick := ui.NewSignal(ui.Untrack(checked))
+	ui.Watch(checked, func(v, _ int) { pick.Set(v) })
+	root := ui.Row().Style(s.NoShrink(true))
+	return root.Children(func() {
+		parts := ui.SegmentedBase(pick)
+		parts.Group.Style(s.Padding(2), s.Gap(2), s.Radius(theme.ControlRadius+2), s.Background(k.Background),
+			s.BorderWidth(theme.BorderWidth), s.BorderColor(k.ControlBorder), s.MinHeight(d.ControlHeight())).Label(core.Msg("mode_selector.label"))
+		parts.Group.OnChange(func() {
+			mode.Set(ChatMode(pick.Peek()))
+			slog.Debug("mujica: mode_selector changed", "mode", pick.Peek())
+			root.SetChanged()
+		})
+		parts.Group.Children(func() {
 			for i, m := range chatModes {
-				label := core.Msg(c, m[0])
-				seg := parts.Segment(i).MinWidth(theme.MinHitSize).Padding(0, u*3).Gap(u * 1.5).Radius(theme.ControlRadius).Label(label)
-				on := i == pick
-				fg := k.TextMuted
-				switch {
-				case on:
-					seg.Background(k.Selection).FontWeight(600).Draw(func(p *ui.Painter, r ui.Rect) {
+				label := core.Msg(m[0])
+				on := func() bool { return pick.Get() == i }
+				seg := parts.Segment().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.Center), s.MinWidth(theme.MinHitSize),
+					s.Padding(0, u*3), s.Gap(u*1.5), s.Radius(theme.ControlRadius), s.TextColor(k.TextMuted), core.Ease(),
+					s.Hover(s.Background(k.SurfaceHover), s.TextColor(k.Text)), s.Pressed(s.Background(k.Selection), s.TextColor(k.Text)),
+					s.When(on, s.Background(k.Selection), s.TextColor(k.AccentText), s.FontWeight(600),
+						s.Hover(s.Background(k.Selection), s.TextColor(k.AccentText)))).Label(label)
+				seg.Draw(func(p *ui.Painter, r ui.Rect) {
+					if ui.Untrack(on) {
 						p.Fill(ui.Rect{X: r.X + 4, Y: r.Y + r.H - 3, W: r.W - 8, H: 2}, k.AccentText, 0)
-					})
-					fg = k.AccentText
-				case seg.Pressed():
-					seg.Background(k.Selection)
-					fg = k.Text
-				case seg.Hovered():
-					seg.Background(k.SurfaceHover)
-					fg = k.Text
-				}
-				internal.Ease(seg, core.Motion(c, theme.StateDuration), fg)
-				internal.Ring(seg, k.Focus, theme.ControlRadius)
+					}
+				})
+				ui.Effect(func() {
+					on()
+					seg.Repaint()
+				})
 				if opts.IconsOnly {
 					seg.Tooltip(label)
 				}
 				seg.Children(func() {
-					ui.Icon(c, icons.Must(m[1])).Size(16, 16)
+					ui.Icon(icons.Must(m[1])).Style(s.Size(16, 16))
 					if !opts.IconsOnly {
-						ui.Text(c, label).SingleLine()
+						ui.Text(label).Style(s.SingleLine(true))
 					}
 				})
 			}
 		})
 	})
-	changed := ChatMode(pick) != old && !wrapper.IsDisabled()
-	if changed {
-		*mode = ChatMode(pick)
-		slog.Debug("mujica: mode_selector changed", "mode", pick)
-	}
-	return core.NewChoiceResult(track, changed)
 }

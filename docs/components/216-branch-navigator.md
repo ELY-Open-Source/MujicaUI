@@ -7,8 +7,11 @@
 ## 最小示例
 
 ```go
-if chat.BranchNavigator(c, &branch, 3).Changed() {
-	fmt.Println("show branch", branch)
+branch := ui.NewSignal(1)
+view := func() {
+	chat.BranchNavigator(branch, func() int { return 3 }).OnChange(func() {
+		fmt.Println("show branch", branch.Peek())
+	})
 }
 ```
 

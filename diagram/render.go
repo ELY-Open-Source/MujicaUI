@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package diagram
 
 import (
@@ -7,6 +5,7 @@ import (
 
 	pele "github.com/Broderick-Westrope/pele-go"
 	_ "github.com/Broderick-Westrope/pele-go/all"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -14,18 +13,18 @@ import (
 type measurer struct{ font string }
 
 func (m measurer) Width(text string, size float64, st pele.Style) float64 {
-	f := ui.Font{Family: m.font, Size: float32(size), Italic: st&pele.Italic != 0}
+	family, d, weight := m.font, float32(size), 0
 	if st&pele.Mono != 0 {
-		f.Family = "monospace"
+		family = "monospace"
 	}
 	if st&(pele.Sub|pele.Sup) != 0 {
-		f.Size /= 1.2
+		d /= 1.2
 	}
 	if st&pele.Bold != 0 {
-		f.Weight = bold
+		weight = bold
 	}
-	w, _ := ui.ShapeText(text, f, 0).Size()
-	return float64(w)
+	look := s.Of(s.Font(family), s.FontSize(d), s.FontWeight(weight), s.Italic(st&pele.Italic != 0))
+	return float64(ui.ShapeText(text, look, 0).Width)
 }
 
 // render lays Mermaid source out and reads the drawing.

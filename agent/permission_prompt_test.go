@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package agent
 
 import (
@@ -7,31 +5,25 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/input"
 )
 
-func permissionTester(open *bool, got *[]PermissionChoice) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if input.Button(c, "Ask", input.ButtonOptions{}).Clicked() {
-			*open = true
-		}
-		r := PermissionPrompt(c, open, PermissionPromptOptions{Title: "Write to the ledger?", Scope: "Write access to ~/court/ledger"})
-		if r.Choice != PermissionNone {
-			*got = append(*got, r.Choice)
-		}
-	}, 600, 400)
+func permissionTester(open *ui.Signal[bool], got *[]string) *ui.Tester {
+	return ui.NewTester(view(func() {
+		input.Button("Ask", func() { open.Set(true) }, input.ButtonOptions{})
+		PermissionPrompt(open, PermissionPromptOptions{Title: "Write to the ledger?", Scope: "Write access to ~/court/ledger",
+			OnAction: func(id string) { *got = append(*got, id) }})
+	}), 600, 400)
 }
 
 func TestPermissionPromptChoices(t *testing.T) {
 	for _, tc := range []struct {
 		tabs int
-		want PermissionChoice
+		want string
 	}{{0, PermissionDeny}, {1, PermissionAllowAlways}, {2, PermissionAllowOnce}} {
-		open := false
-		var got []PermissionChoice
-		tt := permissionTester(&open, &got)
+		open := ui.NewSignal(false)
+		var got []string
+		tt := permissionTester(open, &got)
 		_ = tt.Click("Ask")
 		if !tt.Focused("Deny") || !tt.HasText("Write access to ~/court/ledger") {
 			t.Fatalf("Deny focused %v, texts %q", tt.Focused("Deny"), tt.Texts())
@@ -40,19 +32,19 @@ func TestPermissionPromptChoices(t *testing.T) {
 			tt.Key(0, ui.KeyTab)
 		}
 		tt.Key(0, ui.KeyEnter)
-		if len(got) != 1 || got[0] != tc.want || open {
-			t.Fatalf("tabs %d: got %v open %v", tc.tabs, got, open)
+		if len(got) != 1 || got[0] != tc.want || open.Peek() {
+			t.Fatalf("tabs %d: got %v open %v", tc.tabs, got, open.Peek())
 		}
 	}
 }
 
 func TestPermissionPromptEscapeAndBackdrop(t *testing.T) {
-	open := false
-	var got []PermissionChoice
-	tt := permissionTester(&open, &got)
+	open := ui.NewSignal(false)
+	var got []string
+	tt := permissionTester(open, &got)
 	_ = tt.Click("Ask")
-	tt.ClickAt(5, 395)
-	if !open || len(got) != 0 {
+	tt.ClickAt(ui.Point{X: 5, Y: 395})
+	if !open.Peek() || len(got) != 0 {
 		t.Fatal("backdrop acted")
 	}
 	tt.Key(0, ui.KeyEscape)
@@ -67,17 +59,16 @@ func TestPermissionPromptNeedsScope(t *testing.T) {
 			t.Fatal("no panic")
 		}
 	}()
-	open := true
-	ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		PermissionPrompt(c, &open, PermissionPromptOptions{Title: "x"})
-	}, 200, 200)
+	open := ui.NewSignal(true)
+	ui.NewTester(view(func() {
+		PermissionPrompt(open, PermissionPromptOptions{Title: "x"})
+	}), 200, 200)
 }
 
 func TestPermissionPromptSnapshot(t *testing.T) {
-	snapshot(t, "permission_prompt", 600, 340, func(c *ui.Context) {
-		open := true
-		PermissionPrompt(c, &open, PermissionPromptOptions{Title: "Write to the ledger?",
+	snapshot(t, "permission_prompt", 600, 340, func() {
+		open := ui.NewSignal(true)
+		PermissionPrompt(open, PermissionPromptOptions{Title: "Write to the ledger?",
 			Description: "The agent wants to record tonight's guests.", Scope: "Write access to ~/court/ledger and its subfolders"})
 	})
 }

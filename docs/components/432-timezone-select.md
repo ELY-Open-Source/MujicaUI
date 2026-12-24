@@ -7,14 +7,10 @@
 ## 最小示例
 
 ```go
-zone := "Asia/Shanghai"
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if datetime.TimezoneSelect(c, &zone, datetime.TimezoneSelectOptions{}).Changed() {
-		fmt.Println("zone", zone)
-	}
+zone := ui.NewSignal("Asia/Shanghai")
+view := func() {
+	datetime.TimezoneSelect(zone, datetime.TimezoneSelectOptions{}).OnChange(func() { fmt.Println("zone", zone.Peek()) })
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

@@ -7,12 +7,11 @@
 ## 最小示例
 
 ```go
-open := false
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	messaging.QuotedText(c, "> Can you send the score?", &open)
+open := ui.NewSignal(false)
+view := func() {
+	messaging.QuotedText("> Can you send the score?", open)
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

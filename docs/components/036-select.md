@@ -7,17 +7,15 @@
 ## 最小示例
 
 ```go
-plan := ""
+plan := ui.NewSignal("")
 options := []input.SelectOption[string]{
 	{Value: "free", Label: "Free"},
 	{Value: "pro", Label: "Pro"},
 	{Value: "team", Label: "Team", Disabled: true},
 }
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	input.Select(c, &plan, options, input.SelectOptions{Clearable: true, Label: "Plan"})
+view := func() {
+	input.Select(plan, options, input.SelectOptions{Clearable: true, Label: "Plan"})
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

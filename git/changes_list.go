@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package git
 
 import (
@@ -7,10 +5,10 @@ import (
 	"log/slog"
 	"path"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
-	"github.com/ELY-Open-Source/MujicaUI/data"
 	"github.com/ELY-Open-Source/MujicaUI/icons"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
@@ -23,124 +21,132 @@ type ChangedFile struct {
 	Staged bool
 }
 
-// ChangesListState is a ChangesList's selection and grouping.
+// changesKey identifies a row: a group header, or a file in the tree or index.
+type changesKey struct {
+	header int
+	staged bool
+	path   string
+}
+
+// changesRow is a header, with its count, or a file.
+type changesRow struct {
+	header, count int
+	file          ChangedFile
+}
+
+// ChangesListState is a ChangesList's selection; the zero chooses nothing.
 type ChangesListState struct {
-	list   ui.ListState
-	cursor int
-	// rows maps rows to files; negatives are group headers.
-	rows    []int
-	staged  int
-	src     *ChangedFile
-	n       int
-	started bool
+	selected ui.Signal[changesKey]
+	// at maps a file's row to its place in the files.
+	at map[changesKey]int
 }
 
 // Selected returns the chosen file's index, or -1.
-func (s *ChangesListState) Selected() int {
-	if s.cursor < 0 || s.cursor >= len(s.rows) {
-		return -1
+func (st *ChangesListState) Selected() int {
+	if i, ok := st.at[st.selected.Get()]; ok {
+		return i
 	}
-	return s.rows[s.cursor]
+	return -1
 }
 
 // ChangesListOptions configure a ChangesList.
 type ChangesListOptions struct {
-	Disabled bool
+	// OnAction runs on "stage" or "unstage" with a path, or "stage_all" or "unstage_all".
+	OnAction func(action, path string)
+	// OnSubmit runs on Enter or a double click on a file.
+	OnSubmit func(ChangedFile)
+}
+
+func changesListKey(r changesRow) changesKey {
+	return changesKey{r.header, r.file.Staged, r.file.Path}
 }
 
 // ChangesList groups staged and unstaged files; give it a height.
-func ChangesList(c *ui.Context, s *ChangesListState, files []ChangedFile, opts ChangesListOptions) GitListResult {
-	if !s.started {
-		s.started, s.cursor = true, -1
+func ChangesList[V ui.ListValue[ChangedFile]](state *ChangesListState, files V, opts ChangesListOptions) ui.Element {
+	if state == nil {
+		panic("mujica: ChangesList requires non-nil state")
 	}
-	var first *ChangedFile
-	if len(files) > 0 {
-		first = &files[0]
+	if core.IsNil(files) {
+		panic("mujica: ChangesList requires non-nil files")
 	}
-	if first != s.src || len(files) != s.n {
-		s.rows, s.staged = changesListRows(files)
-		s.src, s.n, s.cursor = first, len(files), -1
-		slog.Debug("mujica: changes list regroup", "files", len(files), "staged", s.staged)
-	}
-	k := core.Tokens(c)
-	var r GitListResult
-	s.list.Selected = &s.cursor
-	s.list.Header = func(i int) bool { return s.rows[i] < 0 }
-	s.list.Key = func(i int) any {
-		if f := s.rows[i]; f >= 0 {
-			return fmt.Sprint(files[f].Staged, files[f].Path)
+	read := core.List[ChangedFile](files)
+	rows := ui.NewMemoFunc(func() []changesRow {
+		all := read()
+		order, staged := changesListRows(all)
+		out := make([]changesRow, len(order))
+		at := map[changesKey]int{}
+		for i, f := range order {
+			switch f {
+			case -1:
+				out[i] = changesRow{header: f, count: staged}
+			case -2:
+				out[i] = changesRow{header: f, count: len(all) - staged}
+			default:
+				out[i] = changesRow{file: all[f]}
+				at[changesListKey(out[i])] = f
+			}
 		}
-		return s.rows[i]
-	}
-	s.list.Label = func(i int) string {
-		if f := s.rows[i]; f >= 0 {
-			return files[f].Path
+		core.Unique(out, changesListKey, "mujica: ChangesList")
+		state.at = at
+		slog.Debug("mujica: changes list regroup", "files", len(all), "staged", staged)
+		return out
+	}, nil)
+	k := core.Tokens()
+	act := func(action, file string) {
+		slog.Debug("mujica: changes list action", "action", action, "path", file)
+		if opts.OnAction != nil {
+			opts.OnAction(action, file)
 		}
-		return ""
 	}
-	prev := s.cursor
-	outer := ui.Column(c).AlignItems(ui.Stretch).Disabled(opts.Disabled)
-	var e ui.Element
-	outer.Children(func() {
-		restore := data.DataSelectTheme(c, 0)
-		defer restore()
-		e = ui.List(c, &s.list, len(s.rows), func(i int) { changesListRow(c, s, files, i, &r) })
-		e.Grow(1).Background(k.Surface).Border(theme.BorderWidth, k.Border).Radius(theme.ControlRadius)
+	outer := ui.Column().Style(s.Align(s.Stretch))
+	return outer.Children(func() {
+		l := ui.List(rows, changesListKey, func(r changesRow, lr ui.ListRow) { changesListRow(r, lr, act) }).
+			Select(&state.selected).SelectionColor(k.Selection).
+			Header(func(r changesRow) bool { return r.header < 0 }).
+			RowLabel(func(r changesRow) string { return r.file.Path })
+		if opts.OnSubmit != nil {
+			l.OnActivate(func(r changesRow) { opts.OnSubmit(r.file) })
+		}
+		l.Style(s.Grow(1), s.MinHeight(0), s.Background(k.Surface), s.BorderWidth(theme.BorderWidth), s.BorderColor(k.Border), s.Radius(theme.ControlRadius)).
+			OnChange(func() { outer.SetChanged() })
 	})
-	r.Element, r.changed, r.submitted = outer, e.Changed(), e.Submitted()
-	if outer.IsDisabled() {
-		s.cursor, r.changed, r.submitted, r.action, r.item = prev, false, false, "", ""
-	}
-	if r.action != "" {
-		slog.Debug("mujica: changes list action", "action", r.action, "path", r.item)
-	}
-	return r
 }
 
-// changesListRow builds row i: a header or a file.
-func changesListRow(c *ui.Context, s *ChangesListState, files []ChangedFile, i int, r *GitListResult) {
-	k := core.Tokens(c)
-	d := core.Density(c)
+// changesListRow builds a header or a file row.
+func changesListRow(r changesRow, lr ui.ListRow, act func(action, file string)) {
+	k := core.Tokens()
+	d := core.Density()
 	u := d.Unit()
-	f := s.rows[i]
-	row := ui.Row(c).AlignItems(ui.Center).Gap(u*2).MinHeight(d.ControlHeight()).Padding(0, u*2, 0, u*3)
-	if f < 0 {
-		key, all, icon, count := "changes_list.staged", "unstage_all", "minus", s.staged
-		if f == -2 {
-			key, all, icon, count = "changes_list.unstaged", "stage_all", "plus", len(files)-s.staged
+	row := ui.Row().Style(s.Align(s.Center), s.Gap(u*2), s.MinHeight(d.ControlHeight()), s.Padding(0, u*2, 0, u*3), s.Grow(1))
+	if r.header < 0 {
+		key, all, icon := "changes_list.staged", "unstage_all", "minus"
+		if r.header == -2 {
+			key, all, icon = "changes_list.unstaged", "stage_all", "plus"
 		}
-		row.Background(k.Background).Children(func() {
-			ui.Text(c, fmt.Sprintf(core.Msg(c, key), count)).Font(theme.SerifFont).FontWeight(600).
-				FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.Ornament.Mix(k.Text, 0.35)).Grow(1)
-			b := core.IconAction(c, icons.Must(icon), core.Msg(c, "changes_list."+all)).Disabled(count == 0)
-			if b.Tooltip(core.Msg(c, "changes_list."+all)).Clicked() && !b.IsDisabled() {
-				r.action = all
-			}
+		row.Style(s.Background(k.Background)).Children(func() {
+			ui.Text(fmt.Sprintf(core.Msg(key), r.count)).Style(s.Font(theme.SerifFont), s.FontWeight(600),
+				s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(gitOrnamentText), s.Grow(1))
+			name := core.Msg("changes_list." + all)
+			core.IconAction(icons.Must(icon), name, func() { act(all, "") }).Tooltip(name).Disabled(r.count == 0)
 		})
 		return
 	}
-	cf := files[f]
-	if s.cursor == i {
-		row.Draw(func(p *ui.Painter, rc ui.Rect) {
-			p.Fill(ui.Rect{X: rc.X, Y: rc.Y + 4, W: 3, H: rc.H - 8}, k.AccentText, 1.5)
-		})
-	}
+	cf := r.file
 	row.Children(func() {
-		GitStatusBadge(c, cf.Status, GitStatusBadgeOptions{})
+		ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Top(4), s.Bottom(4), s.Width(3), s.Radius(1.5), s.Background(k.AccentText)).
+			Role(ui.RoleNone).Hidden(func() bool { return !lr.Selected() })
+		GitStatusBadge(cf.Status, GitStatusBadgeOptions{})
 		dir := path.Dir(cf.Path)
-		ui.Text(c, path.Base(cf.Path)).SingleLine().Shrink(0).MaxWidth(240)
+		ui.Text(path.Base(cf.Path)).Style(s.SingleLine(true), s.NoShrink(true), s.MaxWidth(240))
 		if dir != "." {
-			ui.Text(c, dir).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted).SingleLine().MinWidth(0)
+			ui.Text(dir).Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(k.TextMuted), s.SingleLine(true), s.MinWidth(0))
 		}
-		ui.Spacer(c)
+		ui.Spacer()
 		id, icon := "stage", "plus"
 		if cf.Staged {
 			id, icon = "unstage", "minus"
 		}
-		b := core.IconAction(c, icons.Must(icon), core.Msg(c, "changes_list."+id)+" "+cf.Path).Tooltip(core.Msg(c, "changes_list."+id))
-		if b.Clicked() && !b.IsDisabled() {
-			r.action, r.item = id, cf.Path
-		}
+		core.IconAction(icons.Must(icon), core.Msg("changes_list."+id)+" "+cf.Path, func() { act(id, cf.Path) }).Tooltip(core.Msg("changes_list." + id))
 	})
 }
 

@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package feedback
 
 import (
@@ -10,83 +8,117 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
-	"github.com/ELY-Open-Source/MujicaUI/input"
+	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
-func toastIDs(q *toastQueue, visible bool) []string {
-	var ids []string
-	for _, it := range q.items {
-		if it.visible == visible {
-			ids = append(ids, it.msg.ID)
+type toastLog struct{ acted, closed []string }
+
+// toastTester shows a Toaster and a button that shows the messages next returns.
+func toastTester(t *testing.T, next func() []ToastMessage, log *toastLog) *ui.Tester {
+	return motionFrames(t, func() {
+		ui.Button("Notify").OnClick(func() {
+			for _, m := range next() {
+				ShowToast(m)
+			}
+		})
+		Toaster(ToasterOptions{
+			OnAction: func(id string) { log.acted = append(log.acted, id) },
+			OnClose:  func(id string) { log.closed = append(log.closed, id) },
+		})
+	}, 600, 400)
+}
+
+func fixedToasts(m ...ToastMessage) func() []ToastMessage { return func() []ToastMessage { return m } }
+
+func notify(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if err := tt.Click("Notify"); err != nil {
+		t.Fatal(err)
+	}
+	tt.MoveTo(ui.Point{})
+	tt.Frame()
+}
+
+// toastsShown returns which of names are on screen.
+func toastsShown(tt *ui.Tester, names ...string) []string {
+	var out []string
+	for _, n := range names {
+		if tt.HasText(n) {
+			out = append(out, n)
 		}
 	}
-	return ids
+	return out
 }
 
 func TestToastQueueLimitsVisible(t *testing.T) {
-	var q toastQueue
-	t0 := time.Unix(0, 0)
+	var msgs []ToastMessage
 	for _, id := range []string{"a", "b", "c", "d", "e"} {
-		q.push(ToastMessage{ID: id, Message: id}, t0)
+		msgs = append(msgs, ToastMessage{ID: id, Message: "toast " + id})
 	}
-	if v, w := toastIDs(&q, true), toastIDs(&q, false); !slices.Equal(v, []string{"a", "b", "c"}) || !slices.Equal(w, []string{"d", "e"}) {
-		t.Fatalf("visible %v waiting %v", v, w)
+	all := []string{"toast a", "toast b", "toast c", "toast d", "toast e"}
+	tt := toastTester(t, fixedToasts(msgs...), &toastLog{})
+	notify(t, tt)
+	if got := toastsShown(tt, all...); !slices.Equal(got, all[:3]) {
+		t.Fatalf("visible %v", got)
 	}
 	// d starts its 5 s only when it shows.
-	q.expire(t0.Add(ToastDuration))
-	if next := q.settle(t0.Add(ToastDuration), nil); next != ToastDuration {
-		t.Fatalf("next wake %v", next)
+	tt.Advance(ToastDuration)
+	tt.Frame()
+	if got := toastsShown(tt, all...); !slices.Equal(got, all[3:]) {
+		t.Fatalf("after expiry visible %v", got)
 	}
-	if v := toastIDs(&q, true); !slices.Equal(v, []string{"d", "e"}) {
-		t.Fatalf("after expiry visible %v", v)
+	tt.Advance(ToastDuration - 100*time.Millisecond)
+	if got := toastsShown(tt, all...); !slices.Equal(got, all[3:]) {
+		t.Fatalf("expired early: %v", got)
 	}
-	q.expire(t0.Add(2*ToastDuration - time.Millisecond))
-	if len(q.items) != 2 {
-		t.Fatalf("expired early: %v", toastIDs(&q, true))
-	}
-	q.expire(t0.Add(2 * ToastDuration))
-	if len(q.items) != 0 {
-		t.Fatalf("left %v", toastIDs(&q, true))
+	tt.Advance(200 * time.Millisecond)
+	if got := toastsShown(tt, all...); len(got) != 0 {
+		t.Fatalf("left %v", got)
 	}
 }
 
 func TestToastQueueDedupesByID(t *testing.T) {
-	var q toastQueue
-	t0 := time.Unix(0, 0)
-	q.push(ToastMessage{ID: "sync", Message: "Syncing 1 file"}, t0)
-	q.push(ToastMessage{Message: "Saved"}, t0)
-	q.push(ToastMessage{ID: "sync", Message: "Syncing 2 files"}, t0.Add(4*time.Second))
-	q.push(ToastMessage{Message: "Saved"}, t0.Add(4*time.Second))
-	if len(q.items) != 2 || q.items[0].msg.Message != "Syncing 2 files" || q.items[1].msg.ID != "Saved" {
-		t.Fatalf("items %+v", q.items)
+	batch := []ToastMessage{{ID: "sync", Message: "Syncing 1 file"}, {Message: "Saved"}}
+	tt := toastTester(t, func() []ToastMessage { return batch }, &toastLog{})
+	notify(t, tt)
+	tt.Advance(4 * time.Second)
+	batch = []ToastMessage{{ID: "sync", Message: "Syncing 2 files"}, {Message: "Saved"}}
+	notify(t, tt)
+	if !tt.HasText("Syncing 2 files") || tt.HasText("Syncing 1 file") || motionCount(tt, "Saved") != 1 || motionCount(tt, "Syncing 2 files") != 1 {
+		t.Fatalf("items %q", tt.Texts())
 	}
 	// The replaced toast restarted its time.
-	q.expire(t0.Add(6 * time.Second))
-	if len(q.items) != 2 {
-		t.Fatalf("replacement kept the old time: %d left", len(q.items))
+	tt.Advance(2 * time.Second)
+	if !tt.HasText("Syncing 2 files") || !tt.HasText("Saved") {
+		t.Fatalf("replacement kept the old time: %q", tt.Texts())
 	}
 }
 
 func TestToastQueueErrorsStayAndPauseHolds(t *testing.T) {
-	var q toastQueue
-	t0 := time.Unix(0, 0)
-	q.push(ToastMessage{ID: "e", Severity: core.SeverityError, Message: "Failed"}, t0)
-	q.push(ToastMessage{ID: "w", Severity: core.SeverityWarning, Message: "Slow", Action: "Details"}, t0)
-	q.settle(t0.Add(4*time.Second), map[string]bool{"w": true})
-	q.expire(t0.Add(time.Hour))
-	if next := q.settle(t0.Add(time.Hour), map[string]bool{"w": true}); next != 0 {
-		t.Fatalf("paused toast still counts down: %v", next)
+	tt := toastTester(t, fixedToasts(
+		ToastMessage{ID: "e", Severity: core.SeverityError, Message: "Failed"},
+		ToastMessage{ID: "w", Severity: core.SeverityWarning, Message: "Slow", Action: "Details"}), &toastLog{})
+	notify(t, tt)
+	tt.Advance(4 * time.Second)
+	r, _ := tt.Find("Slow")
+	tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
+	tt.Frame()
+	tt.Advance(time.Hour)
+	if !tt.HasText("Failed") || !tt.HasText("Slow") {
+		t.Fatalf("visible %q", tt.Texts())
 	}
-	if !slices.Equal(toastIDs(&q, true), []string{"e", "w"}) {
-		t.Fatalf("visible %v", toastIDs(&q, true))
+	if n := tt.Timers(); n != 0 {
+		t.Fatalf("paused toast still counts down: %d timers", n)
 	}
-	// Released: the wake-up is computed after resuming, in the same call.
-	if next := q.settle(t0.Add(time.Hour), nil); next != time.Second {
-		t.Fatalf("resumed toast left %v, want 1s", next)
+	tt.MoveTo(ui.Point{})
+	tt.Frame()
+	if next, ok := tt.NextTimer(); !ok || next > time.Second || next < 900*time.Millisecond {
+		t.Fatalf("resumed toast left %v %v, want 1s", next, ok)
 	}
-	q.expire(t0.Add(time.Hour + time.Second))
-	if !slices.Equal(toastIDs(&q, true), []string{"e"}) {
-		t.Fatalf("visible %v", toastIDs(&q, true))
+	tt.Advance(time.Second)
+	tt.Advance(time.Second)
+	if !tt.HasText("Failed") || tt.HasText("Slow") {
+		t.Fatalf("visible %q", tt.Texts())
 	}
 }
 
@@ -99,26 +131,14 @@ func TestToastQueuePanics(t *testing.T) {
 				}
 			}()
 			var q toastQueue
-			q.push(m, time.Now())
+			q.push(m)
 		}()
 	}
 }
 
-func toastTester(m ToastMessage, res *ToasterResult) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if input.Button(c, "Notify", input.ButtonOptions{}).Clicked() {
-			ShowToast(c, m)
-		}
-		if r := Toaster(c); r != (ToasterResult{}) {
-			*res = r
-		}
-	}, 600, 400)
-}
-
 func TestToastActionAndClose(t *testing.T) {
-	var res ToasterResult
-	tt := toastTester(ToastMessage{ID: "del", Message: "Note deleted", Action: "Undo"}, &res)
+	log := &toastLog{}
+	tt := toastTester(t, fixedToasts(ToastMessage{ID: "del", Message: "Note deleted", Action: "Undo"}), log)
 	if err := tt.Click("Notify"); err != nil {
 		t.Fatal(err)
 	}
@@ -128,22 +148,24 @@ func TestToastActionAndClose(t *testing.T) {
 	if err := tt.Click("Undo"); err != nil {
 		t.Fatal(err)
 	}
-	if res.Action != "del" || tt.HasText("Note deleted") {
-		t.Fatalf("after undo %+v, still shown %v", res, tt.HasText("Note deleted"))
+	tt.Advance(time.Second)
+	if !slices.Equal(log.acted, []string{"del"}) || len(log.closed) != 0 || tt.HasText("Note deleted") {
+		t.Fatalf("after undo %+v, still shown %v", log, tt.HasText("Note deleted"))
 	}
-	res = ToasterResult{}
+	*log = toastLog{}
 	_ = tt.Click("Notify")
 	if err := tt.Click("Dismiss notification"); err != nil {
 		t.Fatal(err)
 	}
-	if res.Closed != "del" || tt.HasText("Note deleted") {
-		t.Fatalf("after close %+v", res)
+	tt.Advance(time.Second)
+	if !slices.Equal(log.closed, []string{"del"}) || len(log.acted) != 0 || tt.HasText("Note deleted") {
+		t.Fatalf("after close %+v", log)
 	}
 }
 
 func TestToastKeepsFocusAndEscapeCloses(t *testing.T) {
-	var res ToasterResult
-	tt := toastTester(ToastMessage{ID: "s", Message: "Saved"}, &res)
+	log := &toastLog{}
+	tt := toastTester(t, fixedToasts(ToastMessage{ID: "s", Message: "Saved"}), log)
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyEnter)
 	if !tt.HasText("Saved") || !tt.Focused("Notify") {
@@ -157,56 +179,68 @@ func TestToastKeepsFocusAndEscapeCloses(t *testing.T) {
 		t.Fatal("Tab does not reach the toast")
 	}
 	tt.Key(0, ui.KeyEscape)
-	if res.Closed != "s" || tt.HasText("Saved") {
-		t.Fatalf("Escape: %+v", res)
+	tt.Advance(time.Second)
+	if !slices.Equal(log.closed, []string{"s"}) || tt.HasText("Saved") {
+		t.Fatalf("Escape: %+v", log)
 	}
 }
 
 func TestToastExpiresAndHoverPauses(t *testing.T) {
-	var res ToasterResult
-	const life = 40 * time.Millisecond
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if input.Button(c, "Notify", input.ButtonOptions{}).Clicked() {
-			ShowToast(c, ToastMessage{Message: "Copied", Duration: life})
-		}
-		res = Toaster(c)
-	}, 600, 400)
+	const life = 500 * time.Millisecond
+	tt := toastTester(t, fixedToasts(ToastMessage{Message: "Copied", Duration: life}), &toastLog{})
 	_ = tt.Click("Notify")
-	if res.wake.IsZero() {
+	if _, ok := tt.NextTimer(); !ok {
 		t.Fatal("no wake-up scheduled for a running toast")
 	}
 	r, _ := tt.Find("Copied")
-	tt.Move(r.X+r.W/2, r.Y+r.H/2)
-	if !res.wake.IsZero() {
-		t.Fatal("hovered toast still schedules its expiry")
+	tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
+	tt.Frame()
+	if n := tt.Timers(); n != 0 {
+		t.Fatalf("hovered toast still schedules its expiry: %d", n)
 	}
 	tt.Advance(2 * life)
-	released := tt.Now()
-	tt.Move(5, 395)
-	done := tt.Now()
-	// The frame that ends the hover must schedule the expiry itself.
-	if res.wake.IsZero() || res.wake.Before(released) || res.wake.After(done.Add(life)) {
-		t.Fatalf("release scheduled wake %v, released %v", res.wake, released)
-	}
 	if !tt.HasText("Copied") {
 		t.Fatal("hovered toast expired")
 	}
-	// Stands in for the frame MyGo's timer runs at res.wake.
-	tt.Advance(res.wake.Sub(tt.Now()) + 5*time.Millisecond)
+	tt.MoveTo(ui.Point{X: 5, Y: 395})
+	tt.Frame()
+	wake, ok := tt.NextTimer()
+	// The frame that ends the hover must schedule the expiry itself.
+	if !ok || wake > life {
+		t.Fatalf("release scheduled wake %v %v", wake, ok)
+	}
+	tt.Advance(wake + 5*time.Millisecond)
+	tt.Advance(time.Second)
 	if tt.HasText("Copied") {
 		t.Fatal("toast stayed after its wake-up")
 	}
 }
 
+// The close button is as tall as a control, which sets the card's height.
+func TestToastCloseIsControlHigh(t *testing.T) {
+	tt := toastTester(t, fixedToasts(ToastMessage{Message: "Saved"}), &toastLog{})
+	notify(t, tt)
+	tt.Advance(time.Second)
+	r, ok := tt.Find("Dismiss notification")
+	want := core.Settings{}.Density.ControlHeight()
+	if !ok || r.H != want || r.W != theme.MinHitSize {
+		t.Fatalf("close button %v, want %v by %v", r, theme.MinHitSize, want)
+	}
+}
+
 func TestToastSnapshot(t *testing.T) {
-	snapshot(t, "toast", 480, 300, func(c *ui.Context) {
-		if len(toasts(c).items) == 0 {
-			ShowToast(c, ToastMessage{ID: "1", Message: "Settings saved", Severity: core.SeveritySuccess})
-			ShowToast(c, ToastMessage{ID: "2", Message: "Note moved to trash", Action: "Undo"})
-			ShowToast(c, ToastMessage{ID: "3", Message: "Upload failed: network lost", Severity: core.SeverityError})
-			ShowToast(c, ToastMessage{ID: "4", Message: "Queued and not shown"})
+	var queued map[*ui.Context]bool
+	snapshot(t, "toast", 480, 300, func() {
+		Toaster(ToasterOptions{})
+		// ShowToast needs the Toaster above and runs outside the body, once for each window.
+		if c := ui.Current(); !queued[c] {
+			queued = map[*ui.Context]bool{c: true}
+			c.Post(func() {
+				ShowToast(ToastMessage{ID: "1", Message: "Settings saved", Severity: core.SeveritySuccess})
+				ShowToast(ToastMessage{ID: "2", Message: "Note moved to trash", Action: "Undo"})
+				ShowToast(ToastMessage{ID: "3", Message: "Upload failed: network lost", Severity: core.SeverityError})
+				ShowToast(ToastMessage{ID: "4", Message: "Queued and not shown"})
+			})
 		}
-		Toaster(c)
 	})
 }

@@ -1,13 +1,13 @@
-//go:build mujica_old
-
 package chart
 
 import (
 	"fmt"
 	"math"
+	"slices"
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -15,7 +15,7 @@ import (
 )
 
 func axisIn(opts ChartAxisOptions) (a ChartAxisPart) {
-	ui.NewTester(func(c *ui.Context) { core.Use(c, core.Settings{}); a = ChartAxis(c, opts) }, 100, 100)
+	ui.NewTester(func() { core.Use(nil, func() { a = ChartAxis(opts) }) }, 100, 100)
 	return a
 }
 
@@ -78,27 +78,27 @@ func TestChartAxisBad(t *testing.T) {
 }
 
 // partsChart composes public parts over three points.
-func partsChart(c *ui.Context, notes []ChartNote, crosshair bool) ChartResult {
+func partsChart(notes *ui.Signal[[]ChartNote], crosshair bool, on func(int)) ui.Element {
 	pts := [][2]float64{{2, 30}, {5, 80}, {8, 55}}
-	x := ChartAxis(c, ChartAxisOptions{Min: 0, Max: 10})
-	y := ChartAxis(c, ChartAxisOptions{Side: SideLeft, Min: 0, Max: 100})
-	grid := ChartGrid(c, ChartGridOptions{X: &x, Y: &y, Minor: 2})
-	hair := ChartCrosshair(c, ChartCrosshairOptions{X: &x, Y: &y})
-	notesPart := ChartAnnotation(c, notes, ChartAnnotationOptions{X: &x, Y: &y})
+	x := ChartAxis(ChartAxisOptions{Min: 0, Max: 10})
+	y := ChartAxis(ChartAxisOptions{Side: SideLeft, Min: 0, Max: 100})
+	grid := ChartGrid(ChartGridOptions{X: &x, Y: &y, Minor: 2})
+	hair := ChartCrosshair(ChartCrosshairOptions{X: &x, Y: &y})
+	notesPart := ChartAnnotation(notes, ChartAnnotationOptions{X: &x, Y: &y})
 	plotOf := func(r ui.Rect) ui.Rect { return ChartInset(r, 52, 26) }
-	ink := core.Tokens(c).AccentText
+	ink := core.Tokens().AccentText
 	at := func(r ui.Rect, i int) (float32, float32) {
 		plot := plotOf(r)
 		return x.Map(plot, pts[i][0]), y.Map(plot, pts[i][1])
 	}
-	return Chart(c, ChartFrame{Label: "Parts"}, ChartSpec{
+	spec := ChartSpec{
 		Marks:   len(pts),
 		Readout: func(i int) string { return fmt.Sprintf("x %s · y %s", x.Label(pts[i][0]), y.Label(pts[i][1])) },
 		Pick: func(r ui.Rect, px, py float32) int {
 			return hair.Snap(len(pts), func(i int) (float32, float32) { return at(r, i) }, px, py)
 		},
 		Anchor: at,
-		Input:  func(plot ui.Element, r ui.Rect) { notesPart.Drag(plot, plotOf(r)) },
+		Input:  func(plot ui.Element) { notesPart.Drag(plot, plotOf) },
 		Draw: func(p *ui.Painter, r ui.Rect, active int) {
 			plot := plotOf(r)
 			grid.Draw(p, plot)
@@ -114,19 +114,24 @@ func partsChart(c *ui.Context, notes []ChartNote, crosshair bool) ChartResult {
 				hair.Draw(p, plot, px, py)
 			}
 		},
-	})
+	}
+	return Chart(ChartFrame{Label: "Parts", OnPoint: on}, func() ChartSpec { return spec })
+}
+
+func noteSignal(notes ...ChartNote) *ui.Signal[[]ChartNote] {
+	return ui.NewSignalFunc(notes, slices.Equal[[]ChartNote])
 }
 
 func TestChartAxisSnapshot(t *testing.T) {
 	t0 := time.Date(2026, 10, 5, 9, 0, 0, 0, time.UTC)
-	snapshot(t, "chart_axis", 560, 300, func(c *ui.Context) {
+	snapshot(t, "chart_axis", 560, 300, func() {
 		axes := []ChartAxisPart{
-			ChartAxis(c, ChartAxisOptions{Min: 0, Max: 97}),
-			ChartAxis(c, ChartAxisOptions{Side: SideLeft, Kind: AxisLog, Min: 1, Max: 10000}),
-			ChartAxis(c, ChartAxisOptions{Side: SideTop, Kind: AxisTime, From: t0, To: t0.Add(3 * time.Hour)}),
-			ChartAxis(c, ChartAxisOptions{Side: SideRight, Kind: AxisCategory, Categories: []string{"Nave", "Choir", "Crypt"}}),
+			ChartAxis(ChartAxisOptions{Min: 0, Max: 97}),
+			ChartAxis(ChartAxisOptions{Side: SideLeft, Kind: AxisLog, Min: 1, Max: 10000}),
+			ChartAxis(ChartAxisOptions{Side: SideTop, Kind: AxisTime, From: t0, To: t0.Add(3 * time.Hour)}),
+			ChartAxis(ChartAxisOptions{Side: SideRight, Kind: AxisCategory, Categories: []string{"Nave", "Choir", "Crypt"}}),
 		}
-		ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) {
+		ui.Box().Style(s.Size(s.Fill, s.Fill)).Draw(func(p *ui.Painter, r ui.Rect) {
 			plot := ui.Rect{X: r.X + 60, Y: r.Y + 40, W: r.W - 140, H: r.H - 80}
 			for _, a := range axes {
 				a.Draw(p, plot)
@@ -149,12 +154,12 @@ func TestChartAxisLargeCategoriesBounded(t *testing.T) {
 	}
 }
 
-func charts2MustPanic(t *testing.T, view func(*ui.Context)) {
+func charts2MustPanic(t *testing.T, view func()) {
 	t.Helper()
 	defer func() {
 		if recover() == nil {
 			t.Error("invalid options accepted")
 		}
 	}()
-	ui.NewTester(func(c *ui.Context) { core.Use(c, core.Settings{}); view(c) }, 320, 240)
+	ui.NewTester(func() { core.Use(nil, view) }, 320, 240)
 }

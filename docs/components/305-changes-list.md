@@ -12,13 +12,12 @@ files := []git.ChangedFile{
 	{Path: "main.go", Status: git.GitModified, Staged: true},
 	{Path: "notes.txt", Status: git.GitUntracked},
 }
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := git.ChangesList(c, &state, files, git.ChangesListOptions{})
-	r.Element.Height(240)
-	if action, path, ok := r.Action(); ok {
-		_, _ = action, path // run git add or git restore --staged
-	}
+view := func() {
+	core.Use(nil, func() {
+		git.ChangesList(&state, files, git.ChangesListOptions{OnAction: func(action, path string) {
+			_, _ = action, path // run git add or git restore --staged
+		}}).Style(s.Height(240))
+	})
 }
 ui.Render(view, 400, 300, 1)
 ```

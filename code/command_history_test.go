@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package code
 
 import (
@@ -8,35 +6,30 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 func commandHistorySample() []HistoryEntry {
 	at := time.Date(2026, 10, 5, 9, 0, 0, 0, time.UTC)
 	return []HistoryEntry{
-		{Command: "git status", Time: at},
-		{Command: "go test ./...", Time: at.Add(time.Minute), ExitCode: 1},
-		{Command: "go build", Time: at.Add(2 * time.Minute)},
+		{ID: "0", Command: "git status", Time: at},
+		{ID: "1", Command: "go test ./...", Time: at.Add(time.Minute), ExitCode: 1},
+		{ID: "2", Command: "go build", Time: at.Add(2 * time.Minute)},
 	}
 }
 
-func commandHistoryTester(entries []HistoryEntry, s *CommandHistoryState, disabled bool, got *[]string) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		r := CommandHistory(c, entries, s, CommandHistoryOptions{Disabled: disabled})
-		r.Element.Grow(1)
-		if r.Replayed != nil {
-			*got = append(*got, r.Replayed.Command)
-		}
-	}, 420, 320)
+func commandHistoryTester(t *testing.T, entries []HistoryEntry, query *ui.Signal[string], disabled bool, got *[]string) *ui.Tester {
+	t.Helper()
+	return open(t, 420, 320, func() {
+		CommandHistory(entries, query, func(e HistoryEntry) { *got = append(*got, e.Command) }).Disabled(disabled).Style(s.Grow(1))
+	})
 }
 
 func TestCommandHistoryNewestFirstAndReplay(t *testing.T) {
-	s := &CommandHistoryState{}
+	query := ui.NewSignal("")
 	var got []string
-	tt := commandHistoryTester(commandHistorySample(), s, false, &got)
+	tt := commandHistoryTester(t, commandHistorySample(), query, false, &got)
 	first, _ := tt.Find("go build")
 	last, _ := tt.Find("git status")
 	if first.Y >= last.Y {
@@ -48,17 +41,17 @@ func TestCommandHistoryNewestFirstAndReplay(t *testing.T) {
 	if err := tt.Click("Run git status again"); err != nil {
 		t.Fatal(err)
 	}
-	tt.ClickAt(first.X, first.Y+2)
-	tt.ClickAt(first.X, first.Y+2)
+	tt.ClickAt(ui.Point{X: first.X, Y: first.Y + 2})
+	tt.ClickCount(ui.Point{X: first.X, Y: first.Y + 2}, 2)
 	if len(got) != 2 || got[0] != "git status" || got[1] != "go build" {
 		t.Fatalf("replayed %q", got)
 	}
 }
 
 func TestCommandHistorySearchAndKeys(t *testing.T) {
-	s := &CommandHistoryState{}
+	query := ui.NewSignal("")
 	var got []string
-	tt := commandHistoryTester(commandHistorySample(), s, false, &got)
+	tt := commandHistoryTester(t, commandHistorySample(), query, false, &got)
 	tt.Key(0, ui.KeyTab)
 	tt.Type("go ")
 	if tt.HasText("git status") || !tt.HasText("go build") || !tt.HasText("go test ./...") {
@@ -71,7 +64,7 @@ func TestCommandHistorySearchAndKeys(t *testing.T) {
 	if len(got) != 1 || got[0] != "go test ./..." {
 		t.Fatalf("keyboard replay %q", got)
 	}
-	s.Query = "zzz"
+	query.Set("zzz")
 	tt.Frame()
 	if !tt.HasText("No matching commands") {
 		t.Fatalf("texts %q", tt.Texts())
@@ -80,12 +73,12 @@ func TestCommandHistorySearchAndKeys(t *testing.T) {
 
 func TestCommandHistoryDisabledAndEmpty(t *testing.T) {
 	var got []string
-	tt := commandHistoryTester(commandHistorySample(), &CommandHistoryState{}, true, &got)
+	tt := commandHistoryTester(t, commandHistorySample(), ui.NewSignal(""), true, &got)
 	_ = tt.Click("Run git status again")
 	if len(got) != 0 {
 		t.Fatalf("disabled replayed %q", got)
 	}
-	tt = commandHistoryTester(nil, &CommandHistoryState{}, false, &got)
+	tt = commandHistoryTester(t, nil, ui.NewSignal(""), false, &got)
 	if !tt.HasText("No commands yet") {
 		t.Fatalf("texts %q", tt.Texts())
 	}
@@ -94,12 +87,12 @@ func TestCommandHistoryDisabledAndEmpty(t *testing.T) {
 func TestCommandHistoryLargeIsVirtual(t *testing.T) {
 	entries := make([]HistoryEntry, 100_000)
 	for i := range entries {
+		entries[i].ID = fmt.Sprint(i)
 		entries[i].Command = fmt.Sprintf("echo %d", i)
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		CommandHistory(c, entries, &CommandHistoryState{}, CommandHistoryOptions{})
-	}, 420, 320)
+	tt := open(t, 420, 320, func() {
+		CommandHistory(entries, ui.NewSignal(""), func(HistoryEntry) {})
+	})
 	rows := 0
 	for _, s := range tt.Texts() {
 		if strings.HasPrefix(s, "echo ") {
@@ -111,11 +104,22 @@ func TestCommandHistoryLargeIsVirtual(t *testing.T) {
 	}
 }
 
+func TestCommandHistoryOnChange(t *testing.T) {
+	changed := 0
+	tt := open(t, 420, 320, func() {
+		CommandHistory(commandHistorySample(), ui.NewSignal(""), func(HistoryEntry) {}).OnChange(func() { changed++ })
+	})
+	tt.Key(0, ui.KeyTab)
+	tt.Type("g")
+	if changed != 1 {
+		t.Fatalf("changed %d", changed)
+	}
+}
+
 func TestCommandHistorySnapshot(t *testing.T) {
-	snapshot(t, "command_history", 420, 240, func(c *ui.Context) {
-		s := ui.Local(c.Root(), "snap", func() *CommandHistoryState { return &CommandHistoryState{} })
-		ui.Column(c).Padding(12).Height(240).Children(func() {
-			CommandHistory(c, commandHistorySample(), *s, CommandHistoryOptions{}).Element.Grow(1)
+	snapshot(t, "command_history", 420, 240, func() {
+		ui.Column().Style(s.Padding(12), s.Height(240)).Children(func() {
+			CommandHistory(commandHistorySample(), ui.NewSignal(""), func(HistoryEntry) {}).Style(s.Grow(1))
 		})
 	})
 }

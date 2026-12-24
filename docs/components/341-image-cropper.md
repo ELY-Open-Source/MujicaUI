@@ -7,14 +7,13 @@
 ## 最小示例
 
 ```go
-crop := media.ImageCrop{} // empty: starts fitted to the image
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if media.ImageCropper(c, examplePhoto, &crop, media.ImageCropperOptions{Aspect: 1}).Changed() {
-		_ = crop.Rect // in pixels of the photo turned by crop.Rotation
-	}
+crop := ui.NewSignal(media.ImageCrop{}) // empty: starts fitted to the image
+view := func() {
+	media.ImageCropper(examplePhoto, crop, media.ImageCropperOptions{Aspect: 1}).OnChange(func() {
+		_ = crop.Peek().Rect // in pixels of the photo turned by the crop's Rotation
+	})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

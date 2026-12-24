@@ -7,23 +7,22 @@
 ## 最小示例
 
 ```go
-notes := []chart.ChartNote{{Kind: chart.NoteHLine, Value: 50, Text: "Goal", Draggable: true}, {Kind: chart.NoteBand, Value: 6, End: 8, Text: "Lent"}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	x := chart.ChartAxis(c, chart.ChartAxisOptions{Max: 10})
-	y := chart.ChartAxis(c, chart.ChartAxisOptions{Side: chart.SideLeft, Max: 100})
-	annotation := chart.ChartAnnotation(c, notes, chart.ChartAnnotationOptions{X: &x, Y: &y})
-	box := ui.Box(c).Fill().Focusable().Label("Annotations")
-	b := box.Bounds()
-	annotation.Drag(box, ui.Rect{X: 60, Y: 20, W: b.W - 80, H: b.H - 60})
-	box.Draw(func(p *ui.Painter, r ui.Rect) {
-		plot := ui.Rect{X: r.X + 60, Y: r.Y + 20, W: r.W - 80, H: r.H - 60}
+notes := ui.NewSignalFunc([]chart.ChartNote{{Kind: chart.NoteHLine, Value: 50, Text: "Goal", Draggable: true}, {Kind: chart.NoteBand, Value: 6, End: 8, Text: "Lent"}}, slices.Equal[[]chart.ChartNote])
+inset := func(r ui.Rect) ui.Rect { return ui.Rect{X: r.X + 60, Y: r.Y + 20, W: r.W - 80, H: r.H - 60} }
+view := func() {
+	x := chart.ChartAxis(chart.ChartAxisOptions{Max: 10})
+	y := chart.ChartAxis(chart.ChartAxisOptions{Side: chart.SideLeft, Max: 100})
+	annotation := chart.ChartAnnotation(notes, chart.ChartAnnotationOptions{X: &x, Y: &y})
+	box := ui.Box()
+	box.Style(s.Size(s.Fill, s.Fill)).Focusable().Label("Annotations").Draw(func(p *ui.Painter, r ui.Rect) {
+		plot := inset(r)
 		x.Draw(p, plot)
 		y.Draw(p, plot)
 		annotation.Draw(p, plot)
 	})
+	annotation.Drag(box, inset)
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

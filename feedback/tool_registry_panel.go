@@ -1,11 +1,10 @@
-//go:build mujica_old
-
 package feedback
 
 import (
 	"fmt"
 	"log/slog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -32,115 +31,122 @@ type AgentTool struct {
 
 // ToolRegistryPanelOptions configure a ToolRegistryPanel.
 type ToolRegistryPanelOptions struct {
-	Disabled bool
-	// Version changes when tool names are edited in place.
-	Version int
+	// Version follows and changes when tools are edited in place.
+	Version func() int
+	// OnToggle runs as a tool is switched; the caller applies it.
+	OnToggle func(name string, on bool)
 }
 
-// ToolRegistryResult is a built ToolRegistryPanel and its events.
-type ToolRegistryResult struct {
-	Element ui.Element
-	List    data.ListView
-	toggled string
-	on      bool
-}
-
-// Toggled returns the tool switched this frame.
-func (r ToolRegistryResult) Toggled() (name string, on, ok bool) {
-	return r.toggled, r.on, r.toggled != ""
-}
-
-type toolRegistryIndex struct {
-	src        *AgentTool
-	n, version int
-	byName     map[string]int
-}
-
-// ToolRegistryPanel lists tools with switches and a schema preview.
-func ToolRegistryPanel(c *ui.Context, s *data.ListState[string], tools []AgentTool, opts ToolRegistryPanelOptions) ToolRegistryResult {
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	row := ui.Row(c).AlignItems(ui.Stretch).Gap(u * 3).Disabled(opts.Disabled)
-	res := ToolRegistryResult{Element: row}
-	index := ui.Local(row, "index", func() toolRegistryIndex { return toolRegistryIndex{} })
-	var first *AgentTool
-	if len(tools) > 0 {
-		first = &tools[0]
+// ToolRegistryPanel lists tools with switches and a schema preview; selected is the chosen tool's name.
+func ToolRegistryPanel[V ui.ListValue[AgentTool]](selected *ui.Signal[string], tools V, opts ToolRegistryPanelOptions) ui.Element {
+	if selected == nil {
+		panic("mujica: ToolRegistryPanel requires non-nil selected")
 	}
-	if index.byName == nil || index.src != first || index.n != len(tools) || index.version != opts.Version {
-		byName := make(map[string]int, len(tools))
-		for i, t := range tools {
+	if core.IsNil(tools) {
+		panic("mujica: ToolRegistryPanel requires non-nil tools")
+	}
+	read, version := core.List[AgentTool](tools), option(opts.Version)
+	type registry struct {
+		all    []AgentTool
+		byName map[string]AgentTool
+	}
+	index := ui.NewMemoFunc(func() *registry {
+		version()
+		all := read()
+		byName := make(map[string]AgentTool, len(all))
+		for _, t := range all {
 			if _, exists := byName[t.Name]; t.Name == "" || exists {
 				panic("mujica: AgentTool needs a unique Name")
 			}
-			byName[t.Name] = i
+			byName[t.Name] = t
 		}
-		*index = toolRegistryIndex{src: first, n: len(tools), version: opts.Version, byName: byName}
-	}
-	row.Children(func() {
-		ui.Column(c).Width(300).Shrink(0).AlignItems(ui.Stretch).Children(func() {
-			res.List = data.List(c, s, len(tools), data.ListOptions[string]{
-				Key: func(i int) string { return tools[i].Name }, Label: func(i int) string { return tools[i].Name },
-				Empty: core.Msg(c, "tool_registry_panel.empty"),
-			}, func(i int) {
-				t := tools[i]
-				ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-					ui.Text(c, t.Name).Font(theme.MonoFont).FontWeight(600).SingleLine()
-					ui.Text(c, t.Description).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted).SingleLine()
-				})
-				on := t.Enabled
-				input.Switch(c, &on, "", input.SwitchOptions{}).Label(fmt.Sprintf(core.Msg(c, "tool_registry_panel.enable"), t.Name))
-				if on != t.Enabled && !row.IsDisabled() {
-					res.toggled, res.on = t.Name, on
-					slog.Debug("mujica: tool registry toggle", "tool", t.Name, "on", on)
+		return &registry{all, byName}
+	}, nil)
+	k := core.Tokens()
+	u := core.Density().Unit()
+	empty, enable, choose := core.Msg("tool_registry_panel.empty"), core.Msg("tool_registry_panel.enable"), core.Msg("tool_registry_panel.choose")
+	row := ui.Row().Style(s.Align(s.Stretch), s.Gap(u*3))
+	name := func(t AgentTool) string { return t.Name }
+	return row.Children(func() {
+		ui.Column().Style(s.Width(300), s.Shrink(0), s.Align(s.Stretch)).Children(func() {
+			list := data.List(selected, func() []AgentTool { return index.Get().all }, data.ListOptions[AgentTool, string]{
+				Key: name, Label: name, Empty: func() string { return empty },
+			}, func(first AgentTool) {
+				now := func() AgentTool {
+					if t, ok := index.Get().byName[first.Name]; ok {
+						return t
+					}
+					return first
 				}
+				ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+					ui.Text(first.Name).Style(s.Font(theme.MonoFont), s.FontWeight(600), s.SingleLine(true))
+					ui.Text(func() string { return now().Description }).Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(k.TextMuted), s.SingleLine(true))
+				})
+				on := ui.NewSignal(ui.Untrack(now).Enabled)
+				ui.Watch(func() bool { return now().Enabled }, func(v, _ bool) { on.Set(v) })
+				sw := input.Switch(on, "", input.SwitchOptions{}).Label(fmt.Sprintf(enable, first.Name))
+				sw.OnChange(func() {
+					v := on.Peek()
+					slog.Debug("mujica: tool registry toggle", "tool", first.Name, "on", v)
+					if opts.OnToggle != nil {
+						opts.OnToggle(first.Name, v)
+					}
+					// The caller owns Enabled.
+					on.Set(ui.Untrack(now).Enabled)
+				})
 			})
-			res.List.Element.Grow(1)
+			list.Style(s.Grow(1))
+			list.OnChange(func() { row.SetChanged() })
 		})
-		ui.Column(c).Grow(1).MinWidth(0).Gap(u*2).Padding(u*3, u*4).Background(k.Surface).Border(theme.BorderWidth, k.Border).
-			Radius(theme.CardRadius).Children(func() {
-			name, ok := s.Selected()
-			i, known := index.byName[name]
-			if !ok || !known {
-				ui.Text(c, core.Msg(c, "tool_registry_panel.choose")).TextColor(k.TextMuted)
-				return
-			}
-			toolSchema(c, tools[i])
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(u*2), s.Padding(u*3, u*4), s.Background(k.Surface), s.BorderWidth(theme.BorderWidth), s.BorderColor(k.Border),
+			s.Radius(theme.CardRadius)).Children(func() {
+			chosen := ui.NewMemo(func() string {
+				if _, ok := index.Get().byName[selected.Get()]; ok {
+					return selected.Get()
+				}
+				return ""
+			})
+			ui.DynamicOn(chosen.Get, func(n string) {
+				if n == "" {
+					ui.Text(choose).Style(s.TextColor(k.TextMuted))
+					return
+				}
+				toolSchema(func() AgentTool { return index.Get().byName[n] })
+			})
 		})
 	})
-	return res
 }
 
 // toolSchema previews a tool's parameters as a typed list.
-func toolSchema(c *ui.Context, t AgentTool) {
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	small := core.FontSize(c, theme.CaptionSize)
-	ui.Text(c, t.Name).Font(theme.SerifFont).FontWeight(600).FontSize(core.FontSize(c, theme.H3Size))
-	if t.Description != "" {
-		ui.Text(c, t.Description).TextColor(k.TextMuted)
-	}
-	ui.Box(c).Height(1).Background(k.Ornament).Role(ui.RoleNone)
-	if len(t.Params) == 0 {
-		ui.Text(c, core.Msg(c, "tool_registry_panel.no_params")).TextColor(k.TextMuted)
-		return
-	}
-	ui.Column(c.Key(t.Name)).Grow(1).MinHeight(0).Children(func() {
-		ui.List(c, nil, len(t.Params), func(i int) {
-			p := t.Params[i]
-			ui.Column(c).Gap(2).MinHeight(core.Density(c).ControlHeight()).Children(func() {
-				ui.Row(c).Gap(u * 2).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, p.Name).Font(theme.MonoFont).FontWeight(600)
-					ui.Text(c, p.Type).Font(theme.MonoFont).FontSize(small).TextColor(k.Info)
-					if p.Required {
-						ui.Text(c, core.Msg(c, "tool_registry_panel.required")).FontSize(small).TextColor(k.AccentText).
-							Padding(0, u).Border(theme.BorderWidth, k.AccentText).Radius(theme.ControlRadius)
+func toolSchema(tool func() AgentTool) {
+	k := core.Tokens()
+	u := core.Density().Unit()
+	small := core.FontSize(theme.CaptionSize)
+	none, required := core.Msg("tool_registry_panel.no_params"), core.Msg("tool_registry_panel.required")
+	ui.Text(func() string { return tool().Name }).Style(s.Font(theme.SerifFont), s.FontWeight(600), s.FontSize(core.FontSize(theme.H3Size)))
+	ui.Show(func() bool { return tool().Description != "" }, func() {
+		ui.Text(func() string { return tool().Description }).Style(s.TextColor(k.TextMuted))
+	})
+	ui.Box().Style(s.Height(1), s.Background(k.Ornament)).Role(ui.RoleNone)
+	ui.Show(func() bool { return len(tool().Params) == 0 }, func() {
+		ui.Text(none).Style(s.TextColor(k.TextMuted))
+	}, func() {
+		ui.Column().Style(s.Grow(1), s.MinHeight(0)).Children(func() {
+			ui.List(func() []ToolParam { return tool().Params }, func(p ToolParam) string { return p.Name }, func(p ToolParam, _ ui.ListRow) {
+				ui.Column().Style(s.Gap(2), s.MinHeight(core.Density().ControlHeight())).Children(func() {
+					ui.Row().Style(s.Gap(u*2), s.Align(s.Center)).Children(func() {
+						ui.Text(p.Name).Style(s.Font(theme.MonoFont), s.FontWeight(600))
+						ui.Text(p.Type).Style(s.Font(theme.MonoFont), s.FontSize(small), s.TextColor(k.Info))
+						if p.Required {
+							ui.Text(required).Style(s.FontSize(small), s.TextColor(k.AccentText), s.PaddingX(u), s.BorderWidth(theme.BorderWidth),
+								s.BorderColor(k.AccentText), s.Radius(theme.ControlRadius))
+						}
+					})
+					if p.Description != "" {
+						ui.Text(p.Description).Style(s.FontSize(small), s.TextColor(k.TextMuted))
 					}
 				})
-				if p.Description != "" {
-					ui.Text(c, p.Description).FontSize(small).TextColor(k.TextMuted)
-				}
-			})
-		}).Grow(1).MinHeight(0)
+			}).Style(s.Grow(1), s.MinHeight(0))
+		})
 	})
 }

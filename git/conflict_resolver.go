@@ -1,12 +1,12 @@
-//go:build mujica_old
-
 package git
 
 import (
 	"fmt"
 	"log/slog"
+	"reflect"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -22,6 +22,8 @@ type ConflictResolverState struct {
 	choices []MergeChoice
 	bad     int
 	built   bool
+	// gen follows each parse, tick each choice.
+	gen, tick ui.Signal[int]
 }
 
 // conflictPart is plain text or a conflict block.
@@ -34,11 +36,18 @@ type conflictPart struct {
 }
 
 // Resolved returns chosen blocks and all blocks.
-func (s *ConflictResolverState) Resolved() (done, total int) {
-	for i, p := range s.parts {
+func (st *ConflictResolverState) Resolved() (done, total int) {
+	st.gen.Get()
+	st.tick.Get()
+	return st.count()
+}
+
+// count is Resolved for a Draw or a body, which follow nothing.
+func (st *ConflictResolverState) count() (done, total int) {
+	for i, p := range st.parts {
 		if p.conflict {
 			total++
-			if s.choices[i] != MergeUnresolved {
+			if st.choices[i] != MergeUnresolved {
 				done++
 			}
 		}
@@ -47,14 +56,16 @@ func (s *ConflictResolverState) Resolved() (done, total int) {
 }
 
 // Result applies the choices; unresolved blocks keep markers.
-func (s *ConflictResolverState) Result() string {
+func (st *ConflictResolverState) Result() string {
+	st.gen.Get()
+	st.tick.Get()
 	var out []string
-	for i, p := range s.parts {
+	for i, p := range st.parts {
 		if !p.conflict {
 			out = append(out, p.lines...)
 			continue
 		}
-		switch s.choices[i] {
+		switch st.choices[i] {
 		case MergeOurs:
 			out = append(out, p.ours...)
 		case MergeTheirs:
@@ -68,111 +79,147 @@ func (s *ConflictResolverState) Result() string {
 	return strings.Join(out, "\n")
 }
 
-// ConflictResolverOptions configure a ConflictResolver.
-type ConflictResolverOptions struct {
-	Disabled bool
+// load parses text unless it is what the state holds.
+func (st *ConflictResolverState) load(text string) bool {
+	if st.built && st.text == text {
+		return false
+	}
+	st.parts, st.bad = conflictParse(internal.SplitLines(text))
+	st.choices = make([]MergeChoice, len(st.parts))
+	st.text, st.built = text, true
+	total := 0
+	for _, p := range st.parts {
+		if p.conflict {
+			total++
+		}
+	}
+	slog.Debug("mujica: conflict resolver parse", "conflicts", total, "badLine", st.bad)
+	return true
+}
+
+// choice follows block i.
+func (st *ConflictResolverState) choice(i int) MergeChoice {
+	st.tick.Get()
+	return st.choices[i]
 }
 
 // ConflictResolver resolves the git conflict blocks of text.
-func ConflictResolver(c *ui.Context, s *ConflictResolverState, text string, opts ConflictResolverOptions) core.ChoiceResult {
-	if !s.built || s.text != text {
-		s.parts, s.bad = conflictParse(internal.SplitLines(text))
-		s.choices = make([]MergeChoice, len(s.parts))
-		s.text, s.built = text, true
-		_, total := s.Resolved()
-		slog.Debug("mujica: conflict resolver parse", "conflicts", total, "badLine", s.bad)
+func ConflictResolver[T ui.StringValue](state *ConflictResolverState, text T) ui.Element {
+	if state == nil {
+		panic("mujica: ConflictResolver requires non-nil state")
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	col := ui.Column(c).AlignItems(ui.Stretch).Gap(u * 3).Disabled(opts.Disabled)
-	res := core.ChoiceResult{Element: col}
-	col.Children(func() {
-		done, total := s.Resolved()
-		ui.Row(c).AlignItems(ui.Center).Gap(u * 3).Children(func() {
-			ui.Text(c, fmt.Sprintf(core.Msg(c, "conflict_resolver.resolved"), done, total)).FontWeight(600).Role(ui.RoleStatus)
-			if total > 0 {
-				ui.Box(c).Height(4).Grow(1).Radius(2).Background(k.Border).Role(ui.RoleNone).Draw(func(p *ui.Painter, r ui.Rect) {
-					p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W * float32(done) / float32(total), H: r.H}, k.Success, 2)
-				})
+	if core.IsNil(text) {
+		panic("mujica: ConflictResolver requires non-nil text")
+	}
+	read := core.Str(text)
+	state.load(ui.Untrack(read))
+	if reflect.TypeOf(text).Kind() != reflect.String {
+		ui.Watch(read, func(t, _ string) {
+			if state.load(t) {
+				state.gen.Set(state.gen.Peek() + 1)
 			}
 		})
-		if s.bad > 0 {
-			ui.Row(c).Gap(u * 2).AlignItems(ui.Center).TextColor(k.Danger).Children(func() {
-				ui.Icon(c, icons.Must("circle-alert")).Size(16, 16)
-				ui.Text(c, fmt.Sprintf(core.Msg(c, "conflict_resolver.broken"), s.bad)).Role(ui.RoleStatus)
+	}
+	k := core.Tokens()
+	u := core.Density().Unit()
+	col := ui.Column().Style(s.Align(s.Stretch), s.Gap(u*3))
+	return col.Children(func() {
+		ui.DynamicOn(state.gen.Get, func(int) {
+			_, total := state.count()
+			ui.Row().Style(s.Align(s.Center), s.Gap(u*3)).Children(func() {
+				msg := core.Msg("conflict_resolver.resolved")
+				ui.Text(func() string { done, all := state.Resolved(); return fmt.Sprintf(msg, done, all) }).Style(s.FontWeight(600)).Role(ui.RoleStatus)
+				if total > 0 {
+					bar := ui.Box().Style(s.Height(4), s.Grow(1), s.Radius(2), s.Background(k.Border)).Role(ui.RoleNone).Draw(func(p *ui.Painter, r ui.Rect) {
+						done, all := state.count()
+						p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W * float32(done) / float32(all), H: r.H}, k.Success, 2)
+					})
+					ui.Effect(func() {
+						state.tick.Get()
+						bar.Repaint()
+					})
+				}
 			})
-		}
-		if total == 0 && s.bad == 0 {
-			ui.Text(c, core.Msg(c, "conflict_resolver.none")).TextColor(k.TextMuted)
-		}
-		n := 0
-		for i, p := range s.parts {
-			if !p.conflict {
-				continue
+			if state.bad > 0 {
+				ui.Row().Style(s.Gap(u*2), s.Align(s.Center), s.TextColor(k.Danger)).Children(func() {
+					ui.Icon(icons.Must("circle-alert")).Style(s.Size(16, 16))
+					ui.Text(fmt.Sprintf(core.Msg("conflict_resolver.broken"), state.bad)).Role(ui.RoleStatus)
+				})
 			}
-			n++
-			if conflictBlock(c, s, i, n) && !col.IsDisabled() {
-				res = core.NewChoiceResult(res.Element, true)
+			if total == 0 && state.bad == 0 {
+				ui.Text(core.Msg("conflict_resolver.none")).Style(s.TextColor(k.TextMuted))
 			}
-		}
+			n := 0
+			for i, p := range state.parts {
+				if !p.conflict {
+					continue
+				}
+				n++
+				conflictBlock(state, col, i, n)
+			}
+		})
 	})
-	return res
 }
 
 // conflictBlock shows one conflict and its choice buttons.
-func conflictBlock(c *ui.Context, s *ConflictResolverState, i, n int) bool {
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	p := s.parts[i]
-	choice := s.choices[i]
-	changed := false
-	card := ui.Column(c).AlignItems(ui.Stretch).Background(k.Surface).Border(theme.BorderWidth, k.Border).Radius(theme.CardRadius).Clip()
-	card.Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(u*2).Padding(u*2, u*3).Background(k.Background).Children(func() {
-			icon, colr, key := "triangle-alert", k.Warning, "conflict_resolver.open"
-			if choice != MergeUnresolved {
-				icon, colr, key = "circle-check", k.Success, "conflict_resolver.done"
-			}
-			ui.Icon(c, icons.Must(icon)).Size(14, 14).TextColor(colr)
-			ui.Text(c, fmt.Sprintf(core.Msg(c, "conflict_resolver.title"), n, p.line)).Font(theme.SerifFont).FontWeight(600)
-			ui.Text(c, core.Msg(c, key)).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(colr)
-		})
-		ui.Grid(c).ColumnTracks(ui.Fr(1), ui.Fr(1)).Children(func() {
-			side := func(title, ref string, lines []string, col ui.Color, on bool) {
-				cell := ui.Column(c).Gap(u).Padding(u*2, u*3).MinWidth(0).Clip()
-				if on {
-					cell.Background(col.Mix(k.Surface, 0.88))
+func conflictBlock(st *ConflictResolverState, root ui.Element, i, n int) {
+	k := core.Tokens()
+	u := core.Density().Unit()
+	p := st.parts[i]
+	small := core.FontSize(theme.CaptionSize)
+	ui.Column().Style(s.Align(s.Stretch), s.Background(k.Surface), s.BorderWidth(theme.BorderWidth), s.BorderColor(k.Border),
+		s.Radius(theme.CardRadius), s.Overflow(s.Clip)).Children(func() {
+		ui.Row().Style(s.Align(s.Center), s.Gap(u*2), s.Padding(u*2, u*3), s.Background(k.Background)).Children(func() {
+			ui.DynamicOn(func() bool { return st.choice(i) != MergeUnresolved }, func(done bool) {
+				icon, colr, key := "triangle-alert", k.Warning, "conflict_resolver.open"
+				if done {
+					icon, colr, key = "circle-check", k.Success, "conflict_resolver.done"
 				}
-				cell.Children(func() {
-					ui.Row(c).Gap(u).AlignItems(ui.Center).Children(func() {
-						if on {
-							ui.Icon(c, icons.Must("check")).Size(14, 14).TextColor(k.AccentText)
-						}
-						ui.Text(c, title).FontSize(core.FontSize(c, theme.CaptionSize)).FontWeight(600).TextColor(col)
-						ui.Text(c, ref).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted).SingleLine()
+				ui.Icon(icons.Must(icon)).Style(s.Size(14, 14), s.TextColor(colr))
+				ui.Text(fmt.Sprintf(core.Msg("conflict_resolver.title"), n, p.line)).Style(s.Font(theme.SerifFont), s.FontWeight(600))
+				ui.Text(core.Msg(key)).Style(s.FontSize(small), s.TextColor(colr))
+			})
+		})
+		ui.Box().Style(s.Columns(s.Tracks(s.Fr(1), s.Fr(1)))).Children(func() {
+			side := func(title, ref string, lines []string, col s.Color, alone MergeChoice) {
+				on := func() bool { c := st.choice(i); return c == alone || c == MergeBoth }
+				ui.Column().Style(s.Gap(u), s.Padding(u*2, u*3), s.MinWidth(0), s.Overflow(s.Clip), s.When(on, s.Background(col.Alpha(0.12)))).Children(func() {
+					ui.Row().Style(s.Gap(u), s.Align(s.Center)).Children(func() {
+						ui.Show(on, func() { ui.Icon(icons.Must("check")).Style(s.Size(14, 14), s.TextColor(k.AccentText)) })
+						ui.Text(title).Style(s.FontSize(small), s.FontWeight(600), s.TextColor(col))
+						ui.Text(ref).Style(s.FontSize(small), s.TextColor(k.TextMuted), s.SingleLine(true))
 					})
-					mergeLines(c, lines, false)
+					mergeLines(lines, false)
 				})
 			}
-			side(core.Msg(c, "conflict_resolver.current"), p.oursRef, p.ours, k.Info, choice == MergeOurs || choice == MergeBoth)
-			side(core.Msg(c, "conflict_resolver.incoming"), p.theirsRef, p.theirs, k.Warning, choice == MergeTheirs || choice == MergeBoth)
+			side(core.Msg("conflict_resolver.current"), p.oursRef, p.ours, k.Info, MergeOurs)
+			side(core.Msg("conflict_resolver.incoming"), p.theirsRef, p.theirs, k.Warning, MergeTheirs)
 		})
-		ui.Row(c).Gap(u*2).Padding(u*2, u*3).Wrap().Children(func() {
+		ui.Row().Style(s.Gap(u*2), s.Padding(u*2, u*3), s.Wrap(true)).Children(func() {
 			for _, opt := range []struct {
 				choice MergeChoice
 				key    string
 			}{{MergeOurs, "take_current"}, {MergeTheirs, "take_incoming"}, {MergeBoth, "take_both"}, {MergeUnresolved, "reset"}} {
-				if opt.choice == MergeUnresolved && choice == MergeUnresolved {
+				button := func() {
+					on := func() bool { return opt.choice != MergeUnresolved && st.choice(i) == opt.choice }
+					mergeChoiceButton(core.Msg("conflict_resolver."+opt.key), on, func() {
+						if st.choices[i] == opt.choice {
+							return
+						}
+						st.choices[i] = opt.choice
+						st.tick.Set(st.tick.Peek() + 1)
+						slog.Debug("mujica: conflict resolver choose", "block", n, "choice", opt.key)
+						root.SetChanged()
+					})
+				}
+				if opt.choice != MergeUnresolved {
+					button()
 					continue
 				}
-				if mergeChoiceButton(c, core.Msg(c, "conflict_resolver."+opt.key), choice == opt.choice && opt.choice != MergeUnresolved).Clicked() && choice != opt.choice {
-					s.choices[i], changed = opt.choice, true
-					slog.Debug("mujica: conflict resolver choose", "block", n, "choice", opt.key)
-				}
+				ui.Show(func() bool { return st.choice(i) != MergeUnresolved }, button)
 			}
 		})
 	})
-	return changed
 }
 
 // conflictParse splits at markers; bad is an unclosed block's line.

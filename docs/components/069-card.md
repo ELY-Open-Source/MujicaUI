@@ -7,15 +7,13 @@
 ## 最小示例
 
 ```go
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	data.Card(c, data.CardOptions{Title: "Archive", Decorated: true, Footer: func() {
-		input.Button(c, "Open", input.ButtonOptions{})
+view := func() {
+	data.Card(data.CardOptions{Title: "Archive", Decorated: true, Footer: func() {
+		input.Button("Open", func() { fmt.Println("opened") }, input.ButtonOptions{})
 	}}, func() {
-		ui.Text(c, "Letters of the court, sealed in wax.")
-	}).Width(280)
+		ui.Text("Letters of the court, sealed in wax.")
+	}).Style(s.Width(280))
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

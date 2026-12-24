@@ -9,13 +9,10 @@
 ```go
 var cites chat.CitationState
 src := chat.Source{Title: "Hall of Mirrors", URL: "https://example.org/hall", Snippet: "Seventeen arches."}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if chat.SourceCard(c, 1, src, &cites).Clicked() {
-		fmt.Println("open", src.URL)
-	}
+view := func() {
+	chat.SourceCard(1, src, &cites, func() { fmt.Println("open", src.URL) })
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

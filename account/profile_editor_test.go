@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package account
 
 import (
@@ -10,20 +8,11 @@ import (
 
 func TestProfileEditorUnsavedSaveAndDiscard(t *testing.T) {
 	saved := Profile{Name: "Sakiko", Bio: "Keyboard."}
-	p := saved
-	var saves, avatars, discards int
-	opts := ProfileEditorOptions{Saved: saved}
-	tt := accountTester(480, 500, func(c *ui.Context) {
-		r := ProfileEditor(c, &p, opts)
-		if r.Save() {
-			saves++
-		}
-		if r.ChangeAvatar() {
-			avatars++
-		}
-		if r.Discarded() {
-			discards++
-		}
+	p := ui.NewSignal(saved)
+	var saves, avatars, discards, edits int
+	tt := accountTester(t, 480, 500, func() {
+		ProfileEditor(p, ProfileEditorOptions{Saved: func() Profile { return saved }, OnSave: func() { saves++ },
+			OnChangeAvatar: func() { avatars++ }, OnDiscard: func() { discards++ }}).OnChange(func() { edits++ })
 	})
 	if tt.HasText("Unsaved changes") {
 		t.Fatal("clean profile marked unsaved")
@@ -34,8 +23,8 @@ func TestProfileEditorUnsavedSaveAndDiscard(t *testing.T) {
 	}
 	_ = tt.Click("Name")
 	tt.Type(" Togawa")
-	if !tt.HasText("Unsaved changes") || p.Name != "Sakiko Togawa" {
-		t.Fatalf("edit: %q", p.Name)
+	if !tt.HasText("Unsaved changes") || p.Peek().Name != "Sakiko Togawa" || edits == 0 {
+		t.Fatalf("edit: %q", p.Peek().Name)
 	}
 	_ = tt.Click("Save")
 	_ = tt.Click("Change picture")
@@ -43,8 +32,8 @@ func TestProfileEditorUnsavedSaveAndDiscard(t *testing.T) {
 		t.Fatalf("saves %d avatars %d", saves, avatars)
 	}
 	_ = tt.Click("Discard")
-	if p != saved || discards != 1 || tt.HasText("Unsaved changes") {
-		t.Fatalf("discard: %+v", p)
+	if p.Peek() != saved || discards != 1 || tt.HasText("Unsaved changes") {
+		t.Fatalf("discard: %+v", p.Peek())
 	}
 	_ = tt.Click("Name")
 	tt.Key(ui.Cmd, ui.KeyA)
@@ -53,35 +42,42 @@ func TestProfileEditorUnsavedSaveAndDiscard(t *testing.T) {
 	if saves != 1 || !tt.HasText("Required") {
 		t.Fatal("saved an empty name")
 	}
+	before := edits
+	p.Set(Profile{Name: "Uika"})
+	tt.Frame()
+	if !tt.HasText("Uika") || tt.HasText("Required") || edits != before {
+		t.Fatalf("outside set: %q", tt.Texts())
+	}
 }
 
 func TestProfileEditorSavingBlocksEdits(t *testing.T) {
-	p := Profile{Name: "Uika"}
-	tt := accountTester(480, 500, func(c *ui.Context) {
-		ProfileEditor(c, &p, ProfileEditorOptions{Saved: Profile{Name: "Misumi"}, Saving: true})
+	p := ui.NewSignal(Profile{Name: "Uika"})
+	tt := accountTester(t, 480, 500, func() {
+		ProfileEditor(p, ProfileEditorOptions{Saved: func() Profile { return Profile{Name: "Misumi"} }, Saving: func() bool { return true }})
 	})
 	_ = tt.Click("Name")
 	tt.Type("x")
-	if p.Name != "Uika" {
+	if p.Peek().Name != "Uika" {
 		t.Fatal("edited while saving")
 	}
 }
 
 func TestProfileEditorSnapshot(t *testing.T) {
-	snapshot(t, "profile_editor", 460, 400, func(c *ui.Context) {
-		p := ui.Local(c.Root(), "p", func() Profile { return Profile{Name: "Sakiko Togawa", Bio: "Keyboard, Ave Mujica."} })
-		ui.Column(c).Padding(16).Children(func() { ProfileEditor(c, p, ProfileEditorOptions{Saved: Profile{Name: "Sakiko"}}) })
+	snapshot(t, "profile_editor", 460, 400, func() {
+		p := ui.NewSignal(Profile{Name: "Sakiko Togawa", Bio: "Keyboard, Ave Mujica."})
+		padded(func() {
+			ProfileEditor(p, ProfileEditorOptions{Saved: func() Profile { return Profile{Name: "Sakiko"} }})
+		})
 	})
 }
 
 func TestProfileEditorDisabledAndBioLimit(t *testing.T) {
-	p := Profile{Name: "Uika"}
-	disabled := false
+	p := ui.NewSignal(Profile{Name: "Uika"})
+	disabled := ui.NewSignal(false)
 	saves := 0
-	tt := accountTester(600, 500, func(c *ui.Context) {
-		if ProfileEditor(c, &p, ProfileEditorOptions{Saved: Profile{Name: "Uika"}, BioLimit: 3, Disabled: disabled}).Save() {
-			saves++
-		}
+	tt := accountTester(t, 600, 500, func() {
+		ProfileEditor(p, ProfileEditorOptions{Saved: func() Profile { return Profile{Name: "Uika"} }, BioLimit: 3, OnSave: func() { saves++ }}).
+			Disabled(disabled.Get)
 	})
 	if err := tt.Click("Bio"); err != nil {
 		t.Fatal(err)
@@ -90,17 +86,17 @@ func TestProfileEditorDisabledAndBioLimit(t *testing.T) {
 	if err := tt.Click("Save"); err != nil {
 		t.Fatal(err)
 	}
-	if p.Bio != "初音未来" || saves != 0 {
+	if p.Peek().Bio != "初音未来" || saves != 0 {
 		t.Fatal("over-limit bio is saved or modified")
 	}
-	disabled = true
+	disabled.Set(true)
 	tt.Frame()
 	tt.Type("edit")
 	if err := tt.Click("Discard"); err != nil {
 		t.Fatal(err)
 	}
-	if p.Bio != "初音未来" {
+	if p.Peek().Bio != "初音未来" {
 		t.Fatal("disabled profile changes")
 	}
-	accountPanics(t, func(c *ui.Context) { ProfileEditor(c, &p, ProfileEditorOptions{BioLimit: -1}) })
+	accountPanics(t, func() { ProfileEditor(p, ProfileEditorOptions{BioLimit: -1}) })
 }

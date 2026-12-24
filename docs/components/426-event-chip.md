@@ -8,14 +8,10 @@
 
 ```go
 loc := time.Local
-ev := exampleEvents(loc)[0]
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if datetime.EventChip(c, ev, datetime.EventChipOptions{Location: loc}).Clicked() {
-		fmt.Println("open", ev.ID)
-	}
+ev := ui.NewSignalFunc(exampleEvents(loc)[0], nil)
+view := func() {
+	datetime.EventChip(ev.Get, func() { fmt.Println("open", ev.Peek().ID) }, datetime.EventChipOptions{Location: loc})
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

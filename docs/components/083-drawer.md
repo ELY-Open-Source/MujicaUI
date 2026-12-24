@@ -7,17 +7,14 @@
 ## 最小示例
 
 ```go
-open := true
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if input.Button(c, "Filters", input.ButtonOptions{}).Clicked() {
-		open = true
-	}
-	overlay.Drawer(c, &open, overlay.DrawerOptions{Title: "Filters", Side: overlay.DrawerRight, Size: 320}, func() {
-		ui.Text(c, "Guests are placed by rank.")
+open := ui.NewSignal(true)
+view := func() {
+	input.Button("Filters", func() { open.Set(true) }, input.ButtonOptions{})
+	overlay.Drawer(open, overlay.DrawerOptions{Title: func() string { return "Filters" }, Side: overlay.DrawerRight, Size: 320}, func() {
+		ui.Text("Guests are placed by rank.")
 	})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 签名：`func Drawer(c *ui.Context, open *bool, opts DrawerOptions, content func()) ui.Element`。

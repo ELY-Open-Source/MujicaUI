@@ -1,24 +1,23 @@
-//go:build mujica_old
-
 package git
 
 import (
 	"testing"
 
+	"github.com/ELY-Open-Source/MujicaUI/internal/snaptest"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 func TestGitStatusBadgeLettersAndNames(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Row(c).Gap(8).Children(func() {
+	tt := show(t, 400, 80, func() {
+		ui.Row().Style(s.Gap(8)).Children(func() {
 			for s := GitModified; s <= GitCopied; s++ {
-				GitStatusBadge(c, s, GitStatusBadgeOptions{})
+				GitStatusBadge(s, GitStatusBadgeOptions{})
 			}
 		})
-	}, 400, 80)
+	})
 	for i, name := range []string{"Modified", "Added", "Deleted", "Untracked", "Renamed", "Copied"} {
 		if _, ok := tt.Find(name); !ok {
 			t.Errorf("no badge named %q", name)
@@ -33,10 +32,9 @@ func TestGitStatusBadgeLettersAndNames(t *testing.T) {
 }
 
 func TestGitStatusBadgeLabelAndInvalid(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{Locale: core.ZhCN})
-		GitStatusBadge(c, GitDeleted, GitStatusBadgeOptions{ShowLabel: true})
-	}, 300, 80)
+	tt := snaptest.Open(t, 300, 80, core.Settings{Locale: core.ZhCN}, ui.TesterOptions{}, func() {
+		GitStatusBadge(GitDeleted, GitStatusBadgeOptions{ShowLabel: true})
+	})
 	if !tt.HasText("已删除") {
 		t.Fatalf("label missing: %q", tt.Texts())
 	}
@@ -45,23 +43,22 @@ func TestGitStatusBadgeLabelAndInvalid(t *testing.T) {
 			t.Fatal("unknown status did not panic")
 		}
 	}()
-	ui.Render(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		GitStatusBadge(c, GitStatus(9), GitStatusBadgeOptions{})
-	}, 100, 50, 1)
+	render(func() {
+		GitStatusBadge(GitStatus(9), GitStatusBadgeOptions{})
+	})
 }
 
 func TestGitStatusBadgeSnapshot(t *testing.T) {
-	snapshot(t, "git_status_badge", 520, 90, func(c *ui.Context) {
-		ui.Column(c).Padding(16).Gap(12).Children(func() {
-			ui.Row(c).Gap(10).Children(func() {
+	snapshot(t, "git_status_badge", 520, 90, func() {
+		ui.Column().Style(s.Padding(16), s.Gap(12)).Children(func() {
+			ui.Row().Style(s.Gap(10)).Children(func() {
 				for s := GitModified; s <= GitCopied; s++ {
-					GitStatusBadge(c, s, GitStatusBadgeOptions{})
+					GitStatusBadge(s, GitStatusBadgeOptions{})
 				}
 			})
-			ui.Row(c).Gap(14).Children(func() {
+			ui.Row().Style(s.Gap(14)).Children(func() {
 				for _, s := range []GitStatus{GitModified, GitAdded, GitDeleted} {
-					GitStatusBadge(c, s, GitStatusBadgeOptions{ShowLabel: true})
+					GitStatusBadge(s, GitStatusBadgeOptions{ShowLabel: true})
 				}
 			})
 		})

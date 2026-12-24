@@ -9,15 +9,13 @@
 ## 最小示例
 
 ```go
-data := finance.Level2Data{
-	Bids: []finance.L2Level{{Price: 100.00, Size: 500, Orders: 12}},
-	Asks: []finance.L2Level{{Price: 100.01, Size: 200, Orders: 3}},
+book := finance.Level2Data{Bids: []finance.L2Level{{Price: 100, Size: 500, Orders: 12}}, Asks: []finance.L2Level{{Price: 100.01, Size: 200, Orders: 3}}}
+view := func() {
+	core.Use(nil, func() {
+		finance.Level2Quotes(func() finance.Level2Data { return book }, finance.Level2QuotesOptions{})
+	})
 }
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	finance.Level2Quotes(c, data, finance.Level2QuotesOptions{})
-}
-ui.Render(view, 400, 300, 1)
+ui.Render(view, 960, 440, 1)
 ```
 
 ## 参数

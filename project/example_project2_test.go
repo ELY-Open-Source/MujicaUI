@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package project_test
 
 import (
@@ -14,126 +12,129 @@ import (
 
 func ExampleTaskList() {
 	statuses := []project.WorkflowStatus{{ID: "todo", Name: "To do", Group: project.StatusUnstarted}, {ID: "done", Name: "Done", Group: project.StatusCompleted}}
-	tasks := []project.Task{{ID: "ENG-1", Title: "Plan the release", Status: "todo"}}
-	filter := project.TaskShowAll
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		r := project.TaskList(c, tasks, &filter, project.TaskListOptions{GroupBy: project.TaskGroupStatus, Statuses: statuses})
-		if id, ok := r.Changed(); ok {
-			log.Println("edit", id)
-		}
-		if id, ok := r.Opened(); ok {
-			log.Println("open", id)
-		}
+	tasks := ui.NewSignalFunc([]project.Task{{ID: "ENG-1", Title: "Plan the release", Status: "todo"}}, nil)
+	filter := ui.NewSignal(project.TaskShowAll)
+	view := func() {
+		core.Use(nil, func() {
+			project.TaskList(tasks, filter, project.TaskListOptions{
+				GroupBy:  func() project.TaskGrouping { return project.TaskGroupStatus },
+				Statuses: statuses,
+				OnEdit:   func(id string) { log.Println("edit", id) },
+				OnOpen:   func(id string) { log.Println("open", id) },
+			})
+		})
 	}
 	ui.Render(view, 1000, 700, 1)
 }
 
 func ExampleTaskItem() {
-	task := project.Task{ID: "ENG-1", Title: "Plan the release", Status: "todo", Priority: project.PriorityHigh}
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		r := project.TaskItem(c, &task, project.TaskItemOptions{})
-		if id, ok := r.Changed(); ok {
-			log.Println("edit", id)
-		}
-		if id, ok := r.Opened(); ok {
-			log.Println("open", id)
-		}
+	task := ui.NewSignalFunc(project.Task{ID: "ENG-1", Title: "Plan the release", Status: "todo", Priority: project.PriorityHigh}, nil)
+	view := func() {
+		core.Use(nil, func() {
+			item := project.TaskItem(task, project.TaskItemOptions{
+				OnOpen: func() { log.Println("open", task.Peek().ID) },
+			})
+			item.OnChange(func() { log.Println("edit", task.Peek().ID) })
+		})
 	}
 	ui.Render(view, 1000, 700, 1)
 }
 
 func ExampleTaskDetailPanel() {
 	statuses := []project.WorkflowStatus{{ID: "todo", Name: "To do", Group: project.StatusUnstarted}, {ID: "done", Name: "Done", Group: project.StatusCompleted}}
-	task := project.Task{ID: "ENG-1", Title: "Plan the release", Status: "todo", Priority: project.PriorityHigh}
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		r := project.TaskDetailPanel(c, &task, project.TaskDetailPanelOptions{Statuses: statuses, Activity: func() { ui.Text(c, "Release planned") }})
-		if r.Changed() {
-			log.Println("task edited", task.ID)
-		}
-		if r.Closed() {
-			log.Println("close", task.ID)
-		}
+	task := ui.NewSignalFunc(project.Task{ID: "ENG-1", Title: "Plan the release", Status: "todo", Priority: project.PriorityHigh}, nil)
+	view := func() {
+		core.Use(nil, func() {
+			panel := project.TaskDetailPanel(task, project.TaskDetailPanelOptions{
+				Statuses: statuses,
+				Activity: func() { ui.Text("Release planned") },
+				OnClose:  func() { log.Println("close", task.Peek().ID) },
+			})
+			panel.OnChange(func() { log.Println("task edited", task.Peek().ID) })
+		})
 	}
 	ui.Render(view, 1000, 700, 1)
 }
 
 func ExampleSubtaskList() {
-	subtasks := []project.Subtask{{ID: "one", Title: "Review", Done: true}, {ID: "two", Title: "Ship"}}
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if project.SubtaskList(c, &subtasks, project.SubtaskListOptions{}).Changed() {
-			log.Println("subtasks changed", len(subtasks))
-		}
+	subtasks := ui.NewSignalFunc([]project.Subtask{{ID: "one", Title: "Review", Done: true}, {ID: "two", Title: "Ship"}}, nil)
+	view := func() {
+		core.Use(nil, func() {
+			project.SubtaskList(subtasks, project.SubtaskListOptions{}).OnChange(func() {
+				log.Println("subtasks changed", len(subtasks.Peek()))
+			})
+		})
 	}
 	ui.Render(view, 1000, 700, 1)
 }
 
 func ExampleAssigneePicker() {
 	members := []project.ProjectMember{{ID: "ann", Name: "Ann"}, {ID: "ben", Name: "Ben"}}
-	ids := []string{"ann"}
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if project.AssigneePicker(c, &ids, members, project.AssigneePickerOptions{Max: 2}).Changed() {
-			log.Println("assignees", ids)
-		}
+	ids := ui.NewSignalFunc([]string{"ann"}, nil)
+	view := func() {
+		core.Use(nil, func() {
+			project.AssigneePicker(ids, members, project.AssigneePickerOptions{Max: 2}).OnChange(func() {
+				log.Println("assignees", ids.Peek())
+			})
+		})
 	}
 	ui.Render(view, 1000, 700, 1)
 }
 
 func ExampleDueDatePicker() {
-	var due core.Date
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if project.DueDatePicker(c, &due, project.DueDatePickerOptions{}).Changed() {
-			log.Println("due", due)
-		}
+	due := ui.NewSignal(core.Date{})
+	view := func() {
+		core.Use(nil, func() {
+			picker, _ := project.DueDatePicker(due, project.DueDatePickerOptions{})
+			picker.OnChange(func() { log.Println("due", due.Peek()) })
+		})
 	}
 	ui.Render(view, 1000, 700, 1)
 }
 
 func ExampleIssueIdBadge() {
 	id := "ENG-123"
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if project.IssueIdBadge(c, id, project.IssueIdBadgeOptions{Copyable: true}).Changed() {
-			log.Println("copied", id)
-		}
+	view := func() {
+		core.Use(nil, func() {
+			project.IssueIdBadge(id, project.IssueIdBadgeOptions{
+				Copyable: true,
+				OnCopy:   func() { log.Println("copied", id) },
+			})
+		})
 	}
 	ui.Render(view, 1000, 700, 1)
 }
 
 func ExampleMilestoneProgress() {
 	milestone := project.Milestone{Title: "Release", Due: core.Date{Year: 2026, Month: 10, Day: 14}, Done: 3, Total: 8}
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		project.MilestoneProgress(c, milestone, project.MilestoneProgressOptions{})
+	view := func() {
+		core.Use(nil, func() {
+			project.MilestoneProgress(func() project.Milestone { return milestone }, project.MilestoneProgressOptions{})
+		})
 	}
 	ui.Render(view, 1000, 700, 1)
 }
 
 func ExampleWorkloadView() {
 	loads := []project.Workload{{Member: project.ProjectMember{ID: "ann", Name: "Ann"}, Assigned: 46, Capacity: 40}}
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		project.WorkloadView(c, loads, project.WorkloadViewOptions{})
+	view := func() {
+		core.Use(nil, func() {
+			project.WorkloadView(loads, project.WorkloadViewOptions{})
+		})
 	}
 	ui.Render(view, 1000, 700, 1)
 }
 
 func ExamplePomodoroTimer() {
-	var state project.PomodoroState
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		r := project.PomodoroTimer(c, &state, project.PomodoroTimerOptions{Focus: 25 * time.Minute})
-		if r.Changed() {
-			log.Println("timer", state.Phase(), state.Running())
-		}
-		if phase, ok := r.Finished(); ok {
-			log.Println("finished", phase)
-		}
+	state := ui.NewSignalFunc(project.PomodoroState{}, nil)
+	view := func() {
+		core.Use(nil, func() {
+			timer := project.PomodoroTimer(state, project.PomodoroTimerOptions{
+				Focus:    25 * time.Minute,
+				OnFinish: func(phase project.PomodoroPhase) { log.Println("finished", phase) },
+			})
+			timer.OnChange(func() { log.Println("timer", state.Peek().Phase(), state.Peek().Running()) })
+		})
 	}
 	ui.Render(view, 1000, 700, 1)
 }

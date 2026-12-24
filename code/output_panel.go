@@ -1,10 +1,10 @@
-//go:build mujica_old
-
 package code
 
 import (
 	"log/slog"
+	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -15,83 +15,90 @@ import (
 
 // OutputChannel is a named stream of ANSI lines.
 type OutputChannel struct {
+	ID    string
 	Name  string
 	Lines []string
 }
 
-// OutputPanelState is the channel, following and place.
-type OutputPanelState struct {
-	Channel int
-	// Follow keeps the newest line in view; it starts on.
-	Follow  bool
-	rows    ui.ListState
-	shown   int
-	started bool
-}
-
 // OutputPanelOptions configure an OutputPanel.
 type OutputPanelOptions struct {
-	Disabled bool
+	// OnClear runs with the name of the channel to clear.
+	OnClear func(name string)
 }
 
-// OutputPanelResult is an OutputPanel and what happened in this frame.
-type OutputPanelResult struct {
-	Element ui.Element
-	// Cleared names a channel to clear.
-	Changed bool
-	Cleared string
-}
-
-// OutputPanel shows one channel, following its tail.
-func OutputPanel(c *ui.Context, channels []OutputChannel, s *OutputPanelState, opts OutputPanelOptions) OutputPanelResult {
-	if s == nil || len(channels) == 0 {
+// OutputPanel shows the chosen channel, keeping its tail in view while follow is on.
+func OutputPanel[V ui.ListValue[OutputChannel]](channels V, channel *ui.Signal[string], follow *ui.Signal[bool], opts OutputPanelOptions) ui.Element {
+	read := core.List[OutputChannel](channels)
+	if read == nil {
+		panic("mujica: OutputPanel requires non-nil channels")
+	}
+	if channel == nil || follow == nil {
 		panic("mujica: OutputPanel needs a state and a channel")
 	}
-	if s.Channel < 0 || s.Channel >= len(channels) {
-		panic("mujica: OutputPanel Channel out of range")
-	}
-	if !s.started {
-		s.started, s.Follow, s.shown = true, true, s.Channel
-	}
-	var res OutputPanelResult
-	res.Element = CodePanel(c).Disabled(opts.Disabled)
-	disabled := res.Element.IsDisabled()
-	res.Element.Children(func() {
-		CodeHeader(c, func() {
-			options := make([]input.SelectOption[int], len(channels))
-			for i, ch := range channels {
-				options[i] = input.SelectOption[int]{Value: i, Label: ch.Name}
-			}
-			if input.Select(c, &s.Channel, options, input.SelectOptions{Label: core.Msg(c, "output_panel.channel"), Disabled: opts.Disabled}).Changed() {
-				res.Changed = true
-				slog.Debug("mujica: output_panel channel", "channel", s.Channel)
-			}
-			ui.Spacer(c)
-			was := s.Follow
-			if input.Toggle(c, &s.Follow, core.Msg(c, "log_viewer.follow"), input.ToggleOptions{Disabled: opts.Disabled}).Changed() && s.Follow && !was {
-				s.rows.ScrollToEnd()
-			}
-			if core.IconAction(c, icons.Must("trash-2"), core.Msg(c, "output_panel.clear")).Disabled(opts.Disabled).Clicked() && !disabled {
-				res.Cleared = channels[s.Channel].Name
-				slog.Debug("mujica: output_panel clear", "channel", s.Channel)
-			}
-		})
-		if s.shown != s.Channel {
-			s.shown, s.rows = s.Channel, ui.ListState{}
+	at := ui.NewMemoFunc(func() OutputChannel {
+		all := read()
+		if len(all) == 0 {
+			panic("mujica: OutputPanel needs a state and a channel")
 		}
-		lines := channels[s.Channel].Lines
-		if len(lines) == 0 {
-			CodeCaption(c, core.Msg(c, "output_panel.empty")).Padding(core.Density(c).Unit() * 4)
-			return
+		core.Unique(all, func(ch OutputChannel) string { return ch.ID }, "mujica: OutputPanel")
+		i := slices.IndexFunc(all, func(ch OutputChannel) bool { return ch.ID == channel.Get() })
+		if i < 0 {
+			panic("mujica: OutputPanel Channel out of range")
 		}
-		d := core.Density(c)
-		s.rows.FollowEnd = s.Follow
-		s.rows.Label = func(i int) string { return lines[i] }
-		ui.List(c, &s.rows, len(lines), func(i int) {
-			ui.Row(c).MinHeight(d.ControlHeight()).Padding(0, d.Unit()*3).AlignItems(ui.Center).Children(func() {
-				ui.RichText(c, CodeAnsiSpans(c, lines[i])...).Font(theme.MonoFont).FontSize(core.FontSize(c, CodeSize)).Grow(1).MinWidth(0)
+		return all[i]
+	}, nil)
+	ui.Effect(func() { at.Get() })
+	d := core.Density()
+	root := CodePanel()
+	var list *ui.ListElement[int, int]
+	return root.Children(func() {
+		CodeHeader(func() {
+			options := func() []input.SelectOption[string] {
+				var out []input.SelectOption[string]
+				for _, ch := range read() {
+					out = append(out, input.SelectOption[string]{Value: ch.ID, Label: ch.Name})
+				}
+				return out
+			}
+			input.Select(channel, options, input.SelectOptions{Label: core.Msg("output_panel.channel")}).OnChange(func() {
+				root.SetChanged()
+				slog.Debug("mujica: output_panel channel", "channel", channel.Peek())
 			})
-		}).Grow(1).MinHeight(d.ControlHeight()*3).Padding(d.Unit(), 0)
+			ui.Spacer()
+			input.Toggle(follow, core.Msg("log_viewer.follow"), input.ToggleOptions{}).OnChange(func() { root.SetChanged() })
+			core.IconAction(icons.Must("trash-2"), core.Msg("output_panel.clear"), func() {
+				slog.Debug("mujica: output_panel clear", "channel", channel.Peek())
+				if opts.OnClear != nil {
+					opts.OnClear(at.Peek().Name)
+				}
+			})
+		})
+		empty := func() bool { return len(at.Get().Lines) == 0 }
+		ui.Show(empty, func() {
+			CodeCaption(core.Msg("output_panel.empty")).Style(s.Padding(d.Unit() * 4))
+		}, func() {
+			ui.DynamicOn(channel.Get, func(string) {
+				list = ui.List(func() []int { return codeIndexes(len(at.Get().Lines)) }, func(i int) int { return i }, func(i int, _ ui.ListRow) {
+					line := func() string {
+						if lines := at.Get().Lines; i < len(lines) {
+							return lines[i]
+						}
+						return ""
+					}
+					ui.Row().Style(s.MinHeight(d.ControlHeight()), s.Padding(0, d.Unit()*3), s.Align(s.Center)).Children(func() {
+						ui.RichText(func() {
+							ui.Spans(func() []ui.Span { return CodeAnsiSpans(line()) })
+						}).Style(s.Font(theme.MonoFont), s.FontSize(core.FontSize(CodeSize)), s.Grow(1), s.MinWidth(0))
+					})
+				})
+				list.RowLabel(func(i int) string {
+					if lines := at.Peek().Lines; i < len(lines) {
+						return lines[i]
+					}
+					return ""
+				}).Style(s.Grow(1), s.MinHeight(d.ControlHeight()*3), s.Padding(d.Unit(), 0))
+				codeFollow(list, follow, func() int { return len(at.Get().Lines) })
+			})
+		})
 	})
-	return res
 }

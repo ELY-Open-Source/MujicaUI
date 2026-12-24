@@ -1,8 +1,7 @@
-//go:build mujica_old
-
 package chart
 
 import (
+	"fmt"
 	"math"
 
 	"github.com/egoist/mygo/ui"
@@ -77,7 +76,29 @@ func chordPlace(matrix [][]float64) chordLayout {
 }
 
 // ChordDiagram connects group arcs and highlights read relationships.
-func ChordDiagram(c *ui.Context, names []string, matrix [][]float64, opts ChordDiagramOptions) ChartResult {
+func ChordDiagram[N ui.ListValue[string], M ui.ListValue[[]float64]](names N, matrix M, opts ChordDiagramOptions) ui.Element {
+	root, _ := chordDiagram(names, matrix, opts)
+	return root
+}
+
+// chordDiagram also returns the chords the last draw built.
+func chordDiagram[N ui.ListValue[string], M ui.ListValue[[]float64]](names N, matrix M, opts ChordDiagramOptions) (ui.Element, *[]int) {
+	ch := NewChart(opts.Frame)
+	if core.IsNil(names) {
+		panic(fmt.Sprintf("mujica: ChordDiagram %q requires non-nil names", opts.Frame.Label))
+	}
+	if core.IsNil(matrix) {
+		panic(fmt.Sprintf("mujica: ChordDiagram %q requires non-nil matrix", opts.Frame.Label))
+	}
+	nameList, rows := core.List[string](names), core.List[[]float64](matrix)
+	size := core.FontSize(theme.CaptionSize)
+	out, in := core.Msg("chord_diagram.out"), core.Msg("chord_diagram.in")
+	visible := new([]int)
+	root := ch.Build(func() ChartSpec { return chordSpec(ch, nameList(), rows(), opts, size, out, in, visible) })
+	return root, visible
+}
+
+func chordSpec(ch *chart, names []string, matrix [][]float64, opts ChordDiagramOptions, size float32, outText, inText string, visible *[]int) ChartSpec {
 	if len(names) != len(matrix) {
 		panic("mujica: ChordDiagram needs a name per matrix row")
 	}
@@ -88,12 +109,10 @@ func ChordDiagram(c *ui.Context, names []string, matrix [][]float64, opts ChordD
 		}
 		seen[name] = true
 	}
-	ch := NewChart(c, opts.Frame)
 	l := ChartMemo(ch, "chords", ChartID(matrix), func() chordLayout { return chordPlace(matrix) })
-	k := core.Tokens(c)
+	k := core.Resolved()
 	pal := internal.Palette(k)
-	size := core.FontSize(c, theme.CaptionSize)
-	val := func(v float64) string { return ChartValue(c, v, opts.Format) }
+	val := func(v float64) string { return ChartValue(v, opts.Format) }
 	n := len(names) + len(l.pairs)
 	if l.total == 0 {
 		n = 0
@@ -101,7 +120,6 @@ func ChordDiagram(c *ui.Context, names []string, matrix [][]float64, opts ChordD
 	geom := func(r ui.Rect) (cx, cy, rad float32) {
 		return r.X + r.W/2, r.Y + r.H/2, min(r.W, r.H)/2 - 30
 	}
-	visible := ui.Local(ch.Res.Element, "mujica.chord.visible", func() []int { return nil })
 	spec := ChartSpec{Marks: n}
 	spec.Readout = func(i int) string {
 		if i < len(names) {
@@ -110,7 +128,7 @@ func ChordDiagram(c *ui.Context, names []string, matrix [][]float64, opts ChordD
 				out += matrix[i][j]
 				in += matrix[j][i]
 			}
-			return names[i] + " · " + core.Msg(c, "chord_diagram.out") + " " + val(out) + " · " + core.Msg(c, "chord_diagram.in") + " " + val(in)
+			return names[i] + " · " + outText + " " + val(out) + " · " + inText + " " + val(in)
 		}
 		p := l.pairs[i-len(names)]
 		return names[p[0]] + " → " + names[p[1]] + " " + val(matrix[p[0]][p[1]]) + " · " + names[p[1]] + " → " + names[p[0]] + " " + val(matrix[p[1]][p[0]])
@@ -148,12 +166,12 @@ func ChordDiagram(c *ui.Context, names []string, matrix [][]float64, opts ChordD
 			i, j := pair[0], pair[1]
 			s, t := l.sub[i][j], l.sub[j][i]
 			var path ui.Path
-			internal.Arc(&path, cx, cy, rad, s[0], s[1], true, p)
+			internal.Arc(&path, cx, cy, rad, s[0], s[1], true)
 			tx, ty := internal.Polar(cx, cy, rad, t[0])
-			path.QuadTo(internal.Snap(p, cx), internal.Snap(p, cy), internal.Snap(p, tx), internal.Snap(p, ty))
-			internal.Arc(&path, cx, cy, rad, t[0], t[1], false, p)
+			path.QuadTo(cx, cy, tx, ty)
+			internal.Arc(&path, cx, cy, rad, t[0], t[1], false)
 			sx, sy := internal.Polar(cx, cy, rad, s[0])
-			path.QuadTo(internal.Snap(p, cx), internal.Snap(p, cy), internal.Snap(p, sx), internal.Snap(p, sy)).Close()
+			path.QuadTo(cx, cy, sx, sy).Close()
 			alpha := float32(0.45)
 			if !lit(pair) {
 				alpha = 0.08
@@ -171,7 +189,7 @@ func ChordDiagram(c *ui.Context, names []string, matrix [][]float64, opts ChordD
 			if i == active {
 				grow = 4
 			}
-			p.FillPath(internal.Sector(cx, cy, rad+2, rad+12+grow, arc[0], arc[1], p), pal[i%len(pal)])
+			p.FillPath(internal.Sector(cx, cy, rad+2, rad+12+grow, arc[0], arc[1]), pal[i%len(pal)])
 			if arc[1]-arc[0] > 0.15 {
 				lx, ly := internal.Polar(cx, cy, rad+20, (arc[0]+arc[1])/2)
 				ax := 0.5 - 0.5*float32(math.Sin((arc[0]+arc[1])/2))
@@ -179,6 +197,5 @@ func ChordDiagram(c *ui.Context, names []string, matrix [][]float64, opts ChordD
 			}
 		}
 	}
-	res, _ := ch.Build(spec)
-	return res
+	return spec
 }

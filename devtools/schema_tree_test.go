@@ -1,14 +1,11 @@
-//go:build mujica_old
-
 package devtools
 
 import (
 	"fmt"
 	"testing"
 
+	s2 "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 var schemaSample = []SchemaNode{{Name: "court", Kind: SchemaDatabase, Children: []SchemaNode{
@@ -20,20 +17,17 @@ var schemaSample = []SchemaNode{{Name: "court", Kind: SchemaDatabase, Children: 
 	{Name: "seating", Kind: SchemaView},
 }}}
 
-func schemaTester(s *SchemaTreeState, roots []SchemaNode, changes *int) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if SchemaTree(c, s, roots, SchemaTreeOptions{}).Changed() {
-			*changes++
-		}
-	}, 520, 420)
+func schemaTester(t *testing.T, state *ui.Signal[SchemaTreeState], roots []SchemaNode, changes *int) *ui.Tester {
+	return showClean(t, 520, 420, func() {
+		SchemaTree(state, roots, SchemaTreeOptions{}).OnChange(func() { *changes++ })
+	})
 }
 
 func TestSchemaTreeKeyboardOpenAndChoose(t *testing.T) {
-	var s SchemaTreeState
+	s := ui.NewSignal(SchemaTreeState{})
 	n := 0
-	tt := schemaTester(&s, schemaSample, &n)
-	if _, ok := s.Selected(); ok || tt.HasText("guests") {
+	tt := schemaTester(t, s, schemaSample, &n)
+	if _, ok := s.Peek().Selected(); ok || tt.HasText("guests") {
 		t.Fatalf("start: %q", tt.Texts())
 	}
 	tt.Key(0, ui.KeyTab)
@@ -47,15 +41,15 @@ func TestSchemaTreeKeyboardOpenAndChoose(t *testing.T) {
 		}
 	}
 	tt.Key(0, ui.KeyDown)
-	if p, _ := s.Selected(); p != "court/guests/id" || n == 0 {
+	if p, _ := s.Peek().Selected(); p != "court/guests/id" || n == 0 {
 		t.Fatalf("selected %q changes %d", p, n)
 	}
 }
 
 func TestSchemaTreeEmptyRulesMany(t *testing.T) {
-	var s SchemaTreeState
+	s := ui.NewSignal(SchemaTreeState{})
 	n := 0
-	tt := schemaTester(&s, nil, &n)
+	tt := schemaTester(t, s, nil, &n)
 	if !tt.HasText("No databases") {
 		t.Fatal("empty text")
 	}
@@ -64,8 +58,7 @@ func TestSchemaTreeEmptyRulesMany(t *testing.T) {
 		cols[i] = SchemaNode{Name: fmt.Sprint("c", i), Kind: SchemaColumn}
 	}
 	big := []SchemaNode{{Name: "wide", Kind: SchemaTable, Children: cols}}
-	var bs SchemaTreeState
-	tt = schemaTester(&bs, big, &n)
+	tt = schemaTester(t, ui.NewSignal(SchemaTreeState{}), big, &n)
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyDown)
 	tt.Key(0, ui.KeyRight)
@@ -77,16 +70,16 @@ func TestSchemaTreeEmptyRulesMany(t *testing.T) {
 			t.Fatal("duplicate path did not panic")
 		}
 	}()
-	var ds SchemaTreeState
-	schemaTester(&ds, []SchemaNode{{Name: "a"}, {Name: "a"}}, &n)
+	schemaTester(t, ui.NewSignal(SchemaTreeState{}), []SchemaNode{{Name: "a"}, {Name: "a"}}, &n)
 }
 
 func TestSchemaTreeSnapshot(t *testing.T) {
-	var s SchemaTreeState
-	snapshotAfter(t, "schema_tree", 500, 300, func(c *ui.Context) {
-		ui.Column(c).Padding(16).Children(func() { SchemaTree(c, &s, schemaSample, SchemaTreeOptions{Height: 260}) })
+	s := ui.NewSignal(SchemaTreeState{})
+	snapshotAfter(t, "schema_tree", 500, 300, func() {
+		ui.Column().Style(s2.Padding(16)).Children(func() { SchemaTree(s, schemaSample, SchemaTreeOptions{Height: 260}) })
 	}, func(tt *ui.Tester) {
-		s = SchemaTreeState{}
+		s.Set(SchemaTreeState{})
+		tt.Frame()
 		for _, k := range []ui.Key{ui.KeyTab, ui.KeyDown, ui.KeyRight, ui.KeyDown, ui.KeyRight, ui.KeyDown} {
 			tt.Key(0, k)
 		}
@@ -94,59 +87,80 @@ func TestSchemaTreeSnapshot(t *testing.T) {
 }
 
 func TestSchemaTreeAncestorDisabled(t *testing.T) {
-	var s SchemaTreeState
-	disabled := false
+	s := ui.NewSignal(SchemaTreeState{})
+	disabled := ui.NewSignal(false)
 	changes := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Disabled(disabled).Children(func() {
-			if SchemaTree(c, &s, schemaSample, SchemaTreeOptions{}).Changed() {
-				changes++
-			}
+	tt := showClean(t, 520, 420, func() {
+		ui.Column().Disabled(disabled).Children(func() {
+			SchemaTree(s, schemaSample, SchemaTreeOptions{}).OnChange(func() { changes++ })
 		})
-	}, 520, 420)
+	})
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyDown)
-	before, _ := s.Selected()
+	before, _ := s.Peek().Selected()
 	old := changes
-	disabled = true
+	disabled.Set(true)
+	tt.Frame()
 	tt.Key(0, ui.KeyRight)
 	tt.Key(0, ui.KeyDown)
-	if after, _ := s.Selected(); after != before || changes != old || tt.HasText("guests") {
+	if after, _ := s.Peek().Selected(); after != before || changes != old || tt.HasText("guests") {
 		t.Fatalf("disabled schema: before=%q after=%q events=%d old=%d texts=%q", before, after, changes, old, tt.Texts())
 	}
 }
 
 func TestSchemaTreeDisclosureHitArea(t *testing.T) {
-	var state SchemaTreeState
+	state := ui.NewSignal(SchemaTreeState{})
 	changes := 0
-	tt := schemaTester(&state, schemaSample, &changes)
+	tt := schemaTester(t, state, schemaSample, &changes)
 	row, ok := tt.Find("court")
 	if !ok {
 		t.Fatal("database row missing")
 	}
-	tt.ClickAt(row.X+31, row.Y+8)
+	tt.ClickAt(ui.Point{X: row.X + 31, Y: row.Y + 8})
 	if !tt.HasText("guests") {
 		t.Fatal("disclosure missed 28 DIP hit area")
 	}
 }
 
 func TestSchemaTreeClearsSelectionWhenEmpty(t *testing.T) {
-	var state SchemaTreeState
-	roots := schemaSample
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		SchemaTree(c, &state, roots, SchemaTreeOptions{})
-	}, 520, 420)
+	state := ui.NewSignal(SchemaTreeState{})
+	roots := ui.NewSignalFunc(schemaSample, nil)
+	tt := showClean(t, 520, 420, func() {
+		SchemaTree(state, roots, SchemaTreeOptions{})
+	})
 	if err := tt.Click("court"); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := state.Selected(); !ok {
+	if _, ok := state.Peek().Selected(); !ok {
 		t.Fatal("database selection missing")
 	}
-	roots = nil
+	roots.Set(nil)
 	tt.Frame()
-	if _, ok := state.Selected(); ok || !tt.HasText("No databases") {
+	if _, ok := state.Peek().Selected(); ok || !tt.HasText("No databases") {
 		t.Fatal("empty schema retained selection")
+	}
+}
+
+func TestSchemaTreeFollowsOuterChoice(t *testing.T) {
+	state := ui.NewSignal(SchemaTreeState{})
+	changes := 0
+	tt := schemaTester(t, state, schemaSample, &changes)
+	tt.Key(0, ui.KeyTab)
+	tt.Key(0, ui.KeyDown)
+	chosen := state.Peek()
+	tt.Key(0, ui.KeyRight)
+	if !tt.HasText("guests") {
+		t.Fatal("not opened")
+	}
+	chosen = state.Peek()
+	state.Set(SchemaTreeState{})
+	tt.Frame()
+	if tt.HasText("guests") {
+		t.Fatalf("reset kept the database open: %q", tt.Texts())
+	}
+	state.Set(chosen)
+	tt.Frame()
+	if p, _ := state.Peek().Selected(); p != "court" || changes != 1 {
+		t.Fatalf("selected %q changes %d", p, changes)
 	}
 }

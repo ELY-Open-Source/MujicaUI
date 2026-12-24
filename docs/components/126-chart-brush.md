@@ -7,12 +7,11 @@
 ## 最小示例
 
 ```go
-value := [2]float64{20, 60}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	chart.ChartBrush(c, &value, chart.ChartBrushOptions{Label: "Months", Max: 100, Step: 1, Values: []float64{2, 4, 3, 8, 5}})
+value := ui.NewSignal([2]float64{20, 60})
+view := func() {
+	chart.ChartBrush(value, chart.ChartBrushOptions{Label: "Months", Max: 100, Step: 1, Values: []float64{2, 4, 3, 8, 5}})
 }
-ui.Render(view, 400, 160, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 160, 1)
 ```
 
 ## 参数

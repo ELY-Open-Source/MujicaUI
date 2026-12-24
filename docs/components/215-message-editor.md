@@ -7,9 +7,11 @@
 ## 最小示例
 
 ```go
-if chat.MessageEditor(c, &draft, chat.MessageEditorOptions{Original: "Hello"}).Saved() {
-	fmt.Println("new branch from", draft)
+draft := ui.NewSignal("Hello")
+view := func() {
+	chat.MessageEditor(draft, chat.MessageEditorOptions{Original: "Hello", OnSave: func() { fmt.Println("new branch from", draft.Peek()) }})
 }
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 签名：`func MessageEditor(c *ui.Context, draft *string, opts MessageEditorOptions) MessageEditorResult`

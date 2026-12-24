@@ -11,12 +11,13 @@ groups := []messaging.ChannelGroup{{ID: "ch", Title: "Channels", Channels: []mes
 	{ID: "general", Name: "general", Unread: 3},
 	{ID: "rehearsal", Name: "rehearsal", Pinned: true},
 }}}
-selected := "general"
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if messaging.ChannelList(c, &selected, groups, messaging.ChannelListOptions{}).Changed() {
-		_ = selected // show that channel
-	}
+selected := ui.NewSignal("general")
+view := func() {
+	core.Use(nil, func() {
+		messaging.ChannelList(selected, groups, messaging.ChannelListOptions{}).OnChange(func() {
+			_ = selected.Get() // show that channel
+		})
+	})
 }
 ui.Render(view, 400, 300, 1)
 ```

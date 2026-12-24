@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package messaging
 
 import (
@@ -7,8 +5,10 @@ import (
 	"log/slog"
 	"net/mail"
 	"slices"
+	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -27,167 +27,243 @@ type MailDraft struct {
 
 // MailComposerOptions configure a MailComposer.
 type MailComposerOptions struct {
-	Contacts []Contact
+	// Contacts follows; nil is none.
+	Contacts func() []Contact
 	// OnSaveDraft saves rested edits or manual requests; required.
 	OnSaveDraft func(MailDraft)
 	// OnAttach asks the caller to pick files; nil hides Attach.
 	OnAttach func()
-	Disabled bool
-}
-
-// MailComposerResult is the composer's element and this frame's events.
-type MailComposerResult struct {
-	Element ui.Element
-	// Sent requests sending; Discarded requests discarding the draft.
-	Sent, Discarded bool
+	// OnSend requests sending; OnDiscard requests discarding the draft.
+	OnSend, OnDiscard func()
 }
 
 const mailSaveDelay = 2 * time.Second
 
-type composerState struct {
-	cc, bcc bool
-	dirty   bool
-	edited  time.Time
-	saved   time.Time
-	last    MailDraft
-	started bool
+type composer struct {
+	draft *ui.Signal[MailDraft]
+	opts  MailComposerOptions
+	root  ui.Element
+	off   func() bool
 }
 
-type composerKey struct{}
+// edit changes the draft as the user does.
+func (m *composer) edit(change func(*MailDraft)) {
+	d := composerCopy(m.draft.Peek())
+	change(&d)
+	m.draft.Set(d)
+	m.root.SetChanged()
+}
+
+func (m *composer) send() {
+	if m.off() || !composerReady(m.draft.Peek()) {
+		return
+	}
+	slog.Debug("mujica: mail_composer done", "sent", true)
+	if m.opts.OnSend != nil {
+		m.opts.OnSend()
+	}
+}
 
 // MailComposer edits mail fields and reports draft save requests.
-func MailComposer(c *ui.Context, d *MailDraft, opts MailComposerOptions) MailComposerResult {
+func MailComposer(draft *ui.Signal[MailDraft], opts MailComposerOptions) ui.Element {
+	if draft == nil {
+		panic("mujica: MailComposer requires non-nil draft")
+	}
 	if opts.OnSaveDraft == nil {
 		panic("mujica: MailComposer needs OnSaveDraft")
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	var r MailComposerResult
-	col := ui.Column(c).Gap(u * 3).Role(ui.RoleGroup).Label(core.Msg(c, "mail_composer.label")).Disabled(opts.Disabled)
-	r.Element = col
-	st := ui.Local(col, composerKey{}, func() *composerState { return &composerState{} })
-	s := *st
-	live := !col.IsDisabled()
-	if !live {
-		copy := composerCopy(*d)
-		d = &copy
-	}
-	if !s.started {
-		s.started, s.last = true, composerCopy(*d)
-		s.cc, s.bcc = len(d.Cc) > 0, len(d.Bcc) > 0
-	}
-	s.cc = s.cc || len(d.Cc) > 0
-	s.bcc = s.bcc || len(d.Bcc) > 0
-	col.Children(func() {
-		field := func(key string, list *[]string, extra func()) {
-			ui.Row(c).Gap(u * 2).AlignItems(ui.Start).Children(func() {
-				label := ui.Text(c, core.Msg(c, key)).Width(56).TextColor(k.TextMuted).Margin(u*2, 0, 0, 0).SingleLine()
-				parts := RecipientInput(c, list, RecipientInputOptions{Contacts: opts.Contacts, Label: core.Msg(c, key), Disabled: opts.Disabled})
-				parts.Element.Grow(1).MinWidth(0)
-				if label.Clicked() && !parts.Input.IsDisabled() {
-					parts.Input.Focus()
-				}
-				if extra != nil {
-					extra()
-				}
-			})
+	k := core.Tokens()
+	u := core.Density().Unit()
+	col := ui.Column().Style(s.Gap(u * 3)).Role(ui.RoleGroup).Label(core.Msg("mail_composer.label"))
+	m := &composer{draft: draft, opts: opts, root: col, off: core.Disabled(col)}
+	status, saveNow := m.autosave()
+	col.OnShortcut(ui.Cmd, ui.KeyEnter, m.send).OnShortcut(ui.Cmd, ui.KeyS, func() {
+		if !m.off() {
+			saveNow()
 		}
-		field("mail_composer.to", &d.To, func() {
-			if !s.cc && input.Button(c, core.Msg(c, "mail_composer.cc"), input.ButtonOptions{Variant: input.Ghost}).Clicked() {
-				s.cc = true
-			}
-			if !s.bcc && input.Button(c, core.Msg(c, "mail_composer.bcc"), input.ButtonOptions{Variant: input.Ghost}).Clicked() {
-				s.bcc = true
+	})
+	return col.Children(func() {
+		showCc := m.recipientShown(func(d MailDraft) []string { return d.Cc })
+		showBcc := m.recipientShown(func(d MailDraft) []string { return d.Bcc })
+		ghost := func() input.ButtonVariant { return input.Ghost }
+		m.field("mail_composer.to", func(d *MailDraft) *[]string { return &d.To }, func() {
+			for _, more := range []struct {
+				key   string
+				shown *ui.Signal[bool]
+			}{{"mail_composer.cc", showCc}, {"mail_composer.bcc", showBcc}} {
+				ui.Show(func() bool { return !more.shown.Get() }, func() {
+					input.Button(core.Msg(more.key), func() { more.shown.Set(true) }, input.ButtonOptions{Variant: ghost})
+				})
 			}
 		})
-		if s.cc {
-			field("mail_composer.cc", &d.Cc, nil)
-		}
-		if s.bcc {
-			field("mail_composer.bcc", &d.Bcc, nil)
-		}
-		input.TextInput(c, &d.Subject, input.TextInputOptions{Placeholder: core.Msg(c, "mail_composer.subject"), Label: core.Msg(c, "mail_composer.subject"), Disabled: opts.Disabled})
-		if input.TextArea(c, &d.Body, input.TextAreaOptions{Label: core.Msg(c, "mail_composer.body"), MinHeight: 160, Disabled: opts.Disabled}).Submitted() &&
-			composerReady(*d) {
-			r.Sent = true
-		}
-		if len(d.Attachments) > 0 {
-			composerAttachments(c, k, d, opts.Disabled)
-		}
-		ui.Row(c).Gap(u * 2).AlignItems(ui.Center).Children(func() {
-			ready := composerReady(*d)
-			if input.Button(c, core.Msg(c, "mail_composer.send"), input.ButtonOptions{Icon: msgSend, Disabled: !ready}).Clicked() {
-				r.Sent = true
+		ui.Show(showCc, func() { m.field("mail_composer.cc", func(d *MailDraft) *[]string { return &d.Cc }, nil) })
+		ui.Show(showBcc, func() { m.field("mail_composer.bcc", func(d *MailDraft) *[]string { return &d.Bcc }, nil) })
+		m.texts()
+		m.attachments()
+		ui.Row().Style(s.Gap(u*2), s.Align(s.Center)).Children(func() {
+			input.Button(core.Msg("mail_composer.send"), m.send, input.ButtonOptions{Icon: func() *ui.SVG { return msgSend }}).
+				Disabled(func() bool { return !composerReady(draft.Get()) })
+			if opts.OnAttach != nil {
+				input.Button(core.Msg("mail_composer.attach"), func() {
+					slog.Debug("mujica: mail_composer attach")
+					opts.OnAttach()
+				}, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Secondary },
+					Icon: func() *ui.SVG { return msgPaperclip }})
 			}
-			if opts.OnAttach != nil && input.Button(c, core.Msg(c, "mail_composer.attach"), input.ButtonOptions{Variant: input.Secondary, Icon: msgPaperclip}).Clicked() {
-				slog.Debug("mujica: mail_composer attach")
-				opts.OnAttach()
-			}
-			ui.Box(c).Grow(1)
-			composerStatus(c, k, s)
-			if input.Button(c, core.Msg(c, "mail_composer.discard"), input.ButtonOptions{Variant: input.Ghost, Icon: icons.Must("trash-2")}).Clicked() {
-				r.Discarded = true
-			}
+			ui.Box().Style(s.Grow(1))
+			ui.Show(func() bool { return status() != "" }, func() {
+				ui.Text(status).Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(k.TextMuted)).Role(ui.RoleStatus)
+			})
+			input.Button(core.Msg("mail_composer.discard"), func() {
+				slog.Debug("mujica: mail_composer done", "sent", false)
+				if opts.OnDiscard != nil {
+					opts.OnDiscard()
+				}
+			}, input.ButtonOptions{Variant: ghost, Icon: func() *ui.SVG { return icons.Must("trash-2") }})
 		})
 	})
-	if live && col.Shortcut(ui.Cmd, ui.KeyEnter) && composerReady(*d) {
-		r.Sent = true
-	}
-	if live {
-		composerAutosave(c, s, *d, opts.OnSaveDraft, col.Shortcut(ui.Cmd, ui.KeyS))
-	}
-	if !live {
-		r.Sent, r.Discarded = false, false
-	}
-	if r.Sent || r.Discarded {
-		slog.Debug("mujica: mail_composer done", "sent", r.Sent)
-	}
-	return r
 }
 
-func composerAutosave(c *ui.Context, s *composerState, d MailDraft, save func(MailDraft), now bool) {
-	if !composerSame(s.last, d) {
-		s.last, s.dirty, s.edited = composerCopy(d), true, c.Now()
-	}
-	if !s.dirty && !now {
-		return
-	}
-	if wait := mailSaveDelay - c.Now().Sub(s.edited); wait > 0 && !now {
-		c.After(wait)
-		return
-	}
-	s.dirty, s.saved = false, c.Now()
-	slog.Debug("mujica: mail_composer save draft")
-	save(composerCopy(d))
-}
-
-// composerStatus says whether the draft is saved.
-func composerStatus(c *ui.Context, k theme.Tokens, s *composerState) {
-	text := ""
-	switch {
-	case s.dirty:
-		text = core.Msg(c, "mail_composer.unsaved")
-	case !s.saved.IsZero():
-		text = fmt.Sprintf(core.Msg(c, "mail_composer.saved"), s.saved.Format("15:04"))
-	}
-	if text != "" {
-		ui.Text(c, text).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted).Role(ui.RoleStatus)
-	}
-}
-
-// composerAttachments lists attached files with remove buttons.
-func composerAttachments(c *ui.Context, k theme.Tokens, d *MailDraft, disabled bool) {
-	ui.Row(c).Gap(core.Density(c).Unit() * 2).Wrap().Children(func() {
-		for i, a := range d.Attachments {
-			var v display.TagView
-			ui.Box(c.Key(fmt.Sprint(i, a.Name))).Children(func() {
-				v = display.Tag(c, a.Name, display.TagOptions{Icon: "file", Closable: true, Disabled: disabled})
-			})
-			if v.Closed {
-				d.Attachments = slices.Delete(slices.Clone(d.Attachments), i, i+1)
-				return
-			}
+// recipientShown opens a Cc or Bcc field once it is asked for or filled.
+func (m *composer) recipientShown(list func(MailDraft) []string) *ui.Signal[bool] {
+	filled := func() bool { return len(list(m.draft.Get())) > 0 }
+	shown := ui.NewSignal(ui.Untrack(filled))
+	ui.Watch(filled, func(on, _ bool) {
+		if on {
+			shown.Set(true)
 		}
+	})
+	return shown
+}
+
+// field is one recipient row, kept in step with its list of the draft.
+func (m *composer) field(key string, of func(*MailDraft) *[]string, extra func()) {
+	k := core.Tokens()
+	u := core.Density().Unit()
+	read := func() []string {
+		d := m.draft.Get()
+		return *of(&d)
+	}
+	list := ui.NewSignalFunc(slices.Clone(ui.Untrack(read)), slices.Equal[[]string])
+	ui.Watch(func() string { return strings.Join(read(), "\x00") }, func(string, string) {
+		list.Set(slices.Clone(ui.Untrack(read)))
+	})
+	ui.Row().Style(s.Gap(u*2), s.Align(s.Start)).Children(func() {
+		var in ui.Element
+		ui.Text(core.Msg(key)).Style(s.Width(56), s.TextColor(k.TextMuted), s.Margin(u*2, 0, 0, 0), s.SingleLine(true)).
+			OnClick(func() {
+				if !m.off() {
+					in.Focus()
+				}
+			})
+		root, field := RecipientInput(list, RecipientInputOptions{Contacts: m.opts.Contacts, Label: core.Msg(key)})
+		in = field
+		root.Style(s.Grow(1), s.MinWidth(0)).OnChange(func() {
+			m.edit(func(d *MailDraft) { *of(d) = slices.Clone(list.Peek()) })
+		})
+		if extra != nil {
+			extra()
+		}
+	})
+}
+
+// texts builds the subject and body fields.
+func (m *composer) texts() {
+	mirror := func(of func(*MailDraft) *string) (*ui.Signal[string], func()) {
+		read := func() string {
+			d := m.draft.Get()
+			return *of(&d)
+		}
+		value := ui.NewSignal(ui.Untrack(read))
+		ui.Watch(read, func(v, _ string) { value.Set(v) })
+		return value, func() { m.edit(func(d *MailDraft) { *of(d) = value.Peek() }) }
+	}
+	subject, subjectEdited := mirror(func(d *MailDraft) *string { return &d.Subject })
+	text := core.Msg("mail_composer.subject")
+	root, _ := input.TextInput(subject, input.TextInputOptions{Placeholder: text, Label: text})
+	root.OnChange(subjectEdited)
+	body, bodyEdited := mirror(func(d *MailDraft) *string { return &d.Body })
+	area, _ := input.TextArea(body, input.TextAreaOptions{Label: core.Msg("mail_composer.body"), MinHeight: 160, OnSubmit: m.send})
+	area.OnChange(bodyEdited)
+}
+
+// autosave saves the draft once it rests; it returns the status line and a save at once.
+func (m *composer) autosave() (status func() string, saveNow func()) {
+	c := ui.Current()
+	dirty, saved := ui.NewSignal(false), ui.NewSignal(time.Time{})
+	// edits counts the drafts that differ from the one before.
+	last, count := composerCopy(m.draft.Peek()), 0
+	edits := ui.NewMemo(func() int {
+		if d := m.draft.Get(); !composerSame(last, d) {
+			last, count = composerCopy(d), count+1
+		}
+		return count
+	})
+	cancel := func() {}
+	var due func()
+	saveNow = func() {
+		cancel()
+		dirty.Set(false)
+		saved.Set(c.Now())
+		slog.Debug("mujica: mail_composer save draft")
+		m.opts.OnSaveDraft(composerCopy(m.draft.Peek()))
+	}
+	due = func() {
+		if m.off() {
+			cancel = c.After(mailSaveDelay, due)
+			return
+		}
+		saveNow()
+	}
+	ui.Watch(edits.Get, func(n, was int) {
+		if n == was {
+			return
+		}
+		dirty.Set(true)
+		cancel()
+		cancel = c.After(mailSaveDelay, due)
+	})
+	ui.OnCleanup(func() { cancel() })
+	unsaved, format := core.Msg("mail_composer.unsaved"), core.Msg("mail_composer.saved")
+	return func() string {
+		switch {
+		case dirty.Get():
+			return unsaved
+		case !saved.Get().IsZero():
+			return fmt.Sprintf(format, saved.Get().Format("15:04"))
+		}
+		return ""
+	}, saveNow
+}
+
+type composerFile struct {
+	file MailAttachment
+	n    int
+}
+
+// attachments lists attached files with remove buttons.
+func (m *composer) attachments() {
+	files := ui.NewMemoFunc(func() []composerFile {
+		seen := map[MailAttachment]int{}
+		var out []composerFile
+		for _, a := range m.draft.Get().Attachments {
+			out = append(out, composerFile{a, seen[a]})
+			seen[a]++
+		}
+		return out
+	}, slices.Equal[[]composerFile])
+	ui.Show(func() bool { return len(files.Get()) > 0 }, func() {
+		ui.Row().Style(s.Gap(core.Density().Unit()*2), s.Wrap(true)).Children(func() {
+			ui.For(files, func(f composerFile) composerFile { return f }, func(f composerFile) {
+				display.Tag(f.file.Name, display.TagOptions{Icon: "file", OnClose: func() {
+					i := slices.Index(ui.Untrack(files.Get), f)
+					if i < 0 {
+						return
+					}
+					m.edit(func(d *MailDraft) { d.Attachments = slices.Delete(d.Attachments, i, i+1) })
+				}})
+			})
+		})
 	})
 }
 

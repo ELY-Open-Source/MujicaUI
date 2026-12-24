@@ -1,14 +1,11 @@
-//go:build mujica_old
-
 package chat
 
 import (
 	"fmt"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 func TestSourcesPanelOrderOpenAndScroll(t *testing.T) {
@@ -18,14 +15,11 @@ func TestSourcesPanelOrderOpenAndScroll(t *testing.T) {
 	}
 	var st CitationState
 	opened := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Width(360).Height(300).Children(func() {
-			if n, ok := SourcesPanel(c, many, &st).Opened(); ok {
-				opened = n
-			}
+	tt := open(t, 400, 300, func() {
+		ui.Column().Style(s.Width(360), s.Height(300)).Children(func() {
+			SourcesPanel(many, &st, func(n int) { opened = n })
 		})
-	}, 400, 300)
+	})
 	first, _ := tt.Find("Source title 1")
 	second, _ := tt.Find("Source title 2")
 	if !tt.HasText("Sources (20)") || second.Y <= first.Y {
@@ -35,7 +29,7 @@ func TestSourcesPanelOrderOpenAndScroll(t *testing.T) {
 	if opened != 2 {
 		t.Fatalf("opened %d", opened)
 	}
-	st.Active = 18
+	st.Active.Set(18)
 	tt.Frame()
 	tt.Frame()
 	r, ok := tt.Find("Source title 18")
@@ -46,10 +40,7 @@ func TestSourcesPanelOrderOpenAndScroll(t *testing.T) {
 
 func TestSourcesPanelEmptyAndBadActive(t *testing.T) {
 	var st CitationState
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		SourcesPanel(c, nil, &st)
-	}, 300, 200)
+	tt := open(t, 300, 200, func() { SourcesPanel([]Source(nil), &st, func(int) {}) })
 	if !tt.HasText("No sources") {
 		t.Fatalf("texts %q", tt.Texts())
 	}
@@ -58,14 +49,15 @@ func TestSourcesPanelEmptyAndBadActive(t *testing.T) {
 			t.Fatal("no panic for an Active past the list")
 		}
 	}()
-	st.Active = 4
+	st.Active.Set(4)
 	tt.Frame()
 }
 
 func TestSourcesPanelSnapshot(t *testing.T) {
-	snapshot(t, "sources_panel", 380, 420, func(c *ui.Context) {
-		st := ui.Local(c.Root(), "st", func() CitationState { return CitationState{Active: 2} })
-		ui.Column(c).Padding(16).Height(420).Children(func() { SourcesPanel(c, sourcesSample, st) })
+	var st CitationState
+	st.Active.Set(2)
+	snapshot(t, "sources_panel", 380, 420, func() {
+		ui.Column().Style(s.Padding(16), s.Height(420)).Children(func() { SourcesPanel(sourcesSample, &st, func(int) {}) })
 	})
 }
 
@@ -74,15 +66,14 @@ func TestSourcesPanelLargeData(t *testing.T) {
 	for i := range sources {
 		sources[i] = Source{Title: fmt.Sprintf("Archive %d", i), URL: "https://example.com"}
 	}
-	st := CitationState{}
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Width(360).Height(300).Children(func() { SourcesPanel(c, sources, &st) })
-	}, 400, 300)
+	var st CitationState
+	tt := open(t, 400, 300, func() {
+		ui.Column().Style(s.Width(360), s.Height(300)).Children(func() { SourcesPanel(sources, &st, func(int) {}) })
+	})
 	if n := len(tt.Texts()); n > 250 {
 		t.Fatalf("built %d labels for 100000 sources, want <= 250", n)
 	}
-	st.Active = 99999
+	st.Active.Set(99999)
 	tt.Frame()
 	r, ok := tt.Find("Archive 99998")
 	if !ok || r.Y < 0 || r.Y+r.H > 300 {
@@ -97,23 +88,20 @@ func TestSourcesPanelRepeatsCitationLocate(t *testing.T) {
 	}
 	var st CitationState
 	actions := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Fill().Children(func() {
-			if CitationBadge(c, 90, sources[89], &st).Changed() {
-				actions++
-			}
-			ui.Column(c).Height(250).Children(func() { SourcesPanel(c, sources, &st) })
+	tt := open(t, 400, 300, func() {
+		ui.Column().Style(s.Height(s.Fill)).Children(func() {
+			CitationBadge(90, sources[89], &st).OnChange(func() { actions++ })
+			ui.Column().Style(s.Height(250)).Children(func() { SourcesPanel(sources, &st, func(int) {}) })
 		})
-	}, 400, 300)
+	})
 	for i := range 2 {
 		if err := tt.Click("Source 90: Archive 90"); err != nil {
 			t.Fatal(err)
 		}
 		b, ok := tt.Find("Archive 90")
-		if !ok || b.H == 0 || b.Y < 0 || b.Y+b.H > 300 || actions != i+1 {
+		if !ok || b.H == 0 || b.Y < 0 || b.Y+b.H > 300 || actions != 1 {
 			t.Fatalf("locate %d: bounds %v found %v events %d", i+1, b, ok, actions)
 		}
-		tt.Scroll(100, 150, 0, -100000)
+		tt.Scroll(ui.Point{X: 100, Y: 150}, 0, -100000)
 	}
 }

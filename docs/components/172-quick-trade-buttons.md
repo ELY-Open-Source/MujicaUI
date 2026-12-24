@@ -9,14 +9,12 @@
 ## 最小示例
 
 ```go
-quantity := 10.0
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if side, q, ok := finance.QuickTradeButtons(c, &quantity, finance.QuickTradeButtonsOptions{Symbol: "MUJC", Confirm: true}).Traded(); ok {
-		fmt.Println(side, q)
-	}
+quantity := ui.NewSignal(10.0)
+view := func() {
+	finance.QuickTradeButtons(quantity, func(side finance.OrderSide, q float64) { fmt.Println(side, q) },
+		finance.QuickTradeButtonsOptions{Symbol: "MUJC", Confirm: true})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

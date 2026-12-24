@@ -7,12 +7,11 @@
 ## 最小示例
 
 ```go
-value := 72.0
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	finance.SentimentGauge(c, value, finance.SentimentGaugeOptions{Label: "Fear & Greed"})
+value := ui.NewSignal(72.0)
+view := func() {
+	finance.SentimentGauge(value, finance.SentimentGaugeOptions{Label: "Fear & Greed"})
 }
-ui.Render(view, 960, 440, 1)
+ui.Render(func() { core.Use(nil, view) }, 960, 440, 1)
 ```
 
 ## 参数

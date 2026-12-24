@@ -7,15 +7,15 @@
 ## 最小示例
 
 ```go
-open := true
-r := feedback.Alert(c, &open, "The archive could not be read.", feedback.AlertOptions{
+open := ui.NewSignal(true)
+feedback.Alert(open, "The archive could not be read.", feedback.AlertOptions{
 	Severity: core.SeverityError,
 	Title:    "Import failed",
 	Action:   "Retry",
+	OnAction: func() {
+		// retry the import
+	},
 })
-if r.Action {
-	// retry the import
-}
 ```
 
 签名：`func Alert(c *ui.Context, open *bool, message string, opts AlertOptions) AlertResult`

@@ -7,16 +7,17 @@
 ## 最小示例
 
 ```go
-font := ""
+font := ui.NewSignal("")
 fonts := []string{"Garamond", "Georgia", "Didot"}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := input.Combobox(c, &font, fonts, input.ComboboxOptions{AllowCustom: true, Label: "Font"})
-	if r.QueryChanged() {
-		log.Println("search:", r.Query())
-	}
+view := func() {
+	core.Use(nil, func() {
+		input.Combobox(font, fonts, input.ComboboxOptions{
+			AllowCustom: true,
+			Label:       "Font",
+			OnQuery:     func(query string) { log.Println("search:", query) },
+		})
+	})
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

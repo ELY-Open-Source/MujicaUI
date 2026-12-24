@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package chart
 
 import (
@@ -7,9 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 func densityGroups() []BoxGroup {
@@ -42,9 +39,9 @@ func TestDensityKDEIntegratesToOne(t *testing.T) {
 }
 
 func TestDensityPlotReadoutAndBandwidth(t *testing.T) {
-	bw := 0.0
-	h := &chartHarness{build: func(c *ui.Context) ChartResult {
-		return DensityPlot(c, densityGroups(), DensityPlotOptions{Frame: ChartFrame{Label: "Ages"}, Bandwidth: bw, Points: 64})
+	bw := ui.NewSignal(0.0)
+	h := &chartHarness{build: func(on func(int)) ui.Element {
+		return DensityPlot(densityGroups(), DensityPlotOptions{Frame: ChartFrame{Label: "Ages", OnPoint: on}, Bandwidth: bw.Get, Points: 64})
 	}}
 	tt := ui.NewTester(h.view, 520, 420)
 	tabTo(t, tt, "Ages")
@@ -56,7 +53,7 @@ func TestDensityPlotReadoutAndBandwidth(t *testing.T) {
 	if !strings.Contains(first, "Matins ") || !strings.Contains(first, "Vespers ") {
 		t.Fatalf("readout %q", first)
 	}
-	bw = 1
+	bw.Set(1)
 	tt.Frame()
 	if chartReadout(tt) == first {
 		t.Fatal("bandwidth did not change the curve")
@@ -67,37 +64,31 @@ func TestDensityPlotReadoutAndBandwidth(t *testing.T) {
 }
 
 func TestDensityPlotBadAndEmpty(t *testing.T) {
-	h := &chartHarness{build: func(c *ui.Context) ChartResult {
-		return DensityPlot(c, []BoxGroup{{Name: "a", Values: []float64{math.NaN()}}}, DensityPlotOptions{Frame: ChartFrame{Label: "Ages"}})
+	h := &chartHarness{build: func(on func(int)) ui.Element {
+		return DensityPlot([]BoxGroup{{Name: "a", Values: []float64{math.NaN()}}}, DensityPlotOptions{Frame: ChartFrame{Label: "Ages", OnPoint: on}})
 	}}
 	if tt := ui.NewTester(h.view, 520, 420); !tt.HasText("No data") {
 		t.Fatal("NaN sample is not empty")
 	}
-	defer func() {
-		if recover() == nil {
-			t.Fatal("no panic for Points 1")
-		}
-	}()
-	ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		DensityPlot(c, densityGroups(), DensityPlotOptions{Frame: ChartFrame{Label: "x"}, Points: 1})
-	}, 300, 300)
+	marketsPanic(t, func() {
+		DensityPlot(densityGroups(), DensityPlotOptions{Frame: ChartFrame{Label: "x"}, Points: 1})
+	})
 }
 
 func TestDensityPlotSnapshot(t *testing.T) {
-	snapshot(t, "density_plot", 520, 340, func(c *ui.Context) {
-		ui.Column(c).Padding(16).Children(func() {
-			DensityPlot(c, densityGroups(), DensityPlotOptions{Frame: ChartFrame{Label: "Ages"}})
+	snapshot(t, "density_plot", 520, 340, func() {
+		ui.Column().Style(s.Padding(16)).Children(func() {
+			DensityPlot(densityGroups(), DensityPlotOptions{Frame: ChartFrame{Label: "Ages"}})
 		})
 	})
 }
 
 func TestDensityPlotFiniteBandwidthAndNames(t *testing.T) {
-	charts2MustPanic(t, func(c *ui.Context) {
-		DensityPlot(c, densityGroups(), DensityPlotOptions{Frame: ChartFrame{Label: "Density"}, Bandwidth: math.Inf(1)})
+	marketsPanic(t, func() {
+		DensityPlot(densityGroups(), DensityPlotOptions{Frame: ChartFrame{Label: "Density"}, Bandwidth: func() float64 { return math.Inf(1) }})
 	})
-	charts2MustPanic(t, func(c *ui.Context) {
-		DensityPlot(c, []BoxGroup{{Name: "A"}, {Name: "A"}}, DensityPlotOptions{Frame: ChartFrame{Label: "Density"}})
+	marketsPanic(t, func() {
+		DensityPlot([]BoxGroup{{Name: "A"}, {Name: "A"}}, DensityPlotOptions{Frame: ChartFrame{Label: "Density"}})
 	})
 }
 
@@ -107,19 +98,22 @@ func TestDensityPlotLargeDataBoundedAndDisabled(t *testing.T) {
 		values[i] = float64(i % 100)
 	}
 	groups := []BoxGroup{{Name: "Sample", Values: values}}
-	h := &chartHarness{build: func(c *ui.Context) ChartResult {
-		return DensityPlot(c, groups, DensityPlotOptions{Frame: ChartFrame{Label: "Large density"}})
+	disabled := ui.NewSignal(false)
+	h := &chartHarness{build: func(on func(int)) ui.Element {
+		return ui.Column().Disabled(disabled.Get).Children(func() {
+			DensityPlot(groups, DensityPlotOptions{Frame: ChartFrame{Label: "Large density", OnPoint: on}})
+		})
 	}}
 	tt := ui.NewTester(h.view, 520, 420)
 	tabTo(t, tt, "Large density")
 	tt.Key(0, ui.KeyEnd)
-	if h.res.Point != 127 {
-		t.Fatalf("built sample index %d", h.res.Point)
+	if h.point() != 127 {
+		t.Fatalf("built sample index %d", h.point())
 	}
-	h.disabled = true
+	disabled.Set(true)
 	tt.Frame()
 	tt.Key(0, ui.KeyLeft)
-	if h.res.Point != -1 {
-		t.Fatalf("disabled density %d", h.res.Point)
+	if h.point() != -1 {
+		t.Fatalf("disabled density %d", h.point())
 	}
 }

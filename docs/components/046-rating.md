@@ -9,12 +9,10 @@
 ## 最小示例
 
 ```go
-stars := 3.5
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	input.Rating(c, &stars, input.RatingOptions{Step: 0.5, ShowValue: true})
+stars := ui.NewSignal(3.5)
+view := func() {
+	input.Rating(stars, input.RatingOptions{Step: 0.5, ShowValue: true})
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

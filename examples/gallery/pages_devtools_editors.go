@@ -1,8 +1,7 @@
-//go:build mujica_old
-
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -12,125 +11,108 @@ import (
 	"github.com/ELY-Open-Source/MujicaUI/input"
 )
 
-func devJsonViewerDemo(c *ui.Context, log func(string)) {
-	dtSection(c, "JsonViewer", func() {
-		s := devControls(c, "453", log, false)
-		type state struct {
-			tree    devtools.JsonViewerState
-			invalid bool
-		}
-		st := ui.Local(c.Root(), "453", func() state { return state{} })
-		if input.Checkbox(c, &st.invalid, "Invalid JSON", input.CheckboxOptions{}).Changed() {
-			log("JSON validity changed")
-		}
-		devPreview(c, s, func() {
-			data := `{"server":{"port":8080,"hosts":["east","west"]},"ready":true}`
-			if st.invalid {
-				data = `{"port":}`
+// devCheck is a checkbox that logs one event as the user changes it.
+func devCheck(v *ui.Signal[bool], label, event string, log func(string)) {
+	input.Checkbox(v, label, input.CheckboxOptions{}).OnChange(func() { log(event) })
+}
+
+func devJsonViewerDemo(log func(string)) {
+	dtSection("JsonViewer", func() {
+		s := devControls("453", log, false)
+		tree, invalid := ui.NewSignalFunc(devtools.JsonViewerState{}, nil), ui.NewSignal(false)
+		devCheck(invalid, "Invalid JSON", "JSON validity changed", log)
+		devPreview(s, func() {
+			data := func() string {
+				switch {
+				case s.empty.Get():
+					return `{}`
+				case invalid.Get():
+					return `{"port":}`
+				}
+				return `{"server":{"port":8080,"hosts":["east","west"]},"ready":true}`
 			}
-			if s.empty {
-				data = `{}`
-			}
-			if devtools.JsonViewer(c, data, &st.tree, devtools.JsonViewerOptions{}).Copied != "" {
-				log("path copied")
-			}
+			devtools.JsonViewer(data, tree, devtools.JsonViewerOptions{OnCopy: func(string) { log("path copied") }})
 		})
 	})
 }
 
-func devJsonEditorDemo(c *ui.Context, log func(string)) {
-	dtSection(c, "JsonEditor", func() {
-		s := devControls(c, "454", log, false)
-		text := ui.Local(c.Root(), "454", func() string { return `{"port":8080,"ready":true}` })
-		if input.Button(c, "Invalid sample", input.ButtonOptions{}).Clicked() {
-			*text = "{\n  \"port\": [1,2,]\n}"
+func devJsonEditorDemo(log func(string)) {
+	dtSection("JsonEditor", func() {
+		s := devControls("454", log, false)
+		text := ui.NewSignal(`{"port":8080,"ready":true}`)
+		input.Button("Invalid sample", func() {
+			text.Set("{\n  \"port\": [1,2,]\n}")
 			log("invalid sample loaded")
-		}
-		devPreview(c, s, func() {
-			r := devtools.JsonEditor(c, text, devtools.JsonEditorOptions{})
-			if r.Changed {
-				log(fmt.Sprintf("JSON edited; valid=%t", r.Valid))
-			}
+		}, input.ButtonOptions{})
+		devPreview(s, func() {
+			devtools.JsonEditor(text, devtools.JsonEditorOptions{}).OnChange(func() {
+				log(fmt.Sprintf("JSON edited; valid=%t", json.Valid([]byte(text.Peek()))))
+			})
 		})
 	})
 }
 
-func devSchemaTreeDemo(c *ui.Context, log func(string)) {
-	dtSection(c, "SchemaTree", func() {
-		s := devControls(c, "455", log, false)
-		type state struct {
-			tree  devtools.SchemaTreeState
-			roots []devtools.SchemaNode
-		}
-		st := ui.Local(c.Root(), "455", func() state {
-			return state{roots: []devtools.SchemaNode{{Name: "app", Children: []devtools.SchemaNode{{Name: "users", Kind: devtools.SchemaTable, Children: []devtools.SchemaNode{{Name: "id", Kind: devtools.SchemaColumn, Detail: "bigint"}, {Name: "name", Kind: devtools.SchemaColumn, Detail: "text"}, {Name: "users_pk", Kind: devtools.SchemaIndex, Detail: "(id)"}}}, {Name: "active_users", Kind: devtools.SchemaView}}}}}
-		})
-		devPreview(c, s, func() {
-			roots := st.roots
-			if s.empty {
-				roots = nil
+func devSchemaTreeDemo(log func(string)) {
+	dtSection("SchemaTree", func() {
+		s := devControls("455", log, false)
+		tree := ui.NewSignal(devtools.SchemaTreeState{})
+		all := []devtools.SchemaNode{{Name: "app", Children: []devtools.SchemaNode{{Name: "users", Kind: devtools.SchemaTable, Children: []devtools.SchemaNode{{Name: "id", Kind: devtools.SchemaColumn, Detail: "bigint"}, {Name: "name", Kind: devtools.SchemaColumn, Detail: "text"}, {Name: "users_pk", Kind: devtools.SchemaIndex, Detail: "(id)"}}}, {Name: "active_users", Kind: devtools.SchemaView}}}}
+		devPreview(s, func() {
+			roots := func() []devtools.SchemaNode {
+				if s.empty.Get() {
+					return nil
+				}
+				return all
 			}
-			if devtools.SchemaTree(c, &st.tree, roots, devtools.SchemaTreeOptions{}).Changed() {
-				log("schema node selected")
-			}
+			devtools.SchemaTree(tree, roots, devtools.SchemaTreeOptions{}).OnChange(func() { log("schema node selected") })
 		})
 	})
 }
 
-func devApiRequestBuilderDemo(c *ui.Context, log func(string)) {
-	dtSection(c, "ApiRequestBuilder", func() {
-		s := devControls(c, "456", log, false)
-		request := ui.Local(c.Root(), "456", func() devtools.ApiRequest {
-			return devtools.ApiRequest{URL: "https://example.com/api", Headers: []devtools.KeyValue{{Key: "Accept", Value: "application/json", Enabled: true}}}
-		})
-		sending := ui.Local(c.Root(), "456-sending", func() bool { return false })
-		if input.Checkbox(c, sending, "Sending", input.CheckboxOptions{}).Changed() {
-			log("send state changed")
-		}
-		devPreview(c, s, func() {
-			r := devtools.ApiRequestBuilder(c, request, devtools.ApiRequestBuilderOptions{Sending: *sending})
-			if r.Send {
-				log("send requested")
-			}
-			if r.Changed {
-				log("request edited")
-			}
+func devApiRequestBuilderDemo(log func(string)) {
+	dtSection("ApiRequestBuilder", func() {
+		s := devControls("456", log, false)
+		request := ui.NewSignalFunc(devtools.ApiRequest{URL: "https://example.com/api", Headers: []devtools.KeyValue{{ID: "accept", Key: "Accept", Value: "application/json", Enabled: true}}}, nil)
+		sending := ui.NewSignal(false)
+		devCheck(sending, "Sending", "send state changed", log)
+		devPreview(s, func() {
+			devtools.ApiRequestBuilder(request, devtools.ApiRequestBuilderOptions{Sending: sending.Get,
+				OnSend: func() { log("send requested") },
+			}).OnChange(func() { log("request edited") })
 		})
 	})
 }
 
-func devResponseViewerDemo(c *ui.Context, log func(string)) {
-	dtSection(c, "ResponseViewer", func() {
-		s := devControls(c, "457", log, true)
-		text := ui.Local(c.Root(), "457", func() bool { return false })
-		if input.Checkbox(c, text, "Text body", input.CheckboxOptions{}).Changed() {
-			log("response format changed")
-		}
-		devPreview(c, s, func() {
-			resp := &devtools.ApiResponse{Status: 200, Duration: 182 * time.Millisecond, Size: 2048, Body: `{"ready":true,"requests":1248}`, Headers: []devtools.KeyValue{{Key: "Content-Type", Value: "application/json"}, {Key: "X-Trace", Value: "demo"}}}
-			if *text {
-				resp.Body = "Response received successfully."
+func devResponseViewerDemo(log func(string)) {
+	dtSection("ResponseViewer", func() {
+		s := devControls("457", log, true)
+		text := ui.NewSignal(false)
+		devCheck(text, "Text body", "response format changed", log)
+		devPreview(s, func() {
+			resp := func() *devtools.ApiResponse {
+				if s.empty.Get() {
+					return nil
+				}
+				r := &devtools.ApiResponse{Status: 200, Duration: 182 * time.Millisecond, Size: 2048, Body: `{"ready":true,"requests":1248}`, Headers: []devtools.KeyValue{{Key: "Content-Type", Value: "application/json"}, {Key: "X-Trace", Value: "demo"}}}
+				if text.Get() {
+					r.Body = "Response received successfully."
+				}
+				return r
 			}
-			if s.empty {
-				resp = nil
-			}
-			if devtools.ResponseViewer(c, resp, devtools.ResponseViewerOptions{Height: 260, Status: s.status, Error: "Connection refused"}).Changed() {
-				log("retry requested")
-			}
+			devtools.ResponseViewer(resp, devtools.ResponseViewerOptions{Height: 260, Status: s.status.Get,
+				Error:   func() string { return "Connection refused" },
+				OnRetry: func() { log("retry requested") },
+			})
 		})
 	})
 }
 
-func devKeyValueInputDemo(c *ui.Context, log func(string)) {
-	dtSection(c, "KeyValueInput", func() {
-		s := devControls(c, "458", log, false)
-		rows := ui.Local(c.Root(), "458", func() []devtools.KeyValue {
-			return []devtools.KeyValue{{Key: "Accept", Value: "application/json", Enabled: true}, {Key: "debug", Value: "true"}}
-		})
-		devPreview(c, s, func() {
-			if devtools.KeyValueInput(c, rows, devtools.KeyValueInputOptions{Label: "Headers"}).Changed() {
-				log("pairs edited")
-			}
+func devKeyValueInputDemo(log func(string)) {
+	dtSection("KeyValueInput", func() {
+		s := devControls("458", log, false)
+		rows := ui.NewSignalFunc([]devtools.KeyValue{{ID: "accept", Key: "Accept", Value: "application/json", Enabled: true}, {ID: "debug", Key: "debug", Value: "true"}}, nil)
+		devPreview(s, func() {
+			devtools.KeyValueInput(rows, devtools.KeyValueInputOptions{Label: "Headers"}).OnChange(func() { log("pairs edited") })
 		})
 	})
 }

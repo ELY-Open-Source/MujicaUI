@@ -8,12 +8,14 @@
 
 ```go
 statuses := []project.WorkflowStatus{{ID: "todo", Name: "To do", Group: project.StatusUnstarted}, {ID: "done", Name: "Done", Group: project.StatusCompleted}}
-task := project.Task{ID: "ENG-1", Title: "Plan the release", Status: "todo", Priority: project.PriorityHigh}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if project.IssueCard(c, task, project.IssueCardOptions{Statuses: statuses}).Clicked() {
-		log.Println("open", task.ID)
-	}
+task := ui.NewSignalFunc(project.Task{ID: "ENG-1", Title: "Plan the release", Status: "todo", Priority: project.PriorityHigh}, nil)
+view := func() {
+	core.Use(nil, func() {
+		project.IssueCard(task.Get, project.IssueCardOptions{
+			Statuses: statuses,
+			OnOpen:   func() { log.Println("open", task.Peek().ID) },
+		})
+	})
 }
 ui.Render(view, 1000, 700, 1)
 ```

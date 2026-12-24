@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package chart
 
 import (
@@ -8,7 +6,11 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"github.com/ELY-Open-Source/MujicaUI/core"
+	"github.com/ELY-Open-Source/MujicaUI/internal/snaptest"
 )
 
 var rtStart = time.Date(2026, 10, 5, 9, 0, 0, 0, time.UTC)
@@ -31,14 +33,11 @@ func TestRealtimeBufferTrims(t *testing.T) {
 
 func TestRealtimeChartWindowAndPause(t *testing.T) {
 	buf := NewRealtimeBuffer(1000, "Bell", "Organ")
-	var st RealtimeChartState
+	st := ui.NewSignal(RealtimeChartState{})
 	values := 0
-	h := &chartHarness{build: func(c *ui.Context) ChartResult {
-		r := RealtimeChart(c, &st, buf, RealtimeChartOptions{Frame: ChartFrame{Label: "Sound"}, Window: 10 * time.Second})
-		if r.ValueChanged() {
-			values++
-		}
-		return r
+	h := &chartHarness{build: func(on func(int)) ui.Element {
+		return RealtimeChart(st, buf, RealtimeChartOptions{Frame: ChartFrame{Label: "Sound", OnPoint: on}, Window: 10 * time.Second}).
+			OnChange(func() { values++ })
 	}}
 	tt := ui.NewTester(h.view, 520, 440)
 	if !tt.HasText("No data") {
@@ -53,8 +52,8 @@ func TestRealtimeChartWindowAndPause(t *testing.T) {
 	if got := chartReadout(tt); got != "2026-10-05 09:00:19 · Bell 19 · Organ 38" {
 		t.Fatalf("window start %q", got)
 	}
-	if err := tt.Click("Pause"); err != nil || !st.Paused || values != 1 {
-		t.Fatalf("pause: %v %v %d", err, st.Paused, values)
+	if err := tt.Click("Pause"); err != nil || !st.Peek().Paused || values != 1 {
+		t.Fatalf("pause: %v %v %d", err, st.Peek().Paused, values)
 	}
 	for i := 30; i < 40; i++ {
 		buf.Append(rtStart.Add(time.Duration(i)*time.Second), float64(i), 0)
@@ -68,8 +67,22 @@ func TestRealtimeChartWindowAndPause(t *testing.T) {
 	_ = tt.Click("Resume")
 	tabTo(t, tt, "Sound")
 	tt.Key(0, ui.KeyEnd)
-	if got := chartReadout(tt); !strings.HasPrefix(got, "2026-10-05 09:00:39 ·") || st.Paused {
+	if got := chartReadout(tt); !strings.HasPrefix(got, "2026-10-05 09:00:39 ·") || st.Peek().Paused {
 		t.Fatalf("resumed view %q", got)
+	}
+}
+
+func TestRealtimeChartFollowsState(t *testing.T) {
+	buf := NewRealtimeBuffer(100, "Bell")
+	st := ui.NewSignal(RealtimeChartState{})
+	changes := 0
+	tt := snaptest.Open(t, 520, 440, core.Settings{}, ui.TesterOptions{}, func() {
+		RealtimeChart(st, buf, RealtimeChartOptions{Frame: ChartFrame{Label: "Sound"}, Window: 10 * time.Second}).OnChange(func() { changes++ })
+	})
+	st.Set(RealtimeChartState{Paused: true})
+	tt.Frame()
+	if !tt.HasText("Resume") || changes != 0 {
+		t.Fatalf("texts %q changes %d", tt.Texts(), changes)
 	}
 }
 
@@ -79,10 +92,10 @@ func TestRealtimeChartSnapshot(t *testing.T) {
 		x := float64(i)
 		buf.Append(rtStart.Add(time.Duration(i)*time.Second), 5+3*math.Sin(x/5), 4+2*math.Sin(x/3+1))
 	}
-	snapshot(t, "realtime_chart", 520, 380, func(c *ui.Context) {
-		var st RealtimeChartState
-		ui.Column(c).Padding(16).Children(func() {
-			RealtimeChart(c, &st, buf, RealtimeChartOptions{Frame: ChartFrame{Label: "Sound"}, Window: 30 * time.Second})
+	st := ui.NewSignal(RealtimeChartState{})
+	snapshot(t, "realtime_chart", 520, 380, func() {
+		ui.Column().Style(s.Padding(16)).Children(func() {
+			RealtimeChart(st, buf, RealtimeChartOptions{Frame: ChartFrame{Label: "Sound"}, Window: 30 * time.Second})
 		})
 	})
 }

@@ -8,20 +8,12 @@
 
 ```go
 loc := time.Local
-ev := exampleEvents(loc)[0]
-open := false
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	chip := datetime.EventChip(c, ev, datetime.EventChipOptions{Location: loc})
-	if chip.Clicked() {
-		open = true
-	}
-	r := datetime.EventPopover(c, chip, &open, ev, datetime.EventPopoverOptions{Location: loc})
-	if r.Delete() {
-		fmt.Println("delete", ev.ID)
-	}
+ev := ui.NewSignalFunc(exampleEvents(loc)[0], nil)
+open := ui.NewSignal(false)
+view := func() {
+	chip := datetime.EventChip(ev.Get, func() { open.Set(true) }, datetime.EventChipOptions{Location: loc})
+	datetime.EventPopover(chip, open, ev.Get, datetime.EventPopoverOptions{Location: loc, OnDelete: func() { fmt.Println("delete", ev.Peek().ID) }})
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

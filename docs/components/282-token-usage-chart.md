@@ -8,11 +8,10 @@
 
 ```go
 usage := []feedback.TokenUsage{{Label: "Plan", Input: 1200, Output: 300}, {Label: "Write", Input: 2100, Output: 2900}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	feedback.TokenUsageChart(c, usage, feedback.TokenUsageChartOptions{})
+view := func() {
+	feedback.TokenUsageChart(usage, feedback.TokenUsageChartOptions{})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 签名：`func TokenUsageChart(c *ui.Context, usage []TokenUsage, opts TokenUsageChartOptions) ChartResult`

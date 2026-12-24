@@ -7,12 +7,10 @@
 ## 最小示例
 
 ```go
-posted := time.Date(2026, time.October, 5, 9, 0, 0, 0, time.Local)
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	datetime.RelativeTime(c, posted, datetime.RelativeTimeOptions{Location: time.Local})
+posted := ui.NewSignal(time.Date(2026, time.October, 5, 9, 0, 0, 0, time.Local))
+view := func() {
+	datetime.RelativeTime(posted.Get, datetime.RelativeTimeOptions{Location: time.Local})
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

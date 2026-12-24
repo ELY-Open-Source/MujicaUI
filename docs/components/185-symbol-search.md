@@ -7,16 +7,14 @@
 ## 最小示例
 
 ```go
-var state finance.SymbolSearchState
-rows := []finance.MarketSymbol{{Code: "AAPL", Name: "Apple", Market: "NASDAQ", Type: "Stock"}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := finance.SymbolSearch(c, &state, rows, finance.SymbolSearchOptions{Markets: []string{"NASDAQ", "NYSE"}, Recent: rows})
-	if r.Changed || r.Picked || r.Retry {
-		fmt.Println(state.Query, state.Market, r.Chosen.Code)
-	}
+query, market := ui.NewSignal(""), ui.NewSignal("")
+rows := []finance.MarketSymbol{{ID: "AAPL", Code: "AAPL", Name: "Apple", Market: "NASDAQ", Type: "Stock"}}
+view := func() {
+	finance.SymbolSearch(query, rows, func(picked finance.MarketSymbol) { fmt.Println(picked.Code) }, finance.SymbolSearchOptions{
+		Markets: []string{"NASDAQ", "NYSE"}, Market: market, Recent: func() []finance.MarketSymbol { return rows },
+	}).OnChange(func() { fmt.Println(query.Peek(), market.Peek()) })
 }
-ui.Render(view, 960, 440, 1)
+ui.Render(func() { core.Use(nil, view) }, 960, 440, 1)
 ```
 
 ## 参数

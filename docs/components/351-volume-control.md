@@ -7,12 +7,11 @@
 ## 最小示例
 
 ```go
-volume, muted := 0.8, false
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	media.VolumeControl(c, &volume, &muted, media.VolumeControlOptions{})
+volume, muted := ui.NewSignal(0.8), ui.NewSignal(false)
+view := func() {
+	media.VolumeControl(volume, muted)
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

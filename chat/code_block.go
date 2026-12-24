@@ -1,13 +1,11 @@
-//go:build mujica_old
-
 package chat
 
 import (
 	"fmt"
 	"log/slog"
 	"strings"
-	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -16,15 +14,6 @@ import (
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
-// CopyResult is a block's element and whether its copy action ran this frame.
-type CopyResult struct {
-	Element ui.Element
-	copied  bool
-}
-
-// Copied reports that the block wrote its content to the clipboard this frame.
-func (r CopyResult) Copied() bool { return r.copied }
-
 // CodeBlockOptions configure a CodeBlock.
 type CodeBlockOptions struct {
 	// Language picks the highlighting: go, javascript, typescript, python, json, shell, sql.
@@ -32,104 +21,110 @@ type CodeBlockOptions struct {
 	LineNumbers bool
 	// Wrap and Collapsed set the toggles' first state.
 	Wrap, Collapsed bool
+	// OnCopy runs after the code is written to the clipboard.
+	OnCopy func()
 }
-
-// codeBlockState holds the user's toggles and the copy confirmation.
-type codeBlockState struct {
-	wrap, collapsed bool
-	copiedAt        time.Time
-}
-
-// codeBlockCopiedFor is how long the copy button shows its check.
-const codeBlockCopiedFor = 2 * time.Second
 
 // CodeBlock shows code with a language label, highlighting, copy, collapse and wrap toggles.
-func CodeBlock(c *ui.Context, code string, opts CodeBlockOptions) CopyResult {
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	var r CopyResult
-	r.Element = ui.Column(c).Radius(theme.CardRadius).Border(theme.BorderWidth, k.Border).Background(k.Surface).Clip().MinWidth(0)
-	st := ui.Local(r.Element, "code", func() codeBlockState { return codeBlockState{wrap: opts.Wrap, collapsed: opts.Collapsed} })
-	disabled := r.Element.IsDisabled()
-	lines := strings.Split(strings.TrimSuffix(code, "\n"), "\n")
-	r.Element.Children(func() {
-		ui.Row(c).Padding(0, u, 0, u*3).Gap(u).AlignItems(ui.Center).Background(k.SurfaceHover).Children(func() {
-			lang := opts.Language
-			if lang == "" {
-				lang = core.Msg(c, "code_block.plain")
+func CodeBlock[S ui.StringValue](code S, opts CodeBlockOptions) ui.Element {
+	if core.IsNil(code) {
+		panic("mujica: CodeBlock requires non-nil code")
+	}
+	k := core.Tokens()
+	u := core.Density().Unit()
+	text := core.Str(code)
+	wrap, collapsed := ui.NewSignal(opts.Wrap), ui.NewSignal(opts.Collapsed)
+	lines := ui.NewMemoFunc(func() []string { return strings.Split(strings.TrimSuffix(text(), "\n"), "\n") },
+		func(a, b []string) bool { return strings.Join(a, "\n") == strings.Join(b, "\n") })
+	root := ui.Column().Style(s.Radius(theme.CardRadius), s.BorderWidth(theme.BorderWidth), s.BorderColor(k.Border), s.Background(k.Surface), s.Overflow(s.Clip), s.MinWidth(0))
+	return root.Children(func() {
+		ui.Row().Style(s.Padding(0, u, 0, u*3), s.Gap(u), s.Align(s.Center), s.Background(k.SurfaceHover)).Children(func() {
+			lang := func() string {
+				if opts.Language == "" {
+					return core.Msg("code_block.plain")
+				}
+				return opts.Language
 			}
-			ui.Text(c, lang).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted).SingleLine().Grow(1)
-			if codeBlockToggle(c, "wrap-text", core.Msg(c, "code_block.wrap"), &st.wrap) {
-				slog.Debug("mujica: code_block wrap", "on", st.wrap)
+			ui.Text(lang).Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(k.TextMuted), s.SingleLine(true), s.Grow(1))
+			codeBlockToggle("wrap-text", core.Msg("code_block.wrap"), wrap).OnChange(func() {
+				slog.Debug("mujica: code_block wrap", "on", wrap.Peek())
+			})
+			chatCopyButton(func() string { return core.Msg("code_block.copy") }, func() {
+				ui.Current().WriteClipboard(text())
+				slog.Debug("mujica: code_block copy", "lines", len(lines.Peek()))
+				if opts.OnCopy != nil {
+					opts.OnCopy()
+				}
+			})
+			fold := func() *ui.SVG {
+				if collapsed.Get() {
+					return icons.Must("chevron-down")
+				}
+				return icons.Must("chevron-up")
 			}
-			icon, name := "copy", core.Msg(c, "code_block.copy")
-			if left := codeBlockCopiedFor - c.Now().Sub(st.copiedAt); left > 0 {
-				icon, name = "check", core.Msg(c, "code_block.copied")
-				c.After(left)
+			foldName := func() string {
+				if collapsed.Get() {
+					return fmt.Sprintf(core.Msg("code_block.expand"), len(lines.Get()))
+				}
+				return core.Msg("code_block.collapse")
 			}
-			if core.IconAction(c, icons.Must(icon), name).Clicked() && !disabled {
-				c.WriteClipboard(code)
-				st.copiedAt, r.copied = c.Now(), true
-				c.Announce(core.Msg(c, "code_block.copied"))
-				slog.Debug("mujica: code_block copy", "lines", len(lines))
-			}
-			fold, foldName := "chevron-up", core.Msg(c, "code_block.collapse")
-			if st.collapsed {
-				fold, foldName = "chevron-down", fmt.Sprintf(core.Msg(c, "code_block.expand"), len(lines))
-			}
-			if core.IconAction(c, icons.Must(fold), foldName).Clicked() && !disabled {
-				st.collapsed = !st.collapsed
-				slog.Debug("mujica: code_block collapse", "on", st.collapsed)
-			}
+			core.IconAction(fold, foldName, func() {
+				collapsed.Set(!collapsed.Peek())
+				slog.Debug("mujica: code_block collapse", "on", collapsed.Peek())
+			})
 		})
-		if st.collapsed {
-			return
-		}
-		var body ui.Element
-		if st.wrap {
-			body = ui.Column(c).Padding(u*2, u*3).MinWidth(0)
-		} else {
-			body = ui.ScrollHorizontal(c).Padding(u*2, u*3).AlignItems(ui.Start)
-		}
-		body.Font(theme.MonoFont).FontSize(core.FontSize(c, 13)).Children(func() {
-			ui.Column(c).MinWidth(0).Grow(1).Children(func() { codeBlockLines(c, lines, opts, st.wrap) })
+		ui.Show(func() bool { return !collapsed.Get() }, func() {
+			look := s.Of(s.Padding(u*2, u*3), s.Font(theme.MonoFont), s.FontSize(core.FontSize(13)))
+			body := func(wrapped bool) func() {
+				return func() {
+					ui.Column().Style(s.MinWidth(0), s.Grow(1)).Children(func() {
+						ui.DynamicOn(func() string { return strings.Join(lines.Get(), "\n") }, func(string) {
+							codeBlockLines(ui.Untrack(lines.Get), opts, wrapped)
+						})
+					})
+				}
+			}
+			ui.Show(wrap, func() {
+				ui.Column().Style(look, s.MinWidth(0)).Children(body(true))
+			}, func() {
+				ui.ScrollView().Style(look, s.Direction(s.Horizontal), s.Align(s.Start)).Children(body(false))
+			})
 		})
 	})
-	return r
 }
 
 // codeBlockLines builds numbered, highlighted lines.
-func codeBlockLines(c *ui.Context, lines []string, opts CodeBlockOptions, wrap bool) {
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
+func codeBlockLines(lines []string, opts CodeBlockOptions, wrap bool) {
+	k := core.Tokens()
+	u := core.Density().Unit()
 	digits := len(fmt.Sprint(len(lines)))
 	inBlock := false
 	for i, line := range lines {
 		var toks []internal.Token
 		toks, inBlock = internal.Highlight(opts.Language, line, inBlock)
-		ui.Row(c).Gap(u * 3).AlignItems(ui.Start).Children(func() {
+		ui.Row().Style(s.Gap(u*3), s.Align(s.Start)).Children(func() {
 			if opts.LineNumbers {
-				ui.Text(c, fmt.Sprintf("%*d", digits, i+1)).TextColor(k.TextMuted).Shrink(0).NoWrap()
+				ui.Text(fmt.Sprintf("%*d", digits, i+1)).Style(s.TextColor(k.TextMuted), s.NoShrink(true), s.NoWrap(true))
 			}
 			spans := make([]ui.Span, len(toks))
 			for j, t := range toks {
-				spans[j] = ui.Span{Text: t.Text, Color: codeBlockColor(k, t.Kind), Italic: t.Kind == internal.TokComment}
+				spans[j] = ui.Span{Text: t.Text, Style: s.Of(s.TextColor(codeBlockColor(k, t.Kind)), s.Italic(t.Kind == internal.TokComment))}
 			}
 			if len(spans) == 0 {
 				spans = []ui.Span{{Text: " "}}
 			}
-			t := ui.RichText(c, spans...).MinWidth(0)
+			t := ui.Spans(spans).Style(s.MinWidth(0))
 			if wrap {
-				t.Grow(1)
+				t.Style(s.Grow(1))
 			} else {
-				t.NoWrap()
+				t.Style(s.NoWrap(true))
 			}
 		})
 	}
 }
 
 // codeBlockColor colors a token from the theme; comments are also italic.
-func codeBlockColor(k theme.Tokens, kind internal.TokenKind) ui.Color {
+func codeBlockColor(k theme.Tokens, kind internal.TokenKind) s.Color {
 	switch kind {
 	case internal.TokKeyword:
 		return k.AccentText
@@ -146,16 +141,10 @@ func codeBlockColor(k theme.Tokens, kind internal.TokenKind) ui.Color {
 }
 
 // codeBlockToggle is a pressed-state icon button; on shows a Selection face and frame.
-func codeBlockToggle(c *ui.Context, icon, label string, on *bool) bool {
-	k := core.Tokens(c)
-	b := ui.ToggleBase(c, on).Size(theme.MinHitSize, theme.MinHitSize).Radius(theme.ControlRadius).Label(label).TextColor(k.TextMuted)
-	internal.Ring(b, k.Focus, theme.ControlRadius)
-	switch {
-	case *on:
-		b.Background(k.Selection).Border(theme.BorderWidth, k.AccentText).TextColor(k.AccentText)
-	case b.Hovered():
-		b.Background(k.SurfaceHover).TextColor(k.Text)
-	}
-	b.Children(func() { ui.Icon(c, icons.Must(icon)).Size(16, 16) })
-	return b.Changed()
+func codeBlockToggle(icon, label string, on *ui.Signal[bool]) ui.Element {
+	k := core.Tokens()
+	b := ui.ToggleBase(on).Style(s.Width(theme.MinHitSize), s.Height(theme.MinHitSize), s.Align(s.Center), s.Justify(s.Center), s.Radius(theme.ControlRadius), s.TextColor(k.TextMuted),
+		s.Hover(s.Background(k.SurfaceHover), s.TextColor(k.Text)),
+		s.Checked(s.Background(k.Selection), s.BorderWidth(theme.BorderWidth), s.BorderColor(k.AccentText), s.TextColor(k.AccentText))).Label(label)
+	return b.Children(func() { ui.Icon(icons.Must(icon)).Style(s.Size(16, 16)) })
 }

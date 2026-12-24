@@ -1,8 +1,7 @@
-//go:build mujica_old
-
 package chat
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -21,15 +20,23 @@ type VoiceWaveformOptions struct {
 }
 
 // VoiceWaveform draws recent input levels and a silence hint.
-func VoiceWaveform(c *ui.Context, levels []float32, opts VoiceWaveformOptions) ui.Element {
+func VoiceWaveform[V ui.ListValue[float32]](levels V, opts VoiceWaveformOptions) ui.Element {
 	if opts.Silence < 0 || opts.Silence >= 1 || opts.SilentFor < 0 || opts.Width < 0 {
 		panic("mujica: VoiceWaveform needs 0 <= Silence < 1 and non-negative SilentFor and Width")
 	}
-	for _, v := range levels {
-		if !(v >= 0 && v <= 1) {
-			panic("mujica: VoiceWaveform levels must be from 0 to 1")
-		}
+	if core.IsNil(levels) {
+		panic("mujica: VoiceWaveform requires non-nil levels")
 	}
+	read := core.List[float32](levels)
+	all := ui.NewMemoFunc(func() []float32 {
+		list := read()
+		for _, v := range list {
+			if !(v >= 0 && v <= 1) {
+				panic("mujica: VoiceWaveform levels must be from 0 to 1")
+			}
+		}
+		return list
+	}, func(_, _ []float32) bool { return false })
 	silence, need, w := opts.Silence, opts.SilentFor, opts.Width
 	if silence == 0 {
 		silence = 0.05
@@ -40,23 +47,33 @@ func VoiceWaveform(c *ui.Context, levels []float32, opts VoiceWaveformOptions) u
 	if w == 0 {
 		w = 200
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	silent := len(levels) >= need
-	for _, v := range levels[max(0, len(levels)-need):] {
-		silent = silent && v < silence
+	k := core.Tokens()
+	u := core.Density().Unit()
+	silent := func() bool {
+		list := all.Get()
+		if len(list) < need {
+			return false
+		}
+		for _, v := range list[len(list)-need:] {
+			if v >= silence {
+				return false
+			}
+		}
+		return true
 	}
-	row := ui.Row(c).Gap(u * 2).AlignItems(ui.Center).Shrink(0).Role(ui.RoleMeter).Label(core.Msg(c, "voice_waveform.label"))
-	row.Children(func() {
-		ui.Box(c).Size(w, 28).Shrink(0).Draw(func(p *ui.Painter, b ui.Rect) {
+	row := ui.Row().Style(s.Gap(u*2), s.Align(s.Center), s.NoShrink(true)).Role(ui.RoleMeter).Label(core.Msg("voice_waveform.label"))
+	return row.Children(func() {
+		box := ui.Box().Style(s.Size(w, 28), s.NoShrink(true))
+		box.Draw(func(p *ui.Painter, b ui.Rect) {
+			list := ui.Untrack(all.Get)
 			n := int((b.W + audioBarGap) / (audioBarWidth + audioBarGap))
 			cy := b.Y + b.H/2
 			for i := range n {
 				// The newest sample sits at the right edge.
-				j := len(levels) - n + i
+				j := len(list) - n + i
 				v := float32(0)
 				if j >= 0 {
-					v = levels[j]
+					v = list[j]
 				}
 				h := max(2, v*(b.H-4))
 				col := k.AccentText
@@ -67,12 +84,15 @@ func VoiceWaveform(c *ui.Context, levels []float32, opts VoiceWaveformOptions) u
 				p.Fill(ui.Rect{X: x, Y: cy - h/2, W: audioBarWidth, H: h}, col, 1)
 			}
 		})
-		if silent {
-			ui.Row(c).Gap(u).AlignItems(ui.Center).TextColor(k.Warning).Role(ui.RoleStatus).Children(func() {
-				ui.Icon(c, icons.Must("mic-off")).Size(14, 14)
-				ui.Text(c, core.Msg(c, "voice_waveform.silent")).FontSize(core.FontSize(c, theme.CaptionSize)).SingleLine()
+		ui.Effect(func() {
+			all.Get()
+			box.Repaint()
+		})
+		ui.Show(silent, func() {
+			ui.Row().Style(s.Gap(u), s.Align(s.Center), s.TextColor(k.Warning)).Role(ui.RoleStatus).Children(func() {
+				ui.Icon(icons.Must("mic-off")).Style(s.Size(14, 14))
+				ui.Text(core.Msg("voice_waveform.silent")).Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.SingleLine(true))
 			})
-		}
+		})
 	})
-	return row
 }

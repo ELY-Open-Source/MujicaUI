@@ -8,9 +8,13 @@
 
 ```go
 now := time.Date(2026, 10, 5, 14, 30, 0, 0, time.UTC)
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	finance.MarketStatus(c, finance.MarketOpen, finance.MarketStatusOptions{Market: "NYSE", Now: now, Next: now.Add(5 * time.Hour), NextPhase: finance.MarketAfterHours})
+view := func() {
+	core.Use(nil, func() {
+		finance.MarketStatus(func() finance.MarketPhase { return finance.MarketOpen }, finance.MarketStatusOptions{Market: "NYSE",
+			Now:       func() time.Time { return now },
+			Next:      func() time.Time { return now.Add(5 * time.Hour) },
+			NextPhase: func() finance.MarketPhase { return finance.MarketAfterHours }})
+	})
 }
 ui.Render(view, 960, 440, 1)
 ```

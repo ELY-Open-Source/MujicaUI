@@ -7,13 +7,15 @@
 ## 最小示例
 
 ```go
-indices := []finance.IndexQuote{{Name: "S&P 500", Price: 5751.07, Change: 51.13, ChangePercent: 0.9, Series: []float64{5700, 5730, 5720, 5751}}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := finance.MarketOverview(c, indices, finance.MarketOverviewOptions{Breadth: finance.MarketBreadth{Advancing: 2100, Declining: 1400, Unchanged: 300}})
-	if r.Chosen >= 0 {
-		fmt.Println(indices[r.Chosen].Name)
-	}
+indices := []finance.IndexQuote{{ID: "spx", Name: "S&P 500", Price: 5751.07, Change: 51.13, ChangePercent: 0.9}}
+view := func() {
+	core.Use(nil, func() {
+		finance.MarketOverview(indices, finance.MarketOverviewOptions{
+			Breadth: func() finance.MarketBreadth {
+			return finance.MarketBreadth{Advancing: 2100, Declining: 1400, Unchanged: 300}
+		},
+			OnChoose: func(id string) { fmt.Println(id) }})
+	})
 }
 ui.Render(view, 960, 440, 1)
 ```

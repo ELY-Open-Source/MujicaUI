@@ -8,16 +8,12 @@
 
 ```go
 loc := time.Local
-events := exampleEvents(loc)
-month := datetime.YearMonth{Year: 2026, Month: time.October}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := datetime.CalendarMonthView(c, &month, events, datetime.CalendarMonthViewOptions{Location: loc})
-	if ch, ok := r.Changed(); ok {
-		fmt.Println("move", ch.ID, "to", ch.Start)
-	}
+events := ui.NewSignalFunc(exampleEvents(loc), nil)
+month := ui.NewSignal(datetime.YearMonth{Year: 2026, Month: time.October})
+view := func() {
+	datetime.CalendarMonthView(month, events, datetime.CalendarMonthViewOptions{Location: loc,
+		OnEventChange: func(ch datetime.CalendarChange) { fmt.Println("move", ch.ID, "to", ch.Start) }})
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

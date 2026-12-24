@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package messaging
 
 import (
@@ -8,194 +6,197 @@ import (
 	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/icons"
 	"github.com/ELY-Open-Source/MujicaUI/input"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
 // EmojiPickerOptions configure an EmojiPicker.
 type EmojiPickerOptions struct {
 	// Recent stores up to 24 emoji, newest first.
-	Recent *[]string
+	Recent *ui.Signal[[]string]
 	// Tone stores the selected skin tone, from 0 through 5.
-	Tone     *int
-	Disabled bool
-}
-
-// EmojiResult exposes the element and this frame’s chosen emoji.
-type EmojiResult struct {
-	Element ui.Element
-	// Picked contains the chosen emoji, or an empty string.
-	Picked string
+	Tone *ui.Signal[int]
 }
 
 // emojiRecentMax is how many recent emoji are kept.
 const emojiRecentMax = 24
 
-type emojiState struct {
-	tab    int
-	query  string
-	recent bool
-}
-
-type emojiKey struct{}
-
 // EmojiPicker supports categories, search, history and skin tones.
-func EmojiPicker(c *ui.Context, opts EmojiPickerOptions) EmojiResult {
-	if opts.Tone != nil && (*opts.Tone < 0 || *opts.Tone >= len(emojiTones)) {
-		panic("mujica: EmojiPicker Tone outside 0..5")
+func EmojiPicker(onPick func(emoji string), opts EmojiPickerOptions) ui.Element {
+	if onPick == nil {
+		panic("mujica: EmojiPicker requires non-nil onPick")
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	tone := 0
-	if opts.Tone != nil {
-		tone = *opts.Tone
+	tone := func() int {
+		if opts.Tone == nil {
+			return 0
+		}
+		t := opts.Tone.Get()
+		if t < 0 || t >= len(emojiTones) {
+			panic("mujica: EmojiPicker Tone outside 0..5")
+		}
+		return t
 	}
-	var r EmojiResult
-	col := ui.Column(c).Width(8*36+u*4).Gap(u*2).Padding(u*2).Radius(theme.PopupRadius).Background(k.Surface).
-		Border(theme.BorderWidth, k.Border).Role(ui.RoleGroup).Label(core.Msg(c, "emoji_picker.label")).Disabled(opts.Disabled)
-	r.Element = col
-	recent := opts.Recent != nil && len(*opts.Recent) > 0
-	st := ui.Local(col, emojiKey{}, func() emojiState { return emojiState{recent: recent} })
-	if recent != st.recent {
-		if recent {
-			st.tab++
-		} else {
-			st.tab = max(0, st.tab-1)
+	ui.Untrack(tone)
+	k := core.Tokens()
+	u := core.Density().Unit()
+	col := ui.Column().Style(s.Width(8*36+u*4), s.Gap(u*2), s.Padding(u*2), s.Radius(theme.PopupRadius), s.Background(k.Surface),
+		s.BorderWidth(theme.BorderWidth), s.BorderColor(k.Border)).Role(ui.RoleGroup).Label(core.Msg("emoji_picker.label"))
+	recent := func() []string {
+		if opts.Recent == nil {
+			return nil
 		}
-		st.recent = recent
+		return opts.Recent.Get()
 	}
-	col.Children(func() {
-		input.TextInput(c, &st.query, input.TextInputOptions{Placeholder: core.Msg(c, "emoji_picker.search"), Label: core.Msg(c, "emoji_picker.search"),
-			Leading: func() { ui.Icon(c, icons.Must("search")).Size(14, 14).TextColor(k.TextMuted) }, Clearable: true})
-		if opts.Tone != nil {
-			emojiToneRow(c, k, opts.Tone)
+	hasRecent := func() bool { return len(recent()) > 0 }
+	tab, query := ui.NewSignal(0), ui.NewSignal("")
+	// The shown category stays as Recent comes and goes before it.
+	if opts.Recent != nil {
+		had := ui.Untrack(hasRecent)
+		ui.Watch(hasRecent, func(on, _ bool) {
+			switch {
+			case on && !had:
+				tab.Set(tab.Peek() + 1)
+			case had && !on:
+				tab.Set(max(0, tab.Peek()-1))
+			}
+			had = on
+		})
+	}
+	labels := map[string]string{}
+	for _, cat := range emojiCategories {
+		for _, e := range cat.emojis {
+			labels[e.name] = core.Msg("emoji_picker.name_" + strings.ReplaceAll(e.name, " ", "_"))
 		}
-		if strings.TrimSpace(st.query) == "" {
-			emojiTabs(c, k, &st.tab, recent)
+	}
+	label := func(e emoji) string {
+		if e.name == e.char {
+			return e.char
 		}
-		ui.Scroll(c).Height(36*5 + u*2).Children(func() {
-			grid := ui.Row(c).Wrap().FocusGroup(ui.Horizontal | ui.Vertical).Role(ui.RoleList)
-			grid.Children(func() {
-				for _, e := range emojiShown(c, st, opts.Recent, recent) {
-					if s := emojiCell(c, k, e, tone); s != "" && !col.IsDisabled() {
-						r.Picked = s
+		return labels[e.name]
+	}
+	searching := func() bool { return strings.TrimSpace(query.Get()) != "" }
+	shown := ui.NewMemoFunc(func() []emoji {
+		if q := strings.ToLower(strings.TrimSpace(query.Get())); q != "" {
+			var out []emoji
+			for _, cat := range emojiCategories {
+				for _, e := range cat.emojis {
+					if strings.Contains(e.name, q) || strings.Contains(label(e), q) {
+						out = append(out, e)
 					}
 				}
-			})
-		})
-	})
-	if r.Picked != "" {
-		if opts.Recent != nil {
-			rec := slices.DeleteFunc(slices.Clone(*opts.Recent), func(s string) bool { return s == r.Picked })
-			*opts.Recent = slices.Insert(rec, 0, r.Picked)[:min(emojiRecentMax, len(rec)+1)]
-		}
-		slog.Debug("mujica: emoji_picker pick", "emoji", r.Picked)
-	}
-	return r
-}
-
-func emojiShown(c *ui.Context, st *emojiState, recentList *[]string, recent bool) []emoji {
-	if q := strings.ToLower(strings.TrimSpace(st.query)); q != "" {
-		var out []emoji
-		for _, cat := range emojiCategories {
-			for _, e := range cat.emojis {
-				if strings.Contains(e.name, q) || strings.Contains(emojiLabel(c, e), q) {
-					out = append(out, e)
-				}
-			}
-		}
-		if len(out) == 0 {
-			ui.Text(c, core.Msg(c, "emoji_picker.none")).TextColor(core.Tokens(c).TextMuted).Padding(core.Density(c).Unit() * 2)
-		}
-		return out
-	}
-	tab := st.tab
-	if recent {
-		if tab == 0 {
-			out := make([]emoji, len(*recentList))
-			for i, s := range *recentList {
-				out[i] = emoji{char: s, name: s}
 			}
 			return out
 		}
-		tab--
+		at := tab.Get()
+		if list := recent(); len(list) > 0 {
+			if at == 0 {
+				core.Unique(list, func(v string) string { return v }, "mujica: EmojiPicker")
+				out := make([]emoji, len(list))
+				for i, v := range list {
+					out[i] = emoji{char: v, name: v}
+				}
+				return out
+			}
+			at--
+		}
+		return emojiCategories[max(0, min(at, len(emojiCategories)-1))].emojis
+	}, slices.Equal[[]emoji])
+	pick := func(v string) {
+		if opts.Recent != nil {
+			old := opts.Recent.Peek()
+			rec := slices.DeleteFunc(slices.Clone(old), func(x string) bool { return x == v })
+			next := slices.Insert(rec, 0, v)[:min(emojiRecentMax, len(rec)+1)]
+			if !slices.Equal(old, next) {
+				opts.Recent.Set(next)
+				col.SetChanged()
+			}
+		}
+		slog.Debug("mujica: emoji_picker pick", "emoji", v)
+		onPick(v)
 	}
-	return emojiCategories[min(tab, len(emojiCategories)-1)].emojis
+	return col.Children(func() {
+		search := core.Msg("emoji_picker.search")
+		input.TextInput(query, input.TextInputOptions{Placeholder: search, Label: search, Clearable: true,
+			Leading: func() { ui.Icon(icons.Must("search")).Style(s.Size(14, 14), s.TextColor(k.TextMuted)) }})
+		if opts.Tone != nil {
+			emojiToneRow(k, opts.Tone, col)
+		}
+		ui.Show(func() bool { return !searching() }, func() { emojiTabs(k, tab, hasRecent) })
+		ui.ScrollView().Style(s.Height(36*5 + u*2)).Children(func() {
+			ui.Row().Style(s.Wrap(true)).FocusGroup(ui.Horizontal | ui.Vertical).Role(ui.RoleList).Children(func() {
+				none := core.Msg("emoji_picker.none")
+				ui.Show(func() bool { return searching() && len(shown.Get()) == 0 }, func() {
+					ui.Text(none).Style(s.TextColor(k.TextMuted), s.Padding(u*2))
+				})
+				ui.For(shown, func(e emoji) string { return e.char }, func(e emoji) {
+					emojiCell(k, label(e), func() string { return emojiToned(e, tone()) }, pick)
+				})
+			})
+		})
+	})
 }
 
 // emojiTabs picks a category; Recent leads when there is history.
-func emojiTabs(c *ui.Context, k theme.Tokens, tab *int, recent bool) {
+func emojiTabs(k theme.Tokens, tab *ui.Signal[int], hasRecent func() bool) {
 	type tabItem struct{ face, key string }
-	var tabs []tabItem
-	if recent {
-		tabs = append(tabs, tabItem{"🕘", "emoji_picker.recent"})
-	}
-	for _, cat := range emojiCategories {
-		tabs = append(tabs, tabItem{cat.icon, cat.key})
-	}
-	*tab = min(*tab, len(tabs)-1)
-	ui.Row(c).FocusGroup(ui.Horizontal).Role(ui.RoleTabList).BorderWidth(0, 0, 1, 0).BorderColor(k.Border).Children(func() {
-		for i, t := range tabs {
-			b := ui.ButtonBase(c.Key(t.key)).Size(32, 32).Radius(theme.ControlRadius).Role(ui.RoleTab).Label(core.Msg(c, t.key)).
-				Selected(i == *tab).Background(ui.Transparent).Tooltip(core.Msg(c, t.key))
-			internal.Ring(b, k.Focus, theme.ControlRadius)
-			switch {
-			case i == *tab:
-				b.Background(k.Selection).BorderWidth(0, 0, 2, 0).BorderColor(k.AccentText)
-			case b.Hovered():
-				b.Background(k.SurfaceHover)
+	ui.Row().Style(s.BorderWidth(0, 0, 1, 0), s.BorderColor(k.Border)).FocusGroup(ui.Horizontal).Role(ui.RoleTabList).Children(func() {
+		ui.DynamicOn(hasRecent, func(recent bool) {
+			var tabs []tabItem
+			if recent {
+				tabs = append(tabs, tabItem{"🕘", "emoji_picker.recent"})
 			}
-			b.Children(func() { ui.Text(c, t.face).FontSize(core.FontSize(c, 16)) })
-			if b.Clicked() && !b.IsDisabled() {
-				*tab = i
+			for _, cat := range emojiCategories {
+				tabs = append(tabs, tabItem{cat.icon, cat.key})
 			}
-		}
+			for i, t := range tabs {
+				on := func() bool { return i == min(tab.Get(), len(tabs)-1) }
+				name := core.Msg(t.key)
+				b := ui.ButtonBase().OnClick(func() { tab.Set(i) })
+				b.Style(s.Size(32, 32), s.Radius(theme.ControlRadius), s.Background(s.Transparent),
+					s.When(func() bool { return !on() }, s.Hover(s.Background(k.SurfaceHover))),
+					s.When(on, s.BorderWidth(0, 0, 2, 0), s.BorderColor(k.AccentText)),
+					s.Checked(s.Background(k.Selection), s.TextColor(k.Text))).
+					Role(ui.RoleTab).Label(name).Selected(on).Tooltip(name)
+				b.Children(func() { ui.Text(t.face).Style(s.FontSize(core.FontSize(16))) })
+			}
+		})
 	})
 }
 
-func emojiToneRow(c *ui.Context, k theme.Tokens, tone *int) {
-	ui.Row(c).Gap(2).AlignItems(ui.Center).FocusGroup(ui.Horizontal).Role(ui.RoleRadioGroup).Label(core.Msg(c, "emoji_picker.tone")).Children(func() {
-		ui.Text(c, core.Msg(c, "emoji_picker.tone")).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted).Margin(0, 6, 0, 0)
+func emojiToneRow(k theme.Tokens, tone *ui.Signal[int], root ui.Element) {
+	title, each := core.Msg("emoji_picker.tone"), core.Msg("emoji_picker.toneN")
+	ui.Row().Style(s.Gap(2), s.Align(s.Center)).FocusGroup(ui.Horizontal).Role(ui.RoleRadioGroup).Label(title).Children(func() {
+		ui.Text(title).Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(k.TextMuted), s.Margin(0, 6, 0, 0))
 		for i := range emojiTones {
-			b := ui.ButtonBase(c.Key(i)).Size(theme.MinHitSize, theme.MinHitSize).Radius(theme.ControlRadius).Role(ui.RoleRadio).
-				Label(fmt.Sprintf(core.Msg(c, "emoji_picker.toneN"), i)).Selected(i == *tone).Background(ui.Transparent)
-			internal.Ring(b, k.Focus, theme.ControlRadius)
-			if i == *tone {
-				b.Background(k.Selection).Border(theme.BorderWidth, k.AccentText)
-			} else if b.Hovered() {
-				b.Background(k.SurfaceHover)
-			}
-			b.Children(func() { ui.Text(c, emojiToned(emoji{char: "👋", toned: true}, i)).FontSize(core.FontSize(c, 15)) })
-			if b.Clicked() && !b.IsDisabled() {
-				*tone = i
+			on := func() bool { return tone.Get() == i }
+			b := ui.ButtonBase().OnClick(func() {
+				if tone.Peek() == i {
+					return
+				}
+				tone.Set(i)
 				slog.Debug("mujica: emoji_picker tone", "tone", i)
-			}
+				root.SetChanged()
+			})
+			b.Style(s.Size(theme.MinHitSize), s.Radius(theme.ControlRadius), s.Background(s.Transparent),
+				s.When(func() bool { return !on() }, s.Hover(s.Background(k.SurfaceHover))),
+				s.When(on, s.BorderWidth(theme.BorderWidth), s.BorderColor(k.AccentText)),
+				s.Checked(s.Background(k.Selection), s.TextColor(k.Text))).
+				Role(ui.RoleRadio).Label(fmt.Sprintf(each, i)).Selected(on)
+			b.Children(func() {
+				ui.Text(emojiToned(emoji{char: "👋", toned: true}, i)).Style(s.FontSize(core.FontSize(15)))
+			})
 		}
 	})
 }
 
-func emojiCell(c *ui.Context, k theme.Tokens, e emoji, tone int) string {
-	s := emojiToned(e, tone)
-	b := ui.ButtonBase(c.Key(e.char)).Size(36, 36).Radius(theme.ControlRadius).Label(emojiLabel(c, e)).Tooltip(emojiLabel(c, e)).Transition(core.ColorFade)
-	internal.Ring(b, k.Focus, theme.ControlRadius)
-	if b.Hovered() || b.Focused() {
-		b.Background(k.SurfaceHover)
-	}
-	b.Children(func() { ui.Text(c, s).FontSize(core.FontSize(c, 20)) })
-	if b.Clicked() {
-		return s
-	}
-	return ""
-}
-
-func emojiLabel(c *ui.Context, e emoji) string {
-	if e.name == e.char {
-		return e.char
-	}
-	return core.Msg(c, "emoji_picker.name_"+strings.ReplaceAll(e.name, " ", "_"))
+func emojiCell(k theme.Tokens, name string, face func() string, pick func(string)) {
+	b := ui.ButtonBase().OnClick(func() { pick(ui.Untrack(face)) })
+	b.Style(s.Size(36, 36), s.Radius(theme.ControlRadius), s.Hover(s.Background(k.SurfaceHover)),
+		s.When(b.Focused, s.Background(k.SurfaceHover)), core.ColorFade).Label(name).Tooltip(name)
+	b.Children(func() { ui.Text(face).Style(s.FontSize(core.FontSize(20))) })
 }

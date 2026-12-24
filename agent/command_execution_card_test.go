@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package agent
 
 import (
@@ -8,25 +6,22 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
-func cmdTester(run *CommandRun, opts CommandExecutionCardOptions, aborts *int) *ui.Tester {
-	opts.Still = true
-	return ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if CommandExecutionCard(c, *run, opts).Changed() {
-			*aborts++
-		}
-	}, 600, 420)
+func cmdTester(run *ui.Signal[CommandRun], aborts *int, disabled bool) *ui.Tester {
+	opts := CommandExecutionCardOptions{Still: true, OnAbort: func() { *aborts++ }}
+	return ui.NewTester(view(func() {
+		CommandExecutionCard(run.Get, opts).Disabled(disabled)
+	}), 600, 420)
 }
 
 func TestCommandExecutionCardRunningAbortAndFinish(t *testing.T) {
 	run := CommandRun{Command: "go test ./...", Dir: "~/court", Running: true, Output: "\x1b[32mok\x1b[0m  court\n"}
 	aborts := 0
-	tt := cmdTester(&run, CommandExecutionCardOptions{}, &aborts)
+	sig := ui.NewSignal(run)
+	tt := cmdTester(sig, &aborts, false)
 	for _, s := range []string{"go test ./...", "~/court", "ok", "  court", "Running"} {
 		if !tt.HasText(s) {
 			t.Fatalf("missing %q in %q", s, tt.Texts())
@@ -41,6 +36,7 @@ func TestCommandExecutionCardRunningAbortAndFinish(t *testing.T) {
 	}
 	run.Output += "FAIL  ledger\n"
 	run.Running, run.ExitCode, run.Duration = false, 1, 3200*time.Millisecond
+	sig.Set(run)
 	tt.Frame()
 	if !tt.HasText("FAIL  ledger") || !tt.HasText("Exit 1") || !tt.HasText("3.2 s") || tt.HasText("Abort") {
 		t.Fatalf("finished: %q", tt.Texts())
@@ -66,7 +62,7 @@ func TestCommandExecutionCardAnsiAcrossLinesAndReset(t *testing.T) {
 func TestCommandExecutionCardDisabledAndEmpty(t *testing.T) {
 	run := CommandRun{Command: "sleep 10", Running: true}
 	aborts := 0
-	tt := cmdTester(&run, CommandExecutionCardOptions{Disabled: true}, &aborts)
+	tt := cmdTester(ui.NewSignal(run), &aborts, true)
 	_ = tt.Click("Abort")
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyEnter)
@@ -82,7 +78,7 @@ func TestCommandExecutionCardLargeOutputVirtualized(t *testing.T) {
 	}
 	run := CommandRun{Command: "yes", Output: b.String()}
 	n := 0
-	tt := cmdTester(&run, CommandExecutionCardOptions{}, &n)
+	tt := cmdTester(ui.NewSignal(run), &n, false)
 	if got := len(tt.Texts()); got > 200 {
 		t.Fatalf("%d texts built for 100000 lines", got)
 	}
@@ -92,11 +88,11 @@ func TestCommandExecutionCardLargeOutputVirtualized(t *testing.T) {
 }
 
 func TestCommandExecutionCardSnapshot(t *testing.T) {
-	snapshot(t, "command_execution_card", 560, 300, func(c *ui.Context) {
+	snapshot(t, "command_execution_card", 560, 300, func() {
 		run := CommandRun{Command: "go test ./court/...", Dir: "~/projects/court", ExitCode: 1, Duration: 4200 * time.Millisecond,
 			Output: "\x1b[32mok\x1b[0m   court/guests  0.21s\n\x1b[1;31mFAIL\x1b[0m court/ledger  0.08s\n    ledger_test.go:14: want 42 guests, got 40\n\x1b[33mwarning:\x1b[0m 1 test skipped\n"}
-		ui.Column(c).Padding(16).Children(func() {
-			CommandExecutionCard(c, run, CommandExecutionCardOptions{Height: 140})
+		ui.Column().Style(s.Padding(16)).Children(func() {
+			CommandExecutionCard(func() CommandRun { return run }, CommandExecutionCardOptions{Height: 140})
 		})
 	})
 }

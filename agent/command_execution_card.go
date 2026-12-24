@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package agent
 
 import (
@@ -8,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -31,9 +30,10 @@ type CommandRun struct {
 // CommandExecutionCardOptions configure a CommandExecutionCard.
 type CommandExecutionCardOptions struct {
 	// Height of the output well; 240 DIPs when zero.
-	Height   float32
-	Disabled bool
-	Still    bool
+	Height float32
+	Still  bool
+	// OnAbort hears the request to abort a running command.
+	OnAbort func()
 }
 
 // commandOutput keeps parsed lines; appends parse only new lines.
@@ -41,7 +41,6 @@ type commandOutput struct {
 	src   string
 	lines [][]internal.AnsiSpan
 	style internal.AnsiStyle
-	list  ui.ListState
 }
 
 func (o *commandOutput) update(out string) {
@@ -60,10 +59,10 @@ func (o *commandOutput) update(out string) {
 	o.src = out
 }
 
-// CommandExecutionCard shows a command run; Changed requests an abort.
-func CommandExecutionCard(c *ui.Context, run CommandRun, opts CommandExecutionCardOptions) core.ChoiceResult {
-	if run.Command == "" {
-		panic("mujica: CommandExecutionCard needs a Command")
+// CommandExecutionCard shows a command run.
+func CommandExecutionCard(run func() CommandRun, opts CommandExecutionCardOptions) ui.Element {
+	if run == nil {
+		panic("mujica: CommandExecutionCard requires non-nil run")
 	}
 	if opts.Height < 0 {
 		panic("mujica: CommandExecutionCard Height is negative")
@@ -72,61 +71,84 @@ func CommandExecutionCard(c *ui.Context, run CommandRun, opts CommandExecutionCa
 	if h == 0 {
 		h = 240
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	var r core.ChoiceResult
-	r.Element = AgentCard(c).Disabled(opts.Disabled).Label(run.Command)
-	out := ui.Local(r.Element, "mujica.cmd.output", func() *commandOutput { return &commandOutput{} })
-	o := *out
-	o.list.FollowEnd = true
-	o.update(run.Output)
-	r.Element.Children(func() {
-		ui.Row(c).Gap(u * 2).AlignItems(ui.Center).MinHeight(theme.MinHitSize).Children(func() {
-			ui.Text(c, "$").Font(theme.MonoFont).TextColor(k.TextMuted).Shrink(0)
-			ui.Text(c, run.Command).Font(theme.MonoFont).FontWeight(600).Grow(1).Shrink(1).Selectable()
-			if run.Running {
-				agentMark(c, AgentRunning, 16, opts.Still)
-				AgentCaption(c, core.Msg(c, "agent_status.running"))
-				locked := r.Element.IsDisabled()
-				if input.Button(c, core.Msg(c, "command_execution_card.abort"), input.ButtonOptions{Variant: input.Outline, Disabled: locked}).Clicked() && !locked {
-					r = core.NewChoiceResult(r.Element, true)
-				}
-				return
-			}
-			commandExit(c, run.ExitCode)
-			AgentCaption(c, AgentDuration(run.Duration))
-		})
-		if run.Dir != "" {
-			ui.Row(c).Gap(u * 1.5).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, icons.Must("folder")).Size(14, 14).TextColor(k.TextMuted)
-				AgentCaption(c, run.Dir).Font(theme.MonoFont)
-			})
+	now := ui.NewMemo(func() CommandRun {
+		v := run()
+		if v.Command == "" {
+			panic("mujica: CommandExecutionCard needs a Command")
 		}
-		well := ui.List(c, &o.list, len(o.lines), func(i int) {
-			ui.RichText(c, agentAnsiSpans(k, o.lines[i])...)
+		return v
+	})
+	o := &commandOutput{}
+	lines := ui.NewMemoFunc(func() [][]internal.AnsiSpan {
+		o.update(now.Get().Output)
+		return o.lines
+	}, nil)
+	places := func() []int {
+		out := make([]int, len(lines.Get()))
+		for i := range out {
+			out[i] = i
+		}
+		return out
+	}
+	k := core.Tokens()
+	u := core.Density().Unit()
+	command := func() string { return now.Get().Command }
+	root := AgentCard().Label(command)
+	return root.Children(func() {
+		ui.Row().Style(s.Gap(u*2), s.Align(s.Center), s.MinHeight(theme.MinHitSize)).Children(func() {
+			ui.Text("$").Style(s.Font(theme.MonoFont), s.TextColor(k.TextMuted), s.NoShrink(true))
+			ui.Text(command).Style(s.Font(theme.MonoFont), s.FontWeight(600), s.Grow(1), s.Shrink(1)).Selectable()
+			ui.Show(func() bool { return now.Get().Running }, func() {
+				agentFixed(AgentRunning, 16, opts.Still)
+				AgentCaption(core.Msg("agent_status.running"))
+				input.Button(core.Msg("command_execution_card.abort"), func() {
+					slog.Debug("mujica: command_execution_card abort", "command", now.Peek().Command)
+					if opts.OnAbort != nil {
+						opts.OnAbort()
+					}
+				}, input.ButtonOptions{Variant: agentVariant(input.Outline)})
+			}, func() {
+				commandExit(func() int { return now.Get().ExitCode })
+				AgentCaption(func() string { return AgentDuration(now.Get().Duration) })
+			})
 		})
-		agentWell(c, well, h).Height(h).Label(core.Msg(c, "command_execution_card.output")).Children(func() {
-			if len(o.lines) == 0 {
-				AgentCaption(c, core.Msg(c, "command_execution_card.no_output"))
-			}
+		ui.Show(func() bool { return now.Get().Dir != "" }, func() {
+			ui.Row().Style(s.Gap(u*1.5), s.Align(s.Center)).Children(func() {
+				ui.Icon(icons.Must("folder")).Style(s.Size(14, 14), s.TextColor(k.TextMuted))
+				AgentCaption(func() string { return now.Get().Dir }).Style(s.Font(theme.MonoFont))
+			})
+		})
+		ui.Column().Style(agentWell(h), s.Height(h)).Label(core.Msg("command_execution_card.output")).Children(func() {
+			ui.Show(func() bool { return len(lines.Get()) == 0 }, func() {
+				AgentCaption(core.Msg("command_execution_card.no_output"))
+			})
+			ui.List(places, func(i int) int { return i }, func(i int, _ ui.ListRow) {
+				ui.RichText(func() {
+					ui.Spans(func() []ui.Span {
+						all := lines.Get()
+						if i >= len(all) {
+							return nil
+						}
+						return agentAnsiSpans(k, all[i])
+					})
+				})
+			}).FollowEnd().Style(s.Grow(1)).Label(core.Msg("command_execution_card.output")).Element.Focusable().FocusRingOffset(-2)
 		})
 	})
-	if r.Changed() {
-		slog.Debug("mujica: command_execution_card abort", "command", run.Command)
-	}
-	return r
 }
 
 // commandExit shows the exit code by icon and word.
-func commandExit(c *ui.Context, code int) {
-	k := core.Tokens(c)
-	tone, icon := k.Success, "circle-check"
-	if code != 0 {
-		tone, icon = k.Danger, "circle-x"
-	}
-	ui.Row(c).Gap(core.Density(c).Unit()).AlignItems(ui.Center).Shrink(0).Children(func() {
-		ui.Icon(c, icons.Must(icon)).Size(14, 14).TextColor(tone)
-		ui.Text(c, fmt.Sprintf(core.Msg(c, "command_execution_card.exit"), code)).TextColor(tone).
-			FontSize(core.FontSize(c, theme.CaptionSize+1)).SingleLine()
+func commandExit(code func() int) {
+	k := core.Tokens()
+	format := core.Msg("command_execution_card.exit")
+	ui.Row().Style(s.Gap(core.Density().Unit()), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+		ui.DynamicOn(code, func(v int) {
+			tone, icon := k.Success, "circle-check"
+			if v != 0 {
+				tone, icon = k.Danger, "circle-x"
+			}
+			ui.Icon(icons.Must(icon)).Style(s.Size(14, 14), s.TextColor(tone))
+			ui.Text(fmt.Sprintf(format, v)).Style(s.TextColor(tone), s.FontSize(core.FontSize(theme.CaptionSize+1)), s.SingleLine(true))
+		})
 	})
 }

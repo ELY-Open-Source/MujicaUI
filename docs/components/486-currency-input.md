@@ -7,10 +7,11 @@
 ## 最小示例
 
 ```go
-cents := int64(123450)
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	input.CurrencyInput(c, &cents, input.CurrencyInputOptions{Symbol: "$", Label: "Price"})
+cents := ui.NewSignal(int64(123450))
+view := func() {
+	core.Use(nil, func() {
+		input.CurrencyInput(cents, input.CurrencyInputOptions{Symbol: "$", Label: "Price"})
+	})
 }
 ```
 

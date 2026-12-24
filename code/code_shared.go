@@ -1,14 +1,12 @@
-//go:build mujica_old
-
 package code
 
 import (
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
-	"github.com/ELY-Open-Source/MujicaUI/data"
 	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
@@ -16,23 +14,23 @@ import (
 // CodeSize is the design size of code and terminal text.
 const CodeSize float32 = 13
 
-// codeFont is the scaled monospace code font.
-func codeFont(c *ui.Context) ui.Font {
-	return ui.Font{Family: theme.MonoFont, Size: core.FontSize(c, CodeSize)}
+// codeText is the look of scaled monospace code.
+func codeText() s.Attr {
+	return s.Of(s.Font(theme.MonoFont), s.FontSize(core.FontSize(CodeSize)))
 }
 
 // CodeMono is a single-line monospace text.
-func CodeMono(c *ui.Context, s string) ui.Element {
-	return ui.Text(c, s).Font(theme.MonoFont).FontSize(core.FontSize(c, CodeSize)).SingleLine()
+func CodeMono[V ui.StringValue](v V) ui.Element {
+	return ui.Text(v).Style(codeText(), s.SingleLine(true))
 }
 
 // CodeCaption is muted caption text.
-func CodeCaption(c *ui.Context, s string) ui.Element {
-	return ui.Text(c, s).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(core.Tokens(c).TextMuted).SingleLine()
+func CodeCaption[V ui.StringValue](v V) ui.Element {
+	return ui.Text(v).Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(core.Tokens().TextMuted), s.SingleLine(true))
 }
 
 // CodeTokenColor colors a syntax token kind.
-func CodeTokenColor(k theme.Tokens, kind internal.TokenKind) ui.Color {
+func CodeTokenColor(k theme.Tokens, kind internal.TokenKind) s.Color {
 	switch kind {
 	case internal.TokKeyword:
 		return k.AccentText
@@ -48,56 +46,62 @@ func CodeTokenColor(k theme.Tokens, kind internal.TokenKind) ui.Color {
 	return k.Text
 }
 
-// codeAnsiColor maps a terminal color onto the theme.
-func codeAnsiColor(k theme.Tokens, a internal.AnsiColor) ui.Color {
-	switch a.Kind {
-	case internal.AnsiRGB:
-		return ui.RGB(a.R, a.G, a.B)
-	case internal.AnsiIndexed:
-		if a.Index < 16 {
-			base := [8]ui.Color{k.TextMuted, k.Danger, k.Success, k.Warning, k.Info, k.AccentText, k.Info.Mix(k.Success, 0.5), k.Text}
-			return base[a.Index%8]
+// codeAnsiColor maps a terminal color onto the theme; the zero color is the default.
+func codeAnsiColor(k theme.Tokens, a internal.AnsiColor) s.Color {
+	if a.Kind == internal.AnsiIndexed && a.Index < 16 {
+		// The mix reads channels, so it takes the resolved colors.
+		base := [8]s.Color{k.TextMuted, k.Danger, k.Success, k.Warning, k.Info, k.AccentText, {}, k.Text}
+		if a.Index%8 == 6 {
+			res := core.Resolved()
+			return res.Info.Mix(res.Success, 0.5)
 		}
-		if a.Index >= 232 {
-			v := uint8(8 + 10*int(a.Index-232))
-			return ui.RGB(v, v, v)
-		}
-		i := int(a.Index) - 16
-		step := func(n int) uint8 {
-			if n == 0 {
-				return 0
-			}
-			return uint8(55 + 40*n)
-		}
-		return ui.RGB(step(i/36), step(i/6%6), step(i%6))
+		return base[a.Index%8]
 	}
-	return ui.Color{}
+	col, _ := internal.AnsiResolve(a)
+	return col
 }
 
-// CodeAnsiSpans turns ANSI text into themed spans.
-func CodeAnsiSpans(c *ui.Context, line string) []ui.Span {
-	k := core.Tokens(c)
+// CodeAnsiSpans turns ANSI text into themed spans; a binding that calls it follows light and dark.
+func CodeAnsiSpans(line string) []ui.Span {
+	k := core.Tokens()
 	parts, _ := internal.ParseAnsi(line, internal.AnsiStyle{})
 	spans := make([]ui.Span, 0, len(parts))
 	for _, p := range parts {
-		s := ui.Span{Text: p.Text, Color: codeAnsiColor(k, p.Style.FG), Underline: p.Style.Underline, Strikethrough: p.Style.Strike, Italic: p.Style.Italic}
+		var look []s.Attr
+		if p.Style.FG.Kind != (internal.AnsiColor{}).Kind {
+			look = append(look, s.TextColor(codeAnsiColor(k, p.Style.FG)))
+		}
+		if p.Style.BG.Kind != (internal.AnsiColor{}).Kind {
+			look = append(look, s.Background(codeAnsiColor(k, p.Style.BG).Alpha(0.3)))
+		}
+		if p.Style.Underline {
+			look = append(look, s.Underline(true))
+		}
+		if p.Style.Strike {
+			look = append(look, s.Strikethrough(true))
+		}
+		if p.Style.Italic {
+			look = append(look, s.Italic(true))
+		}
 		if p.Style.Bold {
-			s.Weight = 700
+			look = append(look, s.FontWeight(700))
 		}
-		if bg := codeAnsiColor(k, p.Style.BG); bg.A > 0 {
-			s.Background = bg.Alpha(0.3)
-		}
-		spans = append(spans, s)
+		spans = append(spans, ui.Span{Text: p.Text, Style: s.Of(look...)})
 	}
 	return spans
 }
 
+// codeMatchLook marks a query match.
+func codeMatchLook() s.Attr {
+	k := core.Tokens()
+	return s.Of(s.Background(k.Selection), s.Underline(true), s.DecorationColor(k.AccentText), s.FontWeight(600))
+}
+
 // CodeMatchSpans marks each query match in text.
-func CodeMatchSpans(c *ui.Context, text, query string) []ui.Span {
+func CodeMatchSpans(text, query string) []ui.Span {
 	if query == "" {
 		return []ui.Span{{Text: text}}
 	}
-	k := core.Tokens(c)
 	lower, q := strings.ToLower(text), strings.ToLower(query)
 	var spans []ui.Span
 	for {
@@ -108,7 +112,7 @@ func CodeMatchSpans(c *ui.Context, text, query string) []ui.Span {
 		if i > 0 {
 			spans = append(spans, ui.Span{Text: text[:i]})
 		}
-		spans = append(spans, ui.Span{Text: text[i : i+len(q)], Background: k.Selection, Underline: true, DecorationColor: k.AccentText, Weight: 600})
+		spans = append(spans, ui.Span{Text: text[i : i+len(q)], Style: codeMatchLook()})
 		text, lower = text[i+len(q):], lower[i+len(q):]
 	}
 	if text != "" {
@@ -118,55 +122,87 @@ func CodeMatchSpans(c *ui.Context, text, query string) []ui.Span {
 }
 
 // CodePanel is a framed surface holding a code tool.
-func CodePanel(c *ui.Context) ui.Element {
-	k := core.Tokens(c)
-	return ui.Column(c).MinHeight(0).Background(k.Surface).Border(theme.BorderWidth, k.Border).Radius(theme.ControlRadius).Clip()
+func CodePanel() ui.Element {
+	k := core.Tokens()
+	return ui.Column().Style(s.MinHeight(0), s.Background(k.Surface), s.BorderWidth(theme.BorderWidth), s.BorderColor(k.Border),
+		s.Radius(theme.ControlRadius), s.Overflow(s.Clip))
 }
 
 // CodeHeader is a panel's top strip of tools.
-func CodeHeader(c *ui.Context, fn func()) ui.Element {
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	return ui.Row(c).Shrink(0).MinHeight(theme.MinHitSize+2*u).Padding(u, u*2).Gap(u*2).AlignItems(ui.Center).
-		BorderWidth(0, 0, theme.BorderWidth, 0).BorderColor(k.Border).Children(fn)
+func CodeHeader(fn func()) ui.Element {
+	k := core.Tokens()
+	u := core.Density().Unit()
+	return ui.Row().Style(s.NoShrink(true), s.MinHeight(theme.MinHitSize+2*u), s.Padding(u, u*2), s.Gap(u*2), s.Align(s.Center),
+		s.BorderWidth(0, 0, theme.BorderWidth, 0), s.BorderColor(k.Border)).Children(fn)
 }
 
-// CodeSelectMark draws a chosen row's diamond.
-func CodeSelectMark(c *ui.Context, on bool) {
-	k := core.Tokens(c)
-	ui.Box(c).Size(8, 8).Shrink(0).Role(ui.RoleNone).Draw(func(p *ui.Painter, r ui.Rect) {
-		if on {
-			p.FillPath(internal.Diamond(internal.Snap(p, r.X+r.W/2), internal.Snap(p, r.Y+r.H/2), r.W), k.AccentText)
+// CodeSelectMark draws a diamond while on, which follows.
+func CodeSelectMark(on func() bool) {
+	k := core.Tokens()
+	shown := ui.NewMemo(on)
+	mark := ui.Box().Style(s.Size(8, 8), s.NoShrink(true)).Role(ui.RoleNone)
+	mark.Draw(func(p *ui.Painter, r ui.Rect) {
+		if shown.Peek() {
+			p.FillPath(internal.Diamond(r.X+r.W/2, r.Y+r.H/2, r.W), k.AccentText)
 		}
 	})
+	ui.Effect(func() {
+		shown.Get()
+		mark.Repaint()
+	})
 }
 
-// CodeRows builds a growing virtual list with marks.
-func CodeRows(c *ui.Context, s *ui.ListState, n int, row func(i int)) ui.Element {
-	d := core.Density(c)
-	restore := data.DataSelectTheme(c, 0)
-	defer restore()
-	e := ui.List(c, s, n, func(i int) {
-		ui.Row(c).MinHeight(d.ControlHeight()).Padding(0, d.Unit()*2).Gap(d.Unit() * 2).AlignItems(ui.Center).Children(func() {
-			CodeSelectMark(c, s.Selected != nil && *s.Selected == i)
-			row(i)
+// CodeRows builds a growing virtual list with marks over items; chosen holds the chosen row's key.
+func CodeRows[T any, K comparable, V ui.ListValue[T]](items V, key func(T) K, chosen *ui.Signal[K], row func(item T)) *ui.ListElement[T, K] {
+	d := core.Density()
+	k := core.Tokens()
+	list := ui.List(items, key, func(it T, _ ui.ListRow) {
+		id := key(it)
+		ui.Row().Style(s.MinHeight(d.ControlHeight()), s.Padding(0, d.Unit()*2), s.Gap(d.Unit()*2), s.Align(s.Center)).Children(func() {
+			CodeSelectMark(func() bool { return chosen.Get() == id })
+			row(it)
 		})
 	})
-	k := core.Tokens(c)
-	internal.Ring(e, k.Focus, theme.ControlRadius)
-	return e.Grow(1).MinHeight(d.ControlHeight() * 3)
+	list.Select(chosen).SelectionColor(k.Selection).Style(s.Grow(1), s.MinHeight(d.ControlHeight()*3))
+	return list
 }
 
 // CodeBadge is a kind letter in a framed square.
-func CodeBadge(c *ui.Context, letter string, col ui.Color) {
-	ui.Box(c).Size(18, 18).Shrink(0).Center().Radius(theme.ControlRadius).Border(theme.BorderWidth, col).
-		Role(ui.RoleNone).Children(func() {
-		ui.Text(c, letter).Font(theme.MonoFont).FontSize(core.FontSize(c, 11)).FontWeight(700).TextColor(col)
+func CodeBadge(letter string, col s.Color) {
+	ui.Box().Style(s.Size(18, 18), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Radius(theme.ControlRadius),
+		s.BorderWidth(theme.BorderWidth), s.BorderColor(col)).Role(ui.RoleNone).Children(func() {
+		ui.Text(letter).Style(s.Font(theme.MonoFont), s.FontSize(core.FontSize(11)), s.FontWeight(700), s.TextColor(col))
 	})
 }
 
-// codeTextWidth returns the width of s in the code font.
-func codeTextWidth(c *ui.Context, s string) float32 {
-	w, _ := c.MeasureText(0, ui.Span{Text: s, Font: theme.MonoFont, Size: core.FontSize(c, CodeSize)})
-	return w
+// codeTextWidth returns the width of text in the code font.
+func codeTextWidth(text string) float32 {
+	return ui.ShapeText(text, codeText(), 0).Width
+}
+
+// codeIndexes counts 0 to n-1, the items of a list over lines that have no identity.
+func codeIndexes(n int) []int {
+	out := make([]int, n)
+	for i := range out {
+		out[i] = i
+	}
+	return out
+}
+
+// codeFollow keeps the newest row in view while follow is on; rows follows the row count.
+func codeFollow[T any, K comparable](list *ui.ListElement[T, K], follow *ui.Signal[bool], rows func() int) {
+	if follow.Peek() {
+		list.FollowEnd()
+	}
+	ui.Watch(follow.Get, func(on, was bool) {
+		if on && !was {
+			list.FollowEnd()
+			list.ScrollToEnd()
+		}
+	})
+	ui.Watch(rows, func(int, int) {
+		if !follow.Peek() {
+			list.HoldPlace()
+		}
+	})
 }

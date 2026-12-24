@@ -1,14 +1,23 @@
-//go:build mujica_old
-
 package git
 
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
+
+func num(n int) func() int { return func() int { return n } }
+
+func TestDiffStatFollows(t *testing.T) {
+	added := ui.NewSignal(1)
+	tt := show(t, 300, 60, func() { DiffStat(added.Get, num(3), DiffStatOptions{}) })
+	added.Set(40)
+	tt.Frame()
+	if _, ok := tt.Find("40 additions, 3 deletions"); !ok || !tt.HasText("+40") {
+		t.Fatalf("texts %q", tt.Texts())
+	}
+}
 
 func TestDiffStatBlocks(t *testing.T) {
 	for _, tc := range []struct{ a, d, n, plus, minus int }{
@@ -28,10 +37,9 @@ func TestDiffStatBlocks(t *testing.T) {
 }
 
 func TestDiffStatTextAndName(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		DiffStat(c, 12, 3, DiffStatOptions{})
-	}, 300, 60)
+	tt := show(t, 300, 60, func() {
+		DiffStat(num(12), num(3), DiffStatOptions{})
+	})
 	if !tt.HasText("+12") || !tt.HasText("−3") {
 		t.Fatalf("counts: %q", tt.Texts())
 	}
@@ -45,20 +53,19 @@ func TestDiffStatTextAndName(t *testing.T) {
 					t.Errorf("%v did not panic", tc)
 				}
 			}()
-			ui.Render(func(c *ui.Context) {
-				core.Use(c, core.Settings{})
-				DiffStat(c, tc.a, tc.d, DiffStatOptions{Blocks: tc.n})
-			}, 100, 50, 1)
+			render(func() {
+				DiffStat(num(tc.a), num(tc.d), DiffStatOptions{Blocks: tc.n})
+			})
 		}()
 	}
 }
 
 func TestDiffStatSnapshot(t *testing.T) {
-	snapshot(t, "diff_stat", 360, 120, func(c *ui.Context) {
-		ui.Column(c).Padding(16).Gap(10).Children(func() {
-			DiffStat(c, 128, 32, DiffStatOptions{})
-			DiffStat(c, 4, 0, DiffStatOptions{})
-			DiffStat(c, 0, 0, DiffStatOptions{Blocks: 8})
+	snapshot(t, "diff_stat", 360, 120, func() {
+		ui.Column().Style(s.Padding(16), s.Gap(10)).Children(func() {
+			DiffStat(num(128), num(32), DiffStatOptions{})
+			DiffStat(num(4), num(0), DiffStatOptions{})
+			DiffStat(num(0), num(0), DiffStatOptions{Blocks: 8})
 		})
 	})
 }

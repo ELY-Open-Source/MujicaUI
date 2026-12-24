@@ -8,9 +8,10 @@
 
 ```go
 groups := []chart.BoxGroup{{Name: "Matins", Values: []float64{1, 2, 2, 3, 7}}, {Name: "Vespers", Values: []float64{3, 4, 5, 6, 6}}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	chart.DensityPlot(c, groups, chart.DensityPlotOptions{Frame: chart.ChartFrame{Label: "Ages"}, Bandwidth: 1, Points: 128})
+view := func() {
+	core.Use(func() core.Settings { return core.Settings{} }, func() {
+		chart.DensityPlot(groups, chart.DensityPlotOptions{Frame: chart.ChartFrame{Label: "Ages"}, Bandwidth: func() float64 { return 1 }, Points: 128})
+	})
 }
 ui.Render(view, 400, 300, 1)
 ```

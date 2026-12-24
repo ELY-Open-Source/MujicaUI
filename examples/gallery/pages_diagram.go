@@ -1,8 +1,9 @@
-//go:build mujica_old
-
 package main
 
 import (
+	"slices"
+
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/diagram"
@@ -14,9 +15,10 @@ var diagramPages = []page{
 		ID: "501", Name: "Mermaid", ZhName: "Mermaid 图 流程图 时序图", Category: "Diagrams",
 		Demo: mermaidDemo,
 		Code: `source := "flowchart LR\n  Score[Write score] --> Rehearse[Rehearse]\n  Rehearse --> Stage([Take the stage])"
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	diagram.Mermaid(c, source, diagram.MermaidOptions{Label: "Concert plan"})
+view := func() {
+	core.Use(nil, func() {
+		diagram.Mermaid(source, diagram.MermaidOptions{Label: "Concert plan"})
+	})
 }`,
 		Keys: "Static picture; assistive technology reads its label. A source Pele rejects shows an alert with its message.",
 	},
@@ -32,16 +34,23 @@ var mermaidSamples = []struct{ name, source string }{
 	{"Broken", "flowchart LR\n  Score -->"},
 }
 
-func mermaidDemo(c *ui.Context, log func(string)) {
-	at := ui.Local(c.Root(), "501", func() int { return 0 })
-	ui.Column(c).Gap(16).Width(520).Children(func() {
+func mermaidDemo(log func(string)) {
+	at := ui.NewSignal(mermaidSamples[0].name)
+	source := func() string {
+		name := at.Get()
+		i := slices.IndexFunc(mermaidSamples, func(m struct{ name, source string }) bool { return m.name == name })
+		return mermaidSamples[i].source
+	}
+	ui.Column().Style(s.Gap(16), s.Width(520)).Children(func() {
 		segments := make([]navigation.Segment, len(mermaidSamples))
-		for i, s := range mermaidSamples {
-			segments[i] = navigation.Segment{Label: s.name}
+		for i, m := range mermaidSamples {
+			segments[i] = navigation.Segment{ID: m.name, Label: m.name}
 		}
-		if navigation.SegmentedControl(c, at, segments, navigation.SegmentedControlOptions{Label: "Sample"}).Changed() {
-			log("drew " + mermaidSamples[*at].name)
-		}
-		diagram.Mermaid(c, mermaidSamples[*at].source, diagram.MermaidOptions{Label: mermaidSamples[*at].name})
+		navigation.SegmentedControl(at, segments, navigation.SegmentedControlOptions{Label: "Sample"}).OnChange(func() {
+			log("drew " + at.Peek())
+		})
+		ui.DynamicOn(at.Get, func(name string) {
+			diagram.Mermaid(source, diagram.MermaidOptions{Label: name})
+		})
 	})
 }

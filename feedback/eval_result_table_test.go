@@ -1,15 +1,12 @@
-//go:build mujica_old
-
 package feedback
 
 import (
+	"slices"
 	"strconv"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
-	"github.com/ELY-Open-Source/MujicaUI/data"
 )
 
 func evalSample() []EvalCase {
@@ -21,16 +18,11 @@ func evalSample() []EvalCase {
 }
 
 func TestEvalResultTableSummaryAndDiff(t *testing.T) {
-	var s data.DataTableState[string]
+	sort := ui.NewSignal(ui.SortOrder{})
 	diff := ""
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Height(400).Children(func() {
-			r := EvalResultTable(c, &s, evalSample(), EvalResultTableOptions{})
-			r.Table.Element.Grow(1)
-			if id, ok := r.Diff(); ok {
-				diff = id
-			}
+	tt := motionFrames(t, func() {
+		ui.Column().Style(s.Height(400)).Children(func() {
+			EvalResultTable(ui.NewSignal(""), evalSample(), EvalResultTableOptions{Sort: sort, OnDiff: func(id string) { diff = id }}).Style(s.Grow(1))
 		})
 	}, 700, 420)
 	for _, want := range []string{"2 of 3 passed", "0.41", "Fail", "Pass"} {
@@ -38,17 +30,30 @@ func TestEvalResultTableSummaryAndDiff(t *testing.T) {
 			t.Errorf("missing %q: %q", want, tt.Texts())
 		}
 	}
-	if err := tt.Click("View differences for Refuses forgery"); err != nil {
-		t.Fatal(err)
-	}
+	click(t, tt, "View differences for Refuses forgery")
 	if diff != "c2" {
 		t.Fatalf("diff %q", diff)
 	}
-	if err := tt.Click("Score"); err != nil {
-		t.Fatal(err)
+	click(t, tt, "Score")
+	if sort.Peek().Column != "score" {
+		t.Fatalf("sort %+v", sort.Peek())
 	}
-	if s.Sort.Column != "score" {
-		t.Fatalf("sort %+v", s.Sort)
+}
+
+func TestEvalResultTableSelection(t *testing.T) {
+	selected, changes := ui.NewSignal(""), 0
+	tt := motionFrames(t, func() {
+		EvalResultTable(selected, evalSample(), EvalResultTableOptions{}).Style(s.Height(300)).OnChange(func() { changes++ })
+	}, 700, 400)
+	click(t, tt, "Refuses forgery")
+	if selected.Peek() != "c2" || changes != 1 {
+		t.Fatalf("selected %q changes %d", selected.Peek(), changes)
+	}
+	a := encode(t, tt.Image())
+	selected.Set("c3")
+	tt.Frame()
+	if slices.Equal(a, encode(t, tt.Image())) || changes != 1 {
+		t.Fatalf("app's set not shown, changes %d", changes)
 	}
 }
 
@@ -60,21 +65,16 @@ func TestEvalResultTableInvalid(t *testing.T) {
 					t.Errorf("%+v did not panic", cases)
 				}
 			}()
-			ui.Render(func(c *ui.Context) {
-				core.Use(c, core.Settings{})
-				var s data.DataTableState[string]
-				EvalResultTable(c, &s, cases, EvalResultTableOptions{})
-			}, 300, 200, 1)
+			ui.Render(used(func() { EvalResultTable(ui.NewSignal(""), cases, EvalResultTableOptions{}) }), 300, 200, 1)
 		}()
 	}
 }
 
 func TestEvalResultTableSnapshot(t *testing.T) {
-	cases := evalSample()
-	snapshot(t, "eval_result_table", 640, 300, func(c *ui.Context) {
-		s := ui.Local(c.Root(), "s", func() *data.DataTableState[string] { return &data.DataTableState[string]{} })
-		ui.Column(c).Padding(16).Height(300).Children(func() {
-			EvalResultTable(c, *s, cases, EvalResultTableOptions{}).Table.Element.Grow(1)
+	cases, selected := evalSample(), ui.NewSignal("")
+	snapshot(t, "eval_result_table", 640, 300, func() {
+		ui.Column().Style(s.Padding(16), s.Height(300)).Children(func() {
+			EvalResultTable(selected, cases, EvalResultTableOptions{}).Style(s.Grow(1))
 		})
 	})
 }
@@ -85,25 +85,15 @@ func TestEvalResultTableDuplicateIDs(t *testing.T) {
 			t.Fatal("duplicate case IDs accepted")
 		}
 	}()
-	ui.Render(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		var state data.DataTableState[string]
-		EvalResultTable(c, &state, []EvalCase{{ID: "a"}, {ID: "a"}}, EvalResultTableOptions{})
-	}, 500, 300, 1)
+	ui.Render(used(func() { EvalResultTable(ui.NewSignal(""), []EvalCase{{ID: "a"}, {ID: "a"}}, EvalResultTableOptions{}) }), 500, 300, 1)
 }
 
 func TestEvalResultTableDisabledKeyboardDiff(t *testing.T) {
-	var state data.DataTableState[string]
-	disabled := false
+	disabled := ui.NewSignal(false)
 	diffs := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Disabled(disabled).Children(func() {
-			r := EvalResultTable(c, &state, evalSample(), EvalResultTableOptions{})
-			r.Table.Element.Height(300)
-			if _, ok := r.Diff(); ok {
-				diffs++
-			}
+	tt := motionFrames(t, func() {
+		ui.Column().Disabled(disabled.Get).Children(func() {
+			EvalResultTable(ui.NewSignal(""), evalSample(), EvalResultTableOptions{OnDiff: func(string) { diffs++ }}).Style(s.Height(300))
 		})
 	}, 700, 400)
 	tabTo(t, tt, "View differences for Greets by title")
@@ -114,7 +104,8 @@ func TestEvalResultTableDisabledKeyboardDiff(t *testing.T) {
 	if diffs != 1 {
 		t.Fatalf("keyboard diffs %d", diffs)
 	}
-	disabled = true
+	disabled.Set(true)
+	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	_ = tt.Click("View differences for Greets by title")
 	if diffs != 1 {
@@ -127,18 +118,21 @@ func TestEvalResultTableLargeDataAndVersion(t *testing.T) {
 	for i := range cases {
 		cases[i] = EvalCase{ID: strconv.Itoa(i), Name: "Case " + strconv.Itoa(i), Score: 1, Passed: true}
 	}
-	var s data.DataTableState[string]
-	version := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		EvalResultTable(c, &s, cases, EvalResultTableOptions{Version: version}).Element.Height(300)
+	version := ui.NewSignal(0)
+	tt := motionFrames(t, func() {
+		EvalResultTable(ui.NewSignal(""), cases, EvalResultTableOptions{Version: version.Get}).Style(s.Height(300))
 	}, 700, 400)
-	a, b := s.VisibleRows()
-	if b-a > 30 || !tt.HasText("100000 of 100000 passed") {
-		t.Fatalf("rows %d summary missing", b-a)
+	built := 0
+	for _, x := range tt.Texts() {
+		if x == "1.00" {
+			built++
+		}
+	}
+	if built == 0 || built > 30 || !tt.HasText("100000 of 100000 passed") {
+		t.Fatalf("rows %d summary missing", built)
 	}
 	cases[0].Passed = false
-	version++
+	version.Set(1)
 	tt.Frame()
 	if !tt.HasText("99999 of 100000 passed") {
 		t.Fatal("stale summary")

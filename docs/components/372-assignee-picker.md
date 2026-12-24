@@ -8,12 +8,13 @@
 
 ```go
 members := []project.ProjectMember{{ID: "ann", Name: "Ann"}, {ID: "ben", Name: "Ben"}}
-ids := []string{"ann"}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if project.AssigneePicker(c, &ids, members, project.AssigneePickerOptions{Max: 2}).Changed() {
-		log.Println("assignees", ids)
-	}
+ids := ui.NewSignalFunc([]string{"ann"}, nil)
+view := func() {
+	core.Use(nil, func() {
+		project.AssigneePicker(ids, members, project.AssigneePickerOptions{Max: 2}).OnChange(func() {
+			log.Println("assignees", ids.Peek())
+		})
+	})
 }
 ui.Render(view, 1000, 700, 1)
 ```

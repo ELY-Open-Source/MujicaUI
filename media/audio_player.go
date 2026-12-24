@@ -1,11 +1,10 @@
-//go:build mujica_old
-
 package media
 
 import (
 	"log/slog"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -25,56 +24,66 @@ type AudioState struct {
 type AudioPlayerOptions struct {
 	OnPlay, OnPause func()
 	OnSeek          func(time.Duration)
-	Disabled        bool
 }
 
-// AudioPlayer is a play, pause and seek shell.
-func AudioPlayer(c *ui.Context, st AudioState, opts AudioPlayerOptions) ui.Element {
+// AudioPlayer is a play, pause and seek shell following state.
+func AudioPlayer(state func() AudioState, opts AudioPlayerOptions) ui.Element {
 	if opts.OnPlay == nil || opts.OnPause == nil || opts.OnSeek == nil {
 		panic("mujica: AudioPlayer needs OnPlay, OnPause and OnSeek")
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	row := ui.Row(c).Gap(u*3).AlignItems(ui.Center).MinHeight(core.Density(c).ControlHeight()).Padding(u*2, u*3).
-		Radius(theme.CardRadius).Background(k.Surface).Border(theme.BorderWidth, k.Border).Role(ui.RoleGroup).
-		Disabled(opts.Disabled)
-	if st.Title != "" {
-		row.Label(st.Title)
-	}
-	row.Children(func() {
-		mediaPlayToggle(c, st.Playing, opts.OnPlay, opts.OnPause)
-		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			if st.Title != "" {
-				ui.Text(c, st.Title).SingleLine()
-			}
-			if st.Duration > 0 {
-				pos := min(max(0, st.Position), st.Duration)
-				if VideoScrubber(c, &pos, VideoScrubberOptions{Duration: st.Duration, Label: st.Title}).Changed() {
-					opts.OnSeek(pos)
-				}
-			}
+	need(state, "mujica: AudioPlayer requires non-nil state")
+	k, d := core.Tokens(), core.Density()
+	u := d.Unit()
+	title := func() string { return state().Title }
+	playing := func() bool { return state().Playing }
+	duration := func() time.Duration { return state().Duration }
+	toggle := func() { mediaToggle(ui.Untrack(playing), opts.OnPlay, opts.OnPause) }
+	row := ui.Row().Role(ui.RoleGroup).Label(title).OnShortcut(0, ui.KeySpace, toggle)
+	row.Style(s.Gap(u*3), s.Align(s.Center), s.MinHeight(d.ControlHeight()), s.Padding(u*2, u*3), s.Radius(theme.CardRadius),
+		s.Background(k.Surface), s.BorderWidth(theme.BorderWidth), s.BorderColor(k.Border))
+	return row.Children(func() {
+		mediaPlayToggle(playing, opts.OnPlay, opts.OnPause)
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+			ui.Show(func() bool { return title() != "" }, func() { ui.Text(title).Style(s.SingleLine(true)) })
+			ui.Show(func() bool { return duration() > 0 }, func() {
+				seekBar(func() time.Duration { return state().Position }, duration, nil, title, opts.OnSeek)
+			})
 		})
-		ui.Text(c, core.MediaClock(st.Position)+" / "+core.MediaClock(st.Duration)).FontSize(core.FontSize(c, theme.CaptionSize)).
-			TextColor(k.TextMuted).FontFeatures("tnum").SingleLine()
+		ui.Text(func() string {
+			st := state()
+			return core.MediaClock(st.Position) + " / " + core.MediaClock(st.Duration)
+		}).Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(k.TextMuted), s.FontFeatures("tnum"), s.SingleLine(true))
 	})
-	// Space plays or pauses wherever the focus is inside.
-	if !row.IsDisabled() && row.Shortcut(0, ui.KeySpace) {
-		mediaToggle(st.Playing, opts.OnPlay, opts.OnPause)
-	}
-	return row
+}
+
+// seekBar is a scrubber showing the caller's position and reporting seeks.
+func seekBar(position, duration func() time.Duration, buffered func() []MediaRange, label func() string, onSeek func(time.Duration)) {
+	at := func() time.Duration { return max(0, min(position(), duration())) }
+	pos := mirror(at)
+	var bar ui.Element
+	bar = videoScrubber(pos, VideoScrubberOptions{Duration: duration, Buffered: buffered}, label, func() {
+		onSeek(pos.Peek())
+		pos.Set(ui.Untrack(at))
+	})
+	bar.Style(s.NoShrink(true))
 }
 
 // mediaPlayToggle is the play/pause button; it calls the matching callback.
-func mediaPlayToggle(c *ui.Context, playing bool, onPlay, onPause func()) ui.Element {
-	icon, label := core.MediaPlay, core.Msg(c, "media_controls.play")
-	if playing {
-		icon, label = core.MediaPause, core.Msg(c, "media_controls.pause")
+func mediaPlayToggle(playing func() bool, onPlay, onPause func()) ui.Element {
+	play, pause := core.Msg("media_controls.play"), core.Msg("media_controls.pause")
+	icon := func() *ui.SVG {
+		if playing() {
+			return core.MediaPause
+		}
+		return core.MediaPlay
 	}
-	b := input.IconButton(c, icon, label, input.IconButtonOptions{})
-	if b.Clicked() && !b.IsDisabled() {
-		mediaToggle(playing, onPlay, onPause)
+	label := func() string {
+		if playing() {
+			return pause
+		}
+		return play
 	}
-	return b
+	return input.IconButton(icon, label, func() { mediaToggle(ui.Untrack(playing), onPlay, onPause) }, input.IconButtonOptions{})
 }
 
 func mediaToggle(playing bool, onPlay, onPause func()) {

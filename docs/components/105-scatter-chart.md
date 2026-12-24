@@ -7,11 +7,12 @@
 ## 最小示例
 
 ```go
-var selected []chart.ScatterKey
+selected := ui.NewSignalFunc([]chart.ScatterKey(nil), nil)
 groups := []chart.ScatterGroup{{Name: "Monks", Points: []chart.ScatterPoint{{X: 1, Y: 2, Size: 4}, {X: 3, Y: 5, Size: 9}}}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	chart.ScatterChart(c, &selected, groups, chart.ScatterChartOptions{Frame: chart.ChartFrame{Label: "Choir"}, Bubbles: true})
+view := func() {
+	core.Use(func() core.Settings { return core.Settings{} }, func() {
+		chart.ScatterChart(selected, groups, chart.ScatterChartOptions{Frame: chart.ChartFrame{Label: "Choir"}, Bubbles: true})
+	})
 }
 ui.Render(view, 400, 300, 1)
 ```

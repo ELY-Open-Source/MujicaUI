@@ -11,14 +11,12 @@ API 密钥管理。
 ```go
 var state account.ApiKeyManagerState
 keys := []account.APIKey{{ID: "k1", Name: "Deploy bot", Prefix: "mk_live_9f2c"}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if name, ok := account.ApiKeyManager(c, &state, keys, account.ApiKeyManagerOptions{}).Create(); ok {
+render(func() {
+	account.ApiKeyManager(&state, keys, func(name string) {
 		fmt.Println("create", name)
 		state.Reveal("secret from your key service")
-	}
-}
-ui.Render(view, 400, 300, 1)
+	}, func(id string) { fmt.Println("revoke", id) })
+})
 ```
 
 ## 参数

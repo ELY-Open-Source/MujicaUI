@@ -8,12 +8,11 @@
 
 ```go
 now := time.Date(2026, 10, 5, 14, 30, 0, 0, time.UTC)
-markets := []finance.SessionMarket{{Name: "NYSE", Location: time.FixedZone("EDT", -4*3600), Sessions: []finance.TradingSession{{Phase: finance.MarketOpen, Start: 570, End: 960}}}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	finance.TradingSessionClock(c, markets, finance.TradingSessionClockOptions{Now: now})
+markets := []finance.SessionMarket{{ID: "nyse", Name: "NYSE", Location: time.FixedZone("EDT", -4*3600), Sessions: []finance.TradingSession{{Phase: finance.MarketOpen, Start: 570, End: 960}}}}
+view := func() {
+	finance.TradingSessionClock(markets, finance.TradingSessionClockOptions{Now: func() time.Time { return now }})
 }
-ui.Render(view, 960, 440, 1)
+ui.Render(func() { core.Use(nil, view) }, 960, 440, 1)
 ```
 
 ## 参数

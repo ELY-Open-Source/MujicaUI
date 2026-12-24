@@ -1,8 +1,7 @@
-//go:build mujica_old
-
 package finance
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -19,23 +18,44 @@ type PriceChangeBadgeOptions struct {
 }
 
 // PriceChangeBadge shows a signed change and percent with an arrow.
-func PriceChangeBadge(c *ui.Context, change, percent float64, opts PriceChangeBadgeOptions) ui.Element {
+func PriceChangeBadge[V, W ui.FloatValue](change V, percent W, opts PriceChangeBadgeOptions) ui.Element {
 	dec := core.PriceDecimals("PriceChangeBadge", opts.Decimals)
-	sign := core.TrendSign(change)
-	if sign == 0 {
-		sign = core.TrendSign(percent)
+	if core.IsNil(change) {
+		panic("mujica: PriceChangeBadge requires non-nil change")
 	}
-	col := core.TrendColor(c, sign)
-	u := core.Density(c).Unit()
-	text := data.StatisticSigned(change, dec)
-	if !opts.HidePercent {
-		text += " (" + data.StatisticSigned(percent, 2) + "%)"
+	if core.IsNil(percent) {
+		panic("mujica: PriceChangeBadge requires non-nil percent")
 	}
-	e := ui.Row(c).Gap(u).AlignItems(ui.Center).Padding(u/2, u*2).Radius(theme.ControlRadius).Shrink(0).
-		Background(col.Alpha(0.12)).TextColor(col).Role(ui.RoleText).Label(core.TrendWord(c, sign) + " " + text)
-	e.Children(func() {
-		ui.Icon(c, core.TrendIcon(sign)).Size(14, 14)
-		ui.Text(c, text).FontSize(core.FontSize(c, theme.CaptionSize)).FontFeatures("tnum").FontWeight(600).SingleLine()
+	amount, share := core.Num(change), core.Num(percent)
+	sign := func() int {
+		if n := core.TrendSign(amount()); n != 0 {
+			return n
+		}
+		return core.TrendSign(share())
+	}
+	up, flat, down := core.TrendColor(1), core.TrendColor(0), core.TrendColor(-1)
+	col := func() s.Color {
+		switch n := sign(); {
+		case n > 0:
+			return up
+		case n < 0:
+			return down
+		}
+		return flat
+	}
+	text := func() string {
+		t := data.StatisticSigned(amount(), dec)
+		if !opts.HidePercent {
+			t += " (" + data.StatisticSigned(share(), 2) + "%)"
+		}
+		return t
+	}
+	words := [3]string{core.TrendWord(-1), core.TrendWord(0), core.TrendWord(1)}
+	u := core.Density().Unit()
+	return ui.Row().Style(s.Gap(u), s.Align(s.Center), s.Padding(u/2, u*2), s.Radius(theme.ControlRadius), s.NoShrink(true),
+		s.Background(func() s.Color { return col().Alpha(0.12) }), s.TextColor(col)).
+		Role(ui.RoleText).Label(func() string { return words[sign()+1] + " " + text() }).Children(func() {
+		ui.Icon(func() *ui.SVG { return core.TrendIcon(sign()) }).Style(s.Size(s.Length(14), s.Length(14)))
+		ui.Text(text).Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.FontFeatures("tnum"), s.FontWeight(600), s.SingleLine(true))
 	})
-	return e
 }

@@ -1,10 +1,9 @@
-//go:build mujica_old
-
 package project
 
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -12,13 +11,14 @@ import (
 )
 
 func TestPriorityIndicatorNamesAndShapes(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{Mode: core.Light, Locale: core.ZhCN})
-		ui.Column(c).Children(func() {
-			for p := PriorityNone; p <= PriorityUrgent; p++ {
-				PriorityIndicator(c, p, PriorityIndicatorOptions{})
-			}
-			PriorityIndicator(c, PriorityHigh, PriorityIndicatorOptions{IconOnly: true})
+	tt := ui.NewTester(func() {
+		core.Use(func() core.Settings { return core.Settings{Mode: core.Light, Locale: core.ZhCN} }, func() {
+			ui.Column().Children(func() {
+				for p := PriorityNone; p <= PriorityUrgent; p++ {
+					PriorityIndicator(func() Priority { return p }, PriorityIndicatorOptions{})
+				}
+				PriorityIndicator(func() Priority { return PriorityHigh }, PriorityIndicatorOptions{IconOnly: true})
+			})
 		})
 	}, 200, 200)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
@@ -30,12 +30,13 @@ func TestPriorityIndicatorNamesAndShapes(t *testing.T) {
 }
 
 func TestPriorityIndicatorBarsShowLevel(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{Mode: core.Light})
-		ui.Column(c).Children(func() {
-			for p := PriorityLow; p <= PriorityHigh; p++ {
-				ui.Box(c).Height(20).Children(func() { PriorityIndicator(c, p, PriorityIndicatorOptions{IconOnly: true}) })
-			}
+	tt := ui.NewTester(func() {
+		core.Use(func() core.Settings { return core.Settings{Mode: core.Light} }, func() {
+			ui.Column().Children(func() {
+				for p := PriorityLow; p <= PriorityHigh; p++ {
+					ui.Box().Style(s.Height(20)).Children(func() { PriorityIndicator(func() Priority { return p }, PriorityIndicatorOptions{IconOnly: true}) })
+				}
+			})
 		})
 	}, 100, 100)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
@@ -46,7 +47,7 @@ func TestPriorityIndicatorBarsShowLevel(t *testing.T) {
 	k := theme.Light()
 	for i, want := range []struct {
 		n   int
-		col ui.Color
+		col s.Color
 	}{{1, k.TextMuted}, {2, k.TextMuted}, {3, k.Warning}} {
 		runs, on := 0, false
 		for x := 0; x < 16; x++ {
@@ -68,14 +69,16 @@ func TestPriorityIndicatorInvalid(t *testing.T) {
 			t.Fatal("expected panic")
 		}
 	}()
-	ui.NewTester(func(c *ui.Context) { core.Use(c, core.Settings{}); PriorityIndicator(c, 9, PriorityIndicatorOptions{}) }, 10, 10)
+	ui.NewTester(func() {
+		core.Use(nil, func() { PriorityIndicator(func() Priority { return 9 }, PriorityIndicatorOptions{}) })
+	}, 10, 10)
 }
 
 func TestPriorityIndicatorSnapshot(t *testing.T) {
-	snapshot(t, "priority_indicator", 520, 60, func(c *ui.Context) {
-		ui.Row(c).Padding(16).Gap(16).Children(func() {
+	snapshot(t, "priority_indicator", 520, 60, func() {
+		ui.Row().Style(s.Padding(16), s.Gap(16)).Children(func() {
 			for p := PriorityNone; p <= PriorityUrgent; p++ {
-				PriorityIndicator(c, p, PriorityIndicatorOptions{})
+				PriorityIndicator(func() Priority { return p }, PriorityIndicatorOptions{})
 			}
 		})
 	})

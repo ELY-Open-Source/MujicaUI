@@ -7,17 +7,14 @@
 ## 最小示例
 
 ```go
-problems := []code.Problem{{Severity: code.ProblemError, File: "court/seal.go", Line: 12, Col: 5, Message: "undefined: Decree"}}
-var state code.ProblemsPanelState
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := code.ProblemsPanel(c, problems, &state, code.ProblemsPanelOptions{})
-	r.Element.Height(240)
-	if r.Opened != nil {
-		fmt.Println("go to", r.Opened.File, r.Opened.Line)
-	}
+problems := []code.Problem{{ID: "p1", Severity: code.ProblemError, File: "court/seal.go", Line: 12, Col: 5, Message: "undefined: Decree"}}
+hidden, collapsed := ui.NewSignal([3]bool{}), ui.NewSet[string]()
+view := func() {
+	code.ProblemsPanel(problems, hidden, collapsed, code.ProblemsPanelOptions{OnOpen: func(p code.Problem) {
+		fmt.Println("go to", p.File, p.Line)
+	}}).Style(s.Height(240))
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

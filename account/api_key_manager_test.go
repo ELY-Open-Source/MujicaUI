@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package account
 
 import (
@@ -18,14 +16,8 @@ func TestApiKeyManagerCreateRevealOnceAndRevoke(t *testing.T) {
 	const secret = "mk_live_9f2c_SECRET_DO_NOT_LOG"
 	var s ApiKeyManagerState
 	var created, revoked []string
-	tt := accountTester(700, 600, func(c *ui.Context) {
-		r := ApiKeyManager(c, &s, apiKeys, ApiKeyManagerOptions{})
-		if name, ok := r.Create(); ok {
-			created = append(created, name)
-		}
-		if id, ok := r.Revoked(); ok {
-			revoked = append(revoked, id)
-		}
+	tt := accountTester(t, 700, 600, func() {
+		ApiKeyManager(&s, apiKeys, func(name string) { created = append(created, name) }, func(id string) { revoked = append(revoked, id) })
 	})
 	if !tt.HasText("mk_live_9f2c••••••••••••") || !tt.HasText("Created 2026-09-01 · last used never") {
 		t.Fatalf("masked list: %q", tt.Texts())
@@ -39,7 +31,7 @@ func TestApiKeyManagerCreateRevealOnceAndRevoke(t *testing.T) {
 	}
 	s.Reveal(secret)
 	tt.Frame()
-	if s.secret != secret || !tt.HasText("Copy key") {
+	if s.secret.Peek() != secret || !has(tt, "Copy key") {
 		t.Fatal("new key not shown")
 	}
 	if err := tt.Click("Copy key"); err != nil {
@@ -49,7 +41,7 @@ func TestApiKeyManagerCreateRevealOnceAndRevoke(t *testing.T) {
 		t.Fatal("copy did not take the key")
 	}
 	_ = tt.Click("I've saved it")
-	if tt.HasText("Copy key") || s.secret != "" {
+	if has(tt, "Copy key") || s.secret.Peek() != "" {
 		t.Fatal("key still shown or kept after dismissal")
 	}
 	if strings.Contains(logs.String(), secret) {
@@ -68,11 +60,9 @@ func TestApiKeyManagerCreateRevealOnceAndRevoke(t *testing.T) {
 
 func TestApiKeyManagerFailAndDisabled(t *testing.T) {
 	var s ApiKeyManagerState
-	disabled, made := false, 0
-	tt := accountTester(700, 600, func(c *ui.Context) {
-		if _, ok := ApiKeyManager(c, &s, nil, ApiKeyManagerOptions{Disabled: disabled}).Create(); ok {
-			made++
-		}
+	disabled, made := ui.NewSignal(false), 0
+	tt := accountTester(t, 700, 600, func() {
+		ApiKeyManager(&s, []APIKey(nil), func(string) { made++ }, func(string) {}).Disabled(disabled.Get)
 	})
 	if !tt.HasText("No API keys") {
 		t.Fatal("no empty state")
@@ -81,7 +71,7 @@ func TestApiKeyManagerFailAndDisabled(t *testing.T) {
 	tt.Type("x")
 	tt.Key(0, ui.KeyEnter)
 	tt.Key(0, ui.KeyEscape)
-	if made != 1 || !s.pending {
+	if made != 1 || !s.pending.Peek() {
 		t.Fatal("escape left a pending create")
 	}
 	s.Fail("Key limit reached.")
@@ -90,7 +80,7 @@ func TestApiKeyManagerFailAndDisabled(t *testing.T) {
 		t.Fatalf("failure: %q", tt.Texts())
 	}
 	tt.Key(0, ui.KeyEscape)
-	disabled = true
+	disabled.Set(true)
 	tt.Frame()
 	_ = tt.Click("Create key")
 	if tt.HasText("New API key") {
@@ -99,9 +89,9 @@ func TestApiKeyManagerFailAndDisabled(t *testing.T) {
 }
 
 func TestApiKeyManagerSnapshot(t *testing.T) {
-	snapshot(t, "api_key_manager", 560, 220, func(c *ui.Context) {
-		s := ui.Local(c.Root(), "s", func() ApiKeyManagerState { return ApiKeyManagerState{} })
-		ui.Column(c).Padding(16).Children(func() { ApiKeyManager(c, s, apiKeys, ApiKeyManagerOptions{}) })
+	snapshot(t, "api_key_manager", 560, 220, func() {
+		st := &ApiKeyManagerState{}
+		padded(func() { ApiKeyManager(st, apiKeys, func(string) {}, func(string) {}) })
 	})
 }
 
@@ -109,9 +99,9 @@ func TestApiKeyManagerDisablingClosesEveryDialog(t *testing.T) {
 	for _, phase := range []string{"name", "pending", "secret", "revoke"} {
 		t.Run(phase, func(t *testing.T) {
 			var s ApiKeyManagerState
-			disabled := false
-			tt := accountTester(700, 600, func(c *ui.Context) {
-				ui.Column(c).Disabled(disabled).Children(func() { ApiKeyManager(c, &s, apiKeys, ApiKeyManagerOptions{}) })
+			disabled := ui.NewSignal(false)
+			tt := accountTester(t, 700, 600, func() {
+				ui.Column().Disabled(disabled.Get).Children(func() { ApiKeyManager(&s, apiKeys, func(string) {}, func(string) {}) })
 			})
 			if phase == "revoke" {
 				if err := tt.Click("Revoke Deploy bot"); err != nil {
@@ -130,9 +120,9 @@ func TestApiKeyManagerDisablingClosesEveryDialog(t *testing.T) {
 					tt.Frame()
 				}
 			}
-			disabled = true
+			disabled.Set(true)
 			tt.Frame()
-			if tt.HasText("New API key") || tt.HasText("Copy your new key") || tt.HasText("Revoke Deploy bot?") || s.secret != "" {
+			if tt.HasText("New API key") || tt.HasText("Copy your new key") || tt.HasText("Revoke Deploy bot?") || s.secret.Peek() != "" {
 				t.Fatal("disabled manager retains an active dialog or secret")
 			}
 		})
@@ -141,14 +131,14 @@ func TestApiKeyManagerDisablingClosesEveryDialog(t *testing.T) {
 
 func TestApiKeyManagerRemovedKeyCancelsConfirmation(t *testing.T) {
 	var s ApiKeyManagerState
-	keys := apiKeys
-	tt := accountTester(700, 600, func(c *ui.Context) { ApiKeyManager(c, &s, keys, ApiKeyManagerOptions{}) })
+	keys := ui.NewSignalFunc(apiKeys, nil)
+	tt := accountTester(t, 700, 600, func() { ApiKeyManager(&s, keys, func(string) {}, func(string) {}) })
 	if err := tt.Click("Revoke Deploy bot"); err != nil {
 		t.Fatal(err)
 	}
-	keys = nil
+	keys.Set(nil)
 	tt.Frame()
-	if s.revoking != "" || tt.HasText("Apps using this key stop working at once.") {
+	if s.revoking.Peek() != "" || tt.HasText("Apps using this key stop working at once.") {
 		t.Fatal("removed key keeps confirmation open")
 	}
 }
@@ -159,7 +149,7 @@ func TestApiKeyManagerLargeDataBuildsVisibleRows(t *testing.T) {
 		items[i] = APIKey{ID: fmt.Sprint(i), Name: fmt.Sprintf("Key %d", i), Prefix: "public"}
 	}
 	var s ApiKeyManagerState
-	tt := accountTester(600, 500, func(c *ui.Context) { ApiKeyManager(c, &s, items, ApiKeyManagerOptions{}) })
+	tt := accountTester(t, 600, 500, func() { ApiKeyManager(&s, items, func(string) {}, func(string) {}) })
 	if n := len(tt.Texts()); n > 100 {
 		t.Fatalf("built %d text elements for a bounded viewport", n)
 	}
@@ -169,33 +159,33 @@ func TestApiKeyManagerFailureSurvivesDisabledRequest(t *testing.T) {
 	for _, whileDisabled := range []bool{false, true} {
 		t.Run(fmt.Sprint(whileDisabled), func(t *testing.T) {
 			var s ApiKeyManagerState
-			disabled, requests := false, 0
-			tt := accountTester(700, 600, func(c *ui.Context) {
-				if _, ok := ApiKeyManager(c, &s, nil, ApiKeyManagerOptions{Disabled: disabled}).Create(); ok {
-					requests++
-				}
+			disabled, requests := ui.NewSignal(false), 0
+			tt := accountTester(t, 700, 600, func() {
+				ApiKeyManager(&s, []APIKey(nil), func(string) { requests++ }, func(string) {}).Disabled(disabled.Get)
 			})
 			if err := tt.Click("Create key"); err != nil {
 				t.Fatal(err)
 			}
 			tt.Type("CI")
 			tt.Key(0, ui.KeyEnter)
-			disabled = true
+			disabled.Set(true)
 			tt.Frame()
 			if whileDisabled {
 				s.Fail("Create failed")
 				tt.Frame()
 			}
-			disabled = false
+			disabled.Set(false)
 			if !whileDisabled {
 				s.Fail("Create failed")
 			}
 			tt.Frame()
-			if !tt.HasText("Create failed") || s.name != "CI" || s.pending {
+			// The dialog returns a frame after the manager turns on, and takes the focus in that frame.
+			tt.Frame()
+			if !tt.HasText("Create failed") || s.name.Peek() != "CI" || s.pending.Peek() {
 				t.Fatal("disabled request lost its failure or draft")
 			}
 			tt.Key(0, ui.KeyEnter)
-			if requests != 2 || !s.pending {
+			if requests != 2 || !s.pending.Peek() {
 				t.Fatal("failed request cannot be retried")
 			}
 		})

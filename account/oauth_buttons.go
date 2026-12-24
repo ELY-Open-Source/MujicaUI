@@ -1,11 +1,10 @@
-//go:build mujica_old
-
 package account
 
 import (
 	"fmt"
 	"log/slog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -20,44 +19,55 @@ type OAuthProvider struct {
 
 // OAuthButtonsOptions configure OAuthButtons.
 type OAuthButtonsOptions struct {
-	// Pending is the provider signing in; the others are blocked.
-	Pending  string
-	Disabled bool
+	// Pending follows: the provider signing in; the others are blocked.
+	Pending func() string
 }
-
-// OAuthButtonsResult carries the selected provider.
-type OAuthButtonsResult struct {
-	Element ui.Element
-	chosen  string
-}
-
-// Chosen returns the ID of the provider the user picked.
-func (r OAuthButtonsResult) Chosen() (string, bool) { return r.chosen, r.chosen != "" }
 
 // OAuthButtons offers a button per provider; the caller signs in.
-func OAuthButtons(c *ui.Context, providers []OAuthProvider, opts OAuthButtonsOptions) OAuthButtonsResult {
-	if len(providers) == 0 {
+func OAuthButtons[V ui.ListValue[OAuthProvider]](providers V, onChoose func(id string), opts OAuthButtonsOptions) ui.Element {
+	if core.IsNil(providers) {
 		panic("mujica: OAuthButtons needs providers")
 	}
-	d := core.Density(c)
-	var r OAuthButtonsResult
-	r.Element = ui.Column(c).Gap(d.Unit() * 2).Width(340).Disabled(opts.Disabled)
-	disabled := r.Element.IsDisabled()
-	r.Element.Children(func() {
-		for _, p := range providers {
-			if p.ID == "" || p.Name == "" {
-				panic("mujica: OAuthProvider needs an ID and a Name")
-			}
-			label := fmt.Sprintf(core.Msg(c, "oauth_buttons.continue"), p.Name)
-			ui.Column(c.Key(p.ID)).AlignItems(ui.Stretch).Children(func() {
-				b := input.Button(c, label, input.ButtonOptions{Variant: input.Secondary, Icon: p.Icon, Loading: opts.Pending == p.ID,
-					Disabled: opts.Pending != "" && opts.Pending != p.ID})
-				if b.Clicked() && !disabled && opts.Pending == "" {
-					r.chosen = p.ID
-					slog.Debug("mujica: oauth_buttons chosen", "provider", p.ID)
-				}
-			})
+	if onChoose == nil {
+		panic(fmt.Sprintf("mujica: %s requires non-nil %s", "OAuthButtons", "onChoose"))
+	}
+	read := core.List[OAuthProvider](providers)
+	if len(ui.Untrack(read)) == 0 {
+		panic("mujica: OAuthButtons needs providers")
+	}
+	id := func(p OAuthProvider) string { return p.ID }
+	pending := func() string {
+		if opts.Pending == nil {
+			return ""
 		}
+		return opts.Pending()
+	}
+	d, k := core.Density(), core.Tokens()
+	continueWith := core.Msg("oauth_buttons.continue")
+	return ui.Column().Style(s.Gap(d.Unit()*2), s.Width(340), s.Align(s.Stretch)).Children(func() {
+		ui.For(func() []OAuthProvider {
+			all := read()
+			for _, p := range all {
+				if p.ID == "" || p.Name == "" {
+					panic("mujica: OAuthProvider needs an ID and a Name")
+				}
+			}
+			core.Unique(all, id, "mujica: OAuthButtons")
+			return all
+		}, id, func(p OAuthProvider) {
+			blocked := func() bool { return pending() != "" && pending() != p.ID }
+			o := input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Secondary },
+				Loading: func() bool { return pending() == p.ID }}
+			if p.Icon != nil {
+				o.Icon = func() *ui.SVG { return p.Icon }
+			}
+			input.Button(fmt.Sprintf(continueWith, p.Name), func() {
+				if pending() == "" {
+					slog.Debug("mujica: oauth_buttons chosen", "provider", p.ID)
+					onChoose(p.ID)
+				}
+			}, o).AccessDisabled(blocked).
+				Style(s.When(blocked, s.Opacity(0.5), s.Hover(s.Background(k.Surface)), s.Pressed(s.Background(k.Surface))))
+		})
 	})
-	return r
 }

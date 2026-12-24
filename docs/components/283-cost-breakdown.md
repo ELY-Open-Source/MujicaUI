@@ -7,16 +7,15 @@
 ## 最小示例
 
 ```go
-var state feedback.CostBreakdownState
+selected := ui.NewSignal("")
 items := []feedback.CostItem{
 	{Model: "opus", Tool: "search", InputTokens: 1000, OutputTokens: 200, Cost: 0.30},
 	{Model: "haiku", Tool: "search", InputTokens: 4000, OutputTokens: 500, Cost: 0.05},
 }
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	feedback.CostBreakdown(c, &state, items, feedback.CostBreakdownOptions{GroupBy: feedback.CostByModel}).Element.Height(260)
+view := func() {
+	feedback.CostBreakdown(selected, items, feedback.CostBreakdownOptions{GroupBy: func() feedback.CostGroup { return feedback.CostByModel }}).Style(s.Height(260))
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 签名：`func CostBreakdown(c *ui.Context, s *CostBreakdownState, items []CostItem, opts CostBreakdownOptions) DataTableView`

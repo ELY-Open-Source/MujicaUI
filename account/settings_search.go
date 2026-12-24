@@ -1,14 +1,12 @@
-//go:build mujica_old
-
 package account
 
 import (
+	"fmt"
 	"log/slog"
-	"reflect"
-	"slices"
 	"strings"
 	"unicode/utf8"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -30,33 +28,18 @@ type SettingEntry struct {
 type SettingsSearchOptions struct {
 	// Limit caps the results shown; zero means 8.
 	Limit int
-}
-
-// SettingsSearchResult carries the selected destination.
-type SettingsSearchResult struct {
-	Element ui.Element
-	chosen  *SettingEntry
-}
-
-// Chosen returns the selected entry and reveals its row.
-func (r SettingsSearchResult) Chosen() (SettingEntry, bool) {
-	if r.chosen == nil {
-		return SettingEntry{}, false
-	}
-	return *r.chosen, true
-}
-
-type settingsSearchState struct {
-	cursor int
-	source []SettingEntry
-	query  string
-	limit  int
-	hits   []int
-	ready  bool
+	// OnChoose runs with the chosen entry, whose row is then revealed.
+	OnChoose func(e SettingEntry)
 }
 
 // SettingsSearch highlights matches and navigates to settings.
-func SettingsSearch(c *ui.Context, query *string, entries []SettingEntry, opts SettingsSearchOptions) SettingsSearchResult {
+func SettingsSearch[V ui.ListValue[SettingEntry]](query *ui.Signal[string], entries V, opts SettingsSearchOptions) ui.Element {
+	if query == nil {
+		panic(fmt.Sprintf("mujica: %s requires non-nil %s", "SettingsSearch", "query signal"))
+	}
+	if core.IsNil(entries) {
+		panic(fmt.Sprintf("mujica: %s requires non-nil %s", "SettingsSearch", "entries"))
+	}
 	if opts.Limit < 0 {
 		panic("mujica: SettingsSearch Limit cannot be negative")
 	}
@@ -64,115 +47,128 @@ func SettingsSearch(c *ui.Context, query *string, entries []SettingEntry, opts S
 	if limit == 0 {
 		limit = 8
 	}
-	d := core.Density(c)
-	var r SettingsSearchResult
-	r.Element = ui.Column(c).Gap(d.Unit() * 2).MinWidth(280)
-	st := ui.Local(r.Element, "search", func() settingsSearchState { return settingsSearchState{} })
-	r.Element.Children(func() {
-		res := input.SearchInput(c, query, input.SearchInputOptions{Placeholder: core.Msg(c, "settings_search.placeholder"), Label: core.Msg(c, "settings_search.placeholder")})
-		in := res.Input
-		q := strings.ToLower(strings.TrimSpace(*query))
-		settingsSearchPlan(st, entries, q, limit)
-		hits := st.hits
-		st.cursor = max(0, min(st.cursor, len(hits)-1))
-		if res.Changed() {
-			st.cursor = 0
-		}
-		disabled := in.IsDisabled()
-		before := st.cursor
-		switch {
-		case disabled || len(hits) == 0:
-		case in.Shortcut(0, ui.KeyDown):
-			st.cursor = (st.cursor + 1) % len(hits)
-		case in.Shortcut(0, ui.KeyUp):
-			st.cursor = (st.cursor + len(hits) - 1) % len(hits)
-		}
-		if res.Submitted() && len(hits) > 0 && !disabled {
-			r.chosen = &entries[hits[st.cursor]]
-		}
-		if q != "" && len(hits) == 0 {
-			ui.Text(c, core.Msg(c, "settings_search.none")).TextColor(core.Tokens(c).TextMuted).Role(ui.RoleStatus)
-		}
-		list := accountRows(c, len(hits), func(n int) any { return entries[hits[n]].ID }, func(n int) {
-			i := hits[n]
-			if settingsSearchHit(c, entries[i], q, n == st.cursor) {
-				r.chosen = &entries[i]
+	read := core.List[SettingEntry](entries)
+	all := ui.NewMemoFunc(func() map[string]SettingEntry {
+		ids := map[string]SettingEntry{}
+		for _, e := range read() {
+			if _, twin := ids[e.ID]; e.ID == "" || e.Page == "" || e.Label == "" || twin {
+				panic("mujica: SettingEntry needs a unique ID, Page and Label")
 			}
+			ids[e.ID] = e
+		}
+		return ids
+	}, nil)
+	typed := func() string { return strings.ToLower(strings.TrimSpace(query.Get())) }
+	hits := ui.NewMemoFunc(func() []string {
+		all.Get()
+		return settingsSearchPlan(read(), typed(), limit)
+	}, nil)
+	cursor := ui.NewSignal(0)
+	at := func() int { return max(0, min(cursor.Get(), len(hits.Get())-1)) }
+	current := func(id string) bool {
+		list, i := hits.Get(), at()
+		return i < len(list) && list[i] == id
+	}
+	reveal := settingsRevealUse()
+	d := core.Density()
+	root := ui.Column().Style(s.Gap(d.Unit()*2), s.MinWidth(280), s.Align(s.Stretch))
+	choose := func(id string) {
+		e := all.Get()[id]
+		reveal.id.Set(e.ID)
+		query.Set("")
+		cursor.Set(0)
+		root.SetChanged()
+		slog.Debug("mujica: settings_search chosen", "id", e.ID)
+		if opts.OnChoose != nil {
+			opts.OnChoose(e)
+		}
+	}
+	var scroll func(int)
+	placeholder := core.Msg("settings_search.placeholder")
+	return root.Children(func() {
+		_, in := input.SearchInput(query, input.SearchInputOptions{Placeholder: placeholder, Label: placeholder, OnSubmit: func() {
+			if list := hits.Get(); len(list) > 0 {
+				choose(list[at()])
+			}
+		}})
+		in.OnChange(func() {
+			cursor.Set(0)
+			root.SetChanged()
+			scroll(0)
+		})
+		move := func(by int) {
+			if n := len(hits.Get()); n > 0 {
+				cursor.Set((at() + by + n) % n)
+				scroll(cursor.Peek())
+			}
+		}
+		in.OnShortcut(0, ui.KeyDown, func() { move(1) })
+		in.OnShortcut(0, ui.KeyUp, func() { move(-1) })
+		ui.Show(func() bool { return typed() != "" && len(hits.Get()) == 0 }, func() {
+			ui.Text(core.Msg("settings_search.none")).Style(s.TextColor(core.Tokens().TextMuted)).Role(ui.RoleStatus)
+		})
+		var list ui.Element
+		list, scroll = accountRows(hits.Get, func(id string) string { return id }, func(id string) {
+			settingsSearchHit(func() SettingEntry { return all.Get()[id] }, typed, func() bool { return current(id) }).
+				OnClick(func() { choose(id) })
 		})
 		list.Role(ui.RoleList)
-		if len(hits) > 8 && (st.cursor != before || res.Changed()) {
-			ui.Local(list, "rows", func() ui.ListState { return ui.ListState{} }).ScrollIntoView(st.cursor)
-		}
 	})
-	if r.chosen != nil {
-		settingsReveal(c, r.chosen.ID)
-		*query, st.cursor = "", 0
-		slog.Debug("mujica: settings_search chosen", "id", r.chosen.ID)
-	}
-	return r
 }
 
-func settingsSearchPlan(st *settingsSearchState, entries []SettingEntry, q string, limit int) {
-	if st.ready && st.query == q && st.limit == limit && reflect.DeepEqual(st.source, entries) {
-		return
-	}
-	st.ready, st.query, st.limit = true, q, limit
-	st.source = slices.Clone(entries)
-	st.hits = st.hits[:0]
-	ids := map[string]bool{}
-	for i, e := range entries {
-		if e.ID == "" || e.Page == "" || e.Label == "" || ids[e.ID] {
-			panic("mujica: SettingEntry needs a unique ID, Page and Label")
-		}
-		ids[e.ID] = true
-		st.source[i].Keywords = slices.Clone(e.Keywords)
+// settingsSearchPlan lists the IDs of the first limit entries matching q.
+func settingsSearchPlan(entries []SettingEntry, q string, limit int) []string {
+	var hits []string
+	for _, e := range entries {
 		text := strings.ToLower(e.Label + " " + e.Description + " " + strings.Join(e.Keywords, " "))
-		if q != "" && strings.Contains(text, q) && len(st.hits) < limit {
-			st.hits = append(st.hits, i)
+		if q != "" && strings.Contains(text, q) && len(hits) < limit {
+			hits = append(hits, e.ID)
 		}
 	}
+	return hits
 }
 
-// settingsSearchHit builds a marked, clickable search result.
-func settingsSearchHit(c *ui.Context, e SettingEntry, q string, current bool) bool {
-	k := core.Tokens(c)
-	d := core.Density(c)
-	b := ui.ButtonBase(c.Key(e.ID)).MinHeight(d.ControlHeight()).Padding(d.Unit(), d.Unit()*3).Justify(ui.Start).
-		Radius(theme.ControlRadius).Role(ui.RoleListItem).Label(e.Label).Description(e.Description).Selected(current).Gap(d.Unit() * 2)
-	internal.Ring(b, k.Focus, theme.ControlRadius)
-	switch {
-	case current:
-		b.Background(k.Selection)
-	case b.Hovered():
-		b.Background(k.SurfaceHover)
-	}
-	b.Children(func() {
-		ui.Box(c).Size(8, 8).Shrink(0).Role(ui.RoleNone).Draw(func(p *ui.Painter, r ui.Rect) {
-			if current {
-				p.FillPath(internal.Diamond(internal.Snap(p, r.X+4), internal.Snap(p, r.Y+4), 8), k.AccentText)
+// settingsSearchHit builds a marked search result; the caller gives it its action.
+func settingsSearchHit(entry func() SettingEntry, q func() string, current func() bool) ui.Element {
+	k, d := core.Tokens(), core.Density()
+	b := ui.ButtonBase().Role(ui.RoleListItem).Label(func() string { return entry().Label }).
+		Description(func() string { return entry().Description }).Checked(current).
+		Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.Start), s.MinHeight(d.ControlHeight()), s.Padding(d.Unit(), d.Unit()*3),
+			s.Radius(theme.ControlRadius), s.Gap(d.Unit()*2), s.Hover(s.Background(k.SurfaceHover)), s.When(current, s.Background(k.Selection)))
+	return b.Children(func() {
+		mark := ui.Box().Style(s.Size(8, 8), s.NoShrink(true)).Role(ui.RoleNone)
+		mark.Draw(func(p *ui.Painter, r ui.Rect) {
+			if ui.Untrack(current) {
+				p.FillPath(internal.Diamond(r.X+4, r.Y+4, 8), k.AccentText)
 			}
 		})
-		ui.Column(c).Gap(2).Children(func() {
-			ui.RichText(c, settingsSearchSpans(c, e.Label, q, theme.BodySize)...)
-			if e.Description != "" {
-				ui.RichText(c, settingsSearchSpans(c, e.Description, q, theme.CaptionSize)...).TextColor(k.TextMuted)
-			}
+		ui.Effect(func() { current(); mark.Repaint() })
+		ui.Column().Style(s.Gap(2)).Children(func() {
+			ui.RichText(func() {
+				ui.Spans(func() []ui.Span { return settingsSearchSpans(entry().Label, q(), theme.BodySize) })
+			})
+			ui.Show(func() bool { return entry().Description != "" }, func() {
+				ui.RichText(func() {
+					ui.Spans(func() []ui.Span { return settingsSearchSpans(entry().Description, q(), theme.CaptionSize) })
+				}).Style(s.TextColor(k.TextMuted))
+			})
 		})
 	})
-	return b.Clicked() && !b.IsDisabled()
 }
 
 // settingsSearchSpans highlights matches while preserving original Unicode text.
-func settingsSearchSpans(c *ui.Context, s, q string, size float32) []ui.Span {
-	k := core.Tokens(c)
-	size = core.FontSize(c, size)
-	plain := func(t string) ui.Span { return ui.Span{Text: t, Size: size, Color: k.Text} }
+func settingsSearchSpans(str, q string, size float32) []ui.Span {
+	k := core.Tokens()
+	size = core.FontSize(size)
+	look := s.Of(s.FontSize(size), s.TextColor(k.Text))
+	marked := s.Of(look, s.FontWeight(700), s.Background(k.Selection))
+	plain := func(t string) ui.Span { return ui.Span{Text: t, Style: look} }
 	if q == "" {
-		return []ui.Span{plain(s)}
+		return []ui.Span{plain(str)}
 	}
 	var out []ui.Span
-	low := strings.ToLower(s)
-	original := []rune(s)
+	low := strings.ToLower(str)
+	original := []rune(str)
 	for {
 		i := strings.Index(low, q)
 		if i < 0 {
@@ -182,7 +178,7 @@ func settingsSearchSpans(c *ui.Context, s, q string, size float32) []ui.Span {
 		if start > 0 {
 			out = append(out, plain(string(original[:start])))
 		}
-		out = append(out, ui.Span{Text: string(original[start : start+count]), Size: size, Weight: 700, Background: k.Selection, Color: k.Text})
+		out = append(out, ui.Span{Text: string(original[start : start+count]), Style: marked})
 		original, low = original[start+count:], low[i+len(q):]
 	}
 	if len(original) > 0 {

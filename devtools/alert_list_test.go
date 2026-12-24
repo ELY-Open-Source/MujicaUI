@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package devtools
 
 import (
@@ -7,13 +5,14 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 func alertSample() []AlertItem {
-	now := time.Now()
+	probe := ui.NewTester(func() {}, 1, 1)
+	now := probe.Now() // the Tester clock's start
+	probe.Close()
 	return []AlertItem{
 		{ID: "a", Title: "Disk 92% full", Level: AlertCritical, Source: "db-1", At: now.Add(-5 * time.Minute)},
 		{ID: "b", Title: "Latency above 500 ms", Level: AlertWarning, Source: "api", At: now.Add(-time.Hour), Acked: true},
@@ -21,19 +20,17 @@ func alertSample() []AlertItem {
 	}
 }
 
-func alertTester(alerts []AlertItem, opts AlertListOptions, got *[]AlertListResult) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		r := AlertList(c, alerts, opts)
-		if r.Ack != "" || r.Silence != "" {
-			*got = append(*got, r)
-		}
-	}, 640, 400)
+type alertAct struct{ Ack, Silence string }
+
+func alertTester(t *testing.T, alerts []AlertItem, off bool, got *[]alertAct) *ui.Tester {
+	opts := AlertListOptions{OnAck: func(id string) { *got = append(*got, alertAct{Ack: id}) },
+		OnSilence: func(id string) { *got = append(*got, alertAct{Silence: id}) }}
+	return devtoolsTester(t, func() { AlertList(alerts, opts).Disabled(off) }, 640, 400)
 }
 
 func TestAlertListLevelsAndActions(t *testing.T) {
-	var got []AlertListResult
-	tt := alertTester(alertSample(), AlertListOptions{}, &got)
+	var got []alertAct
+	tt := alertTester(t, alertSample(), false, &got)
 	for _, s := range []string{"Critical", "Warning", "Info", "db-1 · 5 m 00 s ago", "Acknowledged"} {
 		if !tt.HasText(s) {
 			t.Fatalf("missing %q in %q", s, tt.Texts())
@@ -41,11 +38,11 @@ func TestAlertListLevelsAndActions(t *testing.T) {
 	}
 	_ = tt.Click("Acknowledge")
 	silences, _ := tt.Find("Silence 1 h")
-	tt.ClickAt(silences.X+4, silences.Y+4)
+	tt.ClickAt(ui.Point{X: silences.X + 4, Y: silences.Y + 4})
 	if len(got) != 2 || got[0].Ack != "a" || got[1].Silence != "a" {
 		t.Fatalf("actions %+v", got)
 	}
-	tt = alertTester(alertSample(), AlertListOptions{}, &got)
+	tt = alertTester(t, alertSample(), false, &got)
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyEnter)
 	if len(got) != 3 || got[2].Ack != "a" {
@@ -54,14 +51,14 @@ func TestAlertListLevelsAndActions(t *testing.T) {
 }
 
 func TestAlertListDisabledEmptyMany(t *testing.T) {
-	var got []AlertListResult
-	tt := alertTester(alertSample(), AlertListOptions{Disabled: true}, &got)
+	var got []alertAct
+	tt := alertTester(t, alertSample(), true, &got)
 	_ = tt.Click("Acknowledge")
 	_ = tt.Click("Silence 1 h")
 	if len(got) != 0 {
 		t.Fatalf("disabled list acted: %+v", got)
 	}
-	tt = alertTester(nil, AlertListOptions{}, &got)
+	tt = alertTester(t, nil, false, &got)
 	if !tt.HasText("No alerts") {
 		t.Fatal("empty text missing")
 	}
@@ -69,20 +66,20 @@ func TestAlertListDisabledEmptyMany(t *testing.T) {
 	for i := range many {
 		many[i] = AlertItem{ID: fmt.Sprint(i), Title: fmt.Sprintf("alert %d", i)}
 	}
-	tt = alertTester(many, AlertListOptions{}, &got)
+	tt = alertTester(t, many, false, &got)
 	if n := len(tt.Texts()); n > 300 {
 		t.Fatalf("%d texts for 100000 alerts", n)
 	}
 }
 
 func TestAlertListSnapshot(t *testing.T) {
-	snapshot(t, "alert_list", 640, 260, func(c *ui.Context) {
+	snapshot(t, "alert_list", 640, 260, func() {
 		alerts := alertSample()
 		for i := range alerts {
 			alerts[i].At = time.Time{}
 		}
 		alerts[2].Silence = time.Time{}
-		ui.Column(c).Padding(16).Children(func() { AlertList(c, alerts, AlertListOptions{}) })
+		ui.Column().Style(s.Padding(16)).Children(func() { AlertList(alerts, AlertListOptions{}) })
 	})
 }
 
@@ -92,6 +89,6 @@ func TestAlertListRejectsDuplicateIDs(t *testing.T) {
 			t.Fatal("duplicate alerts accepted")
 		}
 	}()
-	var results []AlertListResult
-	alertTester([]AlertItem{{ID: "a", Title: "One"}, {ID: "a", Title: "Two"}}, AlertListOptions{}, &results)
+	var got []alertAct
+	alertTester(t, []AlertItem{{ID: "a", Title: "One"}, {ID: "a", Title: "Two"}}, false, &got)
 }

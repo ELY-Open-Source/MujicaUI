@@ -8,11 +8,12 @@
 
 ```go
 carets := []files.RemoteCaret{{ID: "ada", Name: "Ada", Offset: 4, Anchor: 4}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	ui.Box(c).Size(300, 100).Children(func() {
-		files.RemoteCursor(c, carets, files.RemoteCursorOptions{
-			Caret: func(offset int) ui.Rect { return ui.Rect{X: float32(offset) * 8, Y: 20, H: 20} },
+view := func() {
+	core.Use(nil, func() {
+		ui.Box().Style(s.Size(300, 100)).Children(func() {
+			files.RemoteCursor(carets, files.RemoteCursorOptions{
+				Caret: func(offset int) ui.Rect { return ui.Rect{X: float32(offset) * 8, Y: 20, H: 20} },
+			})
 		})
 	})
 }

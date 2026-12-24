@@ -7,30 +7,22 @@
 ## 最小示例
 
 ```go
-open := true
-name := "Ophelia"
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if input.Button(c, "Rename…", input.ButtonOptions{}).Clicked() {
-		open = true
-	}
-	overlay.Dialog(c, &open, overlay.DialogOptions{
-		Title:       "Rename the chamber",
-		Description: "The new name shows in every hall.",
+open, name := ui.NewSignal(true), ui.NewSignal("Ophelia")
+view := func() {
+	input.Button("Rename…", func() { open.Set(true) }, input.ButtonOptions{})
+	overlay.Dialog(open, overlay.DialogOptions{
+		Title:       func() string { return "Rename the chamber" },
+		Description: func() string { return "The new name shows in every hall." },
 		Decorated:   true,
 		Actions: func() {
-			if input.Button(c, "Cancel", input.ButtonOptions{Variant: input.Secondary}).Clicked() {
-				open = false
-			}
-			if input.Button(c, "Rename", input.ButtonOptions{}).Clicked() {
-				open = false
-			}
+			input.Button("Cancel", func() { open.Set(false) }, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Secondary }})
+			input.Button("Rename", func() { open.Set(false) }, input.ButtonOptions{})
 		},
 	}, func() {
-		ui.TextInput(c, &name)
+		ui.TextInput(name).Label("Name")
 	})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 签名：`func Dialog(c *ui.Context, open *bool, opts DialogOptions, content func()) ui.Element`，关闭时返回 nil。

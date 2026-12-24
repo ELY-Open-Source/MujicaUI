@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package feedback
 
 import (
@@ -7,65 +5,67 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/ELY-Open-Source/MujicaUI/core"
+	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
 func TestShimmerTextSweepsAndStops(t *testing.T) {
-	active := true
-	tt, n := motionFrames(func(c *ui.Context) {
-		ShimmerText(c, "Thinking", ShimmerTextOptions{Active: active})
+	active := ui.NewSignal(true)
+	text := ui.NewSignal("Thinking")
+	tt := motionFrames(t, func() {
+		ShimmerText(text, ShimmerTextOptions{Active: active.Get})
 	}, 200, 60)
 	if _, ok := tt.Find("Thinking"); !ok {
 		t.Fatal("text not named")
 	}
 	a := encode(t, tt.Image())
 	tt.Advance(200 * time.Millisecond)
-	if bytes.Equal(a, encode(t, tt.Image())) || !motionBusy(tt, n) {
+	if bytes.Equal(a, encode(t, tt.Image())) || !motionBusy(tt) {
 		t.Fatal("no sweep")
 	}
-	active = false
+	active.Set(false)
 	tt.Frame()
-	if motionBusy(tt, n) || !tt.HasText("Thinking") {
+	tt.Frame()
+	if motionBusy(tt) || !tt.HasText("Thinking") {
 		t.Fatal("inactive text still sweeps")
 	}
-	active = true
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
-	if motionBusy(tt, n) {
+	active.Set(true)
+	tt.Frame()
+	tt.Frame()
+	if motionBusy(tt) {
 		t.Fatal("sweeps under reduced motion")
 	}
-	defer func() {
-		if recover() == nil {
-			t.Fatal("empty text did not panic")
-		}
-	}()
-	ui.Render(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ShimmerText(c, "", ShimmerTextOptions{})
-	}, 100, 50, 1)
+	text.Set("Planning")
+	tt.Frame()
+	if !tt.HasText("Planning") {
+		t.Fatalf("app's set not shown: %q", tt.Texts())
+	}
+	mustPanic(t, "empty text", func() { ShimmerText("", ShimmerTextOptions{}) })
 }
 
 func TestShimmerTextSnapshot(t *testing.T) {
-	snapshot(t, "shimmer_text", 300, 80, func(c *ui.Context) {
-		ui.Column(c).Padding(16).Gap(8).Children(func() {
-			ShimmerText(c, "Thinking…", ShimmerTextOptions{Active: true})
-			ShimmerText(c, "思考中…", ShimmerTextOptions{})
+	snapshot(t, "shimmer_text", 300, 80, func() {
+		ui.Column().Style(s.Padding(16), s.Gap(8)).Children(func() {
+			ShimmerText("Thinking…", ShimmerTextOptions{Active: func() bool { return true }})
+			ShimmerText("思考中…", ShimmerTextOptions{})
 		})
 	})
 }
 
 func TestShimmerTextConstrainedWidth(t *testing.T) {
-	var background ui.Color
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		background = core.Tokens(c).Background
-		ui.Column(c).Padding(10).Children(func() {
-			ShimmerText(c, "Thinking about the complete program and planning the next steps", ShimmerTextOptions{Active: true}).Width(80)
+	tt := motionFrames(t, func() {
+		ui.Column().Style(s.Padding(10)).Children(func() {
+			ShimmerText("Thinking about the complete program and planning the next steps",
+				ShimmerTextOptions{Active: ui.NewSignal(true).Get}).Style(s.Width(80))
 		})
 	}, 500, 100)
+	background := ui.LightTheme().Resolve(theme.Light().Background)
 	for _, reduce := range []bool{false, true} {
 		tt.SetPreferences(ui.Preferences{ReduceMotion: reduce, TextScale: 1})
+		tt.Frame()
 		img := tt.Image()
 		for y := 0; y < img.Bounds().Dy(); y++ {
 			for x := 92; x < img.Bounds().Dx(); x++ {

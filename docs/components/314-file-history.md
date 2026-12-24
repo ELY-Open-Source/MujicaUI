@@ -7,15 +7,14 @@
 ## 最小示例
 
 ```go
-var state data.ListState[string]
+selected := ui.NewSignal("")
 commits := []git.Commit{{Hash: "a1b2c3d4", Author: "Sakiko", When: time.Now(), Subject: "Edit main.go"}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := git.FileHistory(c, &state, "main.go", commits, git.FileHistoryOptions{})
-	r.Element.Height(240)
-	if _, hash, ok := r.Action(); ok {
-		_ = hash // open the diff of main.go at hash
-	}
+view := func() {
+	core.Use(nil, func() {
+		git.FileHistory(selected, "main.go", commits, git.FileHistoryOptions{OnAction: func(_, hash string) {
+			_ = hash // open the diff of main.go at hash
+		}}).Style(s.Height(240))
+	})
 }
 ui.Render(view, 400, 300, 1)
 ```

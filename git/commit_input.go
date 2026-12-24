@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package git
 
 import (
@@ -8,6 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -26,30 +25,20 @@ type CommitMessage struct {
 type CommitInputOptions struct {
 	// TitleLimit warns past this many title characters; zero means 50.
 	TitleLimit int
-	// Busy shows a commit in progress and blocks another.
-	Busy     bool
-	Disabled bool
+	// Busy follows, shows a commit in progress and blocks another.
+	Busy func() bool
+	// OnAmend runs on Amend.
+	OnAmend func()
 }
 
-// CommitInputResult is a built CommitInput and its events.
-type CommitInputResult struct {
-	Element          ui.Element
-	committed, amend bool
-}
-
-// Committed reports Commit, or Cmd+Enter, this frame.
-func (r CommitInputResult) Committed() bool { return r.committed }
-
-// Amended reports Amend this frame.
-func (r CommitInputResult) Amended() bool { return r.amend }
-
-type commitInputState struct {
-	// pending blocks commits until Busy comes and goes.
-	pending, sawBusy bool
-}
-
-// CommitInput edits a commit message and commits or amends once.
-func CommitInput(c *ui.Context, m *CommitMessage, opts CommitInputOptions) CommitInputResult {
+// CommitInput edits a commit message and commits, on Commit or Cmd+Enter, or amends once.
+func CommitInput(m *ui.Signal[CommitMessage], onCommit func(), opts CommitInputOptions) ui.Element {
+	if m == nil {
+		panic("mujica: CommitInput requires non-nil m")
+	}
+	if onCommit == nil {
+		panic("mujica: CommitInput requires non-nil onCommit")
+	}
 	limit := opts.TitleLimit
 	if limit == 0 {
 		limit = 50
@@ -57,54 +46,70 @@ func CommitInput(c *ui.Context, m *CommitMessage, opts CommitInputOptions) Commi
 	if limit < 0 {
 		panic("mujica: CommitInput TitleLimit is negative")
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	col := ui.Column(c).AlignItems(ui.Stretch).Gap(u * 2).Disabled(opts.Disabled)
-	res := CommitInputResult{Element: col}
-	st := ui.Local(col, "state", func() *commitInputState { return &commitInputState{} })
-	s := *st
-	if opts.Busy {
-		s.sawBusy = true
-	} else if s.sawBusy {
-		s.pending, s.sawBusy = false, false
-	}
-	blocked := opts.Busy || s.pending
-	n := utf8.RuneCountInString(m.Title)
-	col.Children(func() {
-		title := input.TextInput(c, &m.Title, input.TextInputOptions{Placeholder: core.Msg(c, "commit_input.title"), Label: core.Msg(c, "commit_input.title"),
-			Disabled: opts.Disabled, ReadOnly: blocked,
-			Trailing: func() {
-				col := k.TextMuted
-				if n > limit {
-					col = k.Warning
-				}
-				name := fmt.Sprintf(core.Msg(c, "commit_input.count"), n, limit)
-				if n > limit {
-					name = fmt.Sprintf(core.Msg(c, "commit_input.long"), n-limit)
-				}
-				ui.Text(c, fmt.Sprintf("%d/%d", n, limit)).FontSize(core.FontSize(c, theme.CaptionSize)).FontFeatures("tnum").TextColor(col).Shrink(0).
-					Label(name).Tooltip(name)
-			}})
-		body := input.TextArea(c, &m.Body, input.TextAreaOptions{Placeholder: core.Msg(c, "commit_input.body"), Label: core.Msg(c, "commit_input.body"),
-			MinHeight: 72, MaxHeight: 200, Disabled: opts.Disabled, ReadOnly: blocked})
-		empty := strings.TrimSpace(m.Title) == ""
-		send := (title.Submitted() || body.Submitted()) && !empty
-		ui.Row(c).Gap(u * 2).Justify(ui.End).Children(func() {
-			if input.Button(c, core.Msg(c, "commit_input.amend"), input.ButtonOptions{Variant: input.Secondary, Icon: icons.Must("rotate-ccw"), Disabled: blocked || empty}).Clicked() {
-				res.amend = true
-			}
-			if input.Button(c, core.Msg(c, "commit_input.commit"), input.ButtonOptions{Icon: icons.Must("check"), Loading: opts.Busy, Disabled: s.pending || empty}).Clicked() {
-				send = true
+	k := core.Tokens()
+	u := core.Density().Unit()
+	busy := func() bool { return opts.Busy != nil && opts.Busy() }
+	// pending blocks commits until Busy comes and goes.
+	pending := ui.NewSignal(false)
+	if opts.Busy != nil {
+		ui.Watch(busy, func(on, was bool) {
+			if was && !on {
+				pending.Set(false)
 			}
 		})
-		res.committed = send && !res.amend
+	}
+	blocked := func() bool { return busy() || pending.Get() }
+	title, body := ui.NewSignal(m.Peek().Title), ui.NewSignal(m.Peek().Body)
+	ui.Watch(m.Get, func(v, _ CommitMessage) {
+		title.Set(v.Title)
+		body.Set(v.Body)
 	})
-	if blocked || col.IsDisabled() {
-		res.committed, res.amend = false, false
+	empty := func() bool { return strings.TrimSpace(title.Get()) == "" }
+	send := func(amend bool, run func()) {
+		if busy() || pending.Peek() || strings.TrimSpace(title.Peek()) == "" {
+			return
+		}
+		pending.Set(true)
+		slog.Debug("mujica: commit input submit", "amend", amend)
+		if run != nil {
+			run()
+		}
 	}
-	if res.committed || res.amend {
-		s.pending = true
-		slog.Debug("mujica: commit input submit", "amend", res.amend)
+	commit := func() { send(false, onCommit) }
+	col := ui.Column().Style(s.Align(s.Stretch), s.Gap(u*2)).Busy(busy)
+	edit := func() {
+		m.Set(CommitMessage{Title: title.Peek(), Body: body.Peek()})
+		col.SetChanged()
 	}
-	return res
+	over := func() int { return utf8.RuneCountInString(title.Get()) - limit }
+	name := func() string {
+		if n := over(); n > 0 {
+			return fmt.Sprintf(core.Msg("commit_input.long"), n)
+		}
+		return fmt.Sprintf(core.Msg("commit_input.count"), utf8.RuneCountInString(title.Get()), limit)
+	}
+	return col.Children(func() {
+		titleName, bodyName := core.Msg("commit_input.title"), core.Msg("commit_input.body")
+		tr, _ := input.TextInput(title, input.TextInputOptions{Placeholder: titleName, Label: titleName, ReadOnly: blocked, OnSubmit: commit,
+			Trailing: func() {
+				ui.Text(func() string { return fmt.Sprintf("%d/%d", utf8.RuneCountInString(title.Get()), limit) }).
+					Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.FontFeatures("tnum"), s.NoShrink(true), s.TextColor(func() s.Color {
+						if over() > 0 {
+							return k.Warning
+						}
+						return k.TextMuted
+					})).Label(name).Tooltip(name)
+			}})
+		tr.OnChange(edit)
+		br, _ := input.TextArea(body, input.TextAreaOptions{Placeholder: bodyName, Label: bodyName,
+			MinHeight: 72, MaxHeight: 200, ReadOnly: blocked, OnSubmit: commit})
+		br.OnChange(edit)
+		ui.Row().Style(s.Gap(u*2), s.Justify(s.End)).Children(func() {
+			input.Button(core.Msg("commit_input.amend"), func() { send(true, opts.OnAmend) }, input.ButtonOptions{
+				Variant: func() input.ButtonVariant { return input.Secondary }, Icon: func() *ui.SVG { return icons.Must("rotate-ccw") }}).
+				Disabled(empty)
+			input.Button(core.Msg("commit_input.commit"), commit, input.ButtonOptions{
+				Icon: func() *ui.SVG { return icons.Must("check") }, Loading: busy}).Disabled(empty)
+		})
+	})
 }

@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package code
 
 import (
@@ -36,17 +34,6 @@ const (
 	DebugRestart
 	DebugStop
 )
-
-// DebugToolbarOptions configure a DebugToolbar.
-type DebugToolbarOptions struct {
-	Disabled bool
-}
-
-// DebugToolbarResult carries the requested action.
-type DebugToolbarResult struct {
-	Element ui.Element
-	Action  DebugAction
-}
 
 // debugIcon draws a toolbar glyph in a 24-unit box.
 func debugIcon(body string) *ui.SVG {
@@ -101,43 +88,58 @@ func DebugEnabled(state DebugState, a DebugAction) bool {
 	return false
 }
 
-// DebugToolbar shows debugger actions enabled by state.
-func DebugToolbar(c *ui.Context, state DebugState, opts DebugToolbarOptions) DebugToolbarResult {
-	if state < DebugStopped || state > DebugPaused {
-		panic("mujica: DebugState out of range")
+// DebugToolbar shows debugger actions enabled by state; a click or an action's key calls onAction.
+func DebugToolbar(state func() DebugState, onAction func(DebugAction)) ui.Element {
+	if state == nil {
+		panic("mujica: DebugToolbar requires non-nil state")
 	}
+	if onAction == nil {
+		panic("mujica: DebugToolbar requires non-nil onAction")
+	}
+	at := ui.NewMemo(func() DebugState {
+		st := state()
+		if st < DebugStopped || st > DebugPaused {
+			panic("mujica: DebugState out of range")
+		}
+		return st
+	})
+	ui.Effect(func() { at.Get() })
 	keys := debugShortcuts()
-	var res DebugToolbarResult
-	res.Element = navigation.Toolbar(c, navigation.ToolbarOptions{Label: core.Msg(c, "debug_toolbar.label")}, func() {
-		first := DebugContinue
-		if state == DebugRunning {
-			first = DebugPause
-		}
-		for _, a := range []DebugAction{first, DebugStepOver, DebugStepInto, DebugStepOut, DebugRestart, DebugStop} {
-			name := core.Msg(c, debugKeys[a])
-			if a == DebugContinue && state == DebugStopped {
-				name = core.Msg(c, "debug_toolbar.start")
-			}
-			on := DebugEnabled(state, a) && !opts.Disabled
-			b := navigation.ToolbarButton(c, name, navigation.ToolbarButtonOptions{Icon: debugIcons[a], Disabled: !on})
-			b.Tooltip(fmt.Sprintf("%s (%s)", name, keys[a].name))
-			if b.Clicked() && on && !b.IsDisabled() {
-				res.Action = a
-			}
-		}
-	}).Disabled(opts.Disabled)
-	if res.Action == DebugNone && !res.Element.IsDisabled() {
-		for _, a := range []DebugAction{DebugContinue, DebugPause, DebugStepOver, DebugStepInto, DebugStepOut, DebugRestart, DebugStop} {
-			if k := keys[a]; DebugEnabled(state, a) && c.Shortcut(k.mods, k.key) {
-				res.Action = a
-				break
-			}
-		}
+	run := func(a DebugAction) {
+		slog.Debug("mujica: debug_toolbar action", "action", a, "state", at.Peek())
+		onAction(a)
 	}
-	if res.Action != DebugNone {
-		slog.Debug("mujica: debug_toolbar action", "action", res.Action, "state", state)
+	button := func(a DebugAction) {
+		name := func() string {
+			if a == DebugContinue && at.Get() == DebugStopped {
+				return core.Msg("debug_toolbar.start")
+			}
+			return core.Msg(debugKeys[a])
+		}
+		b := navigation.ToolbarButton(name, func() {
+			if DebugEnabled(at.Peek(), a) {
+				run(a)
+			}
+		}, navigation.ToolbarButtonOptions{Icon: debugIcons[a]})
+		b.Disabled(func() bool { return !DebugEnabled(at.Get(), a) })
+		b.Tooltip(func() string { return fmt.Sprintf("%s (%s)", name(), keys[a].name) })
 	}
-	return res
+	root := navigation.Toolbar(navigation.ToolbarOptions{Label: core.Msg("debug_toolbar.label")}, func() {
+		ui.Show(func() bool { return at.Get() == DebugRunning }, func() { button(DebugPause) }, func() { button(DebugContinue) })
+		for _, a := range []DebugAction{DebugStepOver, DebugStepInto, DebugStepOut, DebugRestart, DebugStop} {
+			button(a)
+		}
+	})
+	disabled := core.Disabled(root)
+	for _, a := range []DebugAction{DebugContinue, DebugPause, DebugStepOver, DebugStepInto, DebugStepOut, DebugRestart, DebugStop} {
+		k := keys[a]
+		ui.Shortcut(k.mods, k.key, func() {
+			if DebugEnabled(at.Peek(), a) && !disabled() {
+				run(a)
+			}
+		})
+	}
+	return root
 }
 
 var debugKeys = map[DebugAction]string{

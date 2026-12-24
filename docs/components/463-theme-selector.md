@@ -9,12 +9,12 @@
 ## 最小示例
 
 ```go
-mode := core.System
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{Mode: mode})
-	account.ThemeSelector(c, &mode, account.ThemeSelectorOptions{})
-}
-ui.Render(view, 400, 300, 1)
+mode := ui.NewSignal(core.System)
+ui.Render(func() {
+	core.Use(func() core.Settings { return core.Settings{Mode: mode.Get()} }, func() {
+		account.ThemeSelector(mode)
+	})
+}, 400, 300, 1)
 ```
 
 ## 参数

@@ -9,11 +9,13 @@
 ```go
 m := messaging.Mail{From: "Sakiko", Subject: "Second act", Body: "The score is attached.\n> Can you send it?",
 	Attachments: []messaging.MailAttachment{{Name: "score.pdf", Size: 2048}}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if r := messaging.MailReader(c, m); r.Link != "" {
-		c.OpenURL(r.Link)
-	}
+view := func() {
+	core.Use(nil, func() {
+		c := ui.Current()
+		messaging.MailReader(func() messaging.Mail { return m }, messaging.MailReaderOptions{
+			OnLink: func(url string) { c.OpenURL(url) },
+		})
+	})
 }
 ui.Render(view, 400, 300, 1)
 ```

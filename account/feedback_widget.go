@@ -1,12 +1,12 @@
-//go:build mujica_old
-
 package account
 
 import (
 	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -32,15 +32,18 @@ type Feedback struct {
 
 // FeedbackWidgetState holds the draft and its form state.
 type FeedbackWidgetState struct {
-	Draft Feedback
-	Form  input.FormState
+	Draft struct {
+		Kind ui.Signal[FeedbackKind]
+		Text ui.Signal[string]
+	}
+	Form input.FormState
 }
 
 // EndSubmit clears successful drafts and preserves failed ones.
-func (s *FeedbackWidgetState) EndSubmit(err string) {
-	s.Form.EndSubmit(err)
+func (st *FeedbackWidgetState) EndSubmit(err string) {
+	st.Form.EndSubmit(err)
 	if err == "" {
-		s.Draft.Text = ""
+		st.Draft.Text.Set("")
 	}
 }
 
@@ -50,75 +53,82 @@ type FeedbackWidgetOptions struct {
 	Attachments func()
 	// MinLength is the fewest characters accepted; zero means 10.
 	MinLength int
-	Disabled  bool
 }
 
-// FeedbackWidgetResult carries the submitted feedback.
-type FeedbackWidgetResult struct {
-	Element   ui.Element
-	feedback  Feedback
-	submitted bool
-}
-
-// Submitted returns feedback; finish the request with EndSubmit.
-func (r FeedbackWidgetResult) Submitted() (Feedback, bool) { return r.feedback, r.submitted }
-
-// FeedbackWidget validates feedback and submits it once.
-func FeedbackWidget(c *ui.Context, s *FeedbackWidgetState, opts FeedbackWidgetOptions) FeedbackWidgetResult {
+// FeedbackWidget validates feedback and submits it once; finish with EndSubmit.
+func FeedbackWidget(st *FeedbackWidgetState, onSubmit func(f Feedback), opts FeedbackWidgetOptions) ui.Element {
+	if st == nil {
+		panic(fmt.Sprintf("mujica: %s requires non-nil %s", "FeedbackWidget", "state"))
+	}
+	if onSubmit == nil {
+		panic(fmt.Sprintf("mujica: %s requires non-nil %s", "FeedbackWidget", "onSubmit"))
+	}
 	if opts.MinLength < 0 {
 		panic("mujica: FeedbackWidget MinLength cannot be negative")
 	}
-	if s.Draft.Kind < FeedbackBug || s.Draft.Kind > FeedbackOther || opts.MinLength > 2000 {
-		panic("mujica: FeedbackWidget invalid kind or length")
-	}
+	kind := ui.NewMemo(func() FeedbackKind {
+		f := st.Draft.Kind.Get()
+		if f < FeedbackBug || f > FeedbackOther || opts.MinLength > 2000 {
+			panic("mujica: FeedbackWidget invalid kind or length")
+		}
+		return f
+	})
 	minLen := opts.MinLength
 	if minLen == 0 {
 		minLen = 10
 	}
-	d := core.Density(c)
-	var r FeedbackWidgetResult
-	r.Element = ui.Column(c).Gap(d.Unit() * 4).Width(420).Disabled(opts.Disabled)
-	disabled := r.Element.IsDisabled()
-	if disabled {
-		frozen := *s
-		frozen.Form.Order = append([]string(nil), s.Form.Order...)
-		frozen.Form.Fields = make(map[string]*input.FormFieldState, len(s.Form.Fields))
-		for name, field := range s.Form.Fields {
-			copy := *field
-			frozen.Form.Fields[name] = &copy
-		}
-		frozen.Form.Requested, frozen.Form.Awaiting = false, false
-		s = &frozen
+	c, d := ui.Current(), core.Density()
+	root := ui.Column().Style(s.Gap(d.Unit()*4), s.Width(420), s.Align(s.Stretch))
+	off := core.Disabled(root)
+	chosen := ui.NewSignal(strconv.Itoa(int(ui.Untrack(kind.Get))))
+	ui.Watch(kind.Get, func(f, _ FeedbackKind) { chosen.Set(strconv.Itoa(int(f))) })
+	var segments []navigation.Segment
+	for f := FeedbackBug; f <= FeedbackOther; f++ {
+		segments = append(segments, navigation.Segment{ID: strconv.Itoa(int(f)), Label: core.Msg(fmt.Sprintf("feedback_widget.kind%d", f))})
 	}
-	locked := disabled || s.Form.Submitting()
-	r.Element.Children(func() {
-		kind := int(s.Draft.Kind)
-		var segs []navigation.Segment
-		for f := FeedbackBug; f <= FeedbackOther; f++ {
-			segs = append(segs, navigation.Segment{Label: core.Msg(c, fmt.Sprintf("feedback_widget.kind%d", f))})
-		}
-		navigation.SegmentedControl(c, &kind, segs, navigation.SegmentedControlOptions{Equal: true, Label: core.Msg(c, "feedback_widget.kind"), Disabled: locked})
-		if !locked {
-			s.Draft.Kind = FeedbackKind(kind)
-		}
-		res := input.Form(c, &s.Form, input.FormOptions{SubmitLabel: core.Msg(c, "feedback_widget.send"), ResetLabel: core.Msg(c, "feedback_widget.clear")}, func(f *input.FormScope) {
-			input.FormItem(c, f, "text", &s.Draft.Text, input.FormItemOptions[string]{Label: core.Msg(c, "feedback_widget.message"), Required: true,
+	short, message := core.Msg("feedback_widget.short"), core.Msg("feedback_widget.message")
+	send, clearLabel := core.Msg("feedback_widget.send"), core.Msg("feedback_widget.clear")
+	return root.Children(func() {
+		control := navigation.SegmentedControl(chosen, segments, navigation.SegmentedControlOptions{Equal: true, Label: core.Msg("feedback_widget.kind")})
+		control.OnChange(func() {
+			if st.Form.Submitting() {
+				chosen.Set(strconv.Itoa(int(st.Draft.Kind.Peek())))
+				return
+			}
+			f, err := strconv.Atoi(chosen.Peek())
+			if err != nil {
+				panic(err)
+			}
+			st.Draft.Kind.Set(FeedbackKind(f))
+			root.SetChanged()
+		})
+		input.Form(&st.Form, func() {
+			sent := Feedback{Kind: st.Draft.Kind.Peek(), Text: st.Draft.Text.Peek()}
+			// Whether the widget is off is known once it is laid out.
+			c.Post(func() {
+				// A submit asked for by code while the widget is off is dropped.
+				if off() {
+					st.Form.EndSubmit("")
+					return
+				}
+				slog.Debug("mujica: feedback_widget submitted", "kind", sent.Kind)
+				onSubmit(sent)
+			})
+		}, input.FormOptions{SubmitLabel: func() string { return send }, ResetLabel: clearLabel, OnReset: func() { root.SetChanged() }}, func(f *input.FormScope) {
+			input.FormItem(f, "text", &st.Draft.Text, input.FormItemOptions[string]{Label: message, Required: true, Initial: st.Draft.Text.Peek(),
 				Validate: func(v string) string {
 					if n := len([]rune(strings.TrimSpace(v))); n < minLen {
-						return fmt.Sprintf(core.Msg(c, "feedback_widget.short"), minLen)
+						return fmt.Sprintf(short, minLen)
 					}
 					return ""
 				}}, func() ui.Element {
-				return input.TextArea(c, &s.Draft.Text, input.TextAreaOptions{MinHeight: 96, MaxLength: 2000, Disabled: locked}).Input
+				_, in := input.TextArea(&st.Draft.Text, input.TextAreaOptions{MinHeight: 96, MaxLength: func() int { return 2000 }, ReadOnly: st.Form.Submitting})
+				in.OnChange(func() { root.SetChanged() })
+				return in
 			})
 			if opts.Attachments != nil {
-				ui.Column(c).Gap(d.Unit()).Disabled(locked).Children(opts.Attachments)
+				ui.Column().Style(s.Gap(d.Unit())).Disabled(st.Form.Submitting).Children(opts.Attachments)
 			}
 		})
-		if res.Submitted() && !disabled {
-			r.feedback, r.submitted = s.Draft, true
-			slog.Debug("mujica: feedback_widget submitted", "kind", s.Draft.Kind)
-		}
 	})
-	return r
 }

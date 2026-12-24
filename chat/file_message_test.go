@@ -1,29 +1,19 @@
-//go:build mujica_old
-
 package chat
 
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 func TestFileMessageOpenDownloadAndSize(t *testing.T) {
-	opened, downloaded, off := 0, 0, false
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Disabled(off).Children(func() {
-			r := FileMessage(c, FileMessageOptions{Name: "treaty.pdf", Size: 2_621_440})
-			if r.Opened() {
-				opened++
-			}
-			if r.Downloaded() {
-				downloaded++
-			}
+	opened, downloaded, off := 0, 0, ui.NewSignal(false)
+	tt := open(t, 400, 200, func() {
+		ui.Column().Disabled(off).Children(func() {
+			FileMessage(FileMessageOptions{Name: "treaty.pdf", Size: 2_621_440, OnOpen: func() { opened++ }, OnDownload: func() { downloaded++ }})
 		})
-	}, 400, 200)
+	})
 	if !tt.HasText("2.5 MB") || !tt.HasText("treaty.pdf") {
 		t.Fatalf("texts %q", tt.Texts())
 	}
@@ -34,7 +24,8 @@ func TestFileMessageOpenDownloadAndSize(t *testing.T) {
 	if opened != 2 || downloaded != 1 {
 		t.Fatalf("opened %d downloaded %d", opened, downloaded)
 	}
-	off = true
+	off.Set(true)
+	tt.Frame()
 	_ = tt.Click("Open treaty.pdf, 2.5 MB")
 	_ = tt.Click("Download treaty.pdf")
 	if opened != 2 || downloaded != 1 {
@@ -51,12 +42,11 @@ func TestFileMessageIconsAndSizes(t *testing.T) {
 	if fileMessageIcon("x", "image/heic") != "image" {
 		t.Error("MIME type ignored")
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
+	tt := open(t, 200, 200, func() {
 		for _, n := range []int64{0, 1023, 1024, 5 << 30} {
-			ui.Text(c, fileMessageSize(c, n))
+			ui.Text(fileMessageSize(n))
 		}
-	}, 200, 200)
+	})
 	for _, s := range []string{"0 B", "1023 B", "1.0 KB", "5.0 GB"} {
 		if !tt.HasText(s) {
 			t.Errorf("missing size %q in %q", s, tt.Texts())
@@ -65,22 +55,16 @@ func TestFileMessageIconsAndSizes(t *testing.T) {
 }
 
 func TestFileMessageNeedsName(t *testing.T) {
-	defer func() {
-		if recover() == nil {
-			t.Fatal("no panic without a name")
-		}
-	}()
-	ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		FileMessage(c, FileMessageOptions{})
-	}, 100, 100)
+	mustPanic(t, "mujica: FileMessage needs a Name", func() {
+		render(func() { FileMessage(FileMessageOptions{}) })
+	})
 }
 
 func TestFileMessageSnapshot(t *testing.T) {
-	snapshot(t, "file_message", 400, 160, func(c *ui.Context) {
-		ui.Column(c).Padding(16).Gap(8).Children(func() {
-			FileMessage(c, FileMessageOptions{Name: "seating-plan.xlsx", Size: 48_213})
-			FileMessage(c, FileMessageOptions{Name: "portrait.png", Size: 3_400_000})
+	snapshot(t, "file_message", 400, 160, func() {
+		ui.Column().Style(s.Padding(16), s.Gap(8)).Children(func() {
+			FileMessage(FileMessageOptions{Name: "seating-plan.xlsx", Size: 48_213})
+			FileMessage(FileMessageOptions{Name: "portrait.png", Size: 3_400_000})
 		})
 	})
 }

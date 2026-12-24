@@ -1,11 +1,11 @@
-//go:build mujica_old
-
 package main
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/agent"
@@ -14,333 +14,304 @@ import (
 	"github.com/ELY-Open-Source/MujicaUI/input"
 )
 
-func chatDemoWelcomeScreen(c *ui.Context, log func(string)) {
-	type state struct {
-		input           string
-		cards, disabled bool
+func chatSuggestions(texts ...string) []chat.Suggestion {
+	var out []chat.Suggestion
+	for _, t := range texts {
+		out = append(out, chat.Suggestion{ID: t, Text: t})
 	}
-	s := *ui.Local(c.Root(), "246", func() *state { return &state{cards: true} })
-	choiceDemo(c, func() {
-		choiceFlag(c, &s.cards, "Capability cards", log)
-		choiceFlag(c, &s.disabled, "Disabled", log)
+	return out
+}
+
+func chatDemoWelcomeScreen(log func(string)) {
+	text := ui.NewSignal("")
+	cards, disabled := ui.NewSignal(true), ui.NewSignal(false)
+	choiceDemo(func() {
+		choiceFlag(cards, "Capability cards", log)
+		choiceFlag(disabled, "Disabled", log)
 	}, func() {
-		var cards []chat.CapabilityCard
-		if s.cards {
-			cards = chatSampleCards()
-		}
-		ui.Column(c).Width(860).Children(func() {
-			v := chat.WelcomeScreen(c, chat.WelcomeScreenOptions{Greeting: "Good afternoon", Subtitle: "How may I serve the court?", Cards: cards, Disabled: s.disabled,
-				Prompts: func() {
-					if chat.SuggestionChips(c, &s.input, []string{"Plan a ball", "Write a sonnet"}, chat.SuggestionChipsOptions{Disabled: s.disabled}).Chosen != "" {
-						log(fmt.Sprintf("fill %q", s.input))
-					}
-				}})
-			if v.Example != "" {
-				log(fmt.Sprintf("ask %q", v.Example))
-			}
+		ui.Column().Style(s.Width(860)).Disabled(disabled).Children(func() {
+			ui.DynamicOn(cards.Get, func(on bool) {
+				var list []chat.CapabilityCard
+				if on {
+					list = chatSampleCards()
+				}
+				chat.WelcomeScreen(chat.WelcomeScreenOptions{Greeting: "Good afternoon", Subtitle: "How may I serve the court?", Cards: list,
+					Prompts: func() {
+						chat.SuggestionChips(text, chatSuggestions("Plan a ball", "Write a sonnet"), chat.SuggestionChipsOptions{}).
+							OnChange(func() { log(fmt.Sprintf("fill %q", text.Peek())) })
+					},
+					OnExample: func(example string) { log(fmt.Sprintf("ask %q", example)) }})
+			})
 		})
 	})
 }
 
-func chatDemoSuggestionChips(c *ui.Context, log func(string)) {
-	type state struct {
-		input          string
-		send, disabled bool
-	}
-	s := *ui.Local(c.Root(), "247", func() *state { return &state{} })
-	choiceDemo(c, func() {
-		choiceFlag(c, &s.send, "Send directly", log)
-		choiceFlag(c, &s.disabled, "Disabled", log)
+func chatDemoSuggestionChips(log func(string)) {
+	text := ui.NewSignal("")
+	send, disabled := ui.NewSignal(false), ui.NewSignal(false)
+	choiceDemo(func() {
+		choiceFlag(send, "Send directly", log)
+		choiceFlag(disabled, "Disabled", log)
 	}, func() {
-		v := chat.SuggestionChips(c, &s.input, []string{"Plan a ball", "Write a sonnet", "Explain the minuet"},
-			chat.SuggestionChipsOptions{Send: s.send, Label: "Suggestions", Disabled: s.disabled})
-		switch {
-		case v.Sent:
-			log(fmt.Sprintf("send %q", v.Chosen))
-		case v.Chosen != "":
-			log(fmt.Sprintf("fill %q", v.Chosen))
-		}
-		ui.Column(c).Width(420).Children(func() {
-			input.TextInput(c, &s.input, input.TextInputOptions{Label: "Message", Placeholder: "Message"})
+		ui.DynamicOn(send.Get, func(direct bool) {
+			chat.SuggestionChips(text, chatSuggestions("Plan a ball", "Write a sonnet", "Explain the minuet"),
+				chat.SuggestionChipsOptions{Send: direct, Label: "Suggestions", OnSend: func(t string) { log(fmt.Sprintf("send %q", t)) }}).
+				Disabled(disabled).OnChange(func() { log(fmt.Sprintf("fill %q", text.Peek())) })
+		})
+		ui.Column().Style(s.Width(420)).Children(func() {
+			input.TextInput(text, input.TextInputOptions{Label: "Message", Placeholder: "Message"})
 		})
 	})
 }
 
-func chatDemoPromptLibrary(c *ui.Context, log func(string)) {
-	type state struct {
-		lib      chat.PromptLibraryState
-		disabled bool
-	}
-	s := *ui.Local(c.Root(), "248", func() *state { return &state{} })
+func chatDemoPromptLibrary(log func(string)) {
+	lib := &chat.PromptLibraryState{Selected: ui.NewSignal("")}
+	disabled := ui.NewSignal(false)
 	templates := []chat.PromptTemplate{
 		{ID: "t1", Category: "Letters", Title: "Invitation", Body: "Write an invitation to {{guest}} for the {{event}}."},
 		{ID: "t2", Category: "Letters", Title: "Thank-you note", Body: "Thank {{host}} for the evening."},
 		{ID: "t3", Category: "Music", Title: "Recital program", Body: "List pieces for a {{instrument}} recital."},
 		{ID: "t4", Category: "Planning", Title: "Seating chart", Body: "Seat {{count}} guests by rank."},
 	}
-	choiceDemo(c, func() {
-		choiceFlag(c, &s.disabled, "Disabled", log)
+	ui.Watch(lib.Selected.Get, func(now, prev string) {
+		if now != prev {
+			log("preview " + now)
+		}
+	})
+	choiceDemo(func() {
+		choiceFlag(disabled, "Disabled", log)
 	}, func() {
-		before := s.lib.Selected
-		v := chat.PromptLibrary(c, &s.lib, templates, chat.PromptLibraryOptions{Label: "Prompt library", Disabled: s.disabled})
-		if s.lib.Selected != before {
-			log("preview " + s.lib.Selected)
-		}
-		if v.Inserted != "" {
-			log(fmt.Sprintf("insert %q", v.Inserted))
-		}
+		chat.PromptLibrary(lib, templates, func(text string) { log(fmt.Sprintf("insert %q", text)) },
+			chat.PromptLibraryOptions{Label: "Prompt library"}).Disabled(disabled)
 	})
 }
 
-func chatDemoCapabilityCards(c *ui.Context, log func(string)) {
-	type state struct {
-		one, disabled bool
-	}
-	s := *ui.Local(c.Root(), "249", func() *state { return &state{} })
-	choiceDemo(c, func() {
-		choiceFlag(c, &s.one, "One column", log)
-		choiceFlag(c, &s.disabled, "Disabled", log)
+func chatDemoCapabilityCards(log func(string)) {
+	one, disabled := ui.NewSignal(false), ui.NewSignal(false)
+	choiceDemo(func() {
+		choiceFlag(one, "One column", log)
+		choiceFlag(disabled, "Disabled", log)
 	}, func() {
-		cols := 0
-		if s.one {
-			cols = 1
-		}
-		ui.Column(c).Width(860).Children(func() {
-			if v := chat.CapabilityCards(c, chatSampleCards(), chat.CapabilityCardsOptions{Columns: cols, Disabled: s.disabled}); v.Example != "" {
-				log(fmt.Sprintf("ask %q", v.Example))
-			}
-		})
-	})
-}
-
-func chatDemoFeedbackForm(c *ui.Context, log func(string)) {
-	type state struct {
-		value            chat.FeedbackValue
-		down, submitting bool
-		disabled         bool
-		at               time.Time
-	}
-	s := *ui.Local(c.Root(), "250", func() *state { return &state{down: true} })
-	choiceDemo(c, func() {
-		choiceFlag(c, &s.down, "Thumbs down", log)
-		choiceFlag(c, &s.disabled, "Disabled", log)
-	}, func() {
-		rating := chat.FeedbackUp
-		if s.down {
-			rating = chat.FeedbackDown
-		}
-		if s.submitting && choiceDue(c, s.at) {
-			s.submitting, s.value = false, chat.FeedbackValue{}
-			log("feedback sent")
-		}
-		ui.Column(c).Width(480).Children(func() {
-			v := chat.FeedbackForm(c, &s.value, chat.FeedbackFormOptions{Rating: rating, Submitting: s.submitting, Disabled: s.disabled})
-			if v.Submitted {
-				s.submitting, s.at = true, c.Now()
-				log(fmt.Sprintf("submit reasons %q, %d characters", s.value.Reasons, len(s.value.Comment)))
-			}
-			if v.Cancelled {
-				s.value = chat.FeedbackValue{}
-				log("cancel")
-			}
-		})
-	})
-}
-
-func chatDemoDateSeparator(c *ui.Context, log func(string)) {
-	today := core.DateOf(time.Now())
-	choiceDemo(c, func() {
-		ui.Text(c, "No parameters; the language follows the window.")
-	}, func() {
-		ui.Column(c).Width(520).Children(func() {
-			for _, d := range []int{0, -1, -12} {
-				chat.DateSeparator(c, today.AddDays(d), chat.DateSeparatorOptions{})
-			}
-		})
-	})
-}
-
-func chatDemoThinkingIndicator(c *ui.Context, log func(string)) {
-	type state struct{ phase int }
-	s := *ui.Local(c.Root(), "252", func() *state { return &state{} })
-	phases := []string{"", "Searching the archives", "Reading 3 letters", "Composing a reply"}
-	choiceDemo(c, func() {
-		if input.Button(c, "Next phase", input.ButtonOptions{Variant: input.Secondary}).Clicked() {
-			s.phase = (s.phase + 1) % len(phases)
-			log(fmt.Sprintf("phase %q", phases[s.phase]))
-		}
-	}, func() {
-		chat.ThinkingIndicator(c, chat.ThinkingIndicatorOptions{Phase: phases[s.phase]})
-	})
-}
-
-func chatDemoStopGeneratingButton(c *ui.Context, log func(string)) {
-	type state struct {
-		generating, disabled bool
-		at                   time.Time
-	}
-	s := *ui.Local(c.Root(), "253", func() *state { return &state{} })
-	choiceDemo(c, func() {
-		if input.Button(c, "Generate", input.ButtonOptions{Disabled: s.generating}).Clicked() {
-			s.generating, s.at = true, c.Now()
-			log("generate")
-		}
-		choiceFlag(c, &s.disabled, "Disabled", log)
-	}, func() {
-		if s.generating && c.Now().Sub(s.at) > 8*time.Second {
-			s.generating = false
-			log("finished")
-		} else if s.generating {
-			c.After(time.Second)
-		}
-		if chat.StopGeneratingButton(c, chat.StopGeneratingButtonOptions{Generating: s.generating, Disabled: s.disabled}).Changed() {
-			s.generating = false
-			log("stop")
-		}
-		if !s.generating {
-			ui.Text(c, "Idle: the button is hidden.").TextColor(core.Tokens(c).TextMuted)
-		}
-	})
-}
-
-func chatDemoSystemPromptEditor(c *ui.Context, log func(string)) {
-	type state struct {
-		value, saved    string
-		limit, disabled bool
-		saving          bool
-		at              time.Time
-	}
-	s := *ui.Local(c.Root(), "254", func() *state {
-		return &state{value: "You are a courtly assistant.", saved: "You are a courtly assistant."}
-	})
-	choiceDemo(c, func() {
-		choiceFlag(c, &s.limit, "Limit 60", log)
-		choiceFlag(c, &s.disabled, "Disabled", log)
-	}, func() {
-		if s.saving && choiceDue(c, s.at) {
-			s.saving, s.saved = false, s.value
-			log("saved")
-		}
-		limit := 0
-		if s.limit {
-			limit = 60
-		}
-		ui.Column(c).Width(520).Children(func() {
-			v := chat.SystemPromptEditor(c, &s.value, chat.SystemPromptEditorOptions{Default: "You are helpful.", Saved: s.saved,
-				MaxLength: limit, Saving: s.saving, Disabled: s.disabled})
-			if v.Save {
-				s.saving, s.at = true, c.Now()
-				log(fmt.Sprintf("save %d characters", len(s.value)))
-			}
-			if v.Restored {
-				log("restore default")
-			}
-		})
-	})
-}
-
-func chatDemoCostEstimator(c *ui.Context, log func(string)) {
-	type state struct{ in, out, inPrice, outPrice float64 }
-	s := *ui.Local(c.Root(), "255", func() *state { return &state{in: 12000, out: 3400, inPrice: 3, outPrice: 15} })
-	choiceDemo(c, func() {
-		for _, f := range []struct {
-			v     *float64
-			label string
-		}{{&s.in, "Input tokens"}, {&s.out, "Output tokens"}, {&s.inPrice, "Input $/M"}, {&s.outPrice, "Output $/M"}} {
-			choiceLabeled(c, f.label, func() {
-				r := input.NumberInput(c, f.v, input.NumberInputOptions{Min: 0, Max: 1e7, Step: 100, Label: f.label})
-				r.Element.Width(150)
-				if r.Changed() {
-					log(fmt.Sprintf("%s = %v", f.label, *f.v))
+		ui.Column().Style(s.Width(860)).Disabled(disabled).Children(func() {
+			ui.DynamicOn(one.Get, func(single bool) {
+				cols := 0
+				if single {
+					cols = 1
 				}
+				chat.CapabilityCards(chatSampleCards(), func(example string) { log(fmt.Sprintf("ask %q", example)) },
+					chat.CapabilityCardsOptions{Columns: cols})
+			})
+		})
+	})
+}
+
+func chatDemoFeedbackForm(log func(string)) {
+	value := ui.NewSignalFunc(chat.FeedbackValue{}, nil)
+	down, submitting, disabled := ui.NewSignal(true), ui.NewSignal(false), ui.NewSignal(false)
+	chatTick(submitting.Get, choiceDelay, func() {
+		submitting.Set(false)
+		value.Set(chat.FeedbackValue{})
+		log("feedback sent")
+	})
+	choiceDemo(func() {
+		choiceFlag(down, "Thumbs down", log)
+		choiceFlag(disabled, "Disabled", log)
+	}, func() {
+		ui.Column().Style(s.Width(480)).Disabled(disabled).Children(func() {
+			chat.FeedbackForm(value, func() {
+				submitting.Set(true)
+				v := value.Peek()
+				log(fmt.Sprintf("submit reasons %q, %d characters", v.Reasons, len(v.Comment)))
+			}, chat.FeedbackFormOptions{Submitting: submitting.Get,
+				Rating: func() chat.FeedbackRating {
+					if down.Get() {
+						return chat.FeedbackDown
+					}
+					return chat.FeedbackUp
+				},
+				OnCancel: func() {
+					value.Set(chat.FeedbackValue{})
+					log("cancel")
+				}})
+		})
+	})
+}
+
+func chatDemoDateSeparator(log func(string)) {
+	today := core.DateOf(ui.Current().Now())
+	choiceDemo(func() {
+		ui.Text("No parameters; the language follows the window.")
+	}, func() {
+		ui.Column().Style(s.Width(520)).Children(func() {
+			for _, d := range []int{0, -1, -12} {
+				chat.DateSeparator(today.AddDays(d), chat.DateSeparatorOptions{})
+			}
+		})
+	})
+}
+
+func chatDemoThinkingIndicator(log func(string)) {
+	phase := ui.NewSignal(0)
+	phases := []string{"", "Searching the archives", "Reading 3 letters", "Composing a reply"}
+	choiceDemo(func() {
+		input.Button("Next phase", func() {
+			phase.Set((phase.Peek() + 1) % len(phases))
+			log(fmt.Sprintf("phase %q", phases[phase.Peek()]))
+		}, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Secondary }})
+	}, func() {
+		chat.ThinkingIndicator(chat.ThinkingIndicatorOptions{Phase: func() string { return phases[phase.Get()] }})
+	})
+}
+
+func chatDemoStopGeneratingButton(log func(string)) {
+	generating, disabled := ui.NewSignal(false), ui.NewSignal(false)
+	chatTick(generating.Get, 8*time.Second, func() {
+		generating.Set(false)
+		log("finished")
+	})
+	choiceDemo(func() {
+		input.Button("Generate", func() {
+			generating.Set(true)
+			log("generate")
+		}, input.ButtonOptions{}).Disabled(generating)
+		choiceFlag(disabled, "Disabled", log)
+	}, func() {
+		chat.StopGeneratingButton(func() {
+			generating.Set(false)
+			log("stop")
+		}, chat.StopGeneratingButtonOptions{Generating: generating.Get}).Disabled(disabled)
+		ui.Show(func() bool { return !generating.Get() }, func() {
+			ui.Text("Idle: the button is hidden.").Style(s.TextColor(core.Tokens().TextMuted))
+		})
+	})
+}
+
+func chatDemoSystemPromptEditor(log func(string)) {
+	value := ui.NewSignal("You are a courtly assistant.")
+	saved := ui.NewSignal("You are a courtly assistant.")
+	limit, disabled, saving := ui.NewSignal(false), ui.NewSignal(false), ui.NewSignal(false)
+	chatTick(saving.Get, choiceDelay, func() {
+		saved.Set(value.Peek())
+		saving.Set(false)
+		log("saved")
+	})
+	choiceDemo(func() {
+		choiceFlag(limit, "Limit 60", log)
+		choiceFlag(disabled, "Disabled", log)
+	}, func() {
+		ui.Column().Style(s.Width(520)).Disabled(disabled).Children(func() {
+			ui.DynamicOn(limit.Get, func(on bool) {
+				length := 0
+				if on {
+					length = 60
+				}
+				chat.SystemPromptEditor(value, chat.SystemPromptEditorOptions{Default: "You are helpful.", Saved: saved.Get,
+					MaxLength: length, Saving: saving.Get,
+					OnSave: func() {
+						saving.Set(true)
+						log(fmt.Sprintf("save %d characters", len(value.Peek())))
+					},
+					OnRestore: func() { log("restore default") }})
+			})
+		})
+	})
+}
+
+func chatDemoCostEstimator(log func(string)) {
+	in, out := ui.NewSignal(12000.0), ui.NewSignal(3400.0)
+	inPrice, outPrice := ui.NewSignal(3.0), ui.NewSignal(15.0)
+	choiceDemo(func() {
+		for _, f := range []struct {
+			v     *ui.Signal[float64]
+			label string
+		}{{in, "Input tokens"}, {out, "Output tokens"}, {inPrice, "Input $/M"}, {outPrice, "Output $/M"}} {
+			choiceLabeled(f.label, func() {
+				root, _ := input.NumberInput(f.v, input.NumberInputOptions{Min: 0, Max: 1e7, Step: 100, Label: f.label})
+				root.Style(s.Width(150)).OnChange(func() { log(fmt.Sprintf("%s = %v", f.label, f.v.Peek())) })
 			})
 		}
 	}, func() {
-		ui.Column(c).Width(420).Children(func() {
-			chat.CostEstimator(c, chat.CostEstimatorOptions{InputTokens: int(s.in), OutputTokens: int(s.out), InputPrice: s.inPrice, OutputPrice: s.outPrice})
+		ui.Column().Style(s.Width(420)).Children(func() {
+			type prices struct{ in, out float64 }
+			ui.DynamicOn(func() prices { return prices{inPrice.Get(), outPrice.Get()} }, func(p prices) {
+				chat.CostEstimator(chat.CostEstimatorOptions{InputTokens: func() int { return int(in.Get()) },
+					OutputTokens: func() int { return int(out.Get()) }, InputPrice: p.in, OutputPrice: p.out})
+			})
 		})
 	})
 }
 
-func chatDemoSharedConversationView(c *ui.Context, log func(string)) {
-	type state struct{ disabled bool }
-	s := *ui.Local(c.Root(), "256", func() *state { return &state{} })
-	choiceDemo(c, func() {
-		choiceFlag(c, &s.disabled, "Disabled", log)
+func chatDemoSharedConversationView(log func(string)) {
+	disabled := ui.NewSignal(false)
+	c := ui.Current()
+	now := c.Now()
+	choiceDemo(func() {
+		choiceFlag(disabled, "Disabled", log)
 	}, func() {
-		ui.Column(c).Width(600).Height(420).Children(func() {
-			if chat.SharedConversationView(c, chatSampleMessages(time.Now()), chat.SharedConversationViewOptions{Title: "Banquet seating",
-				SharedBy: "Lady Ann", SharedAt: time.Now(), Disabled: s.disabled}).Changed() {
+		ui.Column().Style(s.Size(600, 420)).Disabled(disabled).Children(func() {
+			chat.SharedConversationView(chatSampleMessages(now), func() {
 				c.WriteClipboard("https://example.com/share/banquet")
 				log("copy link")
-			}
+			}, chat.SharedConversationViewOptions{Title: "Banquet seating", SharedBy: "Lady Ann", SharedAt: now})
 		})
 	})
 }
 
-func chatDemoConversationExport(c *ui.Context, log func(string)) {
-	type state struct {
-		export   chat.ConversationExportState
-		disabled bool
-	}
-	s := *ui.Local(c.Root(), "257", func() *state { return &state{} })
-	choiceDemo(c, func() {
-		choiceFlag(c, &s.disabled, "Disabled", log)
+func chatDemoConversationExport(log func(string)) {
+	export := &chat.ConversationExportState{}
+	disabled := ui.NewSignal(false)
+	messages := chatSampleMessages(ui.Current().Now())
+	choiceDemo(func() {
+		choiceFlag(disabled, "Disabled", log)
 	}, func() {
-		ui.Column(c).Width(580).Children(func() {
-			v := chat.ConversationExport(c, &s.export, chatSampleMessages(time.Now()), chat.ConversationExportOptions{Title: "Banquet seating",
-				Selected: []int{1, 3}, Disabled: s.disabled})
-			if v.Exported {
-				log(fmt.Sprintf("export %d bytes as format %d (the caller writes the file)", len(v.Content), v.Format))
-			}
+		ui.Column().Style(s.Width(580)).Disabled(disabled).Children(func() {
+			chat.ConversationExport(export, messages, func(content string, format chat.ExportFormat) {
+				log(fmt.Sprintf("export %d bytes as format %d (the caller writes the file)", len(content), format))
+			}, chat.ConversationExportOptions{Title: "Banquet seating", Selected: []int{1, 3}})
 		})
 	})
 }
 
-func chatDemoRegenerateMenu(c *ui.Context, log func(string)) {
-	type state struct{ disabled bool }
-	s := *ui.Local(c.Root(), "258", func() *state { return &state{} })
-	choiceDemo(c, func() {
-		choiceFlag(c, &s.disabled, "Disabled", log)
+func chatDemoRegenerateMenu(log func(string)) {
+	disabled := ui.NewSignal(false)
+	choiceDemo(func() {
+		choiceFlag(disabled, "Disabled", log)
 	}, func() {
-		v := chat.RegenerateMenu(c, chat.RegenerateMenuOptions{Models: []string{"Opus", "Sonnet", "Haiku"}, Current: "Opus", Disabled: s.disabled})
-		if v.Chosen {
-			log(fmt.Sprintf("retry kind %d model %q variant %q", v.Choice.Kind, v.Choice.Model, v.Choice.Variant))
-		}
+		chat.RegenerateMenu(func(choice chat.RegenerateChoice) {
+			log(fmt.Sprintf("retry kind %d model %q variant %q", choice.Kind, choice.Model, choice.Variant))
+		}, chat.RegenerateMenuOptions{Models: []string{"Opus", "Sonnet", "Haiku"}, Current: "Opus"}).Disabled(disabled)
 	})
 }
 
-func chatDemoArtifactCard(c *ui.Context, log func(string)) {
-	type state struct{ streaming, disabled bool }
-	s := *ui.Local(c.Root(), "259", func() *state { return &state{} })
-	choiceDemo(c, func() {
-		choiceFlag(c, &s.streaming, "Streaming", log)
-		choiceFlag(c, &s.disabled, "Disabled", log)
+func chatDemoArtifactCard(log func(string)) {
+	streaming, disabled := ui.NewSignal(false), ui.NewSignal(false)
+	choiceDemo(func() {
+		choiceFlag(streaming, "Streaming", log)
+		choiceFlag(disabled, "Disabled", log)
 	}, func() {
-		for _, a := range []chat.ArtifactCardOptions{
-			{Kind: agent.ArtifactCode, Title: "seating.go", Detail: "Go · 120 lines"},
-			{Kind: agent.ArtifactDocument, Title: "Royal decree", Detail: "2 pages"},
+		cards := []chat.ArtifactCardOptions{
+			{Kind: agent.ArtifactCode, Title: "seating.go", Detail: func() string { return "Go · 120 lines" }},
+			{Kind: agent.ArtifactDocument, Title: "Royal decree", Detail: func() string { return "2 pages" }},
 			{Kind: agent.ArtifactWeb, Title: "Ball invitation"},
-		} {
-			a.Streaming, a.Disabled = s.streaming, s.disabled
-			if chat.ArtifactCard(c, a).Changed() {
-				log("open " + a.Title)
-			}
+		}
+		for _, a := range slices.Clone(cards) {
+			a.Streaming = streaming.Get
+			chat.ArtifactCard(func() { log("open " + a.Title) }, a).Disabled(disabled)
 		}
 	})
 }
 
-func chatDemoChatEmptyState(c *ui.Context, log func(string)) {
-	type state struct{ kind int }
-	s := *ui.Local(c.Root(), "260", func() *state { return &state{} })
-	choiceDemo(c, func() {
-		input.RadioGroup(c, &s.kind, []input.RadioItem[int]{{Value: 0, Label: "New"}, {Value: 1, Label: "No results"}, {Value: 2, Label: "Offline"}},
+func chatDemoChatEmptyState(log func(string)) {
+	kind := ui.NewSignal(0)
+	choiceDemo(func() {
+		input.RadioGroup(kind, []input.RadioItem[int]{{Value: 0, Label: "New"}, {Value: 1, Label: "No results"}, {Value: 2, Label: "Offline"}},
 			input.RadioGroupOptions{Horizontal: true, Label: "Kind"})
 	}, func() {
-		ui.Column(c).Width(420).Children(func() {
-			if chat.ChatEmptyState(c, chat.ChatEmptyStateOptions{Kind: chat.ChatEmptyKind(s.kind), Query: "minuet"}).Action {
-				log(fmt.Sprintf("action for kind %d", s.kind))
-			}
+		ui.Column().Style(s.Width(420)).Children(func() {
+			ui.DynamicOn(kind.Get, func(k int) {
+				chat.ChatEmptyState(chat.ChatEmptyStateOptions{Kind: chat.ChatEmptyKind(k), Query: func() string { return "minuet" },
+					OnAction: func() { log(fmt.Sprintf("action for kind %d", k)) }})
+			})
 		})
 	})
 }

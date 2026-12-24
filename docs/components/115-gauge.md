@@ -8,9 +8,10 @@
 
 ```go
 segments := []chart.GaugeSegment{{To: 60, Label: "Calm", Tone: chart.GaugeGood}, {To: 100, Label: "Crowded", Tone: chart.GaugeDanger}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	chart.Gauge(c, 72, chart.GaugeOptions{Frame: chart.ChartFrame{Label: "Nave"}, Max: 100, Unit: "%", Segments: segments})
+view := func() {
+	core.Use(func() core.Settings { return core.Settings{} }, func() {
+		chart.Gauge(72.0, chart.GaugeOptions{Frame: chart.ChartFrame{Label: "Nave"}, Max: 100, Unit: "%", Segments: segments})
+	})
 }
 ui.Render(view, 400, 300, 1)
 ```

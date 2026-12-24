@@ -9,10 +9,12 @@
 ## 最小示例
 
 ```go
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	core.UseTrend(c, core.RedUp)
-	finance.PriceText(c, 18234.5, finance.PriceTextOptions{Compare: true, Reference: 18000})
+view := func() {
+	core.Use(nil, func() {
+		core.UseTrend(func() core.Trend { return core.RedUp }, func() {
+			finance.PriceText(18234.5, finance.PriceTextOptions{Compare: true, Reference: 18000})
+		})
+	})
 }
 ui.Render(view, 400, 300, 1)
 ```

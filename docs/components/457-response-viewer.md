@@ -8,11 +8,10 @@
 
 ```go
 response := &devtools.ApiResponse{Status: 200, Duration: 182 * time.Millisecond, Size: 32, Body: `{"ready":true}`, Headers: []devtools.KeyValue{{Key: "Content-Type", Value: "application/json"}}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if devtools.ResponseViewer(c, response, devtools.ResponseViewerOptions{}).Changed() {
-		fmt.Println("retry")
-	}
+view := func() {
+	core.Use(nil, func() {
+		devtools.ResponseViewer(func() *devtools.ApiResponse { return response }, devtools.ResponseViewerOptions{OnRetry: func() { fmt.Println("retry") }})
+	})
 }
 ui.Render(view, 720, 480, 1)
 ```

@@ -8,13 +8,12 @@
 
 ```go
 run := agent.CommandRun{Command: "go test ./...", Dir: "~/court", Running: true, Output: "\x1b[32mok\x1b[0m court\n"}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if agent.CommandExecutionCard(c, run, agent.CommandExecutionCardOptions{}).Changed() {
-		fmt.Println("abort the process")
-	}
+view := func() {
+	agent.CommandExecutionCard(func() agent.CommandRun { return run }, agent.CommandExecutionCardOptions{
+		OnAbort: func() { fmt.Println("abort the process") },
+	})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 签名：`func CommandExecutionCard(c *ui.Context, run CommandRun, opts CommandExecutionCardOptions) ChoiceResult`。`Command` 为空或 `Height` 为负时 panic。

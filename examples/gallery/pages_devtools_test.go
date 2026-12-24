@@ -1,20 +1,24 @@
-//go:build mujica_old
-
 package main
 
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
+	"github.com/ELY-Open-Source/MujicaUI/internal/snaptest"
 )
 
-func devPageTester(p page, mode core.Mode, events *[]string) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{Mode: mode})
-		ui.Column(c).Padding(16).Children(func() { p.Demo(c, func(s string) { *events = append(*events, s) }) })
+func devPageTester(t *testing.T, p page, mode core.Mode, events *[]string) *ui.Tester {
+	t.Helper()
+	tt := ui.NewTester(func() {
+		core.Use(func() core.Settings { return core.Settings{Mode: mode} }, func() {
+			ui.Column().Style(s.Padding(16)).Children(func() { p.Demo(func(s string) { *events = append(*events, s) }) })
+		})
 	}, 1000, 800)
+	t.Cleanup(func() { snaptest.Clean(t, tt) })
+	return tt
 }
 
 func TestDevtoolsPagesControlsAndThemes(t *testing.T) {
@@ -25,7 +29,7 @@ func TestDevtoolsPagesControlsAndThemes(t *testing.T) {
 		t.Run(p.Name, func(t *testing.T) {
 			for _, mode := range []core.Mode{core.Light, core.Dark} {
 				var events []string
-				tt := devPageTester(p, mode, &events)
+				tt := devPageTester(t, p, mode, &events)
 				if p.Category != "Dashboards & Dev Tools" || p.Code == "" || p.Keys == "" {
 					t.Fatal("page metadata")
 				}
@@ -67,12 +71,14 @@ func TestDevtoolsDemoEvents(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.id, func(t *testing.T) {
+			ran := 0
 			for _, p := range devtoolsPages {
 				if p.ID != tc.id {
 					continue
 				}
 				var events []string
-				tt := devPageTester(p, core.Light, &events)
+				ran++
+				tt := devPageTester(t, p, core.Light, &events)
 				if err := tt.Click(tc.label); err != nil {
 					t.Fatal(err)
 				}
@@ -83,6 +89,9 @@ func TestDevtoolsDemoEvents(t *testing.T) {
 				if !found {
 					t.Fatalf("events %v want %s", events, tc.event)
 				}
+			}
+			if ran != 1 {
+				t.Fatalf("%d cases ran", ran)
 			}
 		})
 	}

@@ -9,12 +9,10 @@
 ## 最小示例
 
 ```go
-tint := ui.Hex("#7D2034")
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	input.ColorPicker(c, &tint, input.ColorPickerOptions{Label: "Tint"})
+tint := ui.NewSignal(s.Hex("#7D2034"))
+view := func() {
+	input.ColorPicker(tint, input.ColorPickerOptions{Label: "Tint"})
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

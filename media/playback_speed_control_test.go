@@ -1,29 +1,26 @@
-//go:build mujica_old
-
 package media
 
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
+	"github.com/ELY-Open-Source/MujicaUI/internal/snaptest"
 )
 
-func speedTester(rate *float64, opts PlaybackSpeedControlOptions, n *int) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Padding(20).AlignItems(ui.Start).Children(func() {
-			if PlaybackSpeedControl(c, rate, opts).Changed() {
-				*n++
-			}
+func speedTester(t *testing.T, rate *ui.Signal[float64], disabled bool, n *int) *ui.Tester {
+	return snaptest.Open(t, 300, 400, core.Settings{}, ui.TesterOptions{}, func() {
+		ui.Column().Style(s.Padding(20), s.Align(s.Start)).Disabled(disabled).Children(func() {
+			PlaybackSpeedControl(rate, PlaybackSpeedControlOptions{}).OnChange(func() { *n++ })
 		})
-	}, 300, 400)
+	})
 }
 
 func TestPlaybackSpeedChoose(t *testing.T) {
-	rate, n := 1.0, 0
-	tt := speedTester(&rate, PlaybackSpeedControlOptions{}, &n)
+	rate, n := ui.NewSignal(1.0), 0
+	tt := speedTester(t, rate, false, &n)
 	if !tt.HasText("1×") {
 		t.Fatalf("texts %v", tt.Texts())
 	}
@@ -38,44 +35,49 @@ func TestPlaybackSpeedChoose(t *testing.T) {
 	if err := tt.Click("2×"); err != nil {
 		t.Fatal(err)
 	}
-	if rate != 2 || n != 1 {
-		t.Fatalf("rate %v changes %d", rate, n)
+	if rate.Peek() != 2 || n != 1 {
+		t.Fatalf("rate %v changes %d", rate.Peek(), n)
+	}
+	rate.Set(0.75)
+	tt.Frame()
+	if !tt.HasText("0.75×") || n != 1 {
+		t.Fatalf("the app's rate: texts %v changes %d", tt.Texts(), n)
 	}
 }
 
 func TestPlaybackSpeedKeyboardAndDisabled(t *testing.T) {
-	rate, n := 1.0, 0
-	tt := speedTester(&rate, PlaybackSpeedControlOptions{}, &n)
+	rate, n := ui.NewSignal(1.0), 0
+	tt := speedTester(t, rate, false, &n)
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyEnter)
 	tt.Key(0, ui.KeyDown)
 	tt.Key(0, ui.KeyEnter)
-	if rate != 1.25 {
-		t.Fatalf("keyboard chose %v", rate)
+	if rate.Peek() != 1.25 {
+		t.Fatalf("keyboard chose %v", rate.Peek())
 	}
-	rate2, n2 := 1.0, 0
-	off := speedTester(&rate2, PlaybackSpeedControlOptions{Disabled: true}, &n2)
+	rate2, n2 := ui.NewSignal(1.0), 0
+	off := speedTester(t, rate2, true, &n2)
 	_ = off.Click("Playback speed")
 	_ = off.Click("2×")
-	if rate2 != 1 || n2 != 0 {
-		t.Fatalf("disabled chose %v", rate2)
+	if rate2.Peek() != 1 || n2 != 0 {
+		t.Fatalf("disabled chose %v", rate2.Peek())
 	}
 }
 
 func TestPlaybackSpeedBadOptions(t *testing.T) {
-	odd := 3.0
-	mediaPanics(t, "rate not offered", func(c *ui.Context) { PlaybackSpeedControl(c, &odd, PlaybackSpeedControlOptions{}) })
-	one := 1.0
-	mediaPanics(t, "unsorted", func(c *ui.Context) {
-		PlaybackSpeedControl(c, &one, PlaybackSpeedControlOptions{Rates: []float64{2, 1}})
+	odd := ui.NewSignal(3.0)
+	mediaPanics(t, "rate not offered", func() { PlaybackSpeedControl(odd, PlaybackSpeedControlOptions{}) })
+	one := ui.NewSignal(1.0)
+	mediaPanics(t, "unsorted", func() {
+		PlaybackSpeedControl(one, PlaybackSpeedControlOptions{Rates: []float64{2, 1}})
 	})
 }
 
 func TestPlaybackSpeedSnapshot(t *testing.T) {
-	rate := 1.25
-	snapshot(t, "playback_speed_control", 200, 80, func(c *ui.Context) {
-		ui.Column(c).Padding(20).AlignItems(ui.Start).Children(func() {
-			PlaybackSpeedControl(c, &rate, PlaybackSpeedControlOptions{})
+	rate := ui.NewSignal(1.25)
+	snapshot(t, "playback_speed_control", 200, 80, func() {
+		ui.Column().Style(s.Padding(20), s.Align(s.Start)).Children(func() {
+			PlaybackSpeedControl(rate, PlaybackSpeedControlOptions{})
 		})
 	})
 }

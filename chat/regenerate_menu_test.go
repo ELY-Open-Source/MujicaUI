@@ -1,25 +1,21 @@
-//go:build mujica_old
-
 package chat
 
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 func regenerateTester(opts RegenerateMenuOptions, got *[]RegenerateChoice) *ui.Tester {
-	return chatTester(500, 420, func(c *ui.Context) {
-		if v := RegenerateMenu(c, opts); v.Chosen {
-			*got = append(*got, v.Choice)
-		}
+	return chatTester(500, 420, func() {
+		RegenerateMenu(func(ch RegenerateChoice) { *got = append(*got, ch) }, opts)
 	})
 }
 
 func TestRegenerateMenuChoices(t *testing.T) {
 	var got []RegenerateChoice
-	opts := RegenerateMenuOptions{Models: []string{"Opus", "Sonnet"}, Current: "Opus"}
-	tt := regenerateTester(opts, &got)
+	tt := regenerateTester(RegenerateMenuOptions{Models: []string{"Opus", "Sonnet"}, Current: "Opus"}, &got)
 	_ = tt.Click("Regenerate")
 	_ = tt.Click("Try again")
 	_ = tt.Click("Regenerate")
@@ -55,18 +51,21 @@ func TestRegenerateMenuKeyboardAndVariants(t *testing.T) {
 
 func TestRegenerateMenuDisabled(t *testing.T) {
 	var got []RegenerateChoice
-	tt := regenerateTester(RegenerateMenuOptions{Disabled: true}, &got)
+	tt := chatTester(500, 420, func() {
+		RegenerateMenu(func(ch RegenerateChoice) { got = append(got, ch) }, RegenerateMenuOptions{}).Disabled(func() bool { return true })
+	})
 	_ = tt.Click("Regenerate")
 	_ = tt.Click("Try again")
 	if len(got) != 0 || tt.HasText("Try again") {
 		t.Fatalf("disabled menu chose %+v", got)
 	}
+	mustPanic(t, "mujica: RegenerateMenu requires non-nil onChoose", func() { render(func() { RegenerateMenu(nil, RegenerateMenuOptions{}) }) })
 }
 
 func TestRegenerateMenuSnapshot(t *testing.T) {
-	snapshotAfter(t, "regenerate_menu", 360, 330, func(c *ui.Context) {
-		ui.Column(c).Padding(16).Children(func() {
-			RegenerateMenu(c, RegenerateMenuOptions{Models: []string{"Opus", "Sonnet"}, Current: "Opus"})
+	snapshotAfter(t, "regenerate_menu", 360, 330, func() {
+		ui.Column().Style(s.Padding(16)).Children(func() {
+			RegenerateMenu(func(RegenerateChoice) {}, RegenerateMenuOptions{Models: []string{"Opus", "Sonnet"}, Current: "Opus"})
 		})
 	}, func(tt *ui.Tester) { _ = tt.Click("Regenerate") })
 }

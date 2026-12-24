@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package messaging
 
 import (
@@ -7,37 +5,76 @@ import (
 	"slices"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
+func recipientList() []Contact {
+	return []Contact{{Name: "Uika Misumi", Email: "uika@example.com"}, {Name: "Umiri Yahata", Email: "umiri@example.com"},
+		{Name: "Sakiko Togawa", Email: "sakiko@example.com"}}
+}
+
+func recipientOpen(t *testing.T, list *ui.Signal[[]string]) *ui.Tester {
+	return mediaOpen(t, 520, 400, func() {
+		ui.Column().Style(s.Padding(20), s.Width(400)).Children(func() {
+			RecipientInput(list, RecipientInputOptions{Contacts: recipientList, Label: "To"})
+		})
+	})
+}
+
 func TestRecipientInputRefreshesContacts(t *testing.T) {
-	var recipients []string
-	contacts := []Contact{{Name: "Alice", Email: "alice@example.com"}}
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		RecipientInput(c, &recipients, RecipientInputOptions{Contacts: contacts, Label: "To"})
-	}, 500, 300)
+	recipients := ui.NewSignalFunc[[]string](nil, nil)
+	contacts := ui.NewSignalFunc([]Contact{{Name: "Alice", Email: "alice@example.com"}}, nil)
+	tt := mediaOpen(t, 500, 300, func() {
+		RecipientInput(recipients, RecipientInputOptions{Contacts: contacts.Get, Label: "To"})
+	})
 	if err := tt.Click("To"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Type("ali")
-	contacts = []Contact{{Name: "Alina", Email: "alina@example.com"}}
+	contacts.Set([]Contact{{Name: "Alina", Email: "alina@example.com"}})
 	tt.Frame()
 	if !tt.HasText("Alina") || tt.HasText("Alice") {
 		t.Fatalf("stale contacts: %v", tt.Texts())
 	}
 }
 
+func TestRecipientInputChangeAndOutsideSet(t *testing.T) {
+	recipients := ui.NewSignalFunc[[]string](nil, nil)
+	changes := 0
+	tt := mediaOpen(t, 500, 300, func() {
+		root, _ := RecipientInput(recipients, RecipientInputOptions{Contacts: recipientList, Label: "To"})
+		root.OnChange(func() { changes++ })
+	})
+	if err := tt.Click("To"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("a@example.com,")
+	if changes != 1 {
+		t.Fatalf("typed address: %d changes", changes)
+	}
+	tt.Type("yah")
+	tt.Key(0, ui.KeyDown)
+	tt.Key(0, ui.KeyEnter)
+	if changes != 2 || len(recipients.Peek()) != 2 {
+		t.Fatalf("picked address: %d changes, %v", changes, recipients.Peek())
+	}
+	recipients.Set([]string{"b@example.com"})
+	tt.Frame()
+	if !tt.HasText("b@example.com") || tt.HasText("a@example.com") || changes != 2 {
+		t.Fatalf("outside set: %d changes, %v", changes, tt.Texts())
+	}
+}
+
 func TestRecipientInputPopupFitsWindow(t *testing.T) {
-	var recipients []string
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Absolute().Left(190).Top(220).Width(110).Children(func() {
-			RecipientInput(c, &recipients, RecipientInputOptions{Contacts: recipientContacts, Label: "To"})
+	recipients := ui.NewSignalFunc[[]string](nil, nil)
+	tt := mediaOpen(t, 320, 280, func() {
+		ui.Column().Style(s.Position(s.Absolute), s.Left(190), s.Top(220), s.Width(110)).Children(func() {
+			RecipientInput(recipients, RecipientInputOptions{Contacts: recipientList, Label: "To"})
 		})
-	}, 320, 280)
+	})
 	if err := tt.Click("To"); err != nil {
 		t.Fatal(err)
 	}
@@ -51,43 +88,42 @@ func TestRecipientInputPopupFitsWindow(t *testing.T) {
 }
 
 func TestRecipientInputDisabledPreservesAddresses(t *testing.T) {
-	recipients := []string{"a@example.com"}
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Disabled(true).Children(func() {
-			RecipientInput(c, &recipients, RecipientInputOptions{Contacts: recipientContacts, Label: "To"})
+	recipients := ui.NewSignalFunc([]string{"a@example.com"}, nil)
+	tt := mediaOpen(t, 500, 300, func() {
+		ui.Column().Disabled(true).Children(func() {
+			RecipientInput(recipients, RecipientInputOptions{Contacts: recipientList, Label: "To"})
 		})
-	}, 500, 300)
+	})
 	_ = tt.Click("To")
 	tt.Type("b@example.com,")
 	tt.Key(0, ui.KeyEnter)
 	_ = tt.Click("Remove a@example.com")
-	if !slices.Equal(recipients, []string{"a@example.com"}) {
-		t.Fatalf("disabled recipients: %v", recipients)
+	if !slices.Equal(recipients.Peek(), []string{"a@example.com"}) {
+		t.Fatalf("disabled recipients: %v", recipients.Peek())
 	}
 }
 
 func TestRecipientInputValidates(t *testing.T) {
-	var list []string
-	tt := recipientTester(&list)
+	list := ui.NewSignalFunc[[]string](nil, nil)
+	tt := recipientOpen(t, list)
 	if err := tt.Click("To"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Type("nobody")
 	tt.Key(0, ui.KeyEnter)
-	if len(list) != 0 || !tt.HasText(`"nobody" is not an email address`) {
-		t.Fatalf("invalid address kept: %v %v", list, tt.Texts())
+	if len(list.Peek()) != 0 || !tt.HasText(`"nobody" is not an email address`) {
+		t.Fatalf("invalid address kept: %v %v", list.Peek(), tt.Texts())
 	}
 	tt.Command("selectAll")
 	tt.Type("guest@example.com,")
-	if !slices.Equal(list, []string{"guest@example.com"}) {
-		t.Fatalf("list %v", list)
+	if !slices.Equal(list.Peek(), []string{"guest@example.com"}) {
+		t.Fatalf("list %v", list.Peek())
 	}
 }
 
 func TestRecipientInputSuggests(t *testing.T) {
-	var list []string
-	tt := recipientTester(&list)
+	list := ui.NewSignalFunc[[]string](nil, nil)
+	tt := recipientOpen(t, list)
 	if err := tt.Click("To"); err != nil {
 		t.Fatal(err)
 	}
@@ -97,15 +133,15 @@ func TestRecipientInputSuggests(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyDown)
 	tt.Key(0, ui.KeyEnter)
-	if !slices.Equal(list, []string{"Umiri Yahata <umiri@example.com>"}) {
-		t.Fatalf("list %v", list)
+	if !slices.Equal(list.Peek(), []string{"Umiri Yahata <umiri@example.com>"}) {
+		t.Fatalf("list %v", list.Peek())
 	}
 	tt.Type("ui")
 	if err := tt.Click("Uika Misumi <uika@example.com>"); err != nil {
 		t.Fatal(err)
 	}
-	if len(list) != 2 || list[1] != "Uika Misumi <uika@example.com>" {
-		t.Fatalf("click pick %v", list)
+	if len(list.Peek()) != 2 || list.Peek()[1] != "Uika Misumi <uika@example.com>" {
+		t.Fatalf("click pick %v", list.Peek())
 	}
 	tt.Type("sa")
 	tt.Key(0, ui.KeyEscape)
@@ -115,20 +151,21 @@ func TestRecipientInputSuggests(t *testing.T) {
 }
 
 func TestRecipientInputSnapshot(t *testing.T) {
-	list := []string{"Uika Misumi <uika@example.com>", "guest@example.com"}
-	snapshot(t, "recipient_input", 460, 120, func(c *ui.Context) {
-		ui.Column(c).Padding(20).Width(420).Children(func() {
-			RecipientInput(c, &list, RecipientInputOptions{Contacts: recipientContacts, Label: "To"})
+	list := ui.NewSignalFunc([]string{"Uika Misumi <uika@example.com>", "guest@example.com"}, nil)
+	snapshot(t, "recipient_input", 460, 120, func() {
+		ui.Column().Style(s.Padding(20), s.Width(420)).Children(func() {
+			RecipientInput(list, RecipientInputOptions{Contacts: recipientList, Label: "To"})
 		})
 	})
 }
 
 func TestRecipientInputQuotesDisplayNames(t *testing.T) {
-	var recipients []string
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		RecipientInput(c, &recipients, RecipientInputOptions{Label: "To", Contacts: []Contact{{Name: "Doe, Jane", Email: "jane@example.com"}}})
-	}, 500, 300)
+	recipients := ui.NewSignalFunc[[]string](nil, nil)
+	tt := mediaOpen(t, 500, 300, func() {
+		RecipientInput(recipients, RecipientInputOptions{Label: "To", Contacts: func() []Contact {
+			return []Contact{{Name: "Doe, Jane", Email: "jane@example.com"}}
+		}})
+	})
 	if err := tt.Click("To"); err != nil {
 		t.Fatal(err)
 	}
@@ -136,25 +173,24 @@ func TestRecipientInputQuotesDisplayNames(t *testing.T) {
 	if err := tt.Click(`"Doe, Jane" <jane@example.com>`); err != nil {
 		t.Fatal(err)
 	}
-	if len(recipients) != 1 {
-		t.Fatalf("recipients=%v texts=%v", recipients, tt.Texts())
+	if len(recipients.Peek()) != 1 {
+		t.Fatalf("recipients=%v texts=%v", recipients.Peek(), tt.Texts())
 	}
-	addr, err := mail.ParseAddress(recipients[0])
+	addr, err := mail.ParseAddress(recipients.Peek()[0])
 	if err != nil || addr.Name != "Doe, Jane" || addr.Address != "jane@example.com" {
-		t.Fatalf("quoted address=%v error=%v", recipients, err)
+		t.Fatalf("quoted address=%v error=%v", recipients.Peek(), err)
 	}
 }
 
 func TestRecipientInputTabShowsFocusRing(t *testing.T) {
-	var recipients []string
-	var focus ui.Color
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		focus = core.Tokens(c).Focus
-		ui.Column(c).Padding(20).Children(func() {
-			RecipientInput(c, &recipients, RecipientInputOptions{Contacts: recipientContacts, Label: "To"})
+	recipients := ui.NewSignalFunc[[]string](nil, nil)
+	var focus s.Color
+	tt := mediaOpen(t, 500, 300, func() {
+		ui.Column().Style(s.Padding(20)).Children(func() {
+			focus = ui.Untrack(func() s.Color { return core.Resolved().Focus })
+			RecipientInput(recipients, RecipientInputOptions{Contacts: recipientList, Label: "To"})
 		})
-	}, 500, 300)
+	})
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
 	if err := tt.Click("To"); err != nil {
 		t.Fatal(err)
@@ -186,7 +222,7 @@ func TestRecipientInputTabShowsFocusRing(t *testing.T) {
 		t.Fatal("keyboard suggestion has no focus ring")
 	}
 	tt.Key(0, ui.KeyEnter)
-	if len(recipients) != 1 {
+	if len(recipients.Peek()) != 1 {
 		t.Fatal("focused suggestion did not commit")
 	}
 }

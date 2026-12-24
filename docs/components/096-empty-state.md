@@ -7,14 +7,13 @@
 ## 最小示例
 
 ```go
-r := feedback.EmptyState(c, feedback.EmptyStateOptions{
-	Kind:   feedback.EmptyNoResults,
-	Query:  query,
-	Action: "Clear search",
+query := ui.NewSignal("quarterly")
+feedback.EmptyState(feedback.EmptyStateOptions{
+	Kind:     feedback.EmptyNoResults,
+	Query:    query.Get,
+	Action:   "Clear search",
+	OnAction: func() { query.Set("") },
 })
-if r.Action {
-	query = ""
-}
 ```
 
 签名：`func EmptyState(c *ui.Context, opts EmptyStateOptions) EmptyStateResult`

@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package agent_test
 
 import (
@@ -15,74 +13,76 @@ import (
 func ExampleToolCallCard() {
 	call := agent.ToolCall{ID: "1", Name: "read_file", Args: "{\"path\":\"ledger.md\"}",
 		Result: "{\"lines\":40}", State: agent.AgentDone, Duration: 420 * time.Millisecond}
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		agent.ToolCallCard(c, call, agent.ToolCallCardOptions{OpenArgs: true})
+	view := func() {
+		agent.ToolCallCard(func() agent.ToolCall { return call }, agent.ToolCallCardOptions{OpenArgs: true})
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }
 
 func ExampleToolCallGroup() {
-	open := false
+	open := ui.NewSignal(false)
 	calls := []agent.ToolCall{
 		{ID: "a", Name: "list_dir", State: agent.AgentDone, Duration: 300 * time.Millisecond},
 		{ID: "b", Name: "read_file", State: agent.AgentFailed, Error: "not found"},
 	}
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		agent.ToolCallGroup(c, &open, calls, agent.ToolCallGroupOptions{})
+	view := func() {
+		agent.ToolCallGroup(open, calls, agent.ToolCallGroupOptions{})
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }
 
 func ExampleToolApprovalDialog() {
-	open := true
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		r := agent.ToolApprovalDialog(c, &open, agent.ToolApprovalOptions{
+	open := ui.NewSignal(true)
+	view := func() {
+		agent.ToolApprovalDialog(open, agent.ToolApprovalOptions{
 			Tool: "delete_files", Args: "{\"glob\":\"*.tmp\"}", Reason: "Clean the build folder.",
+			OnAction: func(id string) {
+				if id == agent.ToolAllow {
+					fmt.Println("run the tool")
+				}
+			},
 		})
-		if r.Allowed {
-			fmt.Println("run the tool")
-		}
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }
 
 func ExampleAgentPlan() {
-	items := []agent.PlanItem{
+	items := ui.NewSignalFunc([]agent.PlanItem{
 		{ID: "a", Text: "Read the guest list", State: agent.AgentDone},
 		{ID: "b", Text: "Assign the seats", State: agent.AgentRunning},
 		{ID: "c", Text: "Order the flowers"},
+	}, nil)
+	view := func() {
+		agent.AgentPlan(items, agent.AgentPlanOptions{})
 	}
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		agent.AgentPlan(c, &items, agent.AgentPlanOptions{})
-	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }
 
 func ExampleSubAgentTree() {
 	agents := []agent.SubAgent{{ID: "lead", Name: "Steward", State: agent.AgentRunning, Children: []agent.SubAgent{
 		{ID: "cook", Name: "Cook", Task: "Plan the menu", State: agent.AgentWaiting},
 	}}}
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		agent.SubAgentTree(c, agents, agent.SubAgentTreeOptions{})
+	view := func() {
+		agent.SubAgentTree(agents, agent.SubAgentTreeOptions{})
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }
 
 func ExampleFileChangeCard() {
-	decision := agent.FilePending
+	decision := ui.NewSignal(agent.FilePending)
 	change := agent.FileChange{Path: "ledger.md", Old: "Guests: 40\n", New: "Guests: 42\n"}
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if agent.FileChangeCard(c, &decision, change, agent.FileChangeCardOptions{}).OpenDiff {
-			fmt.Println("open the full diff")
-		}
+	view := func() {
+		agent.FileChangeCard(decision, func() agent.FileChange { return change }, agent.FileChangeCardOptions{
+			OnOpenDiff: func() { fmt.Println("open the full diff") },
+		})
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }
 
 func ExampleMultiFileDiffReview() {
@@ -90,44 +90,43 @@ func ExampleMultiFileDiffReview() {
 		{Path: "ledger.md", Old: "Guests: 40\n", New: "Guests: 42\n"},
 		{Path: "menu.md", Old: "soup\n", New: "soup\ntart\n"},
 	}
-	decisions := make([]agent.FileDecision, len(files))
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		agent.MultiFileDiffReview(c, &decisions, files, agent.MultiFileDiffReviewOptions{})
+	decisions := ui.NewSignalFunc(make([]agent.FileDecision, len(files)), nil)
+	view := func() {
+		agent.MultiFileDiffReview(decisions, files, agent.MultiFileDiffReviewOptions{})
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }
 
 func ExampleCommandExecutionCard() {
 	run := agent.CommandRun{Command: "go test ./...", Dir: "~/court", Running: true, Output: "\x1b[32mok\x1b[0m court\n"}
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if agent.CommandExecutionCard(c, run, agent.CommandExecutionCardOptions{}).Changed() {
-			fmt.Println("abort the process")
-		}
+	view := func() {
+		agent.CommandExecutionCard(func() agent.CommandRun { return run }, agent.CommandExecutionCardOptions{
+			OnAbort: func() { fmt.Println("abort the process") },
+		})
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }
 
 func ExampleArtifactPanel() {
 	art := agent.Artifact{Title: "seating.go", Language: "go", Content: "package court\n"}
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if agent.ArtifactPanel(c, art, agent.ArtifactPanelOptions{}).Exported {
-			fmt.Println("save the file")
-		}
+	view := func() {
+		agent.ArtifactPanel(func() agent.Artifact { return art }, agent.ArtifactPanelOptions{
+			OnExport: func() { fmt.Println("save the file") },
+		})
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }
 
 func ExampleCheckpointList() {
-	current := "c2"
+	current := ui.NewSignal("c2")
 	points := []agent.Checkpoint{{ID: "c2", Label: "Menu drafted"}, {ID: "c1", Label: "Start"}}
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if agent.CheckpointList(c, &current, points, agent.CheckpointListOptions{}).Changed() {
-			fmt.Println("restore", current)
-		}
+	view := func() {
+		list := agent.CheckpointList(current, points, agent.CheckpointListOptions{})
+		list.OnChange(func() { fmt.Println("restore", current.Peek()) })
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }

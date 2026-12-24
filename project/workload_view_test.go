@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package project
 
 import (
@@ -7,6 +5,7 @@ import (
 	"math"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -19,9 +18,10 @@ func workloadSample() []Workload {
 }
 
 func workloadTester(loads []Workload, opts WorkloadViewOptions) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{Mode: core.Light})
-		ui.Column(c).Height(300).Width(600).Children(func() { WorkloadView(c, loads, opts) })
+	return ui.NewTester(func() {
+		core.Use(func() core.Settings { return core.Settings{Mode: core.Light} }, func() {
+			ui.Column().Style(s.Height(300), s.Width(600)).Children(func() { WorkloadView(func() []Workload { return loads }, opts) })
+		})
 	}, 600, 300)
 }
 
@@ -67,8 +67,8 @@ func TestWorkloadViewLargeAndInvalid(t *testing.T) {
 
 func TestWorkloadViewSnapshot(t *testing.T) {
 	loads := workloadSample()
-	snapshot(t, "workload_view", 600, 200, func(c *ui.Context) {
-		ui.Column(c).Height(200).Padding(16).Children(func() { WorkloadView(c, loads, WorkloadViewOptions{}) })
+	snapshot(t, "workload_view", 600, 200, func() {
+		ui.Column().Style(s.Height(200), s.Padding(16)).Children(func() { WorkloadView(func() []Workload { return loads }, WorkloadViewOptions{}) })
 	})
 }
 

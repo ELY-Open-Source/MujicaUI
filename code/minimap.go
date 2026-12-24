@@ -1,12 +1,12 @@
-//go:build mujica_old
-
 package code
 
 import (
 	"fmt"
 	"log/slog"
+	"math"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -22,8 +22,7 @@ type MinimapOptions struct {
 	// Language colors the strokes as CodeViewer does.
 	Language string
 	// Width is the map's width in DIPs; zero is 96.
-	Width    float32
-	Disabled bool
+	Width float32
 }
 
 // Line height and character width on the map.
@@ -33,74 +32,116 @@ const (
 )
 
 // Minimap draws code small and moves the visible frame.
-func Minimap(c *ui.Context, lines []string, view *MinimapView, opts MinimapOptions) core.ChoiceResult {
+func Minimap[V ui.ListValue[string]](lines V, view *ui.Signal[MinimapView], opts MinimapOptions) ui.Element {
+	const negative = "mujica: Minimap width, Top and Visible must not be negative"
+	read := core.List[string](lines)
+	if read == nil {
+		panic("mujica: Minimap requires non-nil lines")
+	}
 	if view == nil {
 		panic("mujica: Minimap needs a view")
 	}
-	if opts.Width < 0 || view.Visible < 0 || view.Top < 0 {
-		panic("mujica: Minimap width, Top and Visible must not be negative")
+	if opts.Width < 0 {
+		panic(negative)
 	}
-	k := core.Tokens(c)
+	text := ui.NewMemoFunc(read, nil)
+	at := ui.NewMemo(func() MinimapView {
+		v := view.Get()
+		if v.Visible < 0 || v.Top < 0 {
+			panic(negative)
+		}
+		return v
+	})
+	k := core.Tokens()
 	w := opts.Width
 	if w == 0 {
 		w = 96
 	}
-	n := len(lines)
-	var res core.ChoiceResult
+	msg := core.Msg("minimap.range")
+	e := ui.Box().Style(s.Width(w), s.NoShrink(true), s.MinHeight(theme.MinHitSize*2), s.Overflow(s.Clip), s.Cursor(s.CursorPointer),
+		s.Background(k.Surface), s.BorderWidth(theme.BorderWidth), s.BorderColor(k.Border), s.Radius(theme.ControlRadius)).
+		Focusable().Label(core.Msg("minimap.label"))
+	e.Description(func() string {
+		n, v := len(text.Get()), at.Get()
+		return fmt.Sprintf(msg, min(v.Top+1, n), min(v.Top+v.Visible, n), n)
+	})
 	move := func(top int) {
-		top = max(0, min(top, n-view.Visible))
-		if top != view.Top {
-			view.Top = top
-			res = core.NewChoiceResult(res.Element, true)
+		v := view.Peek()
+		top = max(0, min(top, len(text.Peek())-v.Visible))
+		if top != v.Top {
+			v.Top = top
+			view.Set(v)
+			e.SetChanged()
 			slog.Debug("mujica: minimap move", "top", top)
 		}
 	}
-	e := ui.Box(c).Width(w).Shrink(0).MinHeight(theme.MinHitSize*2).Focusable().Clip().Cursor(ui.CursorPointer).
-		Background(k.Surface).Border(theme.BorderWidth, k.Border).Radius(theme.ControlRadius).Disabled(opts.Disabled).
-		Label(core.Msg(c, "minimap.label")).Description(fmt.Sprintf(core.Msg(c, "minimap.range"), min(view.Top+1, n), min(view.Top+view.Visible, n), n))
-	res.Element = e
-	h := e.Bounds().H
-	offset := minimapOffset(n, *view, h)
-	if !e.IsDisabled() {
-		if _, _, held := e.Dragged(); held {
-			_, y, _ := e.PointerPosition()
-			move(int((y+offset)/minimapLine) - view.Visible/2)
+	e.OnKey(func(ev ui.KeyEvent) bool {
+		if ev.Mods != 0 {
+			return false
 		}
-		switch {
-		case e.Shortcut(0, ui.KeyDown):
-			move(view.Top + 1)
-		case e.Shortcut(0, ui.KeyUp):
-			move(view.Top - 1)
-		case e.Shortcut(0, ui.KeyPageDown):
-			move(view.Top + max(view.Visible, 1))
-		case e.Shortcut(0, ui.KeyPageUp):
-			move(view.Top - max(view.Visible, 1))
-		case e.Shortcut(0, ui.KeyHome):
+		v := at.Peek()
+		switch ev.Key {
+		case ui.KeyDown:
+			move(v.Top + 1)
+		case ui.KeyUp:
+			move(v.Top - 1)
+		case ui.KeyPageDown:
+			move(v.Top + max(v.Visible, 1))
+		case ui.KeyPageUp:
+			move(v.Top - max(v.Visible, 1))
+		case ui.KeyHome:
 			move(0)
-		case e.Shortcut(0, ui.KeyEnd):
-			move(n)
+		case ui.KeyEnd:
+			move(len(text.Peek()))
+		default:
+			return false
 		}
-	}
-	internal.Ring(e, k.Focus, theme.ControlRadius)
-	v := *view
+		return true
+	})
+	held := false
+	e.OnPointer(func(ev ui.PointerEvent) {
+		switch {
+		case ev.Kind == ui.PointerPress && ev.Button == 0:
+			held = true
+		case ev.Kind == ui.PointerMove && held:
+		default:
+			if ev.Kind == ui.PointerRelease || ev.Kind == ui.PointerCancel {
+				held = false
+			}
+			return
+		}
+		v := at.Peek()
+		offset := minimapOffset(len(text.Peek()), v, e.LayoutBounds().H)
+		move(int((ev.Y+offset)/minimapLine) - v.Visible/2)
+	})
 	e.Draw(func(p *ui.Painter, r ui.Rect) {
-		if r.H != h {
-			c.Invalidate()
-		}
+		code, v := text.Peek(), at.Peek()
+		n := len(code)
 		p.Clip(r, theme.ControlRadius, func() {
 			off := minimapOffset(n, v, r.H)
 			first := int(off / minimapLine)
 			for i := first; i < n && float32(i-first)*minimapLine < r.H+minimapLine; i++ {
-				y := internal.Snap(p, r.Y+float32(i)*minimapLine-off)
-				minimapStrokes(p, k, opts.Language, lines[i], r.X+6, y, r.X+r.W-6)
+				y := minimapSnap(p, r.Y+float32(i)*minimapLine-off)
+				minimapStrokes(p, k, opts.Language, code[i], r.X+6, y, r.X+r.W-6)
 			}
-			fy := internal.Snap(p, r.Y+float32(v.Top)*minimapLine-off)
-			frame := ui.Rect{X: r.X + 1, Y: fy, W: r.W - 2, H: max(internal.Snap(p, float32(v.Visible)*minimapLine), 4)}
+			fy := minimapSnap(p, r.Y+float32(v.Top)*minimapLine-off)
+			frame := ui.Rect{X: r.X + 1, Y: fy, W: r.W - 2, H: max(minimapSnap(p, float32(v.Visible)*minimapLine), 4)}
 			p.Fill(frame, k.Selection.Alpha(0.55), 0)
-			p.Stroke(frame, k.AccentText, 0, 1)
+			p.Border(frame, k.AccentText, 1, 0)
 		})
 	})
-	return res
+	ui.Effect(func() {
+		text.Get()
+		at.Get()
+		e.Repaint()
+	})
+	return e
+}
+
+// minimapSnap rounds v to the quarter-pixel grid of MyGo's path cache.
+func minimapSnap(p *ui.Painter, v float32) float32 {
+	g := 4 * p.Scale()
+	return float32(math.Round(float64(v*g))) / g
 }
 
 // minimapOffset scrolls a tall map with the view.

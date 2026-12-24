@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package messaging
 
 import (
@@ -9,12 +7,12 @@ import (
 	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/display"
 	"github.com/ELY-Open-Source/MujicaUI/input"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
@@ -25,133 +23,149 @@ type Contact struct {
 
 // RecipientInputOptions configure a RecipientInput.
 type RecipientInputOptions struct {
-	// Contacts supplies suggestions matched by name or address.
-	Contacts    []Contact
+	// Contacts follows and supplies suggestions matched by name or address; nil is none.
+	Contacts    func() []Contact
 	Placeholder string
 	// Label names the field, as "To".
-	Label    string
-	Disabled bool
+	Label string
 }
 
 // recipientMax is how many suggestions show.
 const recipientMax = 6
 
-type recipientState struct {
-	query     string
-	matchedOn string
-	matches   []Contact
-	contacts  *Contact
-	count     int
-	added     []string
-	hi        int
-	dismissed string
+// recipients is the field of one RecipientInput and its suggestions.
+type recipients struct {
+	list             *ui.Signal[[]string]
+	query, dismissed *ui.Signal[string]
+	hi               *ui.Signal[int]
+	matches          *ui.Memo[[]Contact]
+	root, in         ui.Element
 }
 
-type recipientKey struct{}
-
-// RecipientInput validates addresses and offers contact suggestions.
-func RecipientInput(c *ui.Context, recipients *[]string, opts RecipientInputOptions) input.TagsInputParts {
-	k := core.Tokens(c)
+// RecipientInput validates addresses and offers contact suggestions; in is the field inside root.
+func RecipientInput(list *ui.Signal[[]string], opts RecipientInputOptions) (root, in ui.Element) {
+	if list == nil {
+		panic("mujica: RecipientInput requires non-nil recipients")
+	}
 	if opts.Label == "" {
-		opts.Label = core.Msg(c, "recipient_input.label")
+		opts.Label = core.Msg("recipient_input.label")
 	}
-	wrap := ui.Column(c).Disabled(opts.Disabled)
-	st := ui.Local(wrap, recipientKey{}, func() *recipientState { return &recipientState{hi: -1} })
-	s := *st
-	// Suggestions are found again only when the typed text changes.
-	var first *Contact
-	if len(opts.Contacts) > 0 {
-		first = &opts.Contacts[0]
-	}
-	if q := strings.ToLower(strings.TrimSpace(s.query)); q != s.matchedOn || first != s.contacts || len(opts.Contacts) != s.count || !slices.Equal(s.added, *recipients) {
-		s.matchedOn, s.matches, s.hi = q, recipientFind(opts.Contacts, *recipients, q), -1
-		s.contacts, s.count, s.added = first, len(opts.Contacts), slices.Clone(*recipients)
-	}
-	typed := s.query
-	var parts input.TagsInputParts
-	wrap.Children(func() {
-		parts = input.TagsInput(c, recipients, input.TagsInputOptions{
-			Placeholder: opts.Placeholder, Label: opts.Label, Disabled: opts.Disabled, Query: &s.query,
-			Validate: func(tag string) string {
-				if s.hi >= 0 && tag == strings.TrimSpace(typed) {
-					return "" // replaced by the highlighted contact below
-				}
-				if _, err := mail.ParseAddress(tag); err != nil {
-					return fmt.Sprintf(core.Msg(c, "recipient_input.invalid"), tag)
-				}
-				return ""
-			},
-		})
-	})
-	parts.Element = wrap
-	in := parts.Input
-	live := !wrap.IsDisabled()
-	showing := live && len(s.matches) > 0 && s.dismissed != s.query && s.query != ""
-	if showing && in.Focused() {
-		switch {
-		case in.Shortcut(0, ui.KeyDown):
-			s.hi = min(len(s.matches)-1, s.hi+1)
-		case in.Shortcut(0, ui.KeyUp):
-			s.hi = max(-1, s.hi-1)
-		case in.Shortcut(0, ui.KeyEscape):
-			s.dismissed, s.hi = s.query, -1
-		}
-	}
-	pick := func(ct Contact) {
-		addr := recipientFormat(ct)
-		if n := len(*recipients); n > 0 && (*recipients)[n-1] == strings.TrimSpace(typed) {
-			*recipients = (*recipients)[:n-1] // the raw text Enter added
-		}
-		if !slices.Contains(*recipients, addr) {
-			*recipients = append(slices.Clone(*recipients), addr)
-		}
-		s.query, s.hi = "", -1
-		in.Focus()
-		slog.Debug("mujica: recipient_input pick", "count", len(*recipients))
-	}
-	if live && in.Submitted() && s.hi >= 0 && s.hi < len(s.matches) {
-		pick(s.matches[s.hi])
-		parts = input.NewTagsInputParts(wrap, in, true)
-	}
-	if showing {
-		b := wrap.Bounds()
-		ui.Overlay(c, func() {
-			ww, wh := c.Size()
-			w := min(max(240, b.W), max(0, ww-8))
-			h := min(float32(len(s.matches))*core.Density(c).ControlHeight()+16, max(0, wh-8))
-			x, y := core.PlaceOverlay(c, b, w, h, 4)
-			panel := ui.Column(c).Absolute().Left(x).Top(y).Width(w).MaxHeight(h).Padding(4).Role(ui.RoleList).
-				Label(core.Msg(c, "recipient_input.suggestions"))
-			core.OverlayStyle(c, panel, core.OverlayEnter(c, panel))
-			panel.Children(func() {
-				ui.Scroll(c).Shrink(1).Padding(4).Children(func() {
-					for i, ct := range s.matches {
-						row := ui.ButtonBase(c.Key(ct.Email)).MinHeight(core.Density(c).ControlHeight()).Justify(ui.Start).Gap(8).Padding(0, 8).
-							Radius(theme.ControlRadius).Role(ui.RoleListItem).Label(recipientFormat(ct)).FocusRing(false)
-						if i == s.hi || row.Hovered() {
-							row.Background(k.Selection)
-						}
-						if i == s.hi || row.FocusVisible() {
-							row.DrawOver(func(p *ui.Painter, r ui.Rect) { internal.FocusRing(p, r, theme.ControlRadius, k.Focus) })
-						}
-						row.Children(func() {
-							display.Avatar(c, ct.Name, display.AvatarOptions{Size: 22})
-							ui.Text(c, ct.Name).SingleLine()
-							ui.Text(c, ct.Email).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted).SingleLine()
-						})
-						if row.Clicked() && !row.IsDisabled() {
-							pick(ct)
-							parts = input.NewTagsInputParts(parts.Element, parts.Input, true)
-						}
-					}
-				})
-			})
-			if !in.Focused() && !panel.FocusWithin() {
-				panel.Invisible()
+	r := &recipients{list: list, query: ui.NewSignal(""), dismissed: ui.NewSignal(""), hi: ui.NewSignal(-1)}
+	invalid := core.Msg("recipient_input.invalid")
+	r.root, r.in = input.TagsInput(list, input.TagsInputOptions{
+		Placeholder: opts.Placeholder, Label: opts.Label, Query: r.query,
+		Validate: func(tag string) string {
+			if _, err := mail.ParseAddress(tag); err != nil {
+				return fmt.Sprintf(invalid, tag)
 			}
-		})
+			return ""
+		},
+	})
+	r.matches = ui.NewMemoFunc(func() []Contact {
+		var contacts []Contact
+		if opts.Contacts != nil {
+			contacts = opts.Contacts()
+		}
+		found := recipientFind(contacts, list.Get(), strings.ToLower(strings.TrimSpace(r.query.Get())))
+		core.Unique(found, func(ct Contact) string { return ct.Email }, fmt.Sprintf("mujica: RecipientInput %q", opts.Label))
+		return found
+	}, slices.Equal)
+	// New suggestions have none highlighted.
+	ui.WatchFunc(r.matches.Get, func(_, _ []Contact) { r.hi.Set(-1) }, slices.Equal)
+	r.in.OnKey(r.key)
+	ui.Show(r.showing, func() {
+		ui.AttachTo(r.root, ui.Placement{Offset: 4}, r.popup)
+	})
+	return r.root, r.in
+}
+
+// showing reports whether there are suggestions the user has not dismissed, and follows.
+func (r *recipients) showing() bool {
+	q := r.query.Get()
+	return len(r.matches.Get()) > 0 && r.dismissed.Get() != q && q != ""
+}
+
+// key moves through, picks and dismisses the suggestions that show.
+func (r *recipients) key(ev ui.KeyEvent) bool {
+	if ev.Mods != 0 || !ui.Untrack(r.showing) {
+		return false
 	}
-	return parts
+	found, hi := ui.Untrack(r.matches.Get), r.hi.Peek()
+	switch ev.Key {
+	case ui.KeyDown:
+		r.hi.Set(min(len(found)-1, hi+1))
+	case ui.KeyUp:
+		r.hi.Set(max(-1, hi-1))
+	case ui.KeyEscape:
+		r.dismissed.Set(r.query.Peek())
+		r.hi.Set(-1)
+	case ui.KeyEnter:
+		if hi < 0 || hi >= len(found) {
+			return false
+		}
+		r.pick(found[hi])
+	default:
+		return false
+	}
+	return true
+}
+
+// pick adds ct's address in place of what was typed.
+func (r *recipients) pick(ct Contact) {
+	addr, all := recipientFormat(ct), r.list.Peek()
+	added := !slices.Contains(all, addr)
+	if added {
+		r.list.Set(append(slices.Clone(all), addr))
+	}
+	r.query.Set("")
+	r.hi.Set(-1)
+	r.in.Focus()
+	slog.Debug("mujica: recipient_input pick", "count", len(r.list.Peek()))
+	if added {
+		r.root.SetChanged()
+	}
+}
+
+// popup lists the suggestions under the field while it or one of them has the focus.
+func (r *recipients) popup(panel ui.Element) {
+	d, window := core.Density(), ui.Current().Size()
+	away := func() bool { return !r.in.Focused() && !panel.FocusWithin() }
+	panel.Style(core.OverlayStyle(), s.Padding(4), s.Invisible(away),
+		s.Width(func() float32 { return min(max(240, r.root.Bounds().W), max(0, window.Get().Width-8)) }),
+		s.MaxHeight(func() float32 {
+			return min(float32(len(r.matches.Get()))*d.ControlHeight()+16, max(0, window.Get().Height-8))
+		})).Role(ui.RoleList).Label(core.Msg("recipient_input.suggestions"))
+	ui.ScrollView().Style(s.Shrink(1), s.Padding(4)).Children(func() {
+		ui.For(r.matches, func(ct Contact) string { return ct.Email }, r.row)
+	})
+}
+
+// row is one suggestion.
+func (r *recipients) row(ct Contact) {
+	k, d := core.Tokens(), core.Density()
+	on := ui.NewMemo(func() bool {
+		found, hi := r.matches.Get(), r.hi.Get()
+		return hi >= 0 && hi < len(found) && found[hi] == ct
+	})
+	row := ui.ButtonBase().Style(s.Direction(s.Horizontal), s.MinHeight(d.ControlHeight()), s.Align(s.Center), s.Justify(s.Start),
+		s.Gap(8), s.Padding(0, 8), s.Radius(theme.ControlRadius), s.Hover(s.Background(k.Selection)), s.When(on, s.Background(k.Selection))).
+		Role(ui.RoleListItem).Label(recipientFormat(ct)).FocusRing(false)
+	row.OnClick(func() { r.pick(ct) })
+	row.DrawOver(func(p *ui.Painter, b ui.Rect) {
+		if on.Peek() || row.FocusVisible() {
+			p.FocusRing(b, theme.ControlRadius)
+		}
+	})
+	ui.Effect(func() {
+		on.Get()
+		row.FocusVisible()
+		row.Repaint()
+	})
+	row.Children(func() {
+		display.Avatar(ct.Name, display.AvatarOptions{Size: 22})
+		ui.Text(ct.Name).Style(s.SingleLine(true))
+		ui.Text(ct.Email).Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(k.TextMuted), s.SingleLine(true))
+	})
 }
 
 func recipientFind(contacts []Contact, added []string, q string) []Contact {

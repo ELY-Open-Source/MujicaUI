@@ -1,11 +1,11 @@
-//go:build mujica_old
-
 package main
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/code"
@@ -14,131 +14,100 @@ import (
 	"github.com/ELY-Open-Source/MujicaUI/input"
 )
 
-func codeSymbolDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		s        code.SymbolOutlineState
-		cursor   float64
-		disabled bool
-	}
-	s := ui.Local(c.Root(), "333", func() *state { return &state{cursor: 15} })
-	st := *s
-	codeDemoControls(c, func() {
-		codeDemoCheck(c, &st.disabled, "Disabled", log)
-		ui.Text(c, fmt.Sprintf("Cursor line %.0f", st.cursor))
-		if input.Slider(c, &st.cursor, input.SliderOptions{Min: 1, Max: 34, Step: 1}).Changed() {
-			log(fmt.Sprintf("cursor %.0f", st.cursor))
-		}
+func codeSymbolDemo(log func(string)) {
+	cursor, query, disabled := ui.NewSignal(15.0), ui.NewSignal(""), ui.NewSignal(false)
+	codeDemoControls(func() {
+		codeDemoCheck(disabled, "Disabled", log)
+		ui.Text(func() string { return fmt.Sprintf("Cursor line %.0f", cursor.Get()) })
+		input.Slider(cursor, input.SliderOptions{Min: 1, Max: 34, Step: 1}).OnChange(func() {
+			log(fmt.Sprintf("cursor %.0f", cursor.Peek()))
+		})
 	})
 	symbols := []code.Symbol{
-		{Name: "Decree", Kind: code.SymbolType, Line: 6, EndLine: 9, Detail: "struct", Children: []code.Symbol{
-			{Name: "ID", Kind: code.SymbolField, Line: 7, EndLine: 7, Detail: "int"},
-			{Name: "Title", Kind: code.SymbolField, Line: 8, EndLine: 8, Detail: "string"},
+		{ID: "decree", Name: "Decree", Kind: code.SymbolType, Line: 6, EndLine: 9, Detail: "struct", Children: []code.Symbol{
+			{ID: "decree.id", Name: "ID", Kind: code.SymbolField, Line: 7, EndLine: 7, Detail: "int"},
+			{ID: "decree.title", Name: "Title", Kind: code.SymbolField, Line: 8, EndLine: 8, Detail: "string"},
 		}},
-		{Name: "Seal", Kind: code.SymbolFunction, Line: 13, EndLine: 21, Detail: "(d Decree) (string, error)"},
-		{Name: "Herald", Kind: code.SymbolFunction, Line: 23, EndLine: 31, Detail: "(ds []Decree) int"},
+		{ID: "seal", Name: "Seal", Kind: code.SymbolFunction, Line: 13, EndLine: 21, Detail: "(d Decree) (string, error)"},
+		{ID: "herald", Name: "Herald", Kind: code.SymbolFunction, Line: 23, EndLine: 31, Detail: "(ds []Decree) int"},
 	}
-	r := code.SymbolOutline(c, symbols, &st.s, code.SymbolOutlineOptions{CursorLine: int(st.cursor), Disabled: st.disabled})
-	r.Element.Size(420, 320)
-	if r.Jumped != nil {
-		log(fmt.Sprintf("jump to %s, line %d", r.Jumped.Name, r.Jumped.Line))
-	}
+	code.SymbolOutline(symbols, query, code.SymbolOutlineOptions{
+		CursorLine: func() int { return int(cursor.Get()) },
+		OnJump:     func(sym code.Symbol) { log(fmt.Sprintf("jump to %s, line %d", sym.Name, sym.Line)) },
+	}).Style(s.Size(420, 320)).Disabled(disabled)
 }
 
-func codeCompletionDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		text     string
-		open     bool
-		s        code.CompletionMenuState
-		disabled bool
-	}
-	s := ui.Local(c.Root(), "334", func() *state { return &state{} })
-	st := *s
-	codeDemoControls(c, func() { codeDemoCheck(c, &st.disabled, "Disabled", log) })
+func codeCompletionDemo(log func(string)) {
+	text, open, chosen, disabled := ui.NewSignal(""), ui.NewSignal(false), ui.NewSignal(""), ui.NewSignal(false)
+	codeDemoControls(func() { codeDemoCheck(disabled, "Disabled", log) })
 	all := []code.Completion{
-		{Label: "Seal", Kind: code.SymbolFunction, Detail: "func(d Decree) (string, error)", Doc: "Seal stamps a decree with the royal wax."},
-		{Label: "Search", Kind: code.SymbolFunction, Detail: "func(q string) []Decree"},
-		{Label: "Season", Kind: code.SymbolConstant, Detail: "= 4"},
-		{Label: "Herald", Kind: code.SymbolFunction, Detail: "func(ds []Decree) int"},
-		{Label: "Decree", Kind: code.SymbolType, Detail: "struct", Doc: "Decree is an order of the court."},
+		{ID: "seal", Label: "Seal", Kind: code.SymbolFunction, Detail: "func(d Decree) (string, error)", Doc: "Seal stamps a decree with the royal wax."},
+		{ID: "search", Label: "Search", Kind: code.SymbolFunction, Detail: "func(q string) []Decree"},
+		{ID: "season", Label: "Season", Kind: code.SymbolConstant, Detail: "= 4"},
+		{ID: "herald", Label: "Herald", Kind: code.SymbolFunction, Detail: "func(ds []Decree) int"},
+		{ID: "decree", Label: "Decree", Kind: code.SymbolType, Detail: "struct", Doc: "Decree is an order of the court."},
 	}
-	word := st.text[strings.LastIndexAny(st.text, " .(")+1:]
-	var items []code.Completion
-	for _, it := range all {
-		if word != "" && strings.HasPrefix(strings.ToLower(it.Label), strings.ToLower(word)) {
-			items = append(items, it)
+	word := func(t string) string { return t[strings.LastIndexAny(t, " .(")+1:] }
+	items := ui.NewMemoFunc(func() []code.Completion {
+		w := strings.ToLower(word(text.Get()))
+		var out []code.Completion
+		for _, it := range all {
+			if w != "" && strings.HasPrefix(strings.ToLower(it.Label), w) {
+				out = append(out, it)
+			}
 		}
-	}
-	ui.Column(c).Width(420).Gap(8).Children(func() {
-		ui.Text(c, "Type “se” or “de” to see suggestions.").TextColor(core.Tokens(c).TextMuted)
-		in := input.TextInput(c, &st.text, input.TextInputOptions{Label: "Code", Placeholder: "court.", Disabled: st.disabled})
-		if in.Changed() {
-			st.open = len(items) > 0
-		}
-		r := code.CompletionMenu(c, in.Input, &st.open, items, &st.s, code.CompletionMenuOptions{Disabled: st.disabled})
-		if r.Accepted != nil {
-			st.text = st.text[:len(st.text)-len(word)] + r.Accepted.Label
-			log("accept " + r.Accepted.Label)
-		}
+		return out
+	}, nil)
+	ui.Column().Style(s.Width(420), s.Gap(8)).Children(func() {
+		ui.Text("Type “se” or “de” to see suggestions.").Style(s.TextColor(core.Tokens().TextMuted))
+		root, in := input.TextInput(text, input.TextInputOptions{Label: "Code", Placeholder: "court."})
+		root.Disabled(disabled).OnChange(func() { open.Set(len(items.Get()) > 0) })
+		code.CompletionMenu(in, open, items, chosen, func(it code.Completion) {
+			t := text.Peek()
+			text.Set(t[:len(t)-len(word(t))] + it.Label)
+			log("accept " + it.Label)
+		}, code.CompletionMenuOptions{Disabled: disabled.Get})
 	})
 }
 
-func codeDebugDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		dbg      code.DebugState
-		disabled bool
-	}
-	s := ui.Local(c.Root(), "335", func() *state { return &state{dbg: code.DebugPaused} })
-	st := *s
+func codeDebugDemo(log func(string)) {
+	dbg, disabled := ui.NewSignal(code.DebugPaused), ui.NewSignal(false)
 	names := []string{"Stopped", "Running", "Paused"}
-	codeDemoControls(c, func() {
-		codeDemoCheck(c, &st.disabled, "Disabled", log)
-		ui.Text(c, "State: "+names[st.dbg])
+	codeDemoControls(func() {
+		codeDemoCheck(disabled, "Disabled", log)
+		ui.Text(func() string { return "State: " + names[dbg.Get()] })
 	})
-	a := code.DebugToolbar(c, st.dbg, code.DebugToolbarOptions{Disabled: st.disabled}).Action
-	switch a {
-	case code.DebugNone:
-		return
-	case code.DebugContinue, code.DebugRestart:
-		st.dbg = code.DebugRunning
-	case code.DebugPause, code.DebugStepOver, code.DebugStepInto, code.DebugStepOut:
-		st.dbg = code.DebugPaused
-	case code.DebugStop:
-		st.dbg = code.DebugStopped
-	}
-	log(fmt.Sprintf("action %d, now %s", a, names[st.dbg]))
-}
-
-func codeBreakpointDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		bps      []code.Breakpoint
-		disabled bool
-	}
-	s := ui.Local(c.Root(), "336", func() *state {
-		return &state{bps: []code.Breakpoint{
-			{ID: "1", File: "court/seal.go", Line: 14, Enabled: true},
-			{ID: "2", File: "court/ledger.go", Line: 40, Condition: "n > 3"},
-			{ID: "3", File: "main.go", Line: 9, Enabled: true},
-		}}
-	})
-	st := *s
-	codeDemoControls(c, func() { codeDemoCheck(c, &st.disabled, "Disabled", log) })
-	r := code.BreakpointList(c, &st.bps, code.BreakpointListOptions{Disabled: st.disabled})
-	r.Element.Size(480, 240)
-	for _, e := range []struct{ what, id string }{{"toggled", r.Toggled}, {"condition", r.Edited}, {"open", r.Opened}} {
-		if e.id != "" {
-			log(e.what + " " + e.id)
+	code.DebugToolbar(dbg.Get, func(a code.DebugAction) {
+		switch a {
+		case code.DebugContinue, code.DebugRestart:
+			dbg.Set(code.DebugRunning)
+		case code.DebugPause, code.DebugStepOver, code.DebugStepInto, code.DebugStepOut:
+			dbg.Set(code.DebugPaused)
+		case code.DebugStop:
+			dbg.Set(code.DebugStopped)
 		}
-	}
+		log(fmt.Sprintf("action %d, now %s", a, names[dbg.Peek()]))
+	}).Disabled(disabled)
 }
 
-func codeCallStackDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		s        code.CallStackState
-		disabled bool
-	}
-	s := ui.Local(c.Root(), "337", func() *state { return &state{s: code.CallStackState{Current: "f1"}} })
-	st := *s
-	codeDemoControls(c, func() { codeDemoCheck(c, &st.disabled, "Disabled", log) })
+func codeBreakpointDemo(log func(string)) {
+	bps := ui.NewSignalFunc([]code.Breakpoint{
+		{ID: "1", File: "court/seal.go", Line: 14, Enabled: true},
+		{ID: "2", File: "court/ledger.go", Line: 40, Condition: "n > 3"},
+		{ID: "3", File: "main.go", Line: 9, Enabled: true},
+	}, nil)
+	disabled := ui.NewSignal(false)
+	codeDemoControls(func() { codeDemoCheck(disabled, "Disabled", log) })
+	code.BreakpointList(bps, code.BreakpointListOptions{
+		OnToggle: func(id string) { log("toggled " + id) },
+		OnEdit:   func(id string) { log("condition " + id) },
+		OnOpen:   func(id string) { log("open " + id) },
+	}).Style(s.Size(480, 240)).Disabled(disabled)
+}
+
+func codeCallStackDemo(log func(string)) {
+	current, collapsed, disabled := ui.NewSignal("f1"), ui.NewSet[string](), ui.NewSignal(false)
+	codeDemoControls(func() { codeDemoCheck(disabled, "Disabled", log) })
 	threads := []code.DebugThread{
 		{ID: "t1", Name: "main", Frames: []code.StackFrame{
 			{ID: "f1", Name: "court.Seal", File: "court/seal.go", Line: 14},
@@ -147,37 +116,33 @@ func codeCallStackDemo(c *ui.Context, log func(string)) {
 		}},
 		{ID: "t2", Name: "ledger writer", Frames: []code.StackFrame{{ID: "f4", Name: "ledger.Flush", File: "ledger/write.go", Line: 51}}},
 	}
-	r := code.CallStack(c, threads, &st.s, code.CallStackOptions{Disabled: st.disabled})
-	r.Element.Size(440, 300)
-	if r.Changed() {
-		log("frame " + st.s.Current)
-	}
+	last := current.Peek()
+	r := code.CallStack(threads, current, collapsed).Style(s.Size(440, 300)).Disabled(disabled)
+	r.OnChange(func() {
+		if now := current.Peek(); now != last {
+			last = now
+			log("frame " + now)
+		}
+	})
 }
 
-func codeVariablesDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		vars     []code.Variable
-		s        code.VariablesPanelState
-		disabled bool
-	}
-	s := ui.Local(c.Root(), "338", func() *state {
-		return &state{vars: []code.Variable{
-			{Name: "d", Type: "court.Decree", Value: "{…}", Children: []code.Variable{
-				{Name: "ID", Value: "42", Type: "int", Changed: true},
-				{Name: "Title", Value: `"Of seals"`, Type: "string"},
-			}},
-			{Name: "i", Value: "2", Type: "int", Changed: true},
-			{Name: "err", Value: "nil", Type: "error"},
-		}}
-	})
-	st := *s
-	codeDemoControls(c, func() { codeDemoCheck(c, &st.disabled, "Disabled", log) })
-	r := code.VariablesPanel(c, st.vars, &st.s, code.VariablesPanelOptions{Disabled: st.disabled})
-	r.Element.Size(440, 260)
-	if r.Edited != nil {
-		log(fmt.Sprintf("set %s = %s", r.Edited.Path, r.Edited.Value))
-		codeDemoSet(st.vars, strings.Split(r.Edited.Path, "."), r.Edited.Value)
-	}
+func codeVariablesDemo(log func(string)) {
+	vars := ui.NewSignalFunc([]code.Variable{
+		{Name: "d", Type: "court.Decree", Value: "{…}", Children: []code.Variable{
+			{Name: "ID", Value: "42", Type: "int", Changed: true},
+			{Name: "Title", Value: `"Of seals"`, Type: "string"},
+		}},
+		{Name: "i", Value: "2", Type: "int", Changed: true},
+		{Name: "err", Value: "nil", Type: "error"},
+	}, nil)
+	disabled := ui.NewSignal(false)
+	codeDemoControls(func() { codeDemoCheck(disabled, "Disabled", log) })
+	code.VariablesPanel(vars, code.VariablesPanelOptions{OnEdit: func(e code.VariableEdit) {
+		log(fmt.Sprintf("set %s = %s", e.Path, e.Value))
+		all := slices.Clone(vars.Peek())
+		codeDemoSet(all, strings.Split(e.Path, "."), e.Value)
+		vars.Set(all)
+	}}).Style(s.Size(440, 260)).Disabled(disabled)
 }
 
 // codeDemoSet writes value at the dotted path.
@@ -190,41 +155,29 @@ func codeDemoSet(vars []code.Variable, path []string, value string) {
 			vars[i].Value, vars[i].Changed = value, true
 			return
 		}
+		vars[i].Children = slices.Clone(vars[i].Children)
 		codeDemoSet(vars[i].Children, path[1:], value)
 	}
 }
 
-func codeHexDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		s        code.HexViewerState
-		disabled bool
-	}
-	s := ui.Local(c.Root(), "339", func() *state { return &state{} })
-	st := *s
-	codeDemoControls(c, func() { codeDemoCheck(c, &st.disabled, "Disabled", log) })
-	data := []byte(strings.Join(codeDemoSource, "\n"))
-	r := code.HexViewer(c, data, &st.s, code.HexViewerOptions{Disabled: st.disabled})
-	r.Element.Size(720, 300)
-	if r.Changed() {
-		a, b := st.s.Selection()
+func codeHexDemo(log func(string)) {
+	state, disabled := ui.NewSignal(code.HexViewerState{}), ui.NewSignal(false)
+	codeDemoControls(func() { codeDemoCheck(disabled, "Disabled", log) })
+	bytes := []byte(strings.Join(codeDemoSource, "\n"))
+	r := code.HexViewer(bytes, state).Style(s.Size(720, 300)).Disabled(disabled)
+	r.OnChange(func() {
+		a, b := state.Peek().Selection()
 		log(fmt.Sprintf("bytes %d..%d", a, b))
-	}
+	})
 }
 
-func codeFlamegraphDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		s        code.FlamegraphState
-		status   string
-		disabled bool
-	}
-	s := ui.Local(c.Root(), "340", func() *state { return &state{status: "Ready"} })
-	st := *s
-	codeDemoControls(c, func() {
-		codeDemoCheck(c, &st.disabled, "Disabled", log)
+func codeFlamegraphDemo(log func(string)) {
+	state := ui.NewSignalFunc(code.FlamegraphState{}, nil)
+	status, disabled := ui.NewSignal("Ready"), ui.NewSignal(false)
+	codeDemoControls(func() {
+		codeDemoCheck(disabled, "Disabled", log)
 		opts := []input.SelectOption[string]{{Value: "Ready", Label: "Ready"}, {Value: "Loading", Label: "Loading"}, {Value: "Failed", Label: "Failed"}}
-		if input.Select(c, &st.status, opts, input.SelectOptions{Label: "Status"}).Changed() {
-			log("status " + st.status)
-		}
+		input.Select(status, opts, input.SelectOptions{Label: "Status"}).OnChange(func() { log("status " + status.Peek()) })
 	})
 	root := &code.FlameNode{Name: "main", Value: 240, Children: []code.FlameNode{
 		{Name: "court.Herald", Value: 150, Children: []code.FlameNode{
@@ -234,10 +187,14 @@ func codeFlamegraphDemo(c *ui.Context, log func(string)) {
 		{Name: "archive.Load", Value: 60, Children: []code.FlameNode{{Name: "json.Decode", Value: 45}}},
 		{Name: "gc", Value: 20},
 	}}
-	status := map[string]data.DataStatus{"Ready": data.DataReady, "Loading": data.DataLoading, "Failed": data.DataFailed}[st.status]
-	ui.Column(c).Width(680).Children(func() {
-		if code.Flamegraph(c, root, &st.s, code.FlamegraphOptions{Unit: "ms", Status: status, Error: "Profile could not be read", Disabled: st.disabled}).Changed() {
-			log(fmt.Sprintf("zoom %v focus %v", st.s.Zoom, st.s.Focus))
-		}
+	states := map[string]data.DataStatus{"Ready": data.DataReady, "Loading": data.DataLoading, "Failed": data.DataFailed}
+	ui.Column().Style(s.Width(680)).Children(func() {
+		code.Flamegraph(func() *code.FlameNode { return root }, state, code.FlamegraphOptions{Unit: "ms",
+			Status: func() data.DataStatus { return states[status.Get()] },
+			Error:  func() string { return "Profile could not be read" },
+		}).Disabled(disabled).OnChange(func() {
+			st := state.Peek()
+			log(fmt.Sprintf("zoom %v focus %v", st.Zoom, st.Focus))
+		})
 	})
 }

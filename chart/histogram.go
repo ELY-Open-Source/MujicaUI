@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package chart
 
 import (
@@ -17,8 +15,8 @@ import (
 // HistogramOptions configure a Histogram.
 type HistogramOptions struct {
 	Frame ChartFrame
-	// Bins is the bin count; 0 uses Sturges' rule.
-	Bins     int
+	// Bins follows and is the bin count; nil or 0 uses Sturges' rule.
+	Bins     func() int
 	BinWidth float64
 	// Cumulative counts every value up to each bin's upper edge.
 	Cumulative bool
@@ -81,80 +79,91 @@ func histogramBin(values []float64, bins int, width float64, cumulative bool) hi
 }
 
 // Histogram counts values into equal bins drawn as bars.
-func Histogram(c *ui.Context, values []float64, opts HistogramOptions) ChartResult {
-	if opts.Bins < 0 || opts.BinWidth < 0 || math.IsNaN(opts.BinWidth) {
-		panic("mujica: Histogram Bins and BinWidth must be ≥ 0")
+func Histogram[V ui.ListValue[float64]](values V, opts HistogramOptions) ui.Element {
+	const bad = "mujica: Histogram Bins and BinWidth must be ≥ 0"
+	if opts.BinWidth < 0 || math.IsNaN(opts.BinWidth) {
+		panic(bad)
 	}
-	ch := NewChart(c, opts.Frame)
-	k := core.Tokens(c)
-	col := internal.Palette(k)[0]
-	size := core.FontSize(c, theme.CaptionSize)
-	b := ChartMemo(ch, "bins", [4]any{ChartID(values), opts.Bins, opts.BinWidth, opts.Cumulative}, func() histBins {
-		return histogramBin(values, opts.Bins, opts.BinWidth, opts.Cumulative)
-	})
-	top := 0
-	for _, n := range b.counts {
-		top = max(top, n)
-	}
-	var ys internal.Linear
-	var hi, step float64
-	if top > 0 {
-		_, hi, step = internal.Nice(0, float64(top), 4)
-		step = max(step, 1)
-	}
-	// edge writes bin edge i at a given precision.
-	edge := func(i int, fine float64) string {
-		v := b.start + float64(i)*b.width
-		if opts.Format != nil {
-			return opts.Format(v)
+	statsNeed(values, "Histogram", opts.Frame.Label, "values")
+	ch := NewChart(opts.Frame)
+	list := core.List[float64](values)
+	k := core.Tokens()
+	size := core.FontSize(theme.CaptionSize)
+	return ch.Build(func() ChartSpec {
+		values := list()
+		bins := 0
+		if opts.Bins != nil {
+			bins = opts.Bins()
 		}
-		s := internal.FormatTick(v, b.width/fine)
-		if strings.Contains(s, ".") {
-			s = strings.TrimRight(strings.TrimRight(s, "0"), ".")
+		if bins < 0 {
+			panic(bad)
 		}
-		return s
-	}
-	geom := func(r ui.Rect) (ui.Rect, internal.Band) {
-		plot := ChartInset(r, 52, 26)
-		ys = internal.Linear{D0: 0, D1: hi, R0: float64(plot.Y + plot.H), R1: float64(plot.Y)}
-		return plot, internal.Band{N: len(b.counts), R0: plot.X, R1: plot.X + plot.W, Pad: 0.06}
-	}
-	spec := ChartSpec{Marks: len(b.counts)}
-	spec.Readout = func(i int) string {
-		if opts.Cumulative {
-			return fmt.Sprintf("≤ %s · %d", edge(i+1, 100), b.counts[i])
+		col := internal.Palette(core.Resolved())[0]
+		b := ChartMemo(ch, "bins", [4]any{ChartID(values), bins, opts.BinWidth, opts.Cumulative}, func() histBins {
+			return histogramBin(values, bins, opts.BinWidth, opts.Cumulative)
+		})
+		top := 0
+		for _, n := range b.counts {
+			top = max(top, n)
 		}
-		closer := ")"
-		if i == len(b.counts)-1 && opts.BinWidth == 0 {
-			closer = "]"
+		var hi, step float64
+		if top > 0 {
+			_, hi, step = internal.Nice(0, float64(top), 4)
+			step = max(step, 1)
 		}
-		return fmt.Sprintf("[%s, %s%s · %d", edge(i, 100), edge(i+1, 100), closer, b.counts[i])
-	}
-	spec.Pick = func(r ui.Rect, x, y float32) int {
-		plot, band := geom(r)
-		if !plot.Contains(x, y) {
-			return -1
+		// edge writes bin edge i at a given precision.
+		edge := func(i int, fine float64) string {
+			v := b.start + float64(i)*b.width
+			if opts.Format != nil {
+				return opts.Format(v)
+			}
+			s := internal.FormatTick(v, b.width/fine)
+			if strings.Contains(s, ".") {
+				s = strings.TrimRight(strings.TrimRight(s, "0"), ".")
+			}
+			return s
 		}
-		return min(len(b.counts)-1, int((x-plot.X)/band.Step()))
-	}
-	spec.Draw = func(p *ui.Painter, r ui.Rect, active int) {
-		plot, band := geom(r)
-		internal.AxisY(p, plot, ys, internal.Ticks(0, hi, step), func(v float64) string { return internal.FormatTick(v, step) }, size, k)
-		var xs []float32
-		var labels []string
-		for i := 0; i <= len(b.counts); i++ {
-			xs, labels = append(xs, plot.X+band.Step()*float32(i)), append(labels, edge(i, 1))
+		geom := func(r ui.Rect) (ui.Rect, internal.Band) {
+			plot := ChartInset(r, 52, 26)
+			return plot, internal.Band{N: len(b.counts), R0: plot.X, R1: plot.X + plot.W, Pad: 0.06}
 		}
-		internal.AxisX(p, plot, xs, labels, size, k)
-		for i, n := range b.counts {
-			y := ys.Map(float64(n))
-			bar := ui.Rect{X: band.Start(i), Y: y, W: band.Width(), H: plot.Y + plot.H - y}
-			p.Fill(bar, col, 1)
-			if i == active {
-				p.Stroke(ui.Rect{X: bar.X - 2, Y: bar.Y - 2, W: bar.W + 4, H: bar.H + 4}, k.Text, 2, 1.5)
+		spec := ChartSpec{Marks: len(b.counts)}
+		spec.Readout = func(i int) string {
+			if opts.Cumulative {
+				return fmt.Sprintf("≤ %s · %d", edge(i+1, 100), b.counts[i])
+			}
+			closer := ")"
+			if i == len(b.counts)-1 && opts.BinWidth == 0 {
+				closer = "]"
+			}
+			return fmt.Sprintf("[%s, %s%s · %d", edge(i, 100), edge(i+1, 100), closer, b.counts[i])
+		}
+		spec.Pick = func(r ui.Rect, x, y float32) int {
+			plot, band := geom(r)
+			if !plot.Contains(ui.Point{X: x, Y: y}) {
+				return -1
+			}
+			return min(len(b.counts)-1, int((x-plot.X)/band.Step()))
+		}
+		spec.Draw = func(p *ui.Painter, r ui.Rect, active int) {
+			plot, band := geom(r)
+			ys := internal.Linear{D0: 0, D1: hi, R0: float64(plot.Y + plot.H), R1: float64(plot.Y)}
+			internal.AxisY(p, plot, ys, internal.Ticks(0, hi, step), func(v float64) string { return internal.FormatTick(v, step) }, size, k)
+			var xs []float32
+			var labels []string
+			for i := 0; i <= len(b.counts); i++ {
+				xs, labels = append(xs, plot.X+band.Step()*float32(i)), append(labels, edge(i, 1))
+			}
+			internal.AxisX(p, plot, xs, labels, size, k)
+			for i, n := range b.counts {
+				y := ys.Map(float64(n))
+				bar := ui.Rect{X: band.Start(i), Y: y, W: band.Width(), H: plot.Y + plot.H - y}
+				p.Fill(bar, col, 1)
+				if i == active {
+					p.Border(ui.Rect{X: bar.X - 2, Y: bar.Y - 2, W: bar.W + 4, H: bar.H + 4}, k.Text, 1.5, 2)
+				}
 			}
 		}
-	}
-	res, _ := ch.Build(spec)
-	return res
+		return spec
+	})
 }

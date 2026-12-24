@@ -9,10 +9,11 @@
 ## 最小示例
 
 ```go
-hidden := false
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	finance.PnLDisplay(c, finance.PnL{Realized: 1200.5, Unrealized: -340.2, Today: 88}, &hidden, finance.PnLDisplayOptions{Currency: "$"})
+hidden := ui.NewSignal(false)
+view := func() {
+	core.Use(nil, func() {
+		finance.PnLDisplay(func() finance.PnL { return finance.PnL{Realized: 1200.5, Unrealized: -340.2, Today: 88} }, hidden, finance.PnLDisplayOptions{Currency: "$"})
+	})
 }
 ui.Render(view, 400, 300, 1)
 ```

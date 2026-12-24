@@ -7,15 +7,14 @@
 ## 最小示例
 
 ```go
-var state data.ListState[string]
+selected := ui.NewSignal("")
 commits := []git.Commit{{Hash: "a1b2c3d4", Author: "Sakiko", When: time.Now(), Subject: "Add the commit list"}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := git.CommitList(c, &state, commits, git.CommitListOptions{})
-	r.Element.Height(240)
-	if hash, ok := state.Selected(); ok && r.Submitted() {
-		_ = hash // show the commit
-	}
+view := func() {
+	core.Use(nil, func() {
+		git.CommitList(selected, commits, git.CommitListOptions{OnSubmit: func(c git.Commit) {
+			_ = c.Hash // show the commit
+		}}).Style(s.Height(240))
+	})
 }
 ui.Render(view, 400, 300, 1)
 ```

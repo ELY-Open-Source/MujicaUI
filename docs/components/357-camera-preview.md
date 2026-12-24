@@ -7,13 +7,12 @@
 ## 最小示例
 
 ```go
-frame := media.CameraFrame{Image: examplePhoto, Seq: 1} // a new Seq for each captured frame
-mirror := true
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	media.CameraPreview(c, frame, &mirror, media.CameraPreviewOptions{})
+frame := ui.NewSignal(media.CameraFrame{Image: examplePhoto, Seq: 1}) // a new Seq for each captured frame
+mirror := ui.NewSignal(true)
+view := func() {
+	media.CameraPreview(frame.Get, mirror, media.CameraPreviewOptions{})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

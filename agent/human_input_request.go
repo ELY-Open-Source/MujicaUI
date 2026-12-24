@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package agent
 
 import (
@@ -9,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -25,106 +24,139 @@ type HumanInputRequestOptions struct {
 	AllowFree bool
 	// Deadline is when the agent stops waiting; zero waits forever.
 	Deadline time.Time
-	Disabled bool
-}
-
-// HumanInputResult reports this frame's events.
-type HumanInputResult struct {
-	Element   ui.Element
-	Submitted bool
-	// TimedOut reports the frame the deadline passed.
-	TimedOut bool
-}
-
-type humanInputState struct {
-	draft   string
-	expired bool
+	// OnTimeout hears that the deadline passed.
+	OnTimeout func()
 }
 
 // HumanInputRequest asks the user a question before a deadline.
-func HumanInputRequest(c *ui.Context, answer *string, opts HumanInputRequestOptions) HumanInputResult {
+func HumanInputRequest(answer *ui.Signal[string], onSubmit func(), opts HumanInputRequestOptions) ui.Element {
 	if answer == nil || opts.Question == "" {
 		panic("mujica: HumanInputRequest needs an answer and a Question")
+	}
+	if onSubmit == nil {
+		panic(fmt.Sprintf("mujica: %s %q requires non-nil %s", "HumanInputRequest", opts.Question, "onSubmit"))
 	}
 	if len(opts.Options) == 0 && !opts.AllowFree {
 		panic("mujica: HumanInputRequest needs Options or AllowFree")
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	var r HumanInputResult
-	r.Element = AgentCard(c).Border(theme.BorderWidth, k.Info).Role(ui.RoleGroup).Label(opts.Question)
-	st := ui.Local(r.Element, "mujica.humaninput", func() humanInputState { return humanInputState{} })
-	left := time.Duration(0)
-	if !opts.Deadline.IsZero() {
-		left = opts.Deadline.Sub(c.Now())
-		if left <= 0 && !st.expired {
-			st.expired, r.TimedOut = true, true
+	k := core.Tokens()
+	u := core.Density().Unit()
+	left := agentCountdown(func() time.Time { return opts.Deadline }, false, func() {
+		slog.Debug("mujica: human_input_request event", "timed_out", true)
+		if opts.OnTimeout != nil {
+			opts.OnTimeout()
+		}
+	})
+	expired := func() bool { return !opts.Deadline.IsZero() && left() <= 0 }
+	draft := ui.NewSignal("")
+	blank := func() bool { return strings.TrimSpace(answer.Get()) == "" }
+	ui.Effect(func() {
+		if v := answer.Get(); len(opts.Options) > 0 && !opts.AllowFree && v != "" && !slices.Contains(opts.Options, v) {
+			panic(fmt.Sprintf("mujica: HumanInputRequest answer %q is not an option", v))
+		}
+	})
+	root := AgentCard().Style(s.BorderColor(k.Info)).Role(ui.RoleGroup).Label(opts.Question)
+	submit := func() {
+		if !expired() && strings.TrimSpace(answer.Peek()) != "" {
+			slog.Debug("mujica: human_input_request event", "submitted", true)
+			onSubmit()
 		}
 	}
-	r.Element.Disabled(opts.Disabled || st.expired)
-	locked := r.Element.IsDisabled()
-	r.Element.Children(func() {
-		ui.Row(c).Gap(u * 2).AlignItems(ui.Start).Children(func() {
-			ui.Icon(c, icons.Must("user")).Size(18, 18).TextColor(k.Info).Shrink(0).Margin(2, 0, 0, 0)
-			ui.Text(c, opts.Question).FontWeight(600).Grow(1).Shrink(1)
-		})
-		if len(opts.Options) > 0 {
-			items := make([]input.RadioItem[string], len(opts.Options))
-			for i, o := range opts.Options {
-				items[i] = input.RadioItem[string]{Value: o, Label: o}
+	return root.Children(func() {
+		ui.Column().Style(s.Gap(u * 2)).Disabled(expired).Children(func() {
+			ui.Row().Style(s.Gap(u*2), s.Align(s.Start)).Children(func() {
+				ui.Icon(icons.Must("user")).Style(s.Size(18, 18), s.TextColor(k.Info), s.NoShrink(true), s.Margin(2, 0, 0, 0))
+				ui.Text(opts.Question).Style(s.FontWeight(600), s.Grow(1), s.Shrink(1))
+			})
+			if len(opts.Options) > 0 {
+				items := make([]input.RadioItem[string], len(opts.Options))
+				for i, o := range opts.Options {
+					items[i] = input.RadioItem[string]{Value: o, Label: o}
+				}
+				input.RadioGroup(answer, items, input.RadioGroupOptions{Label: opts.Question}).OnChange(func() {
+					draft.Set("")
+					root.SetChanged()
+				})
 			}
-			chosen := *answer
-			if input.RadioGroup(c, &chosen, items, input.RadioGroupOptions{Label: opts.Question, Disabled: locked}).Changed() && !locked {
-				*answer, st.draft = chosen, ""
+			if opts.AllowFree {
+				hint := core.Msg("human_input_request.free")
+				_, in := input.TextInput(draft, input.TextInputOptions{Placeholder: hint, Label: hint, OnSubmit: submit})
+				in.OnChange(func() {
+					if answer.Peek() != draft.Peek() {
+						answer.Set(draft.Peek())
+						root.SetChanged()
+					}
+				})
 			}
-		}
-		submit := false
-		if opts.AllowFree {
-			in := input.TextInput(c, &st.draft, input.TextInputOptions{Placeholder: core.Msg(c, "human_input_request.free"),
-				Label: core.Msg(c, "human_input_request.free"), Disabled: locked})
-			if in.Changed() && !locked {
-				*answer = st.draft
-			}
-			submit = in.Submitted()
-		}
-		ui.Row(c).Gap(u * 2).AlignItems(ui.Center).Children(func() {
-			humanInputClock(c, opts.Deadline, left, st.expired)
-			blank := strings.TrimSpace(*answer) == ""
-			if input.Button(c, core.Msg(c, "human_input_request.send"), input.ButtonOptions{Disabled: locked || blank}).Clicked() {
-				submit = true
-			}
-			r.Submitted = submit && !locked && !blank
+			ui.Row().Style(s.Gap(u*2), s.Align(s.Center)).Children(func() {
+				humanInputClock(opts.Deadline, left)
+				input.Button(core.Msg("human_input_request.send"), submit, input.ButtonOptions{}).Disabled(blank)
+			})
 		})
 	})
-	if len(opts.Options) > 0 && !opts.AllowFree && *answer != "" && !slices.Contains(opts.Options, *answer) {
-		panic(fmt.Sprintf("mujica: HumanInputRequest answer %q is not an option", *answer))
-	}
-	if r.Submitted || r.TimedOut {
-		slog.Debug("mujica: human_input_request event", "submitted", r.Submitted, "timed_out", r.TimedOut)
-	}
-	return r
 }
 
-// humanInputClock shows the time left, or that it ran out.
-func humanInputClock(c *ui.Context, deadline time.Time, left time.Duration, expired bool) {
-	k := core.Tokens(c)
-	text, tone := "", k.TextMuted
-	switch {
-	case expired:
-		text, tone = core.Msg(c, "human_input_request.timeout"), k.Warning
-	case !deadline.IsZero():
-		text = fmt.Sprintf(core.Msg(c, "human_input_request.left"), AgentDuration(left.Truncate(time.Second)))
-		wait := left % time.Second
+// agentCountdown follows the time left to deadline, a second at a time, and calls done as it passes.
+func agentCountdown(deadline func() time.Time, follows bool, done func()) (left func() time.Duration) {
+	c := ui.Current()
+	now := ui.NewSignal(c.Now())
+	stop := func() {}
+	ui.OnCleanup(func() { stop() })
+	var tick func()
+	tick = func() {
+		now.Set(c.Now())
+		end := deadline()
+		if end.IsZero() {
+			return
+		}
+		rest := end.Sub(c.Now())
+		if rest <= 0 {
+			if done != nil {
+				done()
+			}
+			return
+		}
+		wait := rest % time.Second
 		if wait == 0 {
 			wait = time.Second
 		}
-		c.After(wait)
+		stop = c.After(wait, tick)
 	}
-	ui.Row(c).Grow(1).Gap(core.Density(c).Unit()).AlignItems(ui.Center).Role(ui.RoleStatus).Label(text).Children(func() {
-		if text == "" {
+	start := func() {
+		stop()
+		stop = c.After(0, tick)
+	}
+	if follows {
+		ui.Watch(deadline, func(time.Time, time.Time) { start() })
+	}
+	start()
+	return func() time.Duration { return deadline().Sub(now.Get()) }
+}
+
+// humanInputClock shows the time left, or that it ran out.
+func humanInputClock(deadline time.Time, left func() time.Duration) {
+	k := core.Tokens()
+	timeout, format := core.Msg("human_input_request.timeout"), core.Msg("human_input_request.left")
+	text := func() string {
+		switch {
+		case deadline.IsZero():
+			return ""
+		case left() <= 0:
+			return timeout
+		}
+		return fmt.Sprintf(format, AgentDuration(left().Truncate(time.Second)))
+	}
+	tone := func() s.Color {
+		if !deadline.IsZero() && left() <= 0 {
+			return k.Warning
+		}
+		return k.TextMuted
+	}
+	ui.Row().Style(s.Grow(1), s.Gap(core.Density().Unit()), s.Align(s.Center)).Role(ui.RoleStatus).Label(text).Children(func() {
+		if deadline.IsZero() {
 			return
 		}
-		ui.Icon(c, icons.Must("clock")).Size(14, 14).TextColor(tone)
-		ui.Text(c, text).TextColor(tone).FontSize(core.FontSize(c, theme.CaptionSize+1))
+		ui.Icon(icons.Must("clock")).Style(s.Size(14, 14), s.TextColor(tone))
+		ui.Text(text).Style(s.TextColor(tone), s.FontSize(core.FontSize(theme.CaptionSize+1)))
 	})
 }

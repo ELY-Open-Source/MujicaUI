@@ -1,14 +1,12 @@
-//go:build mujica_old
-
 package devtools
 
 import (
 	"fmt"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/agent"
-	"github.com/ELY-Open-Source/MujicaUI/chart"
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
@@ -24,6 +22,8 @@ const (
 
 // ServiceItem is one service the caller reports.
 type ServiceItem struct {
+	// ID lasts as long as the service.
+	ID     string
 	Name   string
 	Health ServiceHealth
 	// Note explains a degraded or down service.
@@ -36,73 +36,92 @@ type ServiceStatusOptions struct {
 	MaxHeight float32
 }
 
+type serviceSummary struct {
+	worst  ServiceHealth
+	counts [3]int
+}
+
 // ServiceStatus lists service health and an overall summary.
-func ServiceStatus(c *ui.Context, services []ServiceItem, opts ServiceStatusOptions) ui.Element {
+func ServiceStatus[V ui.ListValue[ServiceItem]](services V, opts ServiceStatusOptions) ui.Element {
 	if opts.MaxHeight < 0 {
 		panic("mujica: ServiceStatus MaxHeight is negative")
 	}
-	col := ui.Column(c).Shrink(0).Gap(core.Density(c).Unit() * 2)
-	summaryState := ui.Local(col, "mujica.services.summary", func() serviceSummary { return serviceSummary{key: "unset"} })
-	if key := chart.ChartID(services); key != summaryState.key {
-		worst, counts := ServiceOperational, [3]int{}
-		for i, s := range services {
-			if s.Name == "" || s.Health < ServiceOperational || s.Health > ServiceOutage {
+	read := core.List[ServiceItem](services)
+	if read == nil {
+		panic("mujica: ServiceStatus requires non-nil services")
+	}
+	id := func(it ServiceItem) string { return it.ID }
+	all := ui.NewMemoFunc(func() []ServiceItem {
+		list := read()
+		for i, it := range list {
+			if it.Name == "" || it.Health < ServiceOperational || it.Health > ServiceOutage {
 				panic(fmt.Sprintf("mujica: ServiceStatus service %d needs a Name and a known Health", i))
 			}
-			worst = max(worst, s.Health)
-			counts[s.Health]++
 		}
-		summaryState.key, summaryState.worst, summaryState.counts = key, worst, counts
-	}
-	worst, counts := summaryState.worst, summaryState.counts
+		core.Unique(list, id, "mujica: ServiceStatus")
+		return list
+	}, nil)
+	sum := ui.NewMemo(func() serviceSummary {
+		var r serviceSummary
+		for _, it := range all.Get() {
+			r.worst = max(r.worst, it.Health)
+			r.counts[it.Health]++
+		}
+		return r
+	})
 	maxH := opts.MaxHeight
 	if maxH == 0 {
 		maxH = 360
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	summary := core.Msg(c, [...]string{"service_status.all_ok", "service_status.some_degraded", "service_status.some_down"}[worst])
-	col.Label(summary)
-	col.Children(func() {
-		ui.Row(c).Gap(u*3).AlignItems(ui.Center).Padding(u*3).Radius(theme.CardRadius).Border(theme.BorderWidth, k.Border).
-			Background(k.Surface).Role(ui.RoleStatus).Label(summary).Children(func() {
-			devtoolsSeverity(c, serviceSeverity(worst), summary)
-			ui.Box(c).Grow(1)
-			agent.AgentCaption(c, fmt.Sprintf(core.Msg(c, "service_status.counts"), counts[0], counts[1], counts[2]))
-		})
-		if len(services) == 0 {
-			agent.AgentCaption(c, core.Msg(c, "service_status.empty"))
-			return
-		}
-		agent.AgentRows(c, len(services), func(i int) {
-			s := services[i]
-			word := serviceWord(c, s.Health)
-			ui.Row(c.Key(i)).Gap(u*3).AlignItems(ui.Center).MinHeight(core.Density(c).ControlHeight()).Padding(u, u*3).
-				Label(s.Name + ", " + word).Children(func() {
-				ui.Column(c).Grow(1).Shrink(1).Children(func() {
-					ui.Text(c, s.Name).SingleLine()
-					if s.Note != "" {
-						agent.AgentCaption(c, s.Note)
-					}
-				})
-				devtoolsSeverity(c, serviceSeverity(s.Health), word)
+	k := core.Tokens()
+	u := core.Density().Unit()
+	word := func(worst ServiceHealth) string {
+		return core.Msg([...]string{"service_status.all_ok", "service_status.some_degraded", "service_status.some_down"}[worst])
+	}
+	summary := func() string { return word(sum.Get().worst) }
+	col := ui.Column().Style(s.NoShrink(true), s.Gap(u*2)).Label(summary)
+	return col.Children(func() {
+		ui.Row().Style(s.Gap(u*3), s.Align(s.Center), s.Padding(u*3), s.Radius(theme.CardRadius), s.BorderWidth(theme.BorderWidth),
+			s.BorderColor(k.Border), s.Background(k.Surface)).Role(ui.RoleStatus).Label(summary).Children(func() {
+			ui.DynamicOn(func() ServiceHealth { return sum.Get().worst }, func(worst ServiceHealth) {
+				devtoolsSeverity(serviceSeverity(worst), word(worst))
 			})
-		}).Shrink(1).MaxHeight(maxH).Background(k.Surface).Border(theme.BorderWidth, k.Border).
-			Radius(theme.CardRadius).Dividers(theme.BorderWidth, k.Border)
+			ui.Box().Style(s.Grow(1))
+			agent.AgentCaption(func() string {
+				n := sum.Get().counts
+				return fmt.Sprintf(core.Msg("service_status.counts"), n[0], n[1], n[2])
+			})
+		})
+		ui.Show(func() bool { return len(all.Get()) == 0 }, func() {
+			agent.AgentCaption(core.Msg("service_status.empty"))
+		}, func() {
+			agent.AgentRows(all, id, serviceRow).Style(s.Shrink(1), s.MaxHeight(maxH), s.Background(k.Surface),
+				s.BorderWidth(theme.BorderWidth), s.BorderColor(k.Border), s.Radius(theme.CardRadius)).
+				Dividers(s.Rule{Width: theme.BorderWidth, Color: k.Border})
+		})
 	})
-	return col
+}
+
+func serviceRow(it ServiceItem) {
+	d := core.Density()
+	u := d.Unit()
+	word := serviceWord(it.Health)
+	ui.Row().Style(s.Gap(u*3), s.Align(s.Center), s.MinHeight(d.ControlHeight()), s.Padding(u, u*3)).
+		Label(it.Name + ", " + word).Children(func() {
+		ui.Column().Style(s.Grow(1), s.Shrink(1)).Children(func() {
+			ui.Text(it.Name).Style(s.SingleLine(true))
+			if it.Note != "" {
+				agent.AgentCaption(it.Note)
+			}
+		})
+		devtoolsSeverity(serviceSeverity(it.Health), word)
+	})
 }
 
 func serviceSeverity(h ServiceHealth) core.Severity {
 	return [...]core.Severity{core.SeveritySuccess, core.SeverityWarning, core.SeverityError}[h]
 }
 
-func serviceWord(c *ui.Context, h ServiceHealth) string {
-	return core.Msg(c, [...]string{"service_status.operational", "service_status.degraded", "service_status.outage"}[h])
-}
-
-type serviceSummary struct {
-	key    string
-	worst  ServiceHealth
-	counts [3]int
+func serviceWord(h ServiceHealth) string {
+	return core.Msg([...]string{"service_status.operational", "service_status.degraded", "service_status.outage"}[h])
 }

@@ -7,15 +7,14 @@
 ## 最小示例
 
 ```go
-decision := agent.FilePending
+decision := ui.NewSignal(agent.FilePending)
 change := agent.FileChange{Path: "ledger.md", Old: "Guests: 40\n", New: "Guests: 42\n"}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if agent.FileChangeCard(c, &decision, change, agent.FileChangeCardOptions{}).OpenDiff {
-		fmt.Println("open the full diff")
-	}
+view := func() {
+	agent.FileChangeCard(decision, func() agent.FileChange { return change }, agent.FileChangeCardOptions{
+		OnOpenDiff: func() { fmt.Println("open the full diff") },
+	})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 签名：`func FileChangeCard(c *ui.Context, decision *FileDecision, change FileChange, opts FileChangeCardOptions) FileChangeResult`。`decision` 为 nil、`Path` 为空或 `Preview` 为负时 panic。

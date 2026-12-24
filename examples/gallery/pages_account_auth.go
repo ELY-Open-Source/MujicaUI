@@ -1,161 +1,135 @@
-//go:build mujica_old
-
 package main
 
 import (
 	"fmt"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/account"
 )
 
-type accountRecorderState struct {
-	palette, zen account.Shortcut
-	disabled     bool
-}
+var accountTaken = []account.ShortcutBinding{{ID: "save", Action: "Save", Shortcut: account.Shortcut{Mods: ui.Cmd, Key: ui.KeyS}}}
 
-var accountTaken = []account.ShortcutBinding{{Action: "Save", Shortcut: account.Shortcut{Mods: ui.Cmd, Key: ui.KeyS}}}
-
-func accountRecorderDemo(c *ui.Context, log func(string)) {
-	d := ui.Local(c.Root(), "465", func() accountRecorderState {
-		return accountRecorderState{palette: account.Shortcut{Mods: ui.Cmd | ui.Shift, Key: ui.KeyP}}
-	})
-	accountToggles(c, log, []string{"Disabled"}, &d.disabled)
-	ui.Text(c, "Cmd/Ctrl+S is taken by Save.")
+func accountRecorderDemo(log func(string)) {
+	palette := ui.NewSignal(account.Shortcut{Mods: ui.Cmd | ui.Shift, Key: ui.KeyP})
+	zen, disabled := ui.NewSignal(account.Shortcut{}), ui.NewSignal(false)
+	accountToggles(log, []string{"Disabled"}, disabled)
+	ui.Text("Cmd/Ctrl+S is taken by Save.")
 	for _, r := range []struct {
 		name string
-		v    *account.Shortcut
-	}{{"Command palette", &d.palette}, {"Zen mode", &d.zen}} {
-		if account.ShortcutRecorder(c, r.v, account.ShortcutRecorderOptions{Label: r.name, Taken: accountTaken, Disabled: d.disabled}).Changed() {
-			log(fmt.Sprintf("%s = %s", r.name, r.v.String()))
-		}
+		v    *ui.Signal[account.Shortcut]
+	}{{"Command palette", palette}, {"Zen mode", zen}} {
+		account.ShortcutRecorder(r.v, account.ShortcutRecorderOptions{Label: r.name, Taken: func() []account.ShortcutBinding { return accountTaken }}).
+			Disabled(disabled).OnChange(func() { log(fmt.Sprintf("%s = %s", r.name, r.v.Peek().String())) })
 	}
 }
 
-type accountShortcutsState struct{ query string }
-
-func accountShortcutsDemo(c *ui.Context, log func(string)) {
-	d := ui.Local(c.Root(), "466", func() accountShortcutsState { return accountShortcutsState{} })
+func accountShortcutsDemo(log func(string)) {
+	query := ui.NewSignal("")
 	groups := []account.ShortcutGroup{
-		{Title: "General", Bindings: []account.ShortcutBinding{
-			{Action: "Command palette", Shortcut: account.Shortcut{Mods: ui.Cmd | ui.Shift, Key: ui.KeyP}},
-			{Action: "Settings", Shortcut: account.Shortcut{Mods: ui.Cmd, Key: ui.KeyComma}},
-			{Action: "Save", Shortcut: account.Shortcut{Mods: ui.Cmd, Key: ui.KeyS}},
+		{ID: "general", Title: "General", Bindings: []account.ShortcutBinding{
+			{ID: "palette", Action: "Command palette", Shortcut: account.Shortcut{Mods: ui.Cmd | ui.Shift, Key: ui.KeyP}},
+			{ID: "settings", Action: "Settings", Shortcut: account.Shortcut{Mods: ui.Cmd, Key: ui.KeyComma}},
+			{ID: "save", Action: "Save", Shortcut: account.Shortcut{Mods: ui.Cmd, Key: ui.KeyS}},
 		}},
-		{Title: "Editing", Bindings: []account.ShortcutBinding{
-			{Action: "Duplicate line", Shortcut: account.Shortcut{Mods: ui.Alt | ui.Shift, Key: ui.KeyDown}},
-			{Action: "Toggle comment", Shortcut: account.Shortcut{Mods: ui.Cmd, Key: ui.KeySlash}},
-			{Action: "Zen mode"},
+		{ID: "editing", Title: "Editing", Bindings: []account.ShortcutBinding{
+			{ID: "duplicate", Action: "Duplicate line", Shortcut: account.Shortcut{Mods: ui.Alt | ui.Shift, Key: ui.KeyDown}},
+			{ID: "comment", Action: "Toggle comment", Shortcut: account.Shortcut{Mods: ui.Cmd, Key: ui.KeySlash}},
+			{ID: "zen", Action: "Zen mode"},
 		}},
 	}
-	before := d.query
-	ui.Box(c).Width(480).Children(func() { account.KeyboardShortcutsList(c, &d.query, groups, account.KeyboardShortcutsListOptions{}) })
-	if d.query != before {
-		log(fmt.Sprintf("search %q", d.query))
+	ui.Box().Style(s.Width(480)).Children(func() {
+		account.KeyboardShortcutsList(query, groups, account.KeyboardShortcutsListOptions{}).
+			OnChange(func() { log(fmt.Sprintf("search %q", query.Peek())) })
+	})
+}
+
+// accountLater runs fn after d, unless the demo goes first.
+func accountLater() func(d time.Duration, fn func()) {
+	c := ui.Current()
+	cancel := func() {}
+	ui.OnCleanup(func() { cancel() })
+	return func(d time.Duration, fn func()) {
+		cancel()
+		cancel = c.After(d, fn)
 	}
 }
 
-type accountLoginState struct {
-	form             account.LoginFormState
-	disabled, reject bool
-	attempts         int
-}
-
-func accountLoginDemo(c *ui.Context, log func(string)) {
-	d := ui.Local(c.Root(), "467", func() accountLoginState { return accountLoginState{reject: true} })
-	done := *ui.Local(c.Root(), "467.done", func() chan string { return make(chan string, 1) })
-	select {
-	case e := <-done:
-		d.form.EndSubmit(e)
-		log(fmt.Sprintf("sign-in finished, error %q", e))
-	default:
-	}
-	accountToggles(c, log, []string{"Disabled", "Server rejects"}, &d.disabled, &d.reject)
-	account.LoginForm(c, &d.form, account.LoginFormOptions{Disabled: d.disabled, OnSubmit: func(account, password string, remember bool) {
+func accountLoginDemo(log func(string)) {
+	form := new(account.LoginFormState)
+	disabled, reject := ui.NewSignal(false), ui.NewSignal(true)
+	attempts := 0
+	later := accountLater()
+	accountToggles(log, []string{"Disabled", "Server rejects"}, disabled, reject)
+	account.LoginForm(form, func(account, password string, remember bool) {
 		// Credentials stay in the caller's sign-in request.
-		d.attempts++
+		attempts++
 		log(fmt.Sprintf("submit %q, remember %v", account, remember))
 		fail := ""
 		switch {
-		case d.attempts >= 3:
+		case attempts >= 3:
 			fail = "Too many attempts. Try again in 5 minutes."
-		case d.reject:
+		case reject.Peek():
 			fail = "Wrong account or password."
 		}
-		go func() {
-			time.Sleep(700 * time.Millisecond)
-			done <- fail
-			c.Invalidate()
-		}()
-	}})
+		later(700*time.Millisecond, func() {
+			form.EndSubmit(fail)
+			log(fmt.Sprintf("sign-in finished, error %q", fail))
+		})
+	}, account.LoginFormOptions{}).Disabled(disabled)
 }
 
-type accountOAuthState struct {
-	pending  string
-	disabled bool
-}
-
-func accountOAuthDemo(c *ui.Context, log func(string)) {
-	d := ui.Local(c.Root(), "468", func() accountOAuthState { return accountOAuthState{} })
-	accountToggles(c, log, []string{"Disabled"}, &d.disabled)
+func accountOAuthDemo(log func(string)) {
+	pending, disabled := ui.NewSignal(""), ui.NewSignal(false)
+	accountToggles(log, []string{"Disabled"}, disabled)
 	providers := []account.OAuthProvider{{ID: "git", Name: "Git host"}, {ID: "sso", Name: "Company SSO"}, {ID: "mail", Name: "Email link"}}
-	if id, ok := account.OAuthButtons(c, providers, account.OAuthButtonsOptions{Pending: d.pending, Disabled: d.disabled}).Chosen(); ok {
-		d.pending = id
+	account.OAuthButtons(providers, func(id string) {
+		pending.Set(id)
 		log("continue with " + id)
-	}
-	if d.pending != "" && tradingAction(c, "Finish sign-in") {
-		log("sign-in with " + d.pending + " finished")
-		d.pending = ""
-	}
-}
-
-type accountTwoFactorState struct {
-	code     string
-	resendAt time.Time
-	disabled bool
-	err      string
-}
-
-func accountTwoFactorDemo(c *ui.Context, log func(string)) {
-	d := ui.Local(c.Root(), "469", func() accountTwoFactorState { return accountTwoFactorState{} })
-	accountToggles(c, log, []string{"Disabled"}, &d.disabled)
-	r := account.TwoFactorInput(c, &d.code, account.TwoFactorInputOptions{ResendAt: d.resendAt, Error: d.err, Disabled: d.disabled})
-	if r.Completed() {
-		// The code is checked here and never logged.
-		d.err = ""
-		if d.code != "123456" {
-			d.err = "That code is not right."
-		}
-		log(fmt.Sprintf("code complete, accepted %v", d.err == ""))
-	}
-	if r.Resend() {
-		d.resendAt, d.code, d.err = c.Now().Add(30*time.Second), "", ""
-		log("resend requested")
-	}
-}
-
-type accountProfileState struct {
-	saved, edit      account.Profile
-	saving, disabled bool
-}
-
-func accountProfileDemo(c *ui.Context, log func(string)) {
-	d := ui.Local(c.Root(), "470", func() accountProfileState {
-		p := account.Profile{Name: "Sakiko Togawa", Bio: "Keyboard, Ave Mujica."}
-		return accountProfileState{saved: p, edit: p}
+	}, account.OAuthButtonsOptions{Pending: pending.Get}).Disabled(disabled)
+	ui.Show(func() bool { return pending.Get() != "" }, func() {
+		accountAction("Finish sign-in", func() {
+			log("sign-in with " + pending.Peek() + " finished")
+			pending.Set("")
+		})
 	})
-	accountToggles(c, log, []string{"Saving", "Disabled"}, &d.saving, &d.disabled)
-	r := account.ProfileEditor(c, &d.edit, account.ProfileEditorOptions{Saved: d.saved, Saving: d.saving, Disabled: d.disabled})
-	if r.Save() {
-		d.saved = d.edit
-		log("saved")
-	}
-	if r.Discarded() {
-		log("discarded")
-	}
-	if r.ChangeAvatar() {
-		log("change picture")
-	}
+}
+
+func accountTwoFactorDemo(log func(string)) {
+	code, message := ui.NewSignal(""), ui.NewSignal("")
+	resendAt, disabled := ui.NewSignal(time.Time{}), ui.NewSignal(false)
+	c := ui.Current()
+	accountToggles(log, []string{"Disabled"}, disabled)
+	account.TwoFactorInput(code, account.TwoFactorInputOptions{ResendAt: resendAt.Get, Error: message.Get,
+		OnComplete: func() {
+			// The code is checked here and never logged.
+			message.Set("")
+			if code.Peek() != "123456" {
+				message.Set("That code is not right.")
+			}
+			log(fmt.Sprintf("code complete, accepted %v", message.Peek() == ""))
+		},
+		OnResend: func() {
+			resendAt.Set(c.Now().Add(30 * time.Second))
+			code.Set("")
+			message.Set("")
+			log("resend requested")
+		}}).Disabled(disabled)
+}
+
+func accountProfileDemo(log func(string)) {
+	p := account.Profile{Name: "Sakiko Togawa", Bio: "Keyboard, Ave Mujica."}
+	saved, edit := ui.NewSignal(p), ui.NewSignal(p)
+	saving, disabled := ui.NewSignal(false), ui.NewSignal(false)
+	accountToggles(log, []string{"Saving", "Disabled"}, saving, disabled)
+	account.ProfileEditor(edit, account.ProfileEditorOptions{Saved: saved.Get, Saving: saving.Get,
+		OnSave: func() {
+			saved.Set(edit.Peek())
+			log("saved")
+		},
+		OnDiscard:      func() { log("discarded") },
+		OnChangeAvatar: func() { log("change picture") },
+	}).Disabled(disabled)
 }

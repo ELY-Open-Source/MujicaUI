@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package code
 
 import (
@@ -9,12 +7,11 @@ import (
 	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
-	"github.com/ELY-Open-Source/MujicaUI/data"
 	"github.com/ELY-Open-Source/MujicaUI/icons"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/overlay"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
@@ -28,154 +25,161 @@ type Process struct {
 	Memory uint64
 }
 
-// ProcessListState is a ProcessList's sort, selection and pending end.
-type ProcessListState struct {
-	// Sort is by name, pid, cpu or memory.
-	Sort     ui.SortOrder
-	rows     ui.ListState
-	selected int
-	order    []int
-	sorted   ui.SortOrder
-	data     *Process
-	n        int
-	confirm  bool
-	ending   Process
-	started  bool
-}
-
 // ProcessListOptions configure a ProcessList.
 type ProcessListOptions struct {
-	Disabled bool
+	// OnEnd gets the process whose end the user confirmed.
+	OnEnd func(Process)
 }
 
-// ProcessListResult carries a confirmed end request.
-type ProcessListResult struct {
-	Element ui.Element
-	// End is the confirmed process to end, or nil.
-	End *Process
-}
-
-// ProcessList is a sortable process table with confirmed ending.
-func ProcessList(c *ui.Context, procs []Process, s *ProcessListState, opts ProcessListOptions) ProcessListResult {
-	if s == nil {
+// ProcessList is a sortable process table with confirmed ending; sort is by name, pid, cpu or memory, and a zero one starts by CPU.
+func ProcessList[V ui.ListValue[Process]](procs V, sort *ui.Signal[ui.SortOrder], opts ProcessListOptions) ui.Element {
+	read := core.List[Process](procs)
+	if read == nil {
+		panic("mujica: ProcessList requires non-nil procs")
+	}
+	if sort == nil {
 		panic("mujica: ProcessList needs a state")
 	}
-	if !s.started {
-		s.started, s.selected, s.Sort = true, -1, ui.SortOrder{Column: "cpu", Descending: true}
-	}
-	processListSort(procs, s)
-	k := core.Tokens(c)
-	var res ProcessListResult
-	res.Element = CodePanel(c).Disabled(opts.Disabled)
-	disabled := res.Element.IsDisabled()
-	if disabled {
-		s.confirm = false
-	}
-	ask := func(p Process) {
-		if !disabled {
-			s.ending, s.confirm = p, true
+	pid := func(p Process) int { return p.PID }
+	byPID := ui.NewMemoFunc(func() map[int]Process {
+		all := read()
+		core.Unique(all, pid, "mujica: ProcessList")
+		out := make(map[int]Process, len(all))
+		for _, p := range all {
+			out[p.PID] = p
 		}
-	}
-	res.Element.Children(func() {
-		if len(procs) == 0 {
-			CodeCaption(c, core.Msg(c, "process_list.empty")).Padding(core.Density(c).Unit() * 4)
-			return
-		}
-		cols := []ui.TableColumn{
-			{Title: core.Msg(c, "process_list.name"), ID: "name", Sortable: true, MinWidth: 120},
-			{Title: core.Msg(c, "process_list.pid"), ID: "pid", Width: 80, Align: ui.End, Sortable: true},
-			{Title: core.Msg(c, "process_list.cpu"), ID: "cpu", Width: 90, Align: ui.End, Sortable: true},
-			{Title: core.Msg(c, "process_list.memory"), ID: "memory", Width: 100, Align: ui.End, Sortable: true},
-			{Title: core.Msg(c, "process_list.actions"), ID: "end", Width: 56, Fixed: true, Align: ui.Center},
-		}
-		s.rows.Sort = &s.Sort
-		s.rows.Selected = &s.selected
-		s.rows.Key = func(i int) any { return procs[s.order[i]].PID }
-		s.rows.Label = func(i int) string { return procs[s.order[i]].Name }
-		restore := data.DataSelectTheme(c, 0)
-		table := ui.Table(c, &s.rows, cols, len(procs), func(row, col int) {
-			p := procs[s.order[row]]
-			switch col {
-			case 0:
-				ui.Row(c).Gap(core.Density(c).Unit() * 2).AlignItems(ui.Center).Children(func() {
-					CodeSelectMark(c, s.selected == row)
-					ui.Text(c, p.Name).SingleLine()
-				})
-			case 1:
-				CodeMono(c, fmt.Sprint(p.PID))
-			case 2:
-				CodeMono(c, fmt.Sprintf("%.1f%%", p.CPU))
-			case 3:
-				CodeMono(c, ProcessListBytes(p.Memory))
-			case 4:
-				if core.IconAction(c, icons.Must("x"), fmt.Sprintf(core.Msg(c, "process_list.end"), p.Name)).Clicked() {
-					ask(p)
-				}
-			}
-		}).Grow(1).MinHeight(core.Density(c).ControlHeight() * 4)
-		restore()
-		internal.Ring(table, k.Focus, theme.ControlRadius)
-		if table.Changed() {
-			processListSort(procs, s)
-		}
-		if table.Shortcut(0, ui.KeyDelete) && s.selected >= 0 && s.selected < len(procs) {
-			ask(procs[s.order[s.selected]])
-		}
+		return out
+	}, nil)
+	order := ui.NewMemoFunc(func() []int { return processListSort(read(), processListBy(sort.Get())) }, slices.Equal)
+	ui.Effect(func() {
+		byPID.Get()
+		order.Get()
 	})
-	if s.confirm {
-		r := overlay.AlertDialog(c, &s.confirm, overlay.AlertDialogOptions{
-			Title:        fmt.Sprintf(core.Msg(c, "process_list.confirm"), s.ending.Name, s.ending.PID),
-			Description:  core.Msg(c, "process_list.warning"),
-			ConfirmLabel: core.Msg(c, "process_list.endButton"),
-		})
-		if r.Confirmed && !disabled {
-			p := s.ending
-			res.End = &p
-			slog.Debug("mujica: process_list end", "pid", p.PID)
-		}
+	confirm := ui.NewSignal(false)
+	ending := ui.NewSignal(Process{})
+	root := CodePanel()
+	ask := func(p Process) {
+		ending.Set(p)
+		confirm.Set(true)
 	}
-	return res
+	root.Children(func() {
+		ui.Show(func() bool { return len(order.Get()) == 0 }, func() {
+			CodeCaption(core.Msg("process_list.empty")).Style(s.Padding(core.Density().Unit() * 4))
+		}, func() {
+			processTable(root, order, byPID, sort, ask)
+		})
+	})
+	title, warning, button := core.Msg("process_list.confirm"), core.Msg("process_list.warning"), core.Msg("process_list.endButton")
+	core.CloseBlocked(root, confirm, nil, func() {
+		overlay.AlertDialog(confirm, overlay.AlertDialogOptions{
+			Title:        func() string { return fmt.Sprintf(title, ending.Get().Name, ending.Get().PID) },
+			Description:  func() string { return warning },
+			ConfirmLabel: func() string { return button },
+			OnAction: func(string) {
+				p := ending.Peek()
+				slog.Debug("mujica: process_list end", "pid", p.PID)
+				if opts.OnEnd != nil {
+					opts.OnEnd(p)
+				}
+			},
+		})
+	})
+	return root
 }
 
-// processListSort reorders when data or sort change.
-func processListSort(procs []Process, s *ProcessListState) {
-	var first *Process
-	if len(procs) > 0 {
-		first = &procs[0]
+// processTable is the sorted rows with their end buttons.
+func processTable(root ui.Element, order *ui.Memo[[]int], byPID *ui.Memo[map[int]Process], sort *ui.Signal[ui.SortOrder], ask func(Process)) {
+	d := core.Density()
+	cols := []ui.TableColumn{
+		{Title: core.Msg("process_list.name"), ID: "name", Sortable: true, MinWidth: 120},
+		{Title: core.Msg("process_list.pid"), ID: "pid", Width: 80, Align: s.End, Sortable: true},
+		{Title: core.Msg("process_list.cpu"), ID: "cpu", Width: 90, Align: s.End, Sortable: true},
+		{Title: core.Msg("process_list.memory"), ID: "memory", Width: 100, Align: s.End, Sortable: true},
+		{Title: core.Msg("process_list.actions"), ID: "end", Width: 56, Fixed: true, Align: s.Center},
 	}
-	if s.data == first && s.n == len(procs) && s.sorted == s.Sort && len(s.order) == len(procs) {
-		return
+	endFormat := core.Msg("process_list.end")
+	// -1 is no process: 0 is a PID.
+	chosen := ui.NewSignal(-1)
+	// The table writes this one, so that a difference tells a header click.
+	header := ui.NewSignal(processListBy(sort.Peek()))
+	ui.Watch(sort.Get, func(now, _ ui.SortOrder) { header.Set(processListBy(now)) })
+	table := ui.Table(order, func(id int) int { return id }, cols, func(id, col int) {
+		p := func() Process { return byPID.Get()[id] }
+		switch col {
+		case 0:
+			ui.Row().Style(s.Gap(d.Unit()*2), s.Align(s.Center)).Children(func() {
+				CodeSelectMark(func() bool { return chosen.Get() == id })
+				ui.Text(func() string { return p().Name }).Style(s.SingleLine(true))
+			})
+		case 1:
+			CodeMono(fmt.Sprint(id))
+		case 2:
+			CodeMono(func() string { return fmt.Sprintf("%.1f%%", p().CPU) })
+		case 3:
+			CodeMono(func() string { return ProcessListBytes(p().Memory) })
+		case 4:
+			core.IconAction(icons.Must("x"), func() string { return fmt.Sprintf(endFormat, p().Name) }, func() { ask(byPID.Peek()[id]) })
+		}
+	}).Sort(header).Select(chosen).RowLabel(func(id int) string { return byPID.Peek()[id].Name })
+	table.RowHeight(d.ControlHeight()+d.Unit()).Style(s.Grow(1), s.MinHeight(d.ControlHeight()*4))
+	table.Rows.SelectionColor(core.Tokens().Selection).FocusRingOffset(-theme.FocusGap - theme.FocusWidth)
+	table.Rows.OnKey(func(ev ui.KeyEvent) bool {
+		p, ok := byPID.Peek()[chosen.Peek()]
+		if ev.Mods != 0 || ev.Key != ui.KeyDelete || !ok {
+			return false
+		}
+		ask(p)
+		return true
+	})
+	table.Element.OnChange(func() {
+		if now := header.Peek(); now != processListBy(sort.Peek()) {
+			sort.Set(now)
+			root.SetChanged()
+		}
+	})
+}
+
+// processListBy is the order shown: a zero one is by CPU, the largest first.
+func processListBy(o ui.SortOrder) ui.SortOrder {
+	if o == (ui.SortOrder{}) {
+		return ui.SortOrder{Column: "cpu", Descending: true}
 	}
-	s.data, s.n, s.sorted = first, len(procs), s.Sort
-	s.order = s.order[:0]
-	for i := range procs {
-		s.order = append(s.order, i)
-	}
-	by := func(a, b int) int {
-		pa, pb := procs[a], procs[b]
-		switch s.Sort.Column {
+	return o
+}
+
+// processListSort returns the PIDs in the order by says.
+func processListSort(procs []Process, by ui.SortOrder) []int {
+	sorted := slices.Clone(procs)
+	compare := func(a, b Process) int {
+		switch by.Column {
 		case "name":
-			return strings.Compare(strings.ToLower(pa.Name), strings.ToLower(pb.Name))
+			return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
 		case "pid":
-			return cmp.Compare(pa.PID, pb.PID)
+			return cmp.Compare(a.PID, b.PID)
 		case "cpu":
-			return cmp.Compare(pa.CPU, pb.CPU)
+			return cmp.Compare(a.CPU, b.CPU)
 		case "memory":
-			return cmp.Compare(pa.Memory, pb.Memory)
+			return cmp.Compare(a.Memory, b.Memory)
 		case "":
 			return 0
 		}
-		panic("mujica: ProcessList sorts by name, pid, cpu or memory, not " + s.Sort.Column)
+		panic("mujica: ProcessList sorts by name, pid, cpu or memory, not " + by.Column)
 	}
-	slices.SortStableFunc(s.order, func(a, b int) int {
-		if s.Sort.Descending {
-			return by(b, a)
+	slices.SortStableFunc(sorted, func(a, b Process) int {
+		if by.Descending {
+			return compare(b, a)
 		}
-		return by(a, b)
+		return compare(a, b)
 	})
-	slog.Debug("mujica: process_list sort", "by", s.Sort.Column, "descending", s.Sort.Descending)
+	out := make([]int, len(sorted))
+	for i, p := range sorted {
+		out[i] = p.PID
+	}
+	slog.Debug("mujica: process_list sort", "by", by.Column, "descending", by.Descending)
+	return out
 }
 
+// ProcessListBytes formats a resident size.
 func ProcessListBytes(b uint64) string {
 	const unit = 1024
 	switch {

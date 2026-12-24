@@ -7,15 +7,13 @@
 ## 最小示例
 
 ```go
-text := `{"port":8080,"ready":true}`
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := devtools.JsonEditor(c, &text, devtools.JsonEditorOptions{})
-	if r.Changed {
-		fmt.Println("valid", r.Valid)
-	}
+view := func() {
+	text := ui.NewSignal(`{"port":8080,"ready":true}`)
+	devtools.JsonEditor(text, devtools.JsonEditorOptions{OnCheck: func(valid bool, line, column int) {
+		fmt.Println("valid", valid)
+	}})
 }
-ui.Render(view, 720, 480, 1)
+ui.Render(func() { core.Use(nil, view) }, 720, 480, 1)
 ```
 
 ## 参数

@@ -7,16 +7,15 @@
 ## 最小示例
 
 ```go
-open := false
+open := ui.NewSignal(false)
 calls := []agent.ToolCall{
 	{ID: "a", Name: "list_dir", State: agent.AgentDone, Duration: 300 * time.Millisecond},
 	{ID: "b", Name: "read_file", State: agent.AgentFailed, Error: "not found"},
 }
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	agent.ToolCallGroup(c, &open, calls, agent.ToolCallGroupOptions{})
+view := func() {
+	agent.ToolCallGroup(open, calls, agent.ToolCallGroupOptions{})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 签名：`func ToolCallGroup(c *ui.Context, open *bool, calls []ToolCall, opts ToolCallGroupOptions) ChoiceResult`。`open` 为 nil、调用 `ID` 为空或重复时 panic。

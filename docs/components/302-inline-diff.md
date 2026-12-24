@@ -7,9 +7,10 @@
 ## 最小示例
 
 ```go
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	git.InlineDiff(c, "The court meets at noon", "The court meets at dusk", git.InlineDiffOptions{})
+view := func() {
+	core.Use(nil, func() {
+		git.InlineDiff("The court meets at noon", "The court meets at dusk", git.InlineDiffOptions{})
+	})
 }
 ui.Render(view, 400, 300, 1)
 ```

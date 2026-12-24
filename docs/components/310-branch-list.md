@@ -7,16 +7,15 @@
 ## 最小示例
 
 ```go
-var state data.ListState[string]
+selected := ui.NewSignal("")
 branches := []git.Branch{{Name: "main", Current: true, Upstream: "origin/main", Ahead: 2}}
 actions := []git.GitAction{{ID: "delete", Label: "Delete", Icon: "trash-2"}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := git.BranchList(c, &state, branches, git.BranchListOptions{Actions: actions})
-	r.Element.Height(200)
-	if action, name, ok := r.Action(); ok {
-		_, _ = action, name // run the action on the branch
-	}
+view := func() {
+	core.Use(nil, func() {
+		git.BranchList(selected, branches, git.BranchListOptions{Actions: actions, OnAction: func(action, name string) {
+			_, _ = action, name // run the action on the branch
+		}}).Style(s.Height(200))
+	})
 }
 ui.Render(view, 400, 300, 1)
 ```

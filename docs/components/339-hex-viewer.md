@@ -8,12 +8,11 @@
 
 ```go
 data := []byte("MUJICA court ledger\x00\x01")
-var state code.HexViewerState
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	code.HexViewer(c, data, &state, code.HexViewerOptions{}).Element.Height(160)
+state := ui.NewSignal(code.HexViewerState{})
+view := func() {
+	code.HexViewer(data, state).Style(s.Height(160))
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

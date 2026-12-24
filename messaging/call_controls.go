@@ -1,11 +1,10 @@
-//go:build mujica_old
-
 package messaging
 
 import (
 	"log/slog"
 	"runtime"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -24,7 +23,6 @@ type CallState struct {
 type CallControlsOptions struct {
 	OnMute, OnCamera, OnShare func(on bool)
 	OnHangUp                  func()
-	Disabled                  bool
 }
 
 type callKey struct {
@@ -40,13 +38,11 @@ var (
 	callHangUp = callKey{ui.KeyH, "H", true}
 )
 
-// pressed reports the shortcut anywhere in the window.
-func (k callKey) pressed(c *ui.Context) bool {
-	mods := ui.Cmd
+func (k callKey) mods() ui.Modifiers {
 	if k.shift {
-		mods |= ui.Shift
+		return ui.Cmd | ui.Shift
 	}
-	return c.Shortcut(mods, k.key)
+	return ui.Cmd
 }
 
 // String formats the platform’s shortcut label.
@@ -68,53 +64,62 @@ func (k callKey) String() string {
 }
 
 // CallControls provides call actions and window shortcuts.
-func CallControls(c *ui.Context, st CallState, opts CallControlsOptions) ui.Element {
+func CallControls(state func() CallState, opts CallControlsOptions) ui.Element {
+	if state == nil {
+		panic("mujica: CallControls requires non-nil state")
+	}
 	if opts.OnMute == nil || opts.OnCamera == nil || opts.OnShare == nil || opts.OnHangUp == nil {
 		panic("mujica: CallControls needs every callback")
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	row := ui.Row(c).Gap(u*2).Padding(u*2, u*3).AlignItems(ui.Center).Radius(theme.CardRadius).
-		Background(k.Surface).Border(theme.BorderWidth, k.Border).FocusGroup(ui.Horizontal).Role(ui.RoleToolbar).
-		Label(core.Msg(c, "call_controls.label")).Disabled(opts.Disabled)
-	live := !row.IsDisabled()
+	k := core.Tokens()
+	u := core.Density().Unit()
+	row := ui.Row().Style(s.Gap(u*2), s.Padding(u*2, u*3), s.Align(s.Center), s.Radius(theme.CardRadius),
+		s.Background(k.Surface), s.BorderWidth(theme.BorderWidth), s.BorderColor(k.Border)).
+		FocusGroup(ui.Horizontal).Role(ui.RoleToolbar).Label(core.Msg("call_controls.label"))
+	off := core.Disabled(row)
 	report := func(name string, on bool, fn func(bool)) {
 		slog.Debug("mujica: call_controls "+name, "on", on)
 		fn(on)
 	}
-	row.Children(func() {
-		toggle := func(off, on *ui.SVG, offKey, onKey string, state bool, key callKey, name string, fn func(bool)) {
-			icon, label := off, core.Msg(c, offKey)
-			if state {
-				icon, label = on, core.Msg(c, onKey)
-			}
-			b := media.MediaToggleAction(c, icon, label, state).Size(40, 40).Tooltip(label + " (" + key.String() + ")")
-			if live && b.Clicked() {
-				report(name, !state, fn)
-			}
-		}
-		toggle(core.MediaMic, msgMicOff, "call_controls.mute", "call_controls.unmute", st.Muted, callMute, "mute", opts.OnMute)
-		toggle(core.MediaCamera, msgVideoOff, "call_controls.cameraOff", "call_controls.cameraOn", st.CameraOff, callCamera, "camera", opts.OnCamera)
-		toggle(msgShare, msgShare, "call_controls.share", "call_controls.stopShare", st.Sharing, callShare, "share", opts.OnShare)
-		hang := input.Button(c, core.Msg(c, "call_controls.hangUp"), input.ButtonOptions{Variant: input.Danger, Icon: msgHangUp}).
-			Tooltip(core.Msg(c, "call_controls.hangUp") + " (" + callHangUp.String() + ")")
-		if live && hang.Clicked() {
-			slog.Debug("mujica: call_controls hang up")
-			opts.OnHangUp()
-		}
-	})
-	if live {
-		switch {
-		case callMute.pressed(c):
-			report("mute", !st.Muted, opts.OnMute)
-		case callCamera.pressed(c):
-			report("camera", !st.CameraOff, opts.OnCamera)
-		case callShare.pressed(c):
-			report("share", !st.Sharing, opts.OnShare)
-		case callHangUp.pressed(c):
-			slog.Debug("mujica: call_controls hang up")
-			opts.OnHangUp()
-		}
+	hangUp := func() {
+		slog.Debug("mujica: call_controls hang up")
+		opts.OnHangUp()
 	}
+	shortcut := func(key callKey, act func()) {
+		ui.Shortcut(key.mods(), key.key, func() {
+			if !off() {
+				act()
+			}
+		})
+	}
+	row.Children(func() {
+		toggle := func(offIcon, onIcon *ui.SVG, offKey, onKey string, on func() bool, key callKey, name string, fn func(bool)) {
+			offText, onText := core.Msg(offKey), core.Msg(onKey)
+			label := func() string {
+				if on() {
+					return onText
+				}
+				return offText
+			}
+			act := func() { report(name, !ui.Untrack(on), fn) }
+			media.MediaToggleAction(func() *ui.SVG {
+				if on() {
+					return onIcon
+				}
+				return offIcon
+			}, label, on, act).Style(s.Size(40, 40)).Tooltip(func() string { return label() + " (" + key.String() + ")" })
+			shortcut(key, act)
+		}
+		toggle(core.MediaMic, msgMicOff, "call_controls.mute", "call_controls.unmute",
+			func() bool { return state().Muted }, callMute, "mute", opts.OnMute)
+		toggle(core.MediaCamera, msgVideoOff, "call_controls.cameraOff", "call_controls.cameraOn",
+			func() bool { return state().CameraOff }, callCamera, "camera", opts.OnCamera)
+		toggle(msgShare, msgShare, "call_controls.share", "call_controls.stopShare",
+			func() bool { return state().Sharing }, callShare, "share", opts.OnShare)
+		text := core.Msg("call_controls.hangUp")
+		input.Button(text, hangUp, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Danger },
+			Icon: func() *ui.SVG { return msgHangUp }}).Tooltip(text + " (" + callHangUp.String() + ")")
+		shortcut(callHangUp, hangUp)
+	})
 	return row
 }

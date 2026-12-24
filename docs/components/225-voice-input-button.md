@@ -7,14 +7,14 @@
 ## 最小示例
 
 ```go
-var rec chat.VoiceInputOptions
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if chat.VoiceInputButton(c, rec).Changed() {
-		rec = chat.VoiceInputOptions{Recording: !rec.Recording, Started: time.Now()}
-	}
+recording, started := ui.NewSignal(false), ui.NewSignal(time.Time{})
+view := func() {
+	chat.VoiceInputButton(func() {
+		started.Set(time.Now())
+		recording.Set(!recording.Peek())
+	}, chat.VoiceInputOptions{Recording: recording.Get, Started: started.Get})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

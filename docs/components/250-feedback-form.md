@@ -7,14 +7,13 @@
 ## 最小示例
 
 ```go
-var value chat.FeedbackValue
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if chat.FeedbackForm(c, &value, chat.FeedbackFormOptions{Rating: chat.FeedbackDown}).Submitted {
-		log.Println("reasons", value.Reasons)
-	}
+value := ui.NewSignalFunc(chat.FeedbackValue{}, nil)
+view := func() {
+	chat.FeedbackForm(value, func() {
+		log.Println("reasons", value.Peek().Reasons)
+	}, chat.FeedbackFormOptions{Rating: func() chat.FeedbackRating { return chat.FeedbackDown }})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

@@ -8,15 +8,11 @@
 
 ```go
 loc := time.Local
-events := exampleEvents(loc)
-year := 2026
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if day, ok := datetime.YearView(c, &year, events, datetime.YearViewOptions{Location: loc}).DayChosen(); ok {
-		fmt.Println("go to", day)
-	}
+events := ui.NewSignalFunc(exampleEvents(loc), nil)
+year := ui.NewSignal(2026)
+view := func() {
+	datetime.YearView(year, events, datetime.YearViewOptions{Location: loc, OnDay: func(day core.Date) { fmt.Println("go to", day) }})
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

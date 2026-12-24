@@ -8,12 +8,11 @@
 
 ```go
 lines := []string{"func Seal(d string) int {", "\treturn len(d)", "}"}
-var state code.CodeViewerState
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	code.CodeViewer(c, lines, &state, code.CodeViewerOptions{Language: "go"}).Element.Height(240)
+state := ui.NewSignalFunc(code.CodeViewerState{Line: -1}, nil)
+view := func() {
+	code.CodeViewer(lines, state, code.CodeViewerOptions{Language: func() string { return "go" }}).Style(s.Height(240))
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

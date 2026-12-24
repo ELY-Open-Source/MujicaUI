@@ -7,15 +7,14 @@
 ## 最小示例
 
 ```go
-people := []messaging.CallParticipant{
+people := ui.NewSignalFunc([]messaging.CallParticipant{
 	{ID: "1", Name: "Sakiko", Speaking: true}, // Frame: the latest decoded frame
 	{ID: "2", Name: "Uika", Muted: true},
+}, nil)
+view := func() {
+	messaging.VideoCallGrid(people, messaging.VideoCallGridOptions{})
 }
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	messaging.VideoCallGrid(c, people, messaging.VideoCallGridOptions{})
-}
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

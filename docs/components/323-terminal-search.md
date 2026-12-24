@@ -9,15 +9,14 @@
 ```go
 var term code.TerminalState
 term.Write("build ok\r\nerror: missing seal\r\n")
-var search code.TerminalSearchState
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	ui.Column(c).Gap(8).Children(func() {
-		code.TerminalSearch(c, &term, &search, code.TerminalSearchOptions{})
-		code.Terminal(c, &term, code.TerminalOptions{}).Height(160)
+query, current := ui.NewSignal(""), ui.NewSignal(0)
+view := func() {
+	ui.Column().Style(s.Gap(8)).Children(func() {
+		code.TerminalSearch(&term, query, current)
+		code.Terminal(&term, code.TerminalOptions{}).Style(s.Height(160))
 	})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

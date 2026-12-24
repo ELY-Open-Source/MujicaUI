@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package chat
 
 import (
@@ -7,12 +5,11 @@ import (
 	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/icons"
-	"github.com/ELY-Open-Source/MujicaUI/input"
-	"github.com/ELY-Open-Source/MujicaUI/overlay"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
@@ -23,237 +20,260 @@ type SlashCommand struct {
 	Description string
 }
 
-// SlashCommandResult carries the popup and chosen command.
-type SlashCommandResult struct {
-	Element ui.Element
-	chosen  SlashCommand
-	ok      bool
-}
-
-// Chosen returns the command picked by Enter or a click.
-func (r SlashCommandResult) Chosen() (SlashCommand, bool) { return r.chosen, r.ok }
-
-// SlashCommandMenu filters commands after a slash trigger. Arrows navigate; Enter chooses; Tab completes; Escape dismisses.
-func SlashCommandMenu(c *ui.Context, composer input.InputResult, value *string, commands []SlashCommand) SlashCommandResult {
-	if !composer.Element.Valid() || !composer.Input.Valid() || value == nil {
+// SlashCommandMenu filters commands after a slash trigger. Arrows navigate; Enter or a click chooses and runs onChoose; Tab completes; Escape dismisses.
+// composer and in are what PromptComposer returned for value.
+func SlashCommandMenu[V ui.ListValue[SlashCommand]](composer, in ui.Element, value *ui.Signal[string], commands V, onChoose func(command SlashCommand)) {
+	if !composer.Valid() || !in.Valid() || value == nil {
 		panic("mujica: SlashCommandMenu needs composer and value")
 	}
-	data := ui.Local(composer.Element, "slash-data", func() slashMenuData { return slashMenuData{} })
-	query, typing := strings.CutPrefix(*value, "/")
-	typing = typing && !strings.ContainsAny(query, " \t\n")
-	if !data.built || query != data.query || typing != data.typing || !slices.Equal(data.commands, commands) {
-		for _, cmd := range commands {
+	if core.IsNil(commands) {
+		panic("mujica: SlashCommandMenu requires non-nil commands")
+	}
+	if onChoose == nil {
+		panic("mujica: SlashCommandMenu requires non-nil onChoose")
+	}
+	read := core.List[SlashCommand](commands)
+	query := func() (string, bool) {
+		q, typing := strings.CutPrefix(value.Get(), "/")
+		return q, typing && !strings.ContainsAny(q, " \t\n")
+	}
+	shown := ui.NewMemoFunc(func() []SlashCommand {
+		all := read()
+		for _, cmd := range all {
 			if cmd.Name == "" || strings.ContainsAny(cmd.Name, " \t\n") {
 				panic("mujica: SlashCommand Name must be one word")
 			}
 		}
-		data.built, data.query, data.typing = true, query, typing
-		data.commands = append(data.commands[:0], commands...)
-
-		data.shown, data.rows = data.shown[:0], data.rows[:0]
-		if typing {
-			q := strings.ToLower(query)
-			for pass := range 2 {
-				for _, cmd := range commands {
-					n := strings.ToLower(cmd.Name)
-					if pass == 0 && strings.HasPrefix(n, q) || pass == 1 && !strings.HasPrefix(n, q) && strings.Contains(n, q) {
-						data.shown = append(data.shown, cmd)
-						data.rows = append(data.rows, slashMenuRow{label: "/" + cmd.Name, detail: cmd.Description})
-					}
+		text, typing := query()
+		var out []SlashCommand
+		if !typing {
+			return out
+		}
+		q := strings.ToLower(text)
+		for pass := range 2 {
+			for _, cmd := range all {
+				n := strings.ToLower(cmd.Name)
+				if pass == 0 && strings.HasPrefix(n, q) || pass == 1 && !strings.HasPrefix(n, q) && strings.Contains(n, q) {
+					out = append(out, cmd)
 				}
 			}
 		}
-	}
-	var r SlashCommandResult
-	st := ui.Local(composer.Element, slashMenuKey{"slash"}, func() slashMenuState { return slashMenuState{} })
-	shown, rows := data.shown, data.rows
-	i, how, panel := slashMenuShow(c, composer, st, query, typing, rows, slashMenuOptions{empty: core.Msg(c, "slash_command_menu.empty"), label: core.Msg(c, "slash_command_menu.label")})
-	r.Element = panel
-	if i >= 0 {
-		*value = "/" + shown[i].Name + " "
-		if how == slashMenuChose {
-			r.chosen, r.ok = shown[i], true
-		}
-		slog.Debug("mujica: slash_command_menu pick", "name", shown[i].Name, "chosen", r.ok)
-	}
-	return r
+		return out
+	}, slices.Equal[[]SlashCommand])
+	slashMenuShow(composer, in, slashMenu{
+		query: query,
+		rows: func() []slashMenuRow {
+			var rows []slashMenuRow
+			for _, cmd := range shown.Get() {
+				rows = append(rows, slashMenuRow{key: cmd.Name, label: "/" + cmd.Name, detail: cmd.Description})
+			}
+			return rows
+		},
+		pick: func(i int, how slashMenuHow) {
+			cmd := shown.Peek()[i]
+			value.Set("/" + cmd.Name + " ")
+			composer.SetChanged()
+			slog.Debug("mujica: slash_command_menu pick", "name", cmd.Name, "chosen", how == slashMenuChose)
+			if how == slashMenuChose {
+				onChoose(cmd)
+			}
+		},
+		name:  "SlashCommandMenu",
+		empty: core.Msg("slash_command_menu.empty"),
+		label: core.Msg("slash_command_menu.label"),
+	})
 }
 
-type slashMenuData struct {
-	commands, shown []SlashCommand
-	query           string
-	built, typing   bool
-	rows            []slashMenuRow
-}
-
-type slashMenuKey struct{ name string }
-
-// slashMenuRow represents an item or titled group.
+// slashMenuRow represents an item or titled group; key lasts as long as the item.
 type slashMenuRow struct {
-	label, detail, icon, group string
+	key, label, detail, icon, group string
 }
 
-type slashMenuOptions struct {
-	empty, label string
-	loading      bool
+// slashMenuLine is a row and whether its group title heads it.
+type slashMenuLine struct {
+	slashMenuRow
+	head bool
 }
 
-// slashMenuState tracks navigation, dismissal and pending choices.
-type slashMenuState struct {
-	hi, lastHi int
-	query      string
-	dismissed  *string
-	pick       slashMenuHow
-	held, open bool
-	list       ui.ListState
+// slashMenu is what a menu under a composer shows.
+type slashMenu struct {
+	// query returns what is typed after the trigger, and whether one is typed.
+	query func() (string, bool)
+	rows  func() []slashMenuRow
+	// pick takes the chosen row's index.
+	pick               func(i int, how slashMenuHow)
+	name, empty, label string
+	loading            func() bool
+	// busy replaces empty while loading.
+	busy string
 }
 
 type slashMenuHow int
 
 const (
-	slashMenuNone slashMenuHow = iota
-	slashMenuChose
+	slashMenuChose slashMenuHow = iota + 1
 	slashMenuCompleted
 )
 
-// slashMenuShow returns the selected row and activation method.
-func slashMenuShow(c *ui.Context, composer input.InputResult, st *slashMenuState, query string, open bool, rows []slashMenuRow, o slashMenuOptions) (int, slashMenuHow, ui.Element) {
-	if !open {
-		st.dismissed = nil
+// slashMenuShow keeps a menu under composer while a trigger is typed in its field.
+func slashMenuShow(composer, in ui.Element, m slashMenu) {
+	rows := ui.NewMemoFunc(func() []slashMenuLine {
+		all := m.rows()
+		core.Unique(all, func(r slashMenuRow) string { return r.key }, "mujica: "+m.name)
+		out := make([]slashMenuLine, len(all))
+		for i, r := range all {
+			out[i] = slashMenuLine{r, r.group != "" && (i == 0 || r.group != all[i-1].group)}
+		}
+		return out
+	}, slices.Equal[[]slashMenuLine])
+	hi := ui.NewSignal(0)
+	dismissed := ui.NewSignal(false)
+	typed := func() string {
+		q, ok := m.query()
+		if !ok {
+			return ""
+		}
+		return "/" + q
 	}
-	if query != st.query {
-		st.hi, st.query = 0, query
-		st.list.ScrollTo(0, ui.Start)
-		if st.dismissed != nil && *st.dismissed != query {
-			st.dismissed = nil
+	ui.Watch(typed, func(_, _ string) {
+		hi.Set(0)
+		dismissed.Set(false)
+	})
+	off := core.Disabled(composer)
+	open := func() bool {
+		_, typing := m.query()
+		return typing && !dismissed.Get() && !off() && in.Focused()
+	}
+	at := func() int { return min(max(hi.Get(), 0), len(rows.Get())-1) }
+	pick := func(i int, how slashMenuHow) {
+		if i >= 0 && i < len(rows.Peek()) {
+			m.pick(i, how)
+			in.Focus()
 		}
 	}
-	// Panel presses preserve the menu while transferring focus.
-	open = open && st.dismissed == nil && !composer.Element.IsDisabled() && (composer.Input.Focused() || st.held)
-	pick, how := -1, slashMenuNone
-	st.open = open
-	if !open {
-		st.pick = slashMenuNone
-		return pick, how, ui.Element{}
-	}
-	st.hi = min(max(st.hi, 0), len(rows)-1)
-	if st.pick != slashMenuNone && st.hi >= 0 {
-		pick, how = st.hi, st.pick
-	}
-	st.pick = slashMenuNone
-	n := len(rows)
-	promptComposerHook(composer, func(ev ui.InputEvent) bool {
-		if ev.Kind != ui.InputKeyDown || ev.Mods != 0 {
+	promptComposerHook(composer, func(ev ui.TextKey) bool {
+		if ev.Mods != 0 || !ui.Untrack(open) {
 			return false
 		}
+		n := len(ui.Untrack(rows.Get))
 		switch ev.Key {
 		case ui.KeyDown, ui.KeyUp:
 			if n > 0 {
-				d := map[ui.Key]int{ui.KeyDown: 1, ui.KeyUp: -1}[ev.Key]
-				st.hi = (max(st.hi, 0) + d + n) % n
+				d := 1
+				if ev.Key == ui.KeyUp {
+					d = n - 1
+				}
+				hi.Set((max(ui.Untrack(at), 0) + d) % n)
 			}
 		case ui.KeyEnter:
-			st.pick = slashMenuChose
+			pick(ui.Untrack(at), slashMenuChose)
 		case ui.KeyTab:
-			st.pick = slashMenuCompleted
+			pick(ui.Untrack(at), slashMenuCompleted)
 		case ui.KeyEscape:
-			q := query
-			st.dismissed = &q
+			dismissed.Set(true)
 		default:
 			return false
 		}
-		c.Invalidate()
 		return true
 	})
-	i, panel := slashMenuPanel(c, composer.Element.Bounds(), st, rows, o)
-	if i >= 0 {
-		pick, how = i, slashMenuChose
-	}
-	if pick >= 0 {
-		composer.Input.Focus()
-	}
-	return pick, how, panel
-}
-
-// slashMenuPanel builds visible rows and returns clicked choices.
-func slashMenuPanel(c *ui.Context, a ui.Rect, st *slashMenuState, rows []slashMenuRow, o slashMenuOptions) (int, ui.Element) {
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	rowH := core.Density(c).ControlHeight()
-	headH := rowH * 0.75
-	h := 2 * u
-	group := ""
-	for _, r := range rows {
-		if r.group != group {
-			h, group = h+headH, r.group
-		}
-		h += rowH
-	}
-	if len(rows) == 0 {
-		h += rowH
-	}
-	ww, wh := c.Size()
-	h = min(h+2*theme.BorderWidth, 280, max(0, wh-8))
-	w := min(max(a.W*0.6, 320), max(a.W, 200), max(0, ww-8))
-	x, y := core.PlaceOverlay(c, a, w, h, u)
-	clicked, pressed := -1, false
-	var result ui.Element
-	ui.Overlay(c, func() {
-		panel := ui.Column(c).Absolute().Left(x).Top(y).Width(w).Height(h).Role(ui.RoleList).Label(o.label)
-		core.OverlayStyle(c, panel, overlay.OverlayAnchored(c, panel, a))
-		result = panel
-		panel.HandleInput(func(ev ui.InputEvent) bool {
-			if ev.Kind == ui.InputPointerDown {
-				st.held = true
-			}
-			return false
-		})
-		panel.Children(func() {
-			if st.lastHi != st.hi {
-				st.lastHi = st.hi
-				st.list.ScrollIntoView(max(st.hi, 0))
-			}
-			ui.List(c, &st.list, max(1, len(rows)), func(i int) {
-				if len(rows) == 0 {
-					ui.Row(c).MinHeight(rowH).Padding(0, u*3).Gap(u * 2).AlignItems(ui.Center).TextColor(k.TextMuted).Children(func() {
-						if o.loading {
-							core.Spinner(c, core.SpinnerOptions{Size: 14})
-						}
-						ui.Text(c, o.empty).SingleLine()
-					})
-					return
-				}
-				r := rows[i]
-				ui.Column(c).Children(func() {
-					if r.group != "" && (i == 0 || r.group != rows[i-1].group) {
-						ui.Text(c, r.group).Height(headH).Padding(u*2, u*3, 0, u*3).FontSize(core.FontSize(c, theme.CaptionSize)).
-							FontWeight(600).TextColor(k.TextMuted).Role(ui.RoleText)
-					}
-					row := ui.Row(c.Key(i)).MinHeight(rowH).Padding(0, u*3, 0, u*2).Gap(u * 2).AlignItems(ui.Center).
-						Radius(theme.ControlRadius).Role(ui.RoleListItem).Label(r.label).Cursor(ui.CursorPointer).Selected(i == st.hi).TextColor(k.Text)
-					if row.Clicked() {
-						clicked = i
-					}
-					pressed = pressed || row.Pressed()
-					hi := i == st.hi
-					if hi {
-						row.Background(k.Selection).Draw(func(p *ui.Painter, b ui.Rect) {
-							p.Fill(ui.Rect{X: b.X, Y: b.Y + 4, W: 2, H: b.H - 8}, k.AccentText, 1)
-						})
-					} else if row.Hovered() {
-						row.Background(k.SurfaceHover)
-					}
-					row.Children(func() {
-						if r.icon != "" {
-							ui.Icon(c, icons.Must(r.icon)).Size(16, 16).Shrink(0).TextColor(k.TextMuted)
-						}
-						ui.Text(c, r.label).SingleLine().Shrink(0).FontWeight(600)
-						ui.Text(c, r.detail).SingleLine().MinWidth(0).Shrink(1).TextColor(k.TextMuted).FontSize(core.FontSize(c, theme.CaptionSize))
-					})
-				})
-			}).Fill().Padding(u)
+	ui.Show(open, func() {
+		ui.AttachTo(composer, ui.Placement{Offset: core.Density().Unit()}, func(panel ui.Element) {
+			slashMenuPanel(composer, panel, m, rows, at, func(i int) { pick(i, slashMenuChose) })
 		})
 	})
-	st.held = st.held && pressed
-	return clicked, result
+}
+
+// slashMenuPanel fills the popup with the visible rows.
+func slashMenuPanel(composer, panel ui.Element, m slashMenu, rows *ui.Memo[[]slashMenuLine], at func() int, choose func(i int)) {
+	k := core.Tokens()
+	d := core.Density()
+	u := d.Unit()
+	window := ui.Current().Size()
+	rowH := d.ControlHeight()
+	headH := rowH * 0.75
+	height := func() float32 {
+		h := 2 * u
+		group := ""
+		for _, r := range rows.Get() {
+			if r.group != group {
+				h, group = h+headH, r.group
+			}
+			h += rowH
+		}
+		if len(rows.Get()) == 0 {
+			h += rowH
+		}
+		return min(h+2*theme.BorderWidth, 280, max(0, window.Get().Height-8))
+	}
+	width := func() float32 {
+		a := composer.LayoutBounds().W
+		return min(max(a*0.6, 320), max(a, 200), max(0, window.Get().Width-8))
+	}
+	panel.Style(core.OverlayStyle(), s.Width(width), s.Height(height)).Role(ui.RoleList).Label(m.label).KeepFocus()
+	ui.Show(func() bool { return len(rows.Get()) == 0 }, func() {
+		ui.Row().Style(s.MinHeight(rowH), s.Padding(0, u*3), s.Gap(u*2), s.Align(s.Center), s.TextColor(k.TextMuted)).Children(func() {
+			if m.loading != nil {
+				ui.Show(m.loading, func() { core.Spinner(core.SpinnerOptions{Size: 14}) })
+			}
+			ui.Text(func() string {
+				if m.busy != "" && m.loading != nil && m.loading() {
+					return m.busy
+				}
+				return m.empty
+			}).Style(s.SingleLine(true))
+		})
+	}, func() {
+		list := ui.List(rows, func(r slashMenuLine) string { return r.key }, func(r slashMenuLine, _ ui.ListRow) {
+			slashMenuItem(r, rows, at, choose, rowH, headH)
+		})
+		list.Style(s.Grow(1), s.Height(s.Fill), s.Padding(u))
+		// A new query reveals the highlight again, also where its index stays.
+		type spot struct {
+			query string
+			i     int
+		}
+		ui.Watch(func() spot {
+			q, _ := m.query()
+			return spot{q, at()}
+		}, func(now, _ spot) {
+			if now.i >= 0 {
+				list.ScrollTo(now.i, 0)
+			}
+		})
+	})
+}
+
+func slashMenuItem(r slashMenuLine, rows *ui.Memo[[]slashMenuLine], at func() int, choose func(i int), rowH, headH float32) {
+	k := core.Tokens()
+	u := core.Density().Unit()
+	small := core.FontSize(theme.CaptionSize)
+	index := func() int {
+		return slices.IndexFunc(rows.Get(), func(l slashMenuLine) bool { return l.key == r.key })
+	}
+	lit := ui.NewMemo(func() bool { return index() == at() })
+	ui.Column().Children(func() {
+		if r.head {
+			ui.Text(r.group).Style(s.Height(headH), s.Padding(u*2, u*3, 0, u*3), s.FontSize(small), s.FontWeight(600), s.TextColor(k.TextMuted)).Role(ui.RoleText)
+		}
+		row := ui.Row().Role(ui.RoleListItem).Label(r.label).Checked(lit).OnClick(func() { choose(ui.Untrack(index)) })
+		row.Style(s.MinHeight(rowH), s.Padding(0, u*3, 0, u*2), s.Gap(u*2), s.Align(s.Center), s.Radius(theme.ControlRadius),
+			s.Cursor(s.CursorPointer), s.TextColor(s.Palette.Text), s.Hover(s.Background(k.SurfaceHover)),
+			s.When(lit, s.Background(k.Selection), s.Hover(s.Background(k.Selection))))
+		row.Draw(func(p *ui.Painter, b ui.Rect) {
+			if lit.Peek() {
+				p.Fill(ui.Rect{X: b.X, Y: b.Y + 4, W: 2, H: b.H - 8}, k.AccentText, 1)
+			}
+		})
+		ui.Effect(func() {
+			lit.Get()
+			row.Repaint()
+		})
+		row.Children(func() {
+			if r.icon != "" {
+				ui.Icon(icons.Must(r.icon)).Style(s.Size(16, 16), s.NoShrink(true), s.TextColor(k.TextMuted))
+			}
+			ui.Text(r.label).Style(s.SingleLine(true), s.NoShrink(true), s.FontWeight(600))
+			ui.Text(r.detail).Style(s.SingleLine(true), s.MinWidth(0), s.Shrink(1), s.TextColor(k.TextMuted), s.FontSize(small))
+		})
+	})
 }

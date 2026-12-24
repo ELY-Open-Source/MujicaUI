@@ -7,9 +7,11 @@
 ## 最小示例
 
 ```go
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	messaging.OnlineStatus(c, messaging.PresenceAway, messaging.OnlineStatusOptions{})
+presence := ui.NewSignal(messaging.PresenceAway)
+view := func() {
+	core.Use(nil, func() {
+		messaging.OnlineStatus(presence.Get, messaging.OnlineStatusOptions{})
+	})
 }
 ui.Render(view, 400, 300, 1)
 ```

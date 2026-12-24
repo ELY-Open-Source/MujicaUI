@@ -1,18 +1,14 @@
-//go:build mujica_old
-
 package code
 
 import (
 	"log/slog"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
-	"github.com/ELY-Open-Source/MujicaUI/data"
 	"github.com/ELY-Open-Source/MujicaUI/input"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
-	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
 // SymbolKind is what a Symbol declares.
@@ -29,212 +25,243 @@ const (
 	SymbolModule
 )
 
-// Symbol is a declaration spanning Line to EndLine, from 1.
+// Symbol is a declaration spanning Line to EndLine, from 1; ID lasts as long as the symbol.
 type Symbol struct {
+	ID            string
 	Name, Detail  string
 	Kind          SymbolKind
 	Line, EndLine int
 	Children      []Symbol
 }
 
-// SymbolOutlineState is a SymbolOutline's filter, open symbols and choice.
-type SymbolOutlineState struct {
-	Query   string
-	outline ui.OutlineState[int]
-	cursor  int
-	nodes   []symbolNode
-	roots   []int
-	data    *Symbol
-	n       int
-	line    int
-	started bool
-}
-
-type symbolNode struct {
-	sym    *Symbol
-	parent int
-	kids   []int
-}
-
 // SymbolOutlineOptions configure a SymbolOutline.
 type SymbolOutlineOptions struct {
-	// CursorLine chooses its symbol when it changes; 0 is off.
-	CursorLine int
-	Disabled   bool
-}
-
-// SymbolOutlineResult carries the symbol to jump to.
-type SymbolOutlineResult struct {
-	Element ui.Element
-	Jumped  *Symbol
+	// CursorLine follows and chooses its symbol when it changes; 0 is off.
+	CursorLine func() int
+	// OnJump runs with the symbol to jump to.
+	OnJump func(Symbol)
 }
 
 var symbolBadges = [...]string{"f", "m", "T", "I", "p", "v", "c", "M"}
 
-// SymbolOutline shows a filterable symbol tree.
-func SymbolOutline(c *ui.Context, symbols []Symbol, s *SymbolOutlineState, opts SymbolOutlineOptions) SymbolOutlineResult {
-	if s == nil {
-		panic("mujica: SymbolOutline needs a state")
-	}
-	if !s.started {
-		s.started, s.cursor = true, -1
-	}
-	symbolIndex(symbols, s)
-	k := core.Tokens(c)
-	d := core.Density(c)
-	var res SymbolOutlineResult
-	res.Element = CodePanel(c).Disabled(opts.Disabled)
-	disabled := res.Element.IsDisabled()
-	res.Element.Children(func() {
-		CodeHeader(c, func() {
-			input.SearchInput(c, &s.Query, input.SearchInputOptions{Placeholder: core.Msg(c, "symbol_outline.filter"), Disabled: opts.Disabled}).Element.Grow(1)
-		})
-		q := strings.ToLower(strings.TrimSpace(s.Query))
-		keep := symbolFilter(s, q)
-		roots := symbolKept(s.roots, keep)
-		if len(roots) == 0 {
-			CodeCaption(c, core.Msg(c, "symbol_outline.empty")).Padding(d.Unit() * 4)
-			return
-		}
-		follow := opts.CursorLine != s.line
-		s.line = opts.CursorLine
-		if follow {
-			symbolFollow(s, opts.CursorLine, keep)
-		}
-		s.outline.List.Selected = &s.cursor
-		s.outline.List.Label = func(i int) string { return s.nodes[s.outline.Item(i)].sym.Name }
-		children := func(i int) []int {
-			if len(s.nodes[i].kids) == 0 {
-				return nil
-			}
-			if q != "" {
-				s.outline.Open.Add(i)
-			}
-			return symbolKept(s.nodes[i].kids, keep)
-		}
-		restore := data.DataSelectTheme(c, 0)
-		e := ui.Outline(c, &s.outline, roots, children, func(i int) {
-			sym := s.nodes[i].sym
-			if sym.Kind < SymbolFunction || sym.Kind > SymbolModule {
-				panic("mujica: Symbol kind out of range")
-			}
-			ui.Row(c).MinHeight(d.ControlHeight() - 2*c.Theme().Space(1)).Gap(d.Unit() * 2).AlignItems(ui.Center).Grow(1).MinWidth(0).Children(func() {
-				CodeBadge(c, symbolBadges[sym.Kind], [...]ui.Color{k.AccentText, k.AccentText, k.Info, k.Info, k.TextMuted, k.TextMuted, k.Warning, k.Success}[sym.Kind])
-				ui.RichText(c, CodeMatchSpans(c, sym.Name, q)...).SingleLine().MinWidth(0)
-				if sym.Detail != "" {
-					CodeCaption(c, sym.Detail).MinWidth(0)
-				}
-				ui.Spacer(c)
-				CodeSelectMark(c, s.cursor >= 0 && s.cursor < s.outline.Rows() && s.outline.Item(s.cursor) == i)
-			})
-		})
-		restore()
-		e.Grow(1).MinHeight(d.ControlHeight() * 3)
-		internal.Ring(e, k.Focus, theme.ControlRadius)
-		if follow && s.cursor >= 0 {
-			s.outline.List.ScrollIntoView(s.cursor)
-		}
-		if !disabled && s.cursor >= 0 && s.cursor < s.outline.Rows() && e.Submitted() {
-			sym := *s.nodes[s.outline.Item(s.cursor)].sym
-			res.Jumped = &sym
-			slog.Debug("mujica: symbol_outline jump", "line", sym.Line)
-		}
-	})
-	return res
+// symbolTree is the symbols by ID, and which of them the filter shows.
+type symbolTree struct {
+	all    []Symbol
+	at     map[string]Symbol
+	parent map[string]string
+	roots  []string
+	keep   map[string]bool
 }
 
-// symbolIndex numbers the symbols depth first when the tree changes.
-func symbolIndex(symbols []Symbol, s *SymbolOutlineState) {
-	var first *Symbol
-	if len(symbols) > 0 {
-		first = &symbols[0]
-	}
-	if s.data == first && s.n == len(symbols) {
-		return
-	}
-	s.data, s.n, s.nodes, s.roots = first, len(symbols), s.nodes[:0], s.roots[:0]
-	var walk func(list []Symbol, parent int) []int
-	walk = func(list []Symbol, parent int) []int {
-		var ids []int
-		for i := range list {
-			id := len(s.nodes)
-			s.nodes = append(s.nodes, symbolNode{sym: &list[i], parent: parent})
-			s.nodes[id].kids = walk(list[i].Children, id)
-			ids = append(ids, id)
-		}
-		return ids
-	}
-	s.roots = walk(symbols, -1)
-}
-
-// symbolFilter marks matches and ancestors; nil keeps all.
-func symbolFilter(s *SymbolOutlineState, q string) []bool {
-	if q == "" {
-		return nil
-	}
-	keep := make([]bool, len(s.nodes))
-	for i, n := range s.nodes {
-		if strings.Contains(strings.ToLower(n.sym.Name), q) {
-			for j := i; j >= 0 && !keep[j]; j = s.nodes[j].parent {
-				keep[j] = true
-			}
-		}
-	}
-	return keep
-}
-
-func symbolKept(ids []int, keep []bool) []int {
-	if keep == nil {
-		return ids
-	}
-	var out []int
-	for _, id := range ids {
-		if keep[id] {
-			out = append(out, id)
+// kept returns the IDs of list that the filter shows.
+func (t symbolTree) kept(list []Symbol) []string {
+	var out []string
+	for _, sym := range list {
+		if t.keep == nil || t.keep[sym.ID] {
+			out = append(out, sym.ID)
 		}
 	}
 	return out
 }
 
-// symbolFollow opens and chooses the innermost symbol spanning line.
-func symbolFollow(s *SymbolOutlineState, line int, keep []bool) {
-	best := -1
-	for i, n := range s.nodes {
-		if keep != nil && !keep[i] {
-			continue
-		}
-		if n.sym.Line <= line && line <= max(n.sym.EndLine, n.sym.Line) {
-			best = i
-		}
-	}
-	if best < 0 {
-		return
-	}
-	for p := s.nodes[best].parent; p >= 0; p = s.nodes[p].parent {
-		s.outline.Open.Add(p)
-	}
-	s.cursor = symbolRow(s, best, keep)
-	slog.Debug("mujica: symbol_outline follow", "line", line)
+// up returns the symbol around id; a root has none.
+func (t symbolTree) up(id string) (string, bool) {
+	p, ok := t.parent[id]
+	return p, ok
 }
 
-// symbolRow returns the row the shown node id is at.
-func symbolRow(s *SymbolOutlineState, id int, keep []bool) int {
-	row := 0
-	var walk func(ids []int) bool
-	walk = func(ids []int) bool {
-		for _, n := range symbolKept(ids, keep) {
-			if n == id {
-				return true
+// innermost returns the last shown symbol spanning line, depth first.
+func (t symbolTree) innermost(line int) (best string, ok bool) {
+	for _, sym := range t.all {
+		if (t.keep == nil || t.keep[sym.ID]) && sym.Line <= line && line <= max(sym.EndLine, sym.Line) {
+			best, ok = sym.ID, true
+		}
+	}
+	return best, ok
+}
+
+// above returns the symbols around id.
+func (t symbolTree) above(id string) []string {
+	var out []string
+	for p, ok := t.up(id); ok; p, ok = t.up(p) {
+		out = append(out, p)
+	}
+	return out
+}
+
+// filtered returns the symbols that hold a shown one while a filter is on.
+func (t symbolTree) filtered() []string {
+	var out []string
+	for id := range t.keep {
+		if p, ok := t.up(id); ok {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// symbolIndex lists the symbols depth first and marks matches of q with their ancestors.
+func symbolIndex(symbols []Symbol, q string) symbolTree {
+	t := symbolTree{at: map[string]Symbol{}, parent: map[string]string{}}
+	var walk func(list []Symbol)
+	walk = func(list []Symbol) {
+		for _, sym := range list {
+			t.all = append(t.all, sym)
+			t.at[sym.ID] = sym
+			for _, kid := range sym.Children {
+				t.parent[kid.ID] = sym.ID
 			}
-			row++
-			if s.outline.Open.Has(n) && walk(s.nodes[n].kids) {
-				return true
+			walk(sym.Children)
+		}
+	}
+	walk(symbols)
+	core.Unique(t.all, func(sym Symbol) string { return sym.ID }, "mujica: SymbolOutline")
+	if q != "" {
+		t.keep = map[string]bool{}
+		for _, sym := range t.all {
+			if strings.Contains(strings.ToLower(sym.Name), q) {
+				for id, ok := sym.ID, true; ok && !t.keep[id]; id, ok = t.up(id) {
+					t.keep[id] = true
+				}
 			}
 		}
-		return false
 	}
-	if walk(s.roots) {
-		return row
+	t.roots = t.kept(symbols)
+	return t
+}
+
+// SymbolOutline shows a filterable symbol tree.
+func SymbolOutline[V ui.ListValue[Symbol]](symbols V, query *ui.Signal[string], opts SymbolOutlineOptions) ui.Element {
+	read := core.List[Symbol](symbols)
+	if read == nil {
+		panic("mujica: SymbolOutline requires non-nil symbols")
 	}
-	return -1
+	if query == nil {
+		panic("mujica: SymbolOutline needs a state")
+	}
+	needle := func() string { return strings.ToLower(strings.TrimSpace(query.Get())) }
+	tree := ui.NewMemoFunc(func() symbolTree { return symbolIndex(read(), needle()) }, nil)
+	ui.Effect(func() { tree.Get() })
+	// The first choice and open symbols are made with the sets, not written to them.
+	first := tree.Peek()
+	best, found := "", false
+	if opts.CursorLine != nil {
+		best, found = first.innermost(ui.Untrack(opts.CursorLine))
+	}
+	unfolded := first.filtered()
+	if found {
+		unfolded = append(unfolded, first.above(best)...)
+	}
+	open, chosen := ui.NewSet(unfolded...), ui.NewSignal(best)
+	var shown *ui.TreeElement[string, string]
+	// reveal scrolls to the row of id.
+	reveal := func(id string) {
+		row := 0
+		var walk func(ids []string) bool
+		walk = func(ids []string) bool {
+			for _, n := range ids {
+				if n == id {
+					return true
+				}
+				row++
+				t := tree.Peek()
+				if open.PeekHas(n) && walk(t.kept(t.at[n].Children)) {
+					return true
+				}
+			}
+			return false
+		}
+		if shown != nil && walk(tree.Peek().roots) {
+			shown.ScrollTo(row, 0)
+		}
+	}
+	// follow opens and chooses the innermost symbol spanning line.
+	follow := func(line int) {
+		t := tree.Peek()
+		best, ok := t.innermost(line)
+		if !ok {
+			return
+		}
+		for _, p := range t.above(best) {
+			open.Add(p)
+		}
+		chosen.Set(best)
+		reveal(best)
+		slog.Debug("mujica: symbol_outline follow", "line", line)
+	}
+	d := core.Density()
+	k := core.Tokens()
+	root := CodePanel()
+	root.Children(func() {
+		CodeHeader(func() {
+			search, _ := input.SearchInput(query, input.SearchInputOptions{Placeholder: core.Msg("symbol_outline.filter")})
+			search.Style(s.Grow(1)).OnChange(func() { root.SetChanged() })
+		})
+		ui.Show(func() bool { return len(tree.Get().roots) == 0 }, func() {
+			CodeCaption(core.Msg("symbol_outline.empty")).Style(s.Padding(d.Unit() * 4))
+		}, func() {
+			roots := func() []string { return tree.Get().roots }
+			children := func(id string) []string {
+				t := tree.Get()
+				return t.kept(t.at[id].Children)
+			}
+			shown = ui.Tree(roots, func(id string) string { return id }, children, func(id string, r ui.TreeRow) {
+				symbolRow(func() Symbol { return tree.Get().at[id] }, needle, func() bool { return r.Selected() })
+			})
+			shown.Indent(20).Expanded(open).Select(chosen).RowLabel(func(id string) string { return tree.Peek().at[id].Name })
+			shown.SelectionColor(k.Selection).Style(s.Grow(1), s.MinHeight(d.ControlHeight()*3))
+			shown.OnActivate(func(id string) {
+				sym, ok := tree.Peek().at[id]
+				if !ok {
+					return
+				}
+				slog.Debug("mujica: symbol_outline jump", "line", sym.Line)
+				if opts.OnJump != nil {
+					opts.OnJump(sym)
+				}
+			})
+		})
+	})
+	// A filter opens every symbol it shows, also one the user closed.
+	ui.WatchFunc(func() symbolTree {
+		open.Len()
+		return tree.Get()
+	}, func(now, _ symbolTree) {
+		for _, id := range now.filtered() {
+			open.Add(id)
+		}
+	}, func(symbolTree, symbolTree) bool { return false })
+	if opts.CursorLine != nil {
+		ui.Watch(func() int {
+			tree.Get()
+			return opts.CursorLine()
+		}, func(line, _ int) { follow(line) })
+		if found {
+			reveal(best)
+		}
+	}
+	return root
+}
+
+// symbolRow is a symbol's badge, name with the filter marked, detail and mark.
+func symbolRow(get func() Symbol, needle func() string, on func() bool) {
+	k := core.Tokens()
+	d := core.Density()
+	// A tree row pads by 4 above and below.
+	ui.Row().Style(s.MinHeight(d.ControlHeight()-8), s.Gap(d.Unit()*2), s.Align(s.Center), s.Grow(1), s.MinWidth(0)).Children(func() {
+		ui.DynamicOn(func() SymbolKind { return get().Kind }, func(kind SymbolKind) {
+			if kind < SymbolFunction || kind > SymbolModule {
+				panic("mujica: Symbol kind out of range")
+			}
+			CodeBadge(symbolBadges[kind], [...]s.Color{k.AccentText, k.AccentText, k.Info, k.Info, k.TextMuted, k.TextMuted, k.Warning, k.Success}[kind])
+		})
+		ui.RichText(func() {
+			ui.Spans(func() []ui.Span { return CodeMatchSpans(get().Name, needle()) })
+		}).Style(s.SingleLine(true), s.MinWidth(0))
+		ui.Show(func() bool { return get().Detail != "" }, func() {
+			CodeCaption(func() string { return get().Detail }).Style(s.MinWidth(0))
+		})
+		ui.Spacer()
+		CodeSelectMark(on)
+	})
 }

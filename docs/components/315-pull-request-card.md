@@ -7,13 +7,14 @@
 ## 最小示例
 
 ```go
-pr := git.PullRequest{Number: 42, Title: "Add git components", Author: "Sakiko", Head: "feature", Base: "main",
-	ChecksPassed: 3, Reviewers: []git.Reviewer{{Name: "Uika", State: git.ReviewApproved}}, Added: 120, Deleted: 8, Files: 6}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if git.PullRequestCard(c, pr, git.PullRequestCardOptions{}).Changed() {
-		// open the pull request
-	}
+pr := ui.NewSignalFunc(git.PullRequest{Number: 42, Title: "Add git components", Author: "Sakiko", Head: "feature", Base: "main",
+	ChecksPassed: 3, Reviewers: []git.Reviewer{{Name: "Uika", State: git.ReviewApproved}}, Added: 120, Deleted: 8, Files: 6}, nil)
+view := func() {
+	core.Use(nil, func() {
+		git.PullRequestCard(pr.Get, git.PullRequestCardOptions{OnOpen: func() {
+			// open the pull request
+		}})
+	})
 }
 ui.Render(view, 400, 300, 1)
 ```

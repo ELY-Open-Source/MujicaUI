@@ -1,10 +1,9 @@
-//go:build mujica_old
-
 package chart
 
 import (
 	"math"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -27,14 +26,19 @@ type BarChartOptions struct {
 type barMark struct{ cat, series int }
 
 // BarChart draws grouped or stacked bars; NaN draws none.
-func BarChart(c *ui.Context, categories []string, series []ChartSeries, opts BarChartOptions) ChartResult {
+func BarChart[C ui.ListValue[string], V ui.ListValue[ChartSeries]](categories C, series V, opts BarChartOptions) ui.Element {
+	ch := NewChart(opts.Frame)
+	cats, list := core.List[string](categories), core.List[ChartSeries](series)
+	k := core.Tokens()
+	size := core.FontSize(theme.CaptionSize)
+	return ch.Build(func() ChartSpec { return barSpec(ch, cats(), list(), opts, k, size) })
+}
+
+func barSpec(ch *chart, categories []string, series []ChartSeries, opts BarChartOptions, k theme.Tokens, size float32) ChartSpec {
 	if n := chartCheckSeries(series); n != len(categories) && len(series) > 0 {
 		panic("mujica: BarChart series length differs from categories")
 	}
-	ch := NewChart(c, opts.Frame)
-	k := core.Tokens(c)
-	pal := internal.Palette(k)
-	size := core.FontSize(c, theme.CaptionSize)
+	pal := internal.Palette(core.Resolved())
 	keys := make([]ChartLegendItem, len(series))
 	var vis []int
 	for i, s := range series {
@@ -49,7 +53,7 @@ func BarChart(c *ui.Context, categories []string, series []ChartSeries, opts Bar
 		from   []float64
 		lo, hi float64
 	}
-	lay := ChartMemo(ch, "bars", [2]any{chartSeriesID(ch, series), opts.Stacked}, func() layout {
+	lay := ChartMemo(ch, "bars", [3]any{chartSeriesID(ch, series), ChartID(categories), opts.Stacked}, func() layout {
 		var l layout
 		for ci := range categories {
 			pos, neg := 0.0, 0.0
@@ -117,14 +121,14 @@ func BarChart(c *ui.Context, categories []string, series []ChartSeries, opts Bar
 	spec := ChartSpec{Marks: len(lay.marks), Legend: keys, Hidden: ch.Toggles(len(series) > 1)}
 	spec.Readout = func(i int) string {
 		m := lay.marks[i]
-		return categories[m.cat] + " · " + series[m.series].Name + " " + ChartValue(c, value(i), opts.Format)
+		return categories[m.cat] + " · " + series[m.series].Name + " " + ChartValue(value(i), opts.Format)
 	}
 	spec.Pick = func(r ui.Rect, x, y float32) int {
 		_, band, vs := geom(r)
 		for i := range lay.marks {
 			b := rect(band, vs, i)
 			// Thin bars still take a 6 DIP target.
-			if (ui.Rect{X: b.X - 3, Y: b.Y - 3, W: b.W + 6, H: b.H + 6}).Contains(x, y) {
+			if (ui.Rect{X: b.X - 3, Y: b.Y - 3, W: b.W + 6, H: b.H + 6}).Contains(ui.Point{X: x, Y: y}) {
 				return i
 			}
 		}
@@ -140,14 +144,14 @@ func BarChart(c *ui.Context, categories []string, series []ChartSeries, opts Bar
 		zero := vs.Map(0)
 		if opts.Horizontal {
 			for _, t := range ticks {
-				x := internal.Snap(p, vs.Map(t))
+				x := chartSnap(p, vs.Map(t))
 				p.Line(x, plot.Y, x, plot.Y+plot.H, 1, k.Border)
 				ChartText(p, label(t), x, plot.Y+plot.H+6, size, k.TextMuted, 0.5, 0)
 			}
 			for i, y := range pos {
 				ChartText(p, categories[i], plot.X-8, y, size, k.TextMuted, 1, 0.5)
 			}
-			p.Line(internal.Snap(p, zero), plot.Y, internal.Snap(p, zero), plot.Y+plot.H, 1, k.ControlBorder)
+			p.Line(chartSnap(p, zero), plot.Y, chartSnap(p, zero), plot.Y+plot.H, 1, k.ControlBorder)
 		} else {
 			internal.AxisY(p, plot, vs, ticks, label, size, k)
 			internal.AxisX(p, plot, pos, categories, size, k)
@@ -158,23 +162,22 @@ func BarChart(c *ui.Context, categories []string, series []ChartSeries, opts Bar
 			col := keys[m.series].Color
 			p.Fill(b, col, 1)
 			if i == active {
-				p.Stroke(ui.Rect{X: b.X - 2, Y: b.Y - 2, W: b.W + 4, H: b.H + 4}, k.Text, 2, 1.5)
+				p.Border(ui.Rect{X: b.X - 2, Y: b.Y - 2, W: b.W + 4, H: b.H + 4}, k.Text, 1.5, 2)
 			}
 			// The series shape marks the bar besides its color.
 			if min(b.W, b.H) >= 10 && max(b.W, b.H) >= 14 {
 				internal.Marker(p, m.series, b.X+b.W/2, b.Y+b.H/2, min(b.W, b.H, 14)*0.6, k.Surface)
 			}
 			if opts.Labels && !opts.Stacked {
-				barLabel(p, ChartValue(c, value(i), opts.Format), b, value(i) < 0, opts.Horizontal, size, k.Text)
+				barLabel(p, ChartValue(value(i), opts.Format), b, value(i) < 0, opts.Horizontal, size, k.Text)
 			}
 		}
 	}
-	res, _ := ch.Build(spec)
-	return res
+	return spec
 }
 
 // barLabel writes a value just past the bar's far end.
-func barLabel(p *ui.Painter, s string, b ui.Rect, neg, horizontal bool, size float32, col ui.Color) {
+func barLabel(p *ui.Painter, s string, b ui.Rect, neg, horizontal bool, size float32, col s.Color) {
 	switch {
 	case horizontal && neg:
 		ChartText(p, s, b.X-4, b.Y+b.H/2, size, col, 1, 0.5)

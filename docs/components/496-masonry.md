@@ -8,13 +8,11 @@
 
 ```go
 titles := []string{"Sea", "Forest", "Desert", "Glacier"}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	input.Masonry(c, len(titles), input.MasonryOptions{
-		Key: func(i int) string { return titles[i] },
-	}, func(i int) {
-		ui.Text(c, titles[i])
-	}).Size(380, 280)
+key := func(title string) string { return title }
+view := func() {
+	input.Masonry(titles, key, input.MasonryOptions{}, func(title string) {
+		ui.Text(title)
+	}).Style(s.Size(380, 280))
 }
 ```
 

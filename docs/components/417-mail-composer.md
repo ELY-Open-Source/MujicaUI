@@ -7,15 +7,15 @@
 ## 最小示例
 
 ```go
-draft := messaging.MailDraft{To: []string{"uika@example.com"}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := messaging.MailComposer(c, &draft, messaging.MailComposerOptions{
-		OnSaveDraft: func(d messaging.MailDraft) {}, // store d
+draft := ui.NewSignalFunc(messaging.MailDraft{To: []string{"uika@example.com"}},
+	func(_, _ messaging.MailDraft) bool { return false })
+view := func() {
+	core.Use(nil, func() {
+		messaging.MailComposer(draft, messaging.MailComposerOptions{
+			OnSaveDraft: func(d messaging.MailDraft) {}, // store d
+			OnSend:      func() { draft.Set(messaging.MailDraft{}) },
+		})
 	})
-	if r.Sent {
-		draft = messaging.MailDraft{}
-	}
 }
 ui.Render(view, 400, 300, 1)
 ```

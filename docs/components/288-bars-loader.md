@@ -7,11 +7,10 @@
 ## 最小示例
 
 ```go
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	feedback.BarsLoader(c, feedback.LoaderOptions{Size: 20, Label: "Indexing"})
+view := func() {
+	feedback.BarsLoader(feedback.LoaderOptions{Size: 20, Label: "Indexing"})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 签名：`func BarsLoader(c *ui.Context, opts LoaderOptions) ui.Element`

@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package devtools
 
 import (
@@ -7,6 +5,7 @@ import (
 	"log/slog"
 	"math"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/agent"
@@ -20,89 +19,131 @@ import (
 // StatCardOptions configure a StatCard. Label is required.
 type StatCardOptions struct {
 	Label string
-	// Change is relative; 0.12 means +12%, shown with HasChange.
-	Change    float64
-	HasChange bool
+	// Change follows and is relative; 0.12 means +12%, shown with HasChange.
+	Change    func() float64
+	HasChange func() bool
 	// LowerIsBetter colors a fall as good, as for latency.
 	LowerIsBetter bool
-	// Trend draws a sparkline; nil hides it.
-	Trend  []float64
-	Status data.DataStatus
-	Error  string
+	// Trend follows and draws a sparkline; nil hides it.
+	Trend  func() []float64
+	Status func() data.DataStatus
+	Error  func() string
+	// OnRetry runs on a click on a failed load's retry.
+	OnRetry func()
+}
+
+type statDelta struct {
+	change float64
+	has    bool
 }
 
 // StatCard shows values, changes, trends, loading and errors.
-func StatCard(c *ui.Context, value string, opts StatCardOptions) core.ChoiceResult {
+func StatCard[V ui.StringValue](value V, opts StatCardOptions) ui.Element {
 	if opts.Label == "" {
 		panic("mujica: StatCard needs a Label")
 	}
-	if math.IsNaN(opts.Change) || math.IsInf(opts.Change, 0) {
-		panic("mujica: StatCard Change must be finite")
+	if core.IsNil(value) {
+		panic(fmt.Sprintf("mujica: StatCard %q requires non-nil value", opts.Label))
 	}
-	if opts.Status != data.DataReady && opts.Status != data.DataLoading && opts.Status != data.DataFailed {
-		panic(fmt.Sprintf("mujica: StatCard Status %d is not ready, loading or failed", int(opts.Status)))
-	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	var r core.ChoiceResult
-	r.Element = agent.AgentCard(c).MinHeight(core.FontSize(c, 116)).MinWidth(180).Label(opts.Label)
-	r.Element.Children(func() {
-		agent.AgentCaption(c, opts.Label)
-		switch opts.Status {
-		case data.DataLoading:
-			ui.Column(c).Grow(1).Justify(ui.Center).Children(func() {
-				core.Spinner(c, core.SpinnerOptions{Label: core.Msg(c, "list.loading"), ShowLabel: true})
-			})
-			return
-		case data.DataFailed:
-			ui.Column(c).Grow(1).Justify(ui.Center).Gap(u).Children(func() {
-				ui.Row(c).Gap(u * 1.5).AlignItems(ui.Center).TextColor(k.Danger).Children(func() {
-					ui.Icon(c, icons.Must("circle-alert")).Size(16, 16)
-					ui.Text(c, data.DataError(c, opts.Error)).Role(ui.RoleStatus).FontSize(core.FontSize(c, theme.CaptionSize+1))
-				})
-				ui.Row(c).Children(func() {
-					r = core.NewChoiceResult(r.Element, agent.AgentToggle(c, core.Msg(c, "list.retry"), "refresh-cw", false))
-				})
-			})
-			return
+	read := core.Str(value)
+	delta := ui.NewMemo(func() statDelta {
+		var d statDelta
+		if opts.Change != nil {
+			d.change = opts.Change()
 		}
-		ui.Text(c, value).Font(theme.SerifFont).FontSize(core.FontSize(c, theme.H2Size)).FontWeight(600).FontFeatures("tnum").SingleLine()
-		ui.Row(c).Gap(u * 2).AlignItems(ui.Center).Children(func() {
-			if opts.HasChange {
-				statChange(c, opts.Change, opts.LowerIsBetter)
-			}
-			ui.Box(c).Grow(1)
-			if len(opts.Trend) > 0 {
-				chart.Sparkline(c, opts.Trend, chart.SparklineOptions{Frame: chart.ChartFrame{Label: opts.Label}, Width: 88})
+		if math.IsNaN(d.change) || math.IsInf(d.change, 0) {
+			panic("mujica: StatCard Change must be finite")
+		}
+		d.has = opts.HasChange != nil && opts.HasChange()
+		return d
+	})
+	status := ui.NewMemo(func() data.DataStatus {
+		st := data.DataReady
+		if opts.Status != nil {
+			st = opts.Status()
+		}
+		if st != data.DataReady && st != data.DataLoading && st != data.DataFailed {
+			panic(fmt.Sprintf("mujica: StatCard Status %d is not ready, loading or failed", int(st)))
+		}
+		return st
+	})
+	ui.Effect(func() {
+		delta.Get()
+		status.Get()
+	})
+	k := core.Tokens()
+	u := core.Density().Unit()
+	card := agent.AgentCard().Style(s.MinHeight(core.FontSize(116)), s.MinWidth(180)).Label(opts.Label)
+	return card.Children(func() {
+		agent.AgentCaption(opts.Label)
+		ui.DynamicOn(status.Get, func(st data.DataStatus) {
+			switch st {
+			case data.DataLoading:
+				ui.Column().Style(s.Grow(1), s.Justify(s.Center)).Children(func() {
+					core.Spinner(core.SpinnerOptions{Label: func() string { return core.Msg("list.loading") }, ShowLabel: true})
+				})
+			case data.DataFailed:
+				ui.Column().Style(s.Grow(1), s.Justify(s.Center), s.Gap(u)).Children(func() {
+					ui.Row().Style(s.Gap(u*1.5), s.Align(s.Center), s.TextColor(k.Danger)).Children(func() {
+						ui.Icon(icons.Must("circle-alert")).Style(s.Size(16, 16))
+						ui.Text(func() string {
+							text := ""
+							if opts.Error != nil {
+								text = opts.Error()
+							}
+							return data.DataError(text)
+						}).Role(ui.RoleStatus).Style(s.FontSize(core.FontSize(theme.CaptionSize + 1)))
+					})
+					ui.Row().Children(func() {
+						agent.AgentToggle(core.Msg("list.retry"), "refresh-cw", func() {
+							slog.Debug("mujica: stat_card retry", "label", opts.Label)
+							if opts.OnRetry != nil {
+								opts.OnRetry()
+							}
+						})
+					})
+				})
+			default:
+				ui.Text(read).Style(s.Font(theme.SerifFont), s.FontSize(core.FontSize(theme.H2Size)), s.FontWeight(600), s.FontFeatures("tnum"), s.SingleLine(true))
+				ui.Row().Style(s.Gap(u*2), s.Align(s.Center)).Children(func() {
+					ui.DynamicOn(delta.Get, func(d statDelta) {
+						if d.has {
+							statChange(d.change, opts.LowerIsBetter)
+						}
+					})
+					ui.Box().Style(s.Grow(1))
+					if opts.Trend != nil {
+						ui.Show(func() bool { return len(opts.Trend()) > 0 }, func() {
+							chart.Sparkline(opts.Trend, chart.SparklineOptions{Frame: chart.ChartFrame{Label: opts.Label}, Width: 88})
+						})
+					}
+				})
 			}
 		})
 	})
-	if r.Changed() {
-		slog.Debug("mujica: stat_card retry", "label", opts.Label)
-	}
-	return r
 }
 
 // statChange shows a signed percentage and direction arrow.
-func statChange(c *ui.Context, change float64, lowerIsBetter bool) {
-	k := core.Tokens(c)
+func statChange(change float64, lowerIsBetter bool) {
+	k := core.Tokens()
 	icon, tone, sign := "minus", k.TextMuted, ""
+	bad := false
 	switch {
 	case change > 0:
-		icon, tone, sign = "arrow-up", k.Success, "+"
+		icon, tone, sign, bad = "arrow-up", k.Success, "+", lowerIsBetter
 	case change < 0:
-		icon, tone = "arrow-down", k.Danger
+		icon, tone, bad = "arrow-down", k.Danger, !lowerIsBetter
 	}
 	if lowerIsBetter && change != 0 {
-		if tone == k.Success {
+		if bad {
 			tone = k.Danger
 		} else {
 			tone = k.Success
 		}
 	}
 	text := fmt.Sprintf("%s%.1f%%", sign, change*100)
-	ui.Row(c).Gap(core.Density(c).Unit()).AlignItems(ui.Center).Label(fmt.Sprintf(core.Msg(c, "stat_card.change"), text)).Children(func() {
-		ui.Icon(c, icons.Must(icon)).Size(14, 14).TextColor(tone)
-		ui.Text(c, text).TextColor(tone).FontSize(core.FontSize(c, theme.CaptionSize+1)).FontFeatures("tnum")
+	ui.Row().Style(s.Gap(core.Density().Unit()), s.Align(s.Center)).Label(fmt.Sprintf(core.Msg("stat_card.change"), text)).Children(func() {
+		ui.Icon(icons.Must(icon)).Style(s.Size(14, 14), s.TextColor(tone))
+		ui.Text(text).Style(s.TextColor(tone), s.FontSize(core.FontSize(theme.CaptionSize+1)), s.FontFeatures("tnum"))
 	})
 }

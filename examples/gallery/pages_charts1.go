@@ -1,15 +1,15 @@
-//go:build mujica_old
-
 package main
 
 import (
 	"fmt"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/chart"
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/data"
+	"github.com/ELY-Open-Source/MujicaUI/input"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
@@ -42,40 +42,64 @@ var charts1Pages = []page{
 
 var c1Statuses = []string{"Ready", "Loading", "Failed", "Empty"}
 
-// c1Frame shows the status picker and returns the frame.
-func c1Frame(c *ui.Context, label string, status *string) (chart.ChartFrame, bool) {
-	ui.Select(c, status, c1Statuses).Width(160).AlignSelf(ui.Start)
-	f := chart.ChartFrame{Label: label}
-	switch *status {
-	case "Loading":
-		f.Status = data.DataLoading
-	case "Failed":
-		f.Status, f.Error = data.DataFailed, "The archive did not answer"
+// c1Frame shows the status picker and returns the frame; show is false for the Empty status.
+func c1Frame(label string, status *ui.Signal[string]) (chart.ChartFrame, func() bool) {
+	ui.Select(status, c1Statuses).Style(s.Width(160), s.AlignSelf(s.Start))
+	return c1Status(label, status), func() bool { return status.Get() != "Empty" }
+}
+
+// c1Status is a frame that follows status.
+func c1Status(label string, status *ui.Signal[string]) chart.ChartFrame {
+	return chart.ChartFrame{Label: label, Error: func() string { return "The archive did not answer" }, Status: func() data.DataStatus {
+		switch status.Get() {
+		case "Loading":
+			return data.DataLoading
+		case "Failed":
+			return data.DataFailed
+		}
+		return data.DataReady
+	}}
+}
+
+// c1List follows items, and is empty while show is false.
+func c1List[T any](show func() bool, items func() []T) func() []T {
+	return func() []T {
+		if !show() {
+			return nil
+		}
+		return items()
 	}
-	return f, *status != "Empty"
+}
+
+// c1Fixed is c1List for items that never change.
+func c1Fixed[T any](show func() bool, items []T) func() []T {
+	return c1List(show, func() []T { return items })
 }
 
 // c1Section lays out a title, controls, then the chart.
-func c1Section(c *ui.Context, title string, controls, body func()) {
-	ui.Column(c).Gap(12).Children(func() {
-		ui.Text(c, title).Font(theme.SerifFont).FontSize(core.FontSize(c, theme.H3Size))
-		ui.Row(c).Gap(16).Wrap().AlignItems(ui.Center).Children(controls)
-		ui.Column(c).Width(560).Children(body)
+func c1Section(title string, controls, body func()) {
+	ui.Column().Style(s.Gap(12)).Children(func() {
+		ui.Text(title).Style(s.Font(theme.SerifFont), s.FontSize(core.FontSize(theme.H3Size)))
+		ui.Row().Style(s.Gap(16), s.Wrap(true), s.Align(s.Center)).Children(controls)
+		ui.Column().Style(s.Width(560)).Children(body)
 	})
 }
 
 // c1Log records a chart's events in the gallery log.
-func c1Log(log func(string), name string, r chart.ChartResult) {
-	if r.Changed() {
-		log(fmt.Sprintf("%s: point %d", name, r.Point))
-	}
-	if s, ok := r.Toggled(); ok {
-		log(name + ": toggled " + s)
-	}
-	if r.ValueChanged() {
-		log(name + ": value changed")
-	}
-	if r.Retried() {
-		log(name + ": retry")
-	}
+func c1Log(log func(string), name string, f chart.ChartFrame) chart.ChartFrame {
+	f.OnPoint = func(i int) { log(fmt.Sprintf("%s: point %d", name, i)) }
+	f.OnToggle = func(series string) { log(name + ": toggled " + series) }
+	f.OnRetry = func() { log(name + ": retry") }
+	return f
 }
+
+// c1Changed records a chart's value edits, then detail.
+func c1Changed(el ui.Element, log func(string), name string, detail func() string) {
+	el.OnChange(func() {
+		log(name + ": value changed")
+		log(detail())
+	})
+}
+
+// c1Secondary is the secondary button look.
+func c1Secondary() input.ButtonVariant { return input.Secondary }

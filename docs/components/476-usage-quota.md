@@ -9,12 +9,14 @@
 ## 最小示例
 
 ```go
-items := []account.QuotaItem{{Label: "API calls", Used: 4200, Limit: 10000}, {Label: "Storage", Used: 9, Limit: 10, Unit: "GB"}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	account.UsageQuota(c, items, account.UsageQuotaOptions{ResetAt: time.Now().Add(72 * time.Hour)})
-}
-ui.Render(view, 400, 300, 1)
+items := []account.QuotaItem{{ID: "api", Label: "API calls", Used: 4200, Limit: 10000}, {ID: "disk", Label: "Storage", Used: 9, Limit: 10, Unit: "GB"}}
+var reset time.Time
+render(func() {
+	if reset.IsZero() {
+		reset = ui.Current().Now().Add(72 * time.Hour)
+	}
+	account.UsageQuota(items, account.UsageQuotaOptions{ResetAt: func() time.Time { return reset }})
+})
 ```
 
 ## 参数

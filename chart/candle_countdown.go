@@ -1,11 +1,10 @@
-//go:build mujica_old
-
 package chart
 
 import (
 	"fmt"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -20,29 +19,39 @@ type CandleCountdownOptions struct {
 	Now time.Time
 }
 
-// CandleCountdown displays closing time and schedules visible updates.
-func CandleCountdown(c *ui.Context, interval Interval, opts CandleCountdownOptions) ui.Element {
+// CandleCountdown displays closing time and schedules updates; interval follows.
+func CandleCountdown[V ui.StringValue](interval V, opts CandleCountdownOptions) ui.Element {
 	loc := opts.Location
 	if loc == nil {
 		loc = time.UTC
 	}
-	now := opts.Now
-	if now.IsZero() {
-		now = c.Now()
+	c := ui.Current()
+	period := core.Str(interval)
+	tick := ui.NewSignal(0)
+	left := func() time.Duration {
+		tick.Get()
+		now := opts.Now
+		if now.IsZero() {
+			now = c.Now()
+		}
+		return Interval(period()).Close(now, loc).Sub(now)
 	}
-	left := interval.Close(now, loc).Sub(now)
-	k := core.Tokens(c)
-	text := candleCountdownText(left)
-	e := ui.Row(c).Gap(core.Density(c).Unit()).AlignItems(ui.Center).Role(ui.RoleText).Label(fmt.Sprintf(core.Msg(c, "candle_countdown.label"), string(interval), text))
-	e.Children(func() {
-		ui.Text(c, string(interval)).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted)
-		ui.Text(c, text).FontFeatures("tnum").FontWeight(500).TextColor(k.Text).SingleLine()
-	})
-	// The next whole second, so the text never skips one.
 	if opts.Now.IsZero() {
-		e.DrawOver(func(_ *ui.Painter, _ ui.Rect) { c.After(left - left.Truncate(time.Second) + time.Millisecond) })
+		// The next whole second, so the text never skips one.
+		ui.Effect(func() {
+			d := left()
+			stop := c.After(d-d.Truncate(time.Second)+time.Millisecond, func() { tick.Set(tick.Peek() + 1) })
+			ui.OnCleanup(stop)
+		})
 	}
-	return e
+	k := core.Tokens()
+	text := func() string { return candleCountdownText(left()) }
+	e := ui.Row().Style(s.Gap(core.Density().Unit()), s.Align(s.Center)).Role(ui.RoleText).
+		Label(func() string { return fmt.Sprintf(core.Msg("candle_countdown.label"), period(), text()) })
+	return e.Children(func() {
+		ui.Text(period).Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(k.TextMuted))
+		ui.Text(text).Style(s.FontFeatures("tnum"), s.FontWeight(500), s.TextColor(k.Text), s.SingleLine(true))
+	})
 }
 
 // candleCountdownText writes d as 59:58, 3:59:58 or 2d 03:59:58.

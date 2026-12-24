@@ -7,17 +7,13 @@ Agent 向用户提问：显示问题、可选答案与自由回答，并提示�
 ## 最小示例
 
 ```go
-answer := ""
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := agent.HumanInputRequest(c, &answer, agent.HumanInputRequestOptions{
+answer := ui.NewSignal("")
+view := func() {
+	agent.HumanInputRequest(answer, func() { fmt.Println("reply", answer.Peek()) }, agent.HumanInputRequestOptions{
 		Question: "Which hall?", Options: []string{"East wing", "Great hall"}, AllowFree: true,
 	})
-	if r.Submitted {
-		fmt.Println("reply", answer)
-	}
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 签名：`func HumanInputRequest(c *ui.Context, answer *string, opts HumanInputRequestOptions) HumanInputResult`。`answer` 为 nil、`Question` 为空、既无选项又不允许自由回答时 panic。

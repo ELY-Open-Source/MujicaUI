@@ -8,15 +8,12 @@
 
 ```go
 loc := time.Local
-ev := exampleEvents(loc)[0]
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := datetime.EventEditor(c, &ev, datetime.EventEditorOptions{Location: loc})
-	if r.Saved() {
-		fmt.Println("saved", ev.Title, ev.Start)
-	}
+ev := ui.NewSignalFunc(exampleEvents(loc)[0], nil)
+view := func() {
+	datetime.EventEditor(ev, datetime.EventEditorOptions{Location: loc, OnSave: func() {
+		fmt.Println("saved", ev.Peek().Title, ev.Peek().Start)
+	}})
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

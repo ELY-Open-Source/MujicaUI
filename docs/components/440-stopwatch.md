@@ -7,14 +7,10 @@
 ## 最小示例
 
 ```go
-var sw datetime.StopwatchState
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if datetime.Stopwatch(c, &sw, datetime.StopwatchOptions{}).Changed() {
-		fmt.Println("laps", len(sw.Laps))
-	}
+sw := ui.NewSignalFunc(datetime.StopwatchState{}, nil)
+view := func() {
+	datetime.Stopwatch(sw, datetime.StopwatchOptions{}).OnChange(func() { fmt.Println("laps", len(sw.Peek().Laps)) })
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package devtools
 
 import (
@@ -8,6 +6,7 @@ import (
 	"net/url"
 	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/agent"
@@ -31,95 +30,129 @@ type ApiRequest struct {
 
 // ApiRequestBuilderOptions configure an ApiRequestBuilder.
 type ApiRequestBuilderOptions struct {
-	// Sending shows the request in flight and blocks another send.
-	Sending  bool
-	Disabled bool
+	// Sending follows: it shows the request in flight and blocks another send.
+	Sending func() bool
+	// OnSend asks the caller to send the request.
+	OnSend func()
 }
-
-// ApiRequestResult reports this frame's events.
-type ApiRequestResult struct {
-	Element ui.Element
-	// Send asks the caller to send the request.
-	Send    bool
-	Changed bool
-}
-
-type apiRequestState struct{ tab int }
 
 var apiMethods = []string{"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"}
 
+// apiRequestMethod is the method a request shows.
+func apiRequestMethod(req ApiRequest) string {
+	if req.Method == "" {
+		return "GET"
+	}
+	return req.Method
+}
+
 // ApiRequestBuilder edits requests and reports send actions.
-func ApiRequestBuilder(c *ui.Context, req *ApiRequest, opts ApiRequestBuilderOptions) ApiRequestResult {
+func ApiRequestBuilder(req *ui.Signal[ApiRequest], opts ApiRequestBuilderOptions) ui.Element {
 	if req == nil {
 		panic("mujica: ApiRequestBuilder needs a request")
 	}
-	original := req
-	if req.Method == "" {
-		copy := *req
-		copy.Method = "GET"
-		req = &copy
+	sending := opts.Sending
+	if sending == nil {
+		sending = func() bool { return false }
 	}
-	if !slices.Contains(apiMethods, req.Method) {
-		panic("mujica: ApiRequestBuilder method " + req.Method + " is not offered")
+	ui.Effect(func() {
+		if m := apiRequestMethod(req.Get()); !slices.Contains(apiMethods, m) {
+			panic("mujica: ApiRequestBuilder method " + m + " is not offered")
+		}
+	})
+	u := core.Density().Unit()
+	root := ui.Column().Style(s.NoShrink(true), s.Gap(u*3))
+	off := core.Disabled(root)
+	ui.AfterFrame(func() {
+		if v := req.Peek(); v.Method == "" && !off() {
+			v.Method = "GET"
+			req.Set(v)
+		}
+	})
+	edit := func(change func(*ApiRequest)) {
+		v := req.Peek()
+		v.Method = apiRequestMethod(v)
+		change(&v)
+		req.Set(v)
+		root.SetChanged()
 	}
-	u := core.Density(c).Unit()
-	var r ApiRequestResult
-	r.Element = ui.Column(c).Shrink(0).Gap(u * 3).Disabled(opts.Disabled)
-	st := ui.Local(r.Element, "mujica.apirequest", func() apiRequestState { return apiRequestState{} })
-	locked := r.Element.IsDisabled()
-	if locked {
-		copy := *req
-		copy.Params = slices.Clone(req.Params)
-		copy.Headers = slices.Clone(req.Headers)
-		req = &copy
-	} else {
-		*original = *req
-		req = original
+	invalid := func() bool {
+		_, err := apiRequestURL(req.Get())
+		return err != nil
 	}
-	full, urlErr := apiRequestURL(*req)
-	r.Element.Children(func() {
-		ui.Row(c).Gap(u * 2).AlignItems(ui.Start).Children(func() {
+	send := func() {
+		v := req.Peek()
+		if _, err := apiRequestURL(v); err != nil || sending() {
+			return
+		}
+		slog.Debug("mujica: api_request_builder send", "method", apiRequestMethod(v)) // Request URLs may contain secrets.
+		if opts.OnSend != nil {
+			opts.OnSend()
+		}
+	}
+	return root.Children(func() {
+		ui.Row().Style(s.Gap(u*2), s.Align(s.Start)).Children(func() {
 			methods := make([]input.SelectOption[string], len(apiMethods))
 			for i, m := range apiMethods {
 				methods[i] = input.SelectOption[string]{Value: m, Label: m}
 			}
-			r.Changed = input.Select(c, &req.Method, methods, input.SelectOptions{Label: core.Msg(c, "api_request_builder.method"), Disabled: locked}).Changed()
-			shownErr := ""
-			if req.URL != "" && urlErr != nil {
-				shownErr = core.Msg(c, "api_request_builder.invalid_url")
-			}
-			in := input.TextInput(c, &req.URL, input.TextInputOptions{Placeholder: "https://", Label: core.Msg(c, "api_request_builder.url"), Disabled: locked, Error: shownErr})
-			in.Element.Grow(1)
-			r.Changed = r.Changed || in.Changed()
-			ready := urlErr == nil && !opts.Sending && !locked
-			send := input.Button(c, core.Msg(c, "api_request_builder.send"), input.ButtonOptions{Icon: icons.Must("upload"), Loading: opts.Sending, Disabled: locked || urlErr != nil})
-			r.Send = ready && (send.Clicked() || in.Submitted())
+			method := devtoolsMirror(func() string { return apiRequestMethod(req.Get()) })
+			input.Select(method, methods, input.SelectOptions{Label: core.Msg("api_request_builder.method")}).
+				OnChange(func() { edit(func(v *ApiRequest) { v.Method = method.Peek() }) })
+			address := devtoolsMirror(func() string { return req.Get().URL })
+			field, _ := input.TextInput(address, input.TextInputOptions{Placeholder: "https://", Label: core.Msg("api_request_builder.url"),
+				OnSubmit: send, Error: func() string {
+					if req.Get().URL != "" && invalid() {
+						return core.Msg("api_request_builder.invalid_url")
+					}
+					return ""
+				}})
+			field.Style(s.Grow(1)).OnChange(func() { edit(func(v *ApiRequest) { v.URL = address.Peek() }) })
+			input.Button(core.Msg("api_request_builder.send"), send, input.ButtonOptions{
+				Icon: func() *ui.SVG { return icons.Must("upload") }, Loading: sending,
+			}).Disabled(invalid)
 		})
-		if urlErr == nil {
-			code.CodeMono(c, req.Method+" "+full).TextColor(core.Tokens(c).TextMuted)
-		}
-		tabs := []navigation.Tab{
-			{Label: fmt.Sprintf(core.Msg(c, "api_request_builder.params"), len(keyValueEnabled(req.Params))), Panel: func() {
-				r.Changed = KeyValueInput(c, &req.Params, KeyValueInputOptions{Label: core.Msg(c, "api_request_builder.params_label"), Disabled: locked}).Changed() || r.Changed
-			}},
-			{Label: fmt.Sprintf(core.Msg(c, "api_request_builder.headers"), len(keyValueEnabled(req.Headers))), Panel: func() {
-				r.Changed = KeyValueInput(c, &req.Headers, KeyValueInputOptions{Label: core.Msg(c, "api_request_builder.headers_label"), Disabled: locked}).Changed() || r.Changed
-			}},
-			{Label: core.Msg(c, "api_request_builder.body"), Panel: func() {
-				if req.Method == "GET" || req.Method == "HEAD" {
-					agent.AgentCaption(c, core.Msg(c, "api_request_builder.no_body"))
+		ui.Show(func() bool { return !invalid() }, func() {
+			code.CodeMono(func() string {
+				v := req.Get()
+				full, _ := apiRequestURL(v)
+				return apiRequestMethod(v) + " " + full
+			}).Style(s.TextColor(core.Tokens().TextMuted))
+		})
+		pairs := func(label string, part func(*ApiRequest) *[]KeyValue) func() {
+			return func() {
+				get := func() []KeyValue {
+					v := req.Get()
+					return *part(&v)
 				}
-				body := input.TextArea(c, &req.Body, input.TextAreaOptions{Label: core.Msg(c, "api_request_builder.body"), MinHeight: 120, MaxHeight: 320, Disabled: locked})
-				body.Input.Font(theme.MonoFont)
-				r.Changed = r.Changed || body.Changed()
-			}},
+				rows := ui.NewSignalFunc(slices.Clone(ui.Untrack(get)), slices.Equal[[]KeyValue])
+				ui.WatchFunc(get, func(now, _ []KeyValue) { rows.Set(slices.Clone(now)) }, slices.Equal[[]KeyValue])
+				KeyValueInput(rows, KeyValueInputOptions{Label: core.Msg(label)}).
+					OnChange(func() { edit(func(v *ApiRequest) { *part(v) = slices.Clone(rows.Peek()) }) })
+			}
 		}
-		navigation.Tabs(c, &st.tab, tabs, navigation.TabsOptions{Label: core.Msg(c, "api_request_builder.parts")})
+		params := pairs("api_request_builder.params_label", func(v *ApiRequest) *[]KeyValue { return &v.Params })
+		headers := pairs("api_request_builder.headers_label", func(v *ApiRequest) *[]KeyValue { return &v.Headers })
+		body := func() {
+			ui.Show(func() bool {
+				m := apiRequestMethod(req.Get())
+				return m == "GET" || m == "HEAD"
+			}, func() { agent.AgentCaption(core.Msg("api_request_builder.no_body")) })
+			text := devtoolsMirror(func() string { return req.Get().Body })
+			area, in := input.TextArea(text, input.TextAreaOptions{Label: core.Msg("api_request_builder.body"), MinHeight: 120, MaxHeight: 320})
+			area.OnChange(func() { edit(func(v *ApiRequest) { v.Body = text.Peek() }) })
+			in.Style(s.Font(theme.MonoFont))
+		}
+		tabs := func() []navigation.Tab {
+			v := req.Get()
+			return []navigation.Tab{
+				{ID: "params", Label: fmt.Sprintf(core.Msg("api_request_builder.params"), len(keyValueEnabled(v.Params))), Panel: params},
+				{ID: "headers", Label: fmt.Sprintf(core.Msg("api_request_builder.headers"), len(keyValueEnabled(v.Headers))), Panel: headers},
+				{ID: "body", Label: core.Msg("api_request_builder.body"), Panel: body},
+			}
+		}
+		navigation.Tabs(ui.NewSignal("params"), tabs, navigation.TabsOptions{Label: core.Msg("api_request_builder.parts")})
 	})
-	if r.Send {
-		slog.Debug("mujica: api_request_builder send", "method", req.Method) // Request URLs may contain secrets.
-	}
-	return r
 }
 
 // apiRequestURL joins enabled query parameters with a validated URL.

@@ -7,20 +7,17 @@
 ## 最小示例
 
 ```go
-var prompt string
-var found []chat.ContextItem
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	composer := chat.PromptComposer(c, &prompt, chat.PromptComposerOptions{})
-	r := chat.ContextMentionMenu(c, composer, &prompt, found, chat.ContextMentionOptions{})
-	if r.QueryChanged() {
-		found = []chat.ContextItem{{ID: "f1", Label: r.Query() + ".md", Kind: chat.ContextFile}}
-	}
-	if item, ok := r.Chosen(); ok {
-		fmt.Println("attach", item.ID)
-	}
+text := ui.NewSignal("")
+items := []chat.ContextItem{{ID: "guests", Label: "guests.csv", Kind: chat.ContextFile}}
+view := func() {
+	ui.Column().Children(func() {
+		composer, in := chat.PromptComposer(text, func() {}, chat.PromptComposerOptions{})
+		chat.ContextMentionMenu(composer, in, text, items, func(item chat.ContextItem) {
+			fmt.Println(item.Label)
+		}, chat.ContextMentionOptions{})
+	})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

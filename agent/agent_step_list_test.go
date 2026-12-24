@@ -1,14 +1,11 @@
-//go:build mujica_old
-
 package agent
 
 import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 var agentStepsSample = []AgentStep{
@@ -18,19 +15,19 @@ var agentStepsSample = []AgentStep{
 	{ID: "log", Title: "Record the ledger", State: AgentPending},
 }
 
-func stepTester(steps []AgentStep, opts AgentStepListOptions, got *[]AgentStepListResult) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		r := AgentStepList(c, steps, opts)
-		if r.Retry != "" || r.Toggled != "" {
-			*got = append(*got, r)
-		}
-	}, 600, 500)
+type stepEvent struct{ Retry, Toggled string }
+
+func stepTester(steps []AgentStep, opts AgentStepListOptions, got *[]stepEvent, disabled bool) *ui.Tester {
+	opts.OnRetry = func(id string) { *got = append(*got, stepEvent{Retry: id}) }
+	opts.OnToggle = func(id string) { *got = append(*got, stepEvent{Toggled: id}) }
+	return ui.NewTester(view(func() {
+		AgentStepList(steps, opts).Disabled(disabled)
+	}), 600, 500)
 }
 
 func TestAgentStepListCurrentDetailRetry(t *testing.T) {
-	var got []AgentStepListResult
-	tt := stepTester(agentStepsSample, AgentStepListOptions{Still: true}, &got)
+	var got []stepEvent
+	tt := stepTester(agentStepsSample, AgentStepListOptions{Still: true}, &got, false)
 	if !tt.HasText("Current") || !tt.HasText("Running") || !tt.HasText("800 ms") {
 		t.Fatalf("texts %q", tt.Texts())
 	}
@@ -48,8 +45,8 @@ func TestAgentStepListCurrentDetailRetry(t *testing.T) {
 }
 
 func TestAgentStepListKeyboard(t *testing.T) {
-	var got []AgentStepListResult
-	tt := stepTester(agentStepsSample, AgentStepListOptions{Still: true}, &got)
+	var got []stepEvent
+	tt := stepTester(agentStepsSample, AgentStepListOptions{Still: true}, &got, false)
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyEnter)
 	if len(got) != 1 || got[0].Toggled != "plan" || !tt.HasText("42 guests, 3 late.") {
@@ -64,8 +61,8 @@ func TestAgentStepListKeyboard(t *testing.T) {
 }
 
 func TestAgentStepListDisabled(t *testing.T) {
-	var got []AgentStepListResult
-	tt := stepTester(agentStepsSample, AgentStepListOptions{Disabled: true, Still: true}, &got)
+	var got []stepEvent
+	tt := stepTester(agentStepsSample, AgentStepListOptions{Still: true}, &got, true)
 	_ = tt.Click("Assign the seats")
 	_ = tt.Click("Retry")
 	tt.Key(0, ui.KeyTab)
@@ -81,11 +78,11 @@ func TestAgentStepListRejectsDuplicateIDs(t *testing.T) {
 			t.Fatal("no panic")
 		}
 	}()
-	stepTester([]AgentStep{{ID: "a", Title: "x"}, {ID: "a", Title: "y"}}, AgentStepListOptions{}, nil)
+	stepTester([]AgentStep{{ID: "a", Title: "x"}, {ID: "a", Title: "y"}}, AgentStepListOptions{}, nil, false)
 }
 
 func TestAgentStepListSnapshot(t *testing.T) {
-	snapshot(t, "agent_step_list", 520, 340, func(c *ui.Context) {
-		ui.Column(c).Padding(16).Children(func() { AgentStepList(c, agentStepsSample, AgentStepListOptions{Still: true}) })
+	snapshot(t, "agent_step_list", 520, 340, func() {
+		ui.Column().Style(s.Padding(16)).Children(func() { AgentStepList(agentStepsSample, AgentStepListOptions{Still: true}) })
 	})
 }

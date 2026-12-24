@@ -10,9 +10,8 @@
 events := []feedback.Activity{
 	{ID: "1", Actor: "Lin", Action: "commented on", Object: "Quarterly report", Time: time.Now()},
 }
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	feedback.ActivityFeed(c, events, feedback.ActivityFeedOptions{}).Size(380, 280)
+view := func() {
+	feedback.ActivityFeed(events, feedback.ActivityFeedOptions{}).Style(s.Size(380, 280))
 }
 ```
 

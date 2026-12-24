@@ -7,10 +7,9 @@
 ## 最小示例
 
 ```go
-services := []devtools.ServiceItem{{Name: "API", Health: devtools.ServiceOperational}, {Name: "Search", Health: devtools.ServiceDegraded, Note: "Slow queries"}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	devtools.ServiceStatus(c, services, devtools.ServiceStatusOptions{})
+services := []devtools.ServiceItem{{ID: "api", Name: "API", Health: devtools.ServiceOperational}, {ID: "search", Name: "Search", Health: devtools.ServiceDegraded, Note: "Slow queries"}}
+view := func() {
+	core.Use(nil, func() { devtools.ServiceStatus(services, devtools.ServiceStatusOptions{}) })
 }
 ui.Render(view, 720, 480, 1)
 ```

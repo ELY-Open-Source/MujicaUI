@@ -1,16 +1,14 @@
-//go:build mujica_old
-
 package files
 
 import (
 	"fmt"
 	"log/slog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/display"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/overlay"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
@@ -27,25 +25,23 @@ type Collaborator struct {
 type PresenceAvatarsOptions struct {
 	// Max avatars show before the "+N" button; zero is 4.
 	Max int
-	// Following identifies the followed collaborator, empty for none.
-	Following string
+	// Following follows and identifies the followed collaborator, empty for none.
+	Following func() string
 	// Size is the avatar diameter; zero is 28.
-	Size     float32
-	Disabled bool
-}
-
-// PresenceAvatarsResult is the avatars and the follow request this frame.
-type PresenceAvatarsResult struct {
-	Element ui.Element
-	// Follow identifies a collaborator; Unfollow requests stopping.
-	Follow   string
-	Unfollow bool
+	Size float32
+	// OnFollow asks to follow a collaborator; OnUnfollow to stop.
+	OnFollow   func(id string)
+	OnUnfollow func()
 }
 
 // PresenceAvatars displays collaborators, overflow count and follow actions.
-func PresenceAvatars(c *ui.Context, people []Collaborator, opts PresenceAvatarsOptions) PresenceAvatarsResult {
+func PresenceAvatars[V ui.ListValue[Collaborator]](people V, opts PresenceAvatarsOptions) ui.Element {
 	if opts.Max < 0 || opts.Size < 0 {
 		panic("mujica: PresenceAvatars Max and Size must not be negative")
+	}
+	read := core.List[Collaborator](people)
+	if read == nil {
+		panic("mujica: PresenceAvatars requires non-nil people")
 	}
 	limit, size := opts.Max, opts.Size
 	if limit == 0 {
@@ -54,100 +50,123 @@ func PresenceAvatars(c *ui.Context, people []Collaborator, opts PresenceAvatarsO
 	if size == 0 {
 		size = 28
 	}
-	u := core.Density(c).Unit()
-	var res PresenceAvatarsResult
-	res.Element = ui.Row(c).AlignItems(ui.Center).Gap(u).Role(ui.RoleGroup).Label(fmt.Sprintf(core.Msg(c, "presence_avatars.label"), len(people))).
-		FocusGroup(ui.Horizontal).Disabled(opts.Disabled)
-	disabled := res.Element.IsDisabled()
-	open := ui.Local(res.Element, "presence_avatars.open", func() bool { return false })
-	rows := ui.Local(res.Element, "presence_avatars.rows", func() ui.ListState { return ui.ListState{} })
-	*open = *open && len(people) > limit && !disabled
-	pick := func(p Collaborator) {
-		if disabled {
-			return
-		}
-		if p.ID == opts.Following {
-			res.Unfollow = true
-		} else {
-			res.Follow = p.ID
-		}
-		*open = false
-		slog.Debug("mujica: presence_avatars follow", "id", p.ID, "unfollow", res.Unfollow)
-	}
-	res.Element.Children(func() {
-		for i, p := range people {
-			if i >= limit {
-				break
-			}
-			if presenceAvatar(c, p, size, p.ID == opts.Following).Clicked() {
-				pick(p)
+	following := func(id string) bool { return opts.Following != nil && opts.Following() == id }
+	all := ui.NewMemoFunc(func() []Collaborator {
+		list := read()
+		for _, p := range list {
+			if p.ID == "" {
+				panic("mujica: Collaborator needs an ID")
 			}
 		}
-		if extra := len(people) - limit; extra > 0 {
-			more := ui.ButtonBase(c).Size(max(size+4, theme.MinHitSize), max(size+4, theme.MinHitSize)).Radius((size + 4) / 2).Label(fmt.Sprintf(core.Msg(c, "presence_avatars.more"), extra))
-			presenceStyle(c, more, size, false)
-			more.Children(func() {
-				ui.Text(c, fmt.Sprintf("+%d", extra)).FontSize(core.FontSize(c, theme.CaptionSize)).FontWeight(600)
-			})
-			if more.Clicked() && !disabled {
-				*open = !*open
-			}
-			overlay.Popover(c, more, open, overlay.PopoverOptions{Label: core.Msg(c, "presence_avatars.others")}, func() {
-				rows.Key = func(i int) any { return people[limit+i].ID }
-				ui.List(c, rows, extra, func(i int) {
-					p := people[limit+i]
-					ui.Row(c.Key(p.ID)).Gap(u * 2).AlignItems(ui.Center).Children(func() {
-						if presenceAvatar(c, p, 24, p.ID == opts.Following).Clicked() {
-							pick(p)
-						}
-						ui.Text(c, p.Name).SingleLine()
-					})
-				}).Width(260).Height(min(240, float32(extra)*core.Density(c).ControlHeight()))
-			})
+		core.Unique(list, collaboratorKey, "mujica: PresenceAvatars")
+		return list
+	}, nil)
+	ui.Effect(func() { all.Get() })
+	first := ui.NewMemoFunc(func() []Collaborator { return all.Get()[:min(limit, len(all.Get()))] }, nil)
+	rest := ui.NewMemoFunc(func() []Collaborator { return all.Get()[min(limit, len(all.Get())):] }, nil)
+	extra := func() int { return len(rest.Get()) }
+	label, more := core.Msg("presence_avatars.label"), core.Msg("presence_avatars.more")
+	open := ui.NewSignal(false)
+	ui.Watch(func() bool { return extra() == 0 }, func(none, _ bool) {
+		if none {
+			open.Set(false)
 		}
 	})
-	return res
+	pick := func(id string) {
+		unfollow := opts.Following != nil && opts.Following() == id
+		open.Set(false)
+		slog.Debug("mujica: presence_avatars follow", "id", id, "unfollow", unfollow)
+		switch {
+		case unfollow && opts.OnUnfollow != nil:
+			opts.OnUnfollow()
+		case !unfollow && opts.OnFollow != nil:
+			opts.OnFollow(id)
+		}
+	}
+	u := core.Density().Unit()
+	side := max(size+4, theme.MinHitSize)
+	root := ui.Row().Style(s.Align(s.Center), s.Gap(u)).Role(ui.RoleGroup).FocusGroup(ui.Horizontal).
+		Label(func() string { return fmt.Sprintf(label, len(all.Get())) })
+	return root.Children(func() {
+		ui.For(first, collaboratorKey, func(p Collaborator) {
+			presenceAvatar(p, size, func() bool { return following(p.ID) }, pick)
+		})
+		ui.Show(func() bool { return extra() > 0 }, func() {
+			b := ui.ButtonBase().Style(s.Size(s.Length(side), s.Length(side)), s.Radius((size+4)/2), presenceStyle()).
+				Label(func() string { return fmt.Sprintf(more, extra()) }).OnClick(func() { open.Set(!open.Peek()) })
+			b.Children(func() {
+				ui.Text(func() string { return fmt.Sprintf("+%d", extra()) }).Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.FontWeight(600))
+			})
+			presenceRing(b, size, func() bool { return false })
+			core.CloseBlocked(b, open, nil, func() {
+				overlay.Popover(b, open, overlay.PopoverOptions{Label: core.Msg("presence_avatars.others")}, func() {
+					row := core.Density().ControlHeight()
+					ui.List(rest, collaboratorKey, func(p Collaborator, _ ui.ListRow) {
+						ui.Row().Style(s.Gap(u*2), s.Align(s.Center)).Children(func() {
+							presenceAvatar(p, 24, func() bool { return following(p.ID) }, pick)
+							ui.Text(p.Name).Style(s.SingleLine(true))
+						})
+					}).Style(s.Width(260), s.Dynamic(func() s.Attr { return s.Height(min(240, float32(extra())*row)) }))
+				})
+			})
+		})
+	})
 }
+
+func collaboratorKey(p Collaborator) string { return p.ID }
 
 // presenceAvatar builds a collaborator button with presence status.
-func presenceAvatar(c *ui.Context, p Collaborator, size float32, following bool) ui.Element {
-	if p.ID == "" {
-		panic("mujica: Collaborator needs an ID")
-	}
-	k := core.Tokens(c)
-	key := "presence_avatars.follow"
-	if following {
-		key = "presence_avatars.unfollow"
-	}
-	b := ui.ButtonBase(c.Key(p.ID)).Size(max(size+4, theme.MinHitSize), max(size+4, theme.MinHitSize)).Radius((size + 4) / 2).Label(fmt.Sprintf(core.Msg(c, key), p.Name)).Tooltip(p.Name)
+func presenceAvatar(p Collaborator, size float32, following func() bool, pick func(id string)) {
+	k := core.Tokens()
+	follow, unfollow := core.Msg("presence_avatars.follow"), core.Msg("presence_avatars.unfollow")
+	side := max(size+4, theme.MinHitSize)
+	b := ui.ButtonBase().Style(s.Size(s.Length(side), s.Length(side)), s.Radius((size+4)/2), presenceStyle()).Tooltip(p.Name).
+		Label(func() string {
+			if following() {
+				return fmt.Sprintf(unfollow, p.Name)
+			}
+			return fmt.Sprintf(follow, p.Name)
+		}).OnClick(func() { pick(p.ID) })
 	if p.Away {
-		b.Description(core.Msg(c, "presence_avatars.away"))
+		b.Description(core.Msg("presence_avatars.away"))
 	}
-	presenceStyle(c, b, size, following)
-	return b.Children(func() {
-		display.Avatar(c, p.Name, display.AvatarOptions{Image: p.Image, Size: size})
-		dot := ui.Box(c).Size(9, 9).Radius(4.5).Absolute().Right(0).Bottom(0).Border(1.5, k.Surface).Role(ui.RoleNone)
+	b.Children(func() {
+		var image func() *ui.Bitmap
+		if p.Image != nil {
+			image = func() *ui.Bitmap { return p.Image }
+		}
+		display.Avatar(p.Name, display.AvatarOptions{Image: image, Size: size})
+		dot := ui.Box().Style(s.Size(9, 9), s.Radius(4.5), s.Position(s.Absolute), s.Right(0), s.Bottom(0)).Role(ui.RoleNone)
 		if p.Away {
-			dot.Background(k.Surface).Border(1.5, k.TextMuted)
+			dot.Style(s.Background(k.Surface), s.BorderWidth(1.5), s.BorderColor(k.TextMuted))
 		} else {
-			dot.Background(k.Success)
+			dot.Style(s.Background(k.Success), s.BorderWidth(1.5), s.BorderColor(k.Surface))
 		}
 	})
+	presenceRing(b, size, following)
 }
 
-// presenceStyle styles hover, focus and following rings.
-func presenceStyle(c *ui.Context, b ui.Element, size float32, following bool) {
-	k := core.Tokens(c)
-	b.Shrink(0).Background(k.Surface).FocusRing(false)
-	if b.Hovered() {
-		b.Background(k.SurfaceHover)
-	}
-	b.DrawOver(func(p *ui.Painter, r ui.Rect) {
-		if following {
-			p.Stroke(r, k.AccentText, r.W/2, 2)
+// presenceStyle styles the surface and hover of an avatar button.
+func presenceStyle() s.Attr {
+	k := core.Tokens()
+	return s.Of(s.NoShrink(true), s.Background(k.Surface), s.Hover(s.Background(k.SurfaceHover)))
+}
+
+// presenceRing draws the focus and following rings.
+func presenceRing(b ui.Element, size float32, following func() bool) {
+	k := core.Tokens()
+	on := ui.NewMemo(following)
+	b.FocusRing(false).DrawOver(func(p *ui.Painter, r ui.Rect) {
+		if on.Peek() {
+			p.Border(r, k.AccentText, 2, r.W/2)
 		}
 		if b.FocusVisible() {
-			internal.FocusRing(p, r, r.W/2, k.Focus)
+			p.FocusRing(r, r.W/2)
 		}
+	})
+	ui.Effect(func() {
+		on.Get()
+		b.FocusVisible()
+		b.Repaint()
 	})
 }

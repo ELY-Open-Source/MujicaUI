@@ -7,14 +7,12 @@
 ## 最小示例
 
 ```go
-open := false
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	data.Collapsible(c, &open, data.CollapsibleOptions{Title: "Details"}, func() {
-		ui.Text(c, "Candles are lit at the seventh bell.")
+open := ui.NewSignal(false)
+view := func() {
+	data.Collapsible(open, data.CollapsibleOptions{Title: func() string { return "Details" }}, func() {
+		ui.Text("Candles are lit at the seventh bell.")
 	})
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

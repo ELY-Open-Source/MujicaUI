@@ -9,18 +9,15 @@
 ## 最小示例
 
 ```go
-site := ""
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	g := input.InputGroup(c, &site, input.InputGroupOptions{
+site := ui.NewSignal("")
+view := func() {
+	c := ui.Current()
+	input.InputGroup(site, input.InputGroupOptions{
 		Prefix: "https://", Label: "Site",
-		Buttons: []input.InputGroupButton{{Label: "Open"}},
+		Buttons:  []input.InputGroupButton{{ID: "open", Label: "Open"}},
+		OnAction: func(string) { c.OpenURL("https://" + site.Peek()) },
 	})
-	if g.Clicked == 0 {
-		c.OpenURL("https://" + site)
-	}
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

@@ -1,14 +1,13 @@
-//go:build mujica_old
-
 package chart
 
 import (
 	"fmt"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/ELY-Open-Source/MujicaUI/core"
+	"github.com/ELY-Open-Source/MujicaUI/internal/snaptest"
 )
 
 func chartTree() ChartNode {
@@ -34,15 +33,15 @@ func TestSquarifyFills(t *testing.T) {
 	}
 }
 
+func chartPathSignal(path ...string) *ui.Signal[[]string] {
+	return ui.NewSignalFunc(path, nil)
+}
+
 func TestTreemapDrillAndBack(t *testing.T) {
-	var path []string
+	path := chartPathSignal()
 	values := 0
-	h := &chartHarness{build: func(c *ui.Context) ChartResult {
-		r := Treemap(c, &path, chartTree(), TreemapOptions{Frame: ChartFrame{Label: "Rooms"}})
-		if r.ValueChanged() {
-			values++
-		}
-		return r
+	h := &chartHarness{build: func(on func(int)) ui.Element {
+		return Treemap(path, chartTree, TreemapOptions{Frame: ChartFrame{Label: "Rooms"}}).OnChange(func() { values++ })
 	}}
 	tt := ui.NewTester(h.view, 560, 440)
 	tabTo(t, tt, "Rooms")
@@ -51,43 +50,45 @@ func TestTreemapDrillAndBack(t *testing.T) {
 		t.Fatalf("readout %q", got)
 	}
 	tt.Key(0, ui.KeyEnter)
-	if fmt.Sprint(path) != "[Library]" || values != 1 || !tt.HasText("Library") {
-		t.Fatalf("drill path %v events %d", path, values)
+	if fmt.Sprint(path.Peek()) != "[Library]" || values != 1 || !tt.HasText("Library") {
+		t.Fatalf("drill path %v events %d", path.Peek(), values)
 	}
 	tt.Key(0, ui.KeyRight)
 	tt.Key(0, ui.KeyEnter) // a leaf stays
-	if fmt.Sprint(path) != "[Library]" {
-		t.Fatalf("leaf drilled: %v", path)
+	if fmt.Sprint(path.Peek()) != "[Library]" || values != 1 {
+		t.Fatalf("leaf drilled: %v", path.Peek())
 	}
 	tt.Key(0, ui.KeyBackspace)
-	if len(path) != 0 {
-		t.Fatalf("Backspace kept %v", path)
+	if len(path.Peek()) != 0 || values != 2 {
+		t.Fatalf("Backspace kept %v", path.Peek())
 	}
-	path = []string{"Garden"}
+	path.Set([]string{"Garden"})
 	tt.Frame()
-	if err := tt.Click("Back"); err != nil || len(path) != 0 {
-		t.Fatalf("Back: %v %v", err, path)
+	if !tt.HasText("Garden") || values != 2 {
+		t.Fatalf("set from outside: %q (%d)", tt.Texts(), values)
 	}
+	tabTo(t, tt, "Rooms")
+	tt.Key(0, ui.KeyHome)
+	if got := chartReadout(tt); got != "Herbs · 12 · 60.0%" {
+		t.Fatalf("set from outside readout %q", got)
+	}
+	if err := tt.Click("Back"); err != nil || len(path.Peek()) != 0 || values != 3 {
+		t.Fatalf("Back: %v %v (%d)", err, path.Peek(), values)
+	}
+	snaptest.Clean(t, tt)
 }
 
 func TestTreemapBadPath(t *testing.T) {
-	defer func() {
-		if recover() == nil {
-			t.Fatal("no panic for an unknown path")
-		}
-	}()
-	path := []string{"Nowhere"}
-	ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		Treemap(c, &path, chartTree(), TreemapOptions{Frame: ChartFrame{Label: "x"}})
-	}, 300, 300)
+	marketsPanic(t, func() {
+		Treemap(chartPathSignal("Nowhere"), chartTree, TreemapOptions{Frame: ChartFrame{Label: "x"}})
+	})
 }
 
 func TestTreemapSnapshot(t *testing.T) {
-	snapshot(t, "treemap", 560, 340, func(c *ui.Context) {
-		var path []string
-		ui.Column(c).Padding(16).Children(func() {
-			Treemap(c, &path, chartTree(), TreemapOptions{Frame: ChartFrame{Label: "Rooms"}})
+	snapshot(t, "treemap", 560, 340, func() {
+		path := chartPathSignal()
+		ui.Column().Style(style.Padding(16)).Children(func() {
+			Treemap(path, chartTree, TreemapOptions{Frame: ChartFrame{Label: "Rooms"}})
 		})
 	})
 }

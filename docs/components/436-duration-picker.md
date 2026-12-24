@@ -7,15 +7,11 @@
 ## 最小示例
 
 ```go
-length := 90 * time.Minute
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
+length := ui.NewSignal(90 * time.Minute)
+view := func() {
 	opts := datetime.DurationPickerOptions{Min: 15 * time.Minute, Max: 8 * time.Hour}
-	if datetime.DurationPicker(c, &length, opts).Changed() {
-		fmt.Println("length", length)
-	}
+	datetime.DurationPicker(length, opts).OnChange(func() { fmt.Println("length", length.Peek()) })
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

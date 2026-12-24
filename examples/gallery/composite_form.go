@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package main
 
 import (
@@ -7,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -34,93 +33,101 @@ const (
 )
 
 type formSubmitDemo struct {
-	st       input.FormState
-	name     string
-	password string
-	debut    core.Date
-	tags     []string
-	terms    bool
-	failNext bool
-	phase    formPhase
+	st       *input.FormState
+	name     *ui.Signal[string]
+	password *ui.Signal[string]
+	debut    *ui.Signal[core.Date]
+	tags     *ui.Signal[[]string]
+	terms    *ui.Signal[bool]
+	failNext *ui.Signal[bool]
+	phase    *ui.Signal[formPhase]
 	failure  string
-	checks   chan formAsync
-	done     chan string
 }
 
 func newFormSubmitDemo() formSubmitDemo {
-	return formSubmitDemo{checks: make(chan formAsync, 8), done: make(chan string, 1)}
+	return formSubmitDemo{st: &input.FormState{}, name: ui.NewSignal(""), password: ui.NewSignal(""), debut: ui.NewSignal(core.Date{}),
+		tags: ui.NewSignalFunc([]string(nil), nil), terms: ui.NewSignal(false), failNext: ui.NewSignal(false), phase: ui.NewSignal(formEditing)}
+}
+
+// reset empties the form for a new entry, keeping the signals the view reads.
+func (d *formSubmitDemo) reset() {
+	d.st, d.failure = &input.FormState{}, ""
+	d.name.Set("")
+	d.password.Set("")
+	d.debut.Set(core.Date{})
+	d.tags.Set(nil)
+	d.terms.Set(false)
+	d.failNext.Set(false)
+	d.phase.Set(formEditing)
 }
 
 // formTaken are the names the simulated archive already holds.
 var formTaken = []string{"admin", "oblivionis"}
 
-func (g *gallery) formView(c *ui.Context, log func(string)) {
-	s := &g.cForm
-	for drained := false; !drained; {
-		select {
-		case r := <-s.checks:
-			log(fmt.Sprintf("name check v%d: %q, kept %v", r.version, r.err, s.st.Resolve("name", r.version, r.err)))
-		case e := <-s.done:
-			s.st.EndSubmit("")
-			s.phase, s.failure = formSucceeded, e
-			if e != "" {
-				s.phase = formFailed
+func (g *gallery) formView(log func(string)) {
+	d := &g.cForm
+	data.Card(data.CardOptions{Title: g.t("Audition entry", "试演报名")}, func() {
+		ui.DynamicOn(d.phase.Get, func(phase formPhase) {
+			switch phase {
+			case formSucceeded:
+				g.formSuccess(log)
+			case formFailed:
+				g.formFailure(log)
+			default:
+				ui.Column().Style(s.Width(s.Fill), s.MaxWidth(640), s.Gap(16)).Children(func() { g.formEdit(log) })
 			}
-			log(fmt.Sprintf("server answered, error %q", e))
-		default:
-			drained = true
-		}
-	}
-	data.Card(c, data.CardOptions{Title: g.t("Audition entry", "试演报名")}, func() {
-		switch s.phase {
-		case formSucceeded:
-			g.formSuccess(c, log)
-		case formFailed:
-			g.formFailure(c, log)
-		default:
-			ui.Column(c).FillWidth().MaxWidth(640).Gap(16).Children(func() { g.formEdit(c, log) })
-		}
-	})
-}
-
-func (g *gallery) formEdit(c *ui.Context, log func(string)) {
-	s := &g.cForm
-	if input.Switch(c, &s.failNext, g.t("The server rejects the next submit", "服务器拒绝下一次提交"), input.SwitchOptions{Disabled: s.st.Submitting()}).Changed() {
-		log(fmt.Sprintf("fail next submit %v", s.failNext))
-	}
-	r := feedback.LoadingOverlay(c, s.st.Submitting(), feedback.LoadingOverlayOptions{Label: g.t("Submitting…", "正在提交…")}, func() {
-		res := input.Form(c, &s.st, input.FormOptions{Horizontal: true, SubmitLabel: g.t("Submit entry", "提交报名")}, func(f *input.FormScope) {
-			g.formFields(c, f, log)
 		})
-		res.Element.FillWidth()
-		if res.Reset() {
-			log("reset to initial values")
-		}
-		if res.Submitted() {
-			fail := ""
-			if s.failNext {
-				s.failNext = false
-				fail = g.t("The archive is closed for the night. Your entry was not sent.", "档案馆今夜已闭馆，报名未送达。")
-			}
-			// The password is never logged, not even its length.
-			log(fmt.Sprintf("submitted %q, debut %s, roles %q", s.name, s.debut.Format("2006-01-02"), s.tags))
-			go func() {
-				time.Sleep(formSubmitDelay)
-				s.done <- fail
-				c.Invalidate()
-			}()
-		}
 	})
-	r.Element.FillWidth()
 }
 
-func (g *gallery) formFields(c *ui.Context, f *input.FormScope, log func(string)) {
-	s := &g.cForm
-	input.FormItem(c, f, "name", &s.name, input.FormItemOptions[string]{Label: g.t("Stage name", "艺名"), Required: true,
-		Description: g.t("Checked against the archive; “Oblivionis” is taken.", "将与档案核对；“Oblivionis”已被占用。"),
+func (g *gallery) formEdit(log func(string)) {
+	d, c := &g.cForm, ui.Current()
+	st := d.st
+	input.Switch(d.failNext, g.t("The server rejects the next submit", "服务器拒绝下一次提交"), input.SwitchOptions{}).
+		Disabled(st.Submitting).OnChange(func() { log(fmt.Sprintf("fail next submit %v", d.failNext.Peek())) })
+	refusal := g.t("The archive is closed for the night. Your entry was not sent.", "档案馆今夜已闭馆，报名未送达。")
+	submit := func() {
+		fail := ""
+		if d.failNext.Peek() {
+			d.failNext.Set(false)
+			fail = refusal
+		}
+		// The password is never logged, not even its length.
+		log(fmt.Sprintf("submitted %q, debut %s, roles %q", d.name.Peek(), d.debut.Peek().Format("2006-01-02"), d.tags.Peek()))
+		go func() {
+			time.Sleep(formSubmitDelay)
+			c.Post(func() {
+				st.EndSubmit("")
+				d.failure = fail
+				if fail != "" {
+					d.phase.Set(formFailed)
+				} else {
+					d.phase.Set(formSucceeded)
+				}
+				log(fmt.Sprintf("server answered, error %q", fail))
+			})
+		}()
+	}
+	label, send := g.t("Submitting…", "正在提交…"), g.t("Submit entry", "提交报名")
+	feedback.LoadingOverlay(st.Submitting, feedback.LoadingOverlayOptions{Label: label}, func() {
+		input.Form(st, submit, input.FormOptions{Horizontal: true, SubmitLabel: func() string { return send },
+			OnReset: func() { log("reset to initial values") }}, func(f *input.FormScope) {
+			g.formFields(f, log)
+		}).Style(s.Width(s.Fill))
+	}).Style(s.Width(s.Fill))
+}
+
+func (g *gallery) formFields(f *input.FormScope, log func(string)) {
+	d, c := &g.cForm, ui.Current()
+	st := d.st
+	taken := g.t("That name is taken.", "该名称已被占用。")
+	short, weak := g.t("Use at least 2 characters.", "至少 2 个字符。"), g.t("Use at least 8 characters.", "至少 8 个字符。")
+	agree := g.t("Accept the terms to continue.", "请先同意条款。")
+	input.FormItem(f, "name", d.name, input.FormItemOptions[string]{Label: g.t("Stage name", "艺名"), Required: true,
+		Description: compositeText(g.t("Checked against the archive; “Oblivionis” is taken.", "将与档案核对；“Oblivionis”已被占用。")),
 		Validate: func(v string) string {
 			if len([]rune(strings.TrimSpace(v))) < 2 {
-				return g.t("Use at least 2 characters.", "至少 2 个字符。")
+				return short
 			}
 			return ""
 		},
@@ -131,80 +138,74 @@ func (g *gallery) formFields(c *ui.Context, f *input.FormScope, log func(string)
 				msg := ""
 				for _, t := range formTaken {
 					if strings.EqualFold(strings.TrimSpace(v), t) {
-						msg = g.t("That name is taken.", "该名称已被占用。")
+						msg = taken
 					}
 				}
-				s.checks <- formAsync{version, msg}
-				c.Invalidate()
+				c.Post(func() {
+					log(fmt.Sprintf("name check v%d: %q, kept %v", version, msg, st.Resolve("name", version, msg)))
+				})
 			}()
 		}}, func() ui.Element {
-		return input.TextInput(c, &s.name, input.TextInputOptions{}).Input
+		_, in := input.TextInput(d.name, input.TextInputOptions{})
+		return in
 	})
-	input.FormItem(c, f, "password", &s.password, input.FormItemOptions[string]{Label: g.t("Password", "密码"), Required: true,
+	input.FormItem(f, "password", d.password, input.FormItemOptions[string]{Label: g.t("Password", "密码"), Required: true,
 		Validate: func(v string) string {
 			if len([]rune(v)) < 8 {
-				return g.t("Use at least 8 characters.", "至少 8 个字符。")
+				return weak
 			}
 			return ""
 		}}, func() ui.Element {
-		r := input.PasswordInput(c, &s.password, input.PasswordInputOptions{})
-		if r.Submitted() {
-			s.st.Submit()
-		}
-		return r.Input
+		_, in := input.PasswordInput(d.password, input.PasswordInputOptions{OnSubmit: st.Submit})
+		return in
 	})
-	input.FormItem(c, f, "debut", &s.debut, input.FormItemOptions[core.Date]{Label: g.t("Debut date", "首演日期"), Required: true}, func() ui.Element {
-		r := datetime.DatePicker(c, &s.debut, datetime.DatePickerOptions{Clearable: true})
-		if r.Changed() {
-			log("debut " + s.debut.Format("2006-01-02"))
-		}
-		return r.Input
+	input.FormItem(f, "debut", d.debut, input.FormItemOptions[core.Date]{Label: g.t("Debut date", "首演日期"), Required: true}, func() ui.Element {
+		root, in := datetime.DatePicker(d.debut, datetime.DatePickerOptions{Clearable: true})
+		root.OnChange(func() { log("debut " + d.debut.Peek().Format("2006-01-02")) })
+		return in
 	})
-	input.FormItem(c, f, "roles", &s.tags, input.FormItemOptions[[]string]{Label: g.t("Roles", "担当"), Required: true,
-		Description: g.t("Up to 4; press Enter after each.", "最多 4 个；每个后按 Enter。")}, func() ui.Element {
-		r := input.TagsInput(c, &s.tags, input.TagsInputOptions{Max: 4, Invalid: s.st.Error("roles") != "", Placeholder: g.t("keyboard, bass…", "键盘、贝斯…")})
-		if r.Changed() {
-			log(fmt.Sprintf("roles %q", s.tags))
-		}
-		return r.Input
+	input.FormItem(f, "roles", d.tags, input.FormItemOptions[[]string]{Label: g.t("Roles", "担当"), Required: true,
+		Description: compositeText(g.t("Up to 4; press Enter after each.", "最多 4 个；每个后按 Enter。"))}, func() ui.Element {
+		root, in := input.TagsInput(d.tags, input.TagsInputOptions{Max: 4, Invalid: func() bool { return st.Error("roles") != "" },
+			Placeholder: g.t("keyboard, bass…", "键盘、贝斯…")})
+		root.OnChange(func() { log(fmt.Sprintf("roles %q", d.tags.Peek())) })
+		return in
 	})
-	input.FormItem(c, f, "terms", &s.terms, input.FormItemOptions[bool]{Label: g.t("Terms", "条款"),
+	input.FormItem(f, "terms", d.terms, input.FormItemOptions[bool]{Label: g.t("Terms", "条款"),
 		Validate: func(v bool) string {
 			if !v {
-				return g.t("Accept the terms to continue.", "请先同意条款。")
+				return agree
 			}
 			return ""
 		}}, func() ui.Element {
-		e := input.Checkbox(c, &s.terms, g.t("I accept the covenant of the masquerade", "我接受假面舞会的盟约"), input.CheckboxOptions{})
-		if e.Changed() {
-			log(fmt.Sprintf("terms %v", s.terms))
-		}
-		return e
+		el := input.Checkbox(d.terms, g.t("I accept the covenant of the masquerade", "我接受假面舞会的盟约"), input.CheckboxOptions{})
+		el.OnChange(func() { log(fmt.Sprintf("terms %v", d.terms.Peek())) })
+		return el
 	})
 }
 
-func (g *gallery) formSuccess(c *ui.Context, log func(string)) {
-	s := &g.cForm
-	r := feedback.Result(c, feedback.ResultOptions{Kind: feedback.ResultSuccess, Title: g.t("Entry received", "报名已收到"),
-		Description: fmt.Sprintf(g.t("%s, your debut on %s is on the ledger.", "%s，你在 %s 的首演已登记。"), s.name, s.debut.Format("2006-01-02")),
-		Actions:     []string{g.t("New entry", "新的报名")}})
-	if r.Action == 0 {
-		*s = newFormSubmitDemo()
-		log("new entry")
-	}
+func (g *gallery) formSuccess(log func(string)) {
+	d := &g.cForm
+	feedback.Result(feedback.ResultOptions{Kind: feedback.ResultSuccess, Title: g.t("Entry received", "报名已收到"),
+		Description: fmt.Sprintf(g.t("%s, your debut on %s is on the ledger.", "%s，你在 %s 的首演已登记。"), d.name.Peek(), d.debut.Peek().Format("2006-01-02")),
+		Actions:     []feedback.ResultAction{{ID: "new", Label: g.t("New entry", "新的报名")}},
+		OnAction: func(string) {
+			d.reset()
+			log("new entry")
+		}})
 }
 
-func (g *gallery) formFailure(c *ui.Context, log func(string)) {
-	s := &g.cForm
-	r := feedback.Result(c, feedback.ResultOptions{Kind: feedback.ResultFailure, Title: g.t("Entry not sent", "报名未送达"), Description: s.failure,
-		Actions: []string{g.t("Retry", "重试"), g.t("Back to the form", "返回表单")}})
-	switch r.Action {
-	case 0:
-		s.phase = formEditing
-		s.st.Submit()
-		log("retry")
-	case 1:
-		s.phase = formEditing
-		log("back to the form")
-	}
+func (g *gallery) formFailure(log func(string)) {
+	d := &g.cForm
+	feedback.Result(feedback.ResultOptions{Kind: feedback.ResultFailure, Title: g.t("Entry not sent", "报名未送达"), Description: d.failure,
+		Actions: []feedback.ResultAction{{ID: "retry", Label: g.t("Retry", "重试")}, {ID: "back", Label: g.t("Back to the form", "返回表单")}},
+		OnAction: func(id string) {
+			if id == "retry" {
+				d.st.Submit()
+				log("retry")
+			} else {
+				log("back to the form")
+			}
+			d.phase.Set(formEditing)
+		}})
 }

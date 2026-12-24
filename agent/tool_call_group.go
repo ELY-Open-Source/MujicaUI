@@ -1,11 +1,10 @@
-//go:build mujica_old
-
 package agent
 
 import (
 	"fmt"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -21,53 +20,77 @@ type ToolCallGroupOptions struct {
 }
 
 // ToolCallGroup folds tool calls under a count, time, failures summary.
-func ToolCallGroup(c *ui.Context, open *bool, calls []ToolCall, opts ToolCallGroupOptions) core.ChoiceResult {
+func ToolCallGroup[V ui.ListValue[ToolCall]](open *ui.Signal[bool], calls V, opts ToolCallGroupOptions) ui.Element {
 	if open == nil {
 		panic("mujica: ToolCallGroup needs open")
 	}
-	seen := make(map[string]bool, len(calls))
-	var total time.Duration
-	failed, running := 0, false
-	for _, call := range calls {
-		if call.ID == "" || seen[call.ID] {
-			panic(fmt.Sprintf("mujica: ToolCallGroup call IDs must be unique and set, got %q", call.ID))
-		}
-		seen[call.ID] = true
-		total += call.Duration
-		failed += agentB2I(call.State == AgentFailed)
-		running = running || call.State == AgentRunning
+	read := core.List[ToolCall](calls)
+	if read == nil {
+		panic("mujica: ToolCallGroup requires non-nil calls")
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	title := opts.Title
-	if title == "" {
-		title = fmt.Sprintf(core.Msg(c, "tool_call_group.count"), len(calls))
-	}
-	state := AgentDone
-	switch {
-	case running:
-		state = AgentRunning
-	case failed > 0:
-		state = AgentFailed
-	}
-	summary := title + " · " + AgentDuration(total)
-	if failed > 0 {
-		summary += " · " + fmt.Sprintf(core.Msg(c, "tool_call_group.failed"), failed)
-	}
-	return data.Collapsible(c, open, data.CollapsibleOptions{Title: summary, Trigger: func() {
-		ui.Row(c).Gap(u * 2).AlignItems(ui.Center).Children(func() {
-			agentMark(c, state, 16, opts.Still)
-			ui.Text(c, title).FontWeight(600).SingleLine()
-			AgentCaption(c, AgentDuration(total))
-			if failed > 0 {
-				ui.Text(c, fmt.Sprintf(core.Msg(c, "tool_call_group.failed"), failed)).TextColor(k.Danger).
-					FontSize(core.FontSize(c, theme.CaptionSize+1)).SingleLine()
+	checked := ui.NewMemoFunc(func() []ToolCall {
+		v := read()
+		seen := make(map[string]bool, len(v))
+		for _, call := range v {
+			if call.ID == "" || seen[call.ID] {
+				panic(fmt.Sprintf("mujica: ToolCallGroup call IDs must be unique and set, got %q", call.ID))
 			}
+			seen[call.ID] = true
+		}
+		return v
+	}, nil)
+	ids, at := agentByID(checked.Get, func(call ToolCall) string { return call.ID })
+	k := core.Tokens()
+	u := core.Density().Unit()
+	countFormat, failedFormat := core.Msg("tool_call_group.count"), core.Msg("tool_call_group.failed")
+	title := func() string {
+		if opts.Title != "" {
+			return opts.Title
+		}
+		return fmt.Sprintf(countFormat, len(checked.Get()))
+	}
+	type totals struct {
+		time    time.Duration
+		failed  int
+		running bool
+	}
+	sum := ui.NewMemo(func() totals {
+		var t totals
+		for _, call := range checked.Get() {
+			t.time += call.Duration
+			t.failed += agentB2I(call.State == AgentFailed)
+			t.running = t.running || call.State == AgentRunning
+		}
+		return t
+	})
+	state := func() AgentState {
+		switch {
+		case sum.Get().running:
+			return AgentRunning
+		case sum.Get().failed > 0:
+			return AgentFailed
+		}
+		return AgentDone
+	}
+	summary := func() string {
+		text := title() + " · " + AgentDuration(sum.Get().time)
+		if n := sum.Get().failed; n > 0 {
+			text += " · " + fmt.Sprintf(failedFormat, n)
+		}
+		return text
+	}
+	return data.Collapsible(open, data.CollapsibleOptions{Title: summary, Trigger: func() {
+		ui.Row().Style(s.Gap(u*2), s.Align(s.Center)).Children(func() {
+			agentMark(state, 16, opts.Still)
+			ui.Text(title).Style(s.FontWeight(600), s.SingleLine(true))
+			AgentCaption(func() string { return AgentDuration(sum.Get().time) })
+			ui.Show(func() bool { return sum.Get().failed > 0 }, func() {
+				ui.Text(func() string { return fmt.Sprintf(failedFormat, sum.Get().failed) }).
+					Style(s.TextColor(k.Danger), s.FontSize(core.FontSize(theme.CaptionSize+1)), s.SingleLine(true))
+			})
 		})
 	}}, func() {
-		for _, call := range calls {
-			ui.Column(c.Key(call.ID)).Children(func() { ToolCallCard(c, call, ToolCallCardOptions{Still: opts.Still}) })
-		}
+		ui.For(ids, agentSame, func(id string) { ToolCallCard(at(id), ToolCallCardOptions{Still: opts.Still}) })
 	})
 }
 

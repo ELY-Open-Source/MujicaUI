@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package project
 
 import (
@@ -18,7 +16,7 @@ import (
 // snapshot compares view in both themes with testdata/snapshots/<os>/<name>-<mode>.png.
 func snapshot(t *testing.T, name string, w, h float32, view func()) {
 	t.Helper()
-	snaptest.Run(t, name, w, h, func() { core.Use(func() core.Settings { return core.Settings{} }, view) }, nil)
+	snaptest.Run(t, name, w, h, func() { core.Use(nil, view) }, nil)
 }
 
 func oct(day int) core.Date { return core.Date{Year: 2026, Month: time.October, Day: day} }
@@ -38,6 +36,19 @@ func datetimeNear(c color.RGBA, w s.Color) bool {
 		return int(b - a)
 	}
 	return d(c.R, w.R)+d(c.G, w.G)+d(c.B, w.B) < 60
+}
+
+// sig makes a signal of a slice or struct.
+func sig[T any](v T) *ui.Signal[T] { return ui.NewSignalFunc(v, nil) }
+
+func mustPanic(t *testing.T, fn func()) {
+	t.Helper()
+	defer func() {
+		if recover() == nil {
+			t.Fatal("expected panic")
+		}
+	}()
+	fn()
 }
 
 func calDrag(tt *ui.Tester, x0, y0, x1, y1 float32) {

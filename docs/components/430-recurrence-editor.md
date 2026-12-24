@@ -7,15 +7,16 @@
 ## 最小示例
 
 ```go
-rule := datetime.Recurrence{Unit: datetime.RepeatWeekly, Interval: 1, Weekdays: []time.Weekday{time.Monday}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := datetime.RecurrenceEditor(c, &rule, datetime.RecurrenceEditorOptions{Start: core.Date{Year: 2026, Month: time.October, Day: 5}})
-	if r.Changed() && r.Problem() == "" {
-		fmt.Println(datetime.RecurrenceSummary(c, rule))
-	}
+rule := ui.NewSignalFunc(datetime.Recurrence{Unit: datetime.RepeatWeekly, Interval: 1, Weekdays: []time.Weekday{time.Monday}}, nil)
+start := core.Date{Year: 2026, Month: time.October, Day: 5}
+view := func() {
+	opts := datetime.RecurrenceEditorOptions{Start: func() core.Date { return start }}
+	datetime.RecurrenceEditor(rule, opts).OnChange(func() {
+		if datetime.RecurrenceProblem(rule.Peek(), start) == "" {
+			fmt.Println(datetime.RecurrenceSummary(rule.Peek()))
+		}
+	})
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

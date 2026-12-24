@@ -8,11 +8,10 @@
 
 ```go
 levels := []float32{0.2, 0.6, 0.9, 0.4, 0.1}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	chat.VoiceWaveform(c, levels, chat.VoiceWaveformOptions{})
+view := func() {
+	chat.VoiceWaveform(levels, chat.VoiceWaveformOptions{})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

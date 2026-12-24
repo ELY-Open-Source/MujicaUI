@@ -8,11 +8,10 @@
 
 ```go
 spans := []devtools.WaterfallSpan{{ID: "root", Name: "GET /api", Service: "gateway", Duration: 200 * time.Millisecond}, {ID: "db", Parent: "root", Name: "Query", Service: "database", Start: 20 * time.Millisecond, Duration: 80 * time.Millisecond}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if devtools.TraceWaterfall(c, spans, devtools.TraceWaterfallOptions{}).Changed() {
-		fmt.Println("span selected")
-	}
+view := func() {
+	core.Use(nil, func() {
+		devtools.TraceWaterfall(spans, devtools.TraceWaterfallOptions{}).OnChange(func() { fmt.Println("span selected") })
+	})
 }
 ui.Render(view, 720, 480, 1)
 ```

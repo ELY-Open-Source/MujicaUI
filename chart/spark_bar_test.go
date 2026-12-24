@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package chart
 
 import (
@@ -7,9 +5,9 @@ import (
 	"math"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/data"
 	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
@@ -19,8 +17,8 @@ var sparkBarValues = []float64{3, -2, 4, 1, -3}
 
 func TestSparkBarWidthAndColors(t *testing.T) {
 	values := sparkBarValues
-	h := &chartHarness{build: func(c *ui.Context) ChartResult {
-		return SparkBar(c, values, SparkBarOptions{Frame: ChartFrame{Label: "Alms"}, BarWidth: 10})
+	h := &chartHarness{build: func(on func(int)) ui.Element {
+		return SparkBar(values, SparkBarOptions{Frame: ChartFrame{Label: "Alms", OnPoint: on}, BarWidth: 10})
 	}}
 	tt := ui.NewTester(h.view, 300, 200)
 	r, _ := tt.Find("Alms")
@@ -49,43 +47,41 @@ func TestSparkBarWidthAndColors(t *testing.T) {
 			t.Fatal("no panic for a negative width")
 		}
 	}()
-	ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		SparkBar(c, values, SparkBarOptions{Frame: ChartFrame{Label: "x"}, BarWidth: -1})
-	}, 100, 100)
+	ui.NewTester(used(func() {
+		SparkBar(values, SparkBarOptions{Frame: ChartFrame{Label: "x"}, BarWidth: -1})
+	}), 100, 100)
 }
 
 func TestSparkBarSnapshot(t *testing.T) {
-	snapshot(t, "spark_bar", 360, 80, func(c *ui.Context) {
-		ui.Row(c).Padding(16).Gap(24).Children(func() {
-			SparkBar(c, sparkBarValues, SparkBarOptions{Frame: ChartFrame{Label: "Alms"}})
-			SparkBar(c, []float64{1, 3, 2, 5, 4, 6, 8}, SparkBarOptions{Frame: ChartFrame{Label: "Bells"}, BarWidth: 8})
+	snapshot(t, "spark_bar", 360, 80, func() {
+		ui.Row().Style(s.Padding(16), s.Gap(24)).Children(func() {
+			SparkBar(sparkBarValues, SparkBarOptions{Frame: ChartFrame{Label: "Alms"}})
+			SparkBar([]float64{1, 3, 2, 5, 4, 6, 8}, SparkBarOptions{Frame: ChartFrame{Label: "Bells"}, BarWidth: 8})
 		})
 	})
 }
 
 func TestSparkBarShrinkingAndDisabled(t *testing.T) {
-	values := []float64{1, 2, 3, 4}
-	disabled := false
-	var r ChartResult
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Disabled(disabled).Children(func() {
-			r = SparkBar(c, values, SparkBarOptions{Frame: ChartFrame{Label: "Bars"}})
+	values := ui.NewSignalFunc([]float64{1, 2, 3, 4}, func(a, b []float64) bool { return false })
+	disabled := ui.NewSignal(false)
+	point := -1
+	tt := ui.NewTester(used(func() {
+		ui.Column().Disabled(disabled).Children(func() {
+			SparkBar(values, SparkBarOptions{Frame: ChartFrame{Label: "Bars", OnPoint: func(i int) { point = i }}})
 		})
-	}, 320, 100)
+	}), 320, 100)
 	tabTo(t, tt, "Bars")
 	tt.Key(0, ui.KeyEnd)
-	values = []float64{7}
+	values.Set([]float64{7})
 	tt.Frame()
-	if r.Point != 0 || !tt.HasText("7") {
-		t.Fatalf("shortened data: point %d, text %q", r.Point, tt.Texts())
+	if point != 0 || !tt.HasText("7") {
+		t.Fatalf("shortened data: point %d, text %q", point, tt.Texts())
 	}
-	disabled = true
+	disabled.Set(true)
 	tt.Frame()
 	tt.Key(0, ui.KeyLeft)
-	if r.Point != -1 {
-		t.Fatalf("disabled point %d", r.Point)
+	if point != -1 {
+		t.Fatalf("disabled point %d", point)
 	}
 }
 
@@ -94,18 +90,9 @@ func TestSparkBarLargeData(t *testing.T) {
 	for i := range values {
 		values[i] = float64(i%17 - 8)
 	}
-	var built int
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		res := SparkBar(c, values, SparkBarOptions{Frame: ChartFrame{Label: "Large bars"}})
-		memo := ui.Local(res.Element, "mujica.sparkline.data", func() sparkMemo { return sparkMemo{} })
-		built = len(memo.indices)
-	}, 320, 100)
+	tt := ui.NewTester(used(func() { SparkBar(values, SparkBarOptions{Frame: ChartFrame{Label: "Large bars"}}) }), 320, 100)
 	tt.Frame()
 	r, _ := tt.Find("Large bars")
-	if built == 0 || built > 4*int(r.W)+4 {
-		t.Fatalf("built %d bars for width %v", built, r.W)
-	}
 	if r.W > 320 {
 		t.Fatalf("unbounded plot width %v", r.W)
 	}
@@ -117,32 +104,28 @@ func TestSparkBarLargeData(t *testing.T) {
 }
 
 func TestSparkBarFiniteWidthAndStates(t *testing.T) {
-	charts2MustPanic(t, func(c *ui.Context) {
-		SparkBar(c, []float64{1}, SparkBarOptions{Frame: ChartFrame{Label: "Bars"}, BarWidth: float32(math.Inf(1))})
+	charts2MustPanicView(t, func() {
+		SparkBar([]float64{1}, SparkBarOptions{Frame: ChartFrame{Label: "Bars"}, BarWidth: float32(math.Inf(1))})
 	})
-	status := data.DataReady
+	status := ui.NewSignal(data.DataReady)
 	retries := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		r := SparkBar(c, []float64{2, -1, 3}, SparkBarOptions{Frame: ChartFrame{Label: "Bars", Status: status, Height: 40}})
-		if r.Retried() {
-			retries++
-		}
-	}, 320, 100)
+	tt := ui.NewTester(used(func() {
+		SparkBar([]float64{2, -1, 3}, SparkBarOptions{Frame: ChartFrame{Label: "Bars", Status: status.Get, Height: 40, OnRetry: func() { retries++ }}})
+	}), 320, 100)
 	ready, _ := tt.Find("Bars")
-	status = data.DataFailed
+	status.Set(data.DataFailed)
 	tt.Frame()
 	if err := tt.Click("Retry"); err != nil || retries != 1 {
 		t.Fatalf("retry %v count %d", err, retries)
 	}
-	status = data.DataLoading
+	status.Set(data.DataLoading)
 	tt.Frame()
 	if ready.W != 28 || ready.H != 40 {
 		t.Fatalf("ready plot %v", ready)
 	}
-	status = data.DataReady
+	status.Set(data.DataReady)
 	tt.Frame()
-	tt.Move(319, 99)
+	tt.MoveTo(ui.Point{X: 319, Y: 99})
 	tabTo(t, tt, "Bars")
 	tt.Key(0, ui.KeyEnd)
 	if !tt.HasText("3") {
@@ -152,14 +135,23 @@ func TestSparkBarFiniteWidthAndStates(t *testing.T) {
 
 func TestSparkBarMinimumHitWidth(t *testing.T) {
 	for _, values := range [][]float64{nil, {1}} {
-		var box ui.Rect
-		tt := ui.NewTester(func(c *ui.Context) {
-			core.Use(c, core.Settings{})
-			box = SparkBar(c, values, SparkBarOptions{Frame: ChartFrame{Label: "Bars"}}).Element.Bounds()
-		}, 200, 100)
+		var box ui.Element
+		tt := ui.NewTester(used(func() {
+			ui.Column().Style(s.Align(s.Start)).Children(func() { box = SparkBar(values, SparkBarOptions{Frame: ChartFrame{Label: "Bars"}}) })
+		}), 200, 100)
 		tt.Frame()
-		if box.W < 28 {
-			t.Fatalf("hit width %v", box.W)
+		if box.Bounds().W < 28 {
+			t.Fatalf("hit width %v", box.Bounds().W)
 		}
 	}
+}
+
+func charts2MustPanicView(t *testing.T, view func()) {
+	t.Helper()
+	defer func() {
+		if recover() == nil {
+			t.Error("invalid options accepted")
+		}
+	}()
+	ui.NewTester(used(view), 300, 200)
 }

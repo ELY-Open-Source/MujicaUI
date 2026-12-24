@@ -1,11 +1,10 @@
-//go:build mujica_old
-
 package main
 
 import (
 	"slices"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -19,10 +18,11 @@ func dataDemo(t *testing.T, id string) (*ui.Tester, *[]string) {
 		t.Fatalf("no page %s", id)
 	}
 	events := &[]string{}
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Scroll(c).Fill().Padding(24).Children(func() {
-			dataPages[i].Demo(c, func(s string) { *events = append(*events, s) })
+	tt := ui.NewTester(func() {
+		core.Use(nil, func() {
+			ui.Box().Style(s.Grow(1), s.Padding(24), s.Overflow(s.Scroll)).Children(func() {
+				dataPages[i].Demo(func(s string) { *events = append(*events, s) })
+			})
 		})
 	}, 900, 700)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})

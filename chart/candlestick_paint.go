@@ -1,11 +1,10 @@
-//go:build mujica_old
-
 package chart
 
 import (
 	"math"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -18,7 +17,7 @@ func (m *mktCore) paint(p *ui.Painter, r ui.Rect, active int) {
 	g := m.geom(r)
 	m.st.plot, m.st.ys = g.plot, g.ys
 	k := m.k
-	size := core.FontSize(m.c, theme.CaptionSize)
+	size := core.FontSize(theme.CaptionSize)
 	label := func(v float64) string {
 		if m.base != 0 {
 			return internal.FormatTick(v, g.step) + "%"
@@ -42,8 +41,8 @@ func (m *mktCore) paint(p *ui.Painter, r ui.Rect, active int) {
 		at = m.opts.Sync.cursorIndex(m.opts.SyncID, m.candles)
 	}
 	if at >= m.from && at < m.to {
-		x := internal.Snap(p, g.x(m, at))
-		y := internal.Snap(p, g.ys.Map(m.val(m.candles[at].Close)))
+		x := chartSnap(p, g.x(m, at))
+		y := chartSnap(p, g.ys.Map(m.val(m.candles[at].Close)))
 		p.Line(x, g.plot.Y, x, g.plot.Y+g.plot.H, 1, k.TextMuted)
 		p.Line(g.plot.X, y, g.plot.X+g.plot.W, y, 1, k.TextMuted.Alpha(0.6))
 		mktTag(p, g.plot.X+g.plot.W, y, label(m.val(m.candles[at].Close)), size, k.Text, k.Surface)
@@ -53,7 +52,7 @@ func (m *mktCore) paint(p *ui.Painter, r ui.Rect, active int) {
 // paintTimeAxis labels candles about 90 DIPs apart.
 func (m *mktCore) paintTimeAxis(p *ui.Painter, g mktGeom, size float32) {
 	every := max(1, int(math.Ceil(float64(90/g.band.Step()))))
-	layout := core.Msg(m.c, "candlestick_chart.daily_time")
+	layout := m.words.daily
 	if m.to-m.from > 1 && m.candles[m.from+1].Time.Sub(m.candles[m.from].Time) < 24*time.Hour {
 		layout = "15:04"
 	}
@@ -70,10 +69,10 @@ func (m *mktCore) paintTimeAxis(p *ui.Painter, g mktGeom, size float32) {
 func (m *mktCore) paintCandles(p *ui.Painter, g mktGeom) int {
 	k := m.k
 	w := max(1, g.band.Width())
-	if m.opts.Type == ChartLine || m.opts.Type == ChartArea {
+	if m.kind == ChartLine || m.kind == ChartArea {
 		var line, fill ui.Path
 		for i := m.from; i < m.to; i++ {
-			x, y := internal.Snap(p, g.x(m, i)), internal.Snap(p, g.ys.Map(m.val(m.candles[i].Close)))
+			x, y := chartSnap(p, g.x(m, i)), chartSnap(p, g.ys.Map(m.val(m.candles[i].Close)))
 			if i == m.from {
 				line.MoveTo(x, y)
 				fill.MoveTo(x, g.plot.Y+g.plot.H).LineTo(x, y)
@@ -82,8 +81,8 @@ func (m *mktCore) paintCandles(p *ui.Painter, g mktGeom) int {
 				fill.LineTo(x, y)
 			}
 		}
-		if m.opts.Type == ChartArea {
-			fill.LineTo(internal.Snap(p, g.x(m, m.to-1)), g.plot.Y+g.plot.H).Close()
+		if m.kind == ChartArea {
+			fill.LineTo(chartSnap(p, g.x(m, m.to-1)), g.plot.Y+g.plot.H).Close()
 			p.FillPath(&fill, k.AccentText.Alpha(0.18))
 		}
 		p.StrokePath(&line, 2, k.AccentText)
@@ -92,14 +91,14 @@ func (m *mktCore) paintCandles(p *ui.Painter, g mktGeom) int {
 	for i := m.from; i < m.to; i++ {
 		c := m.candles[i]
 		up := c.Close >= c.Open
-		col := core.TrendColor(m.c, 1)
+		col := m.words.up
 		if !up {
-			col = core.TrendColor(m.c, -1)
+			col = m.words.down
 		}
-		x := internal.Snap(p, g.x(m, i))
+		x := chartSnap(p, g.x(m, i))
 		yo, yc := g.ys.Map(m.val(c.Open)), g.ys.Map(m.val(c.Close))
 		yh, yl := g.ys.Map(m.val(c.High)), g.ys.Map(m.val(c.Low))
-		if m.opts.Type == ChartOHLC {
+		if m.kind == ChartOHLC {
 			p.Line(x, yh, x, yl, 1.5, col)
 			p.Line(x-w/2, yo, x, yo, 1.5, col)
 			p.Line(x, yc, x+w/2, yc, 1.5, col)
@@ -112,7 +111,7 @@ func (m *mktCore) paintCandles(p *ui.Painter, g mktGeom) int {
 		// Rises are hollow; falls are filled.
 		if up && w >= 3 {
 			p.Fill(body, k.Surface, 0)
-			p.Stroke(body, col, 0, 1)
+			p.Border(body, col, 1, 0)
 		} else {
 			p.Fill(body, col, 0)
 		}
@@ -121,7 +120,7 @@ func (m *mktCore) paintCandles(p *ui.Painter, g mktGeom) int {
 }
 
 // mktPaintLine draws visible values with distinct series markers.
-func mktPaintLine(p *ui.Painter, g mktGeom, m *mktCore, values []float64, col ui.Color, shape int) {
+func mktPaintLine(p *ui.Painter, g mktGeom, m *mktCore, values []float64, col s.Color, shape int) {
 	var path ui.Path
 	open := false
 	for i := m.from; i < m.to; i++ {
@@ -130,7 +129,7 @@ func mktPaintLine(p *ui.Painter, g mktGeom, m *mktCore, values []float64, col ui
 			open = false
 			continue
 		}
-		x, y := internal.Snap(p, g.x(m, i)), internal.Snap(p, g.ys.Map(v))
+		x, y := chartSnap(p, g.x(m, i)), chartSnap(p, g.ys.Map(v))
 		if open {
 			path.LineTo(x, y)
 		} else {
@@ -145,13 +144,4 @@ func mktPaintLine(p *ui.Painter, g mktGeom, m *mktCore, values []float64, col ui
 			internal.Marker(p, shape, g.x(m, i), g.ys.Map(v), 6, col)
 		}
 	}
-}
-
-// mktTag centers a price label on the right edge.
-func mktTag(p *ui.Painter, right, y float32, s string, size float32, fg, bg ui.Color) {
-	w, h := p.MeasureText(0, ui.Span{Text: s, Size: size})
-	b := ui.Rect{X: right - w - 8, Y: y - h/2 - 2, W: w + 8, H: h + 4}
-	p.Fill(b, bg, theme.ControlRadius)
-	p.Stroke(b, fg, theme.ControlRadius, 1)
-	p.Text(b.X+4, b.Y+2, s, size, fg)
 }

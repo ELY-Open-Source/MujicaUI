@@ -9,14 +9,15 @@
 ## 最小示例
 
 ```go
-leverage := 5.0
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if finance.LeverageSlider(c, &leverage, finance.LeverageSliderOptions{Warning: 10, Danger: 50}).Changed() {
-		fmt.Println("leverage", leverage)
-	}
+leverage := ui.NewSignal(5.0)
+view := func() {
+	core.Use(nil, func() {
+		finance.LeverageSlider(leverage, finance.LeverageSliderOptions{Warning: 10, Danger: 50}).OnChange(func() {
+			fmt.Println("leverage", leverage.Peek())
+		})
+	})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(view, 960, 440, 1)
 ```
 
 ## 参数

@@ -7,14 +7,17 @@
 ## 最小示例
 
 ```go
-var path []string
-root := chart.ChartNode{Name: "Abbey", Children: []chart.ChartNode{
-	{Name: "Library", Children: []chart.ChartNode{{Name: "Psalters", Value: 30}, {Name: "Maps", Value: 10}}},
-	{Name: "Kitchen", Value: 25},
-}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	chart.Sunburst(c, &path, root, chart.SunburstOptions{Frame: chart.ChartFrame{Label: "Rooms"}})
+path := ui.NewSignalFunc([]string(nil), nil)
+root := func() chart.ChartNode {
+	return chart.ChartNode{Name: "Abbey", Children: []chart.ChartNode{
+		{Name: "Library", Children: []chart.ChartNode{{Name: "Psalters", Value: 30}, {Name: "Maps", Value: 10}}},
+		{Name: "Kitchen", Value: 25},
+	}}
+}
+view := func() {
+	core.Use(nil, func() {
+		chart.Sunburst(path, root, chart.SunburstOptions{Frame: chart.ChartFrame{Label: "Rooms"}})
+	})
 }
 ui.Render(view, 400, 300, 1)
 ```

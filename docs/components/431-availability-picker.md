@@ -8,14 +8,10 @@
 
 ```go
 days := []core.Date{{Year: 2026, Month: time.October, Day: 12}, {Year: 2026, Month: time.October, Day: 13}}
-mine := [][]bool{make([]bool, 18), make([]bool, 18)}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if datetime.AvailabilityPicker(c, &mine, datetime.AvailabilityPickerOptions{Days: days}).Changed() {
-		fmt.Println("availability changed")
-	}
+mine := ui.NewSignalFunc([][]bool{make([]bool, 18), make([]bool, 18)}, nil)
+view := func() {
+	datetime.AvailabilityPicker(mine, datetime.AvailabilityPickerOptions{Days: days}).OnChange(func() { fmt.Println("availability changed") })
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

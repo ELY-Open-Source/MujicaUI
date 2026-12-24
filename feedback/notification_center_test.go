@@ -1,13 +1,10 @@
-//go:build mujica_old
-
 package feedback
 
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 func sampleNotifications() []Notification {
@@ -18,48 +15,50 @@ func sampleNotifications() []Notification {
 	}
 }
 
-func notificationTester(items *[]Notification, last *NotificationCenterResult) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Height(560).Children(func() {
-			r := NotificationCenter(c, items, NotificationCenterOptions{})
-			r.Element = ui.Element{}
-			if r != (NotificationCenterResult{}) {
-				*last = r
-			}
+type notificationLog struct {
+	Opened, Action, Toggled, Removed string
+	MarkedAllRead, ClearedAll        bool
+	changes                          int
+}
+
+func notificationTester(t *testing.T) (*ui.Tester, *ui.Signal[[]Notification], *notificationLog) {
+	t.Helper()
+	items := ui.NewSignalFunc(sampleNotifications(), nil)
+	last := &notificationLog{}
+	tt := motionFrames(t, func() {
+		ui.Column().Style(s.Height(560)).Children(func() {
+			NotificationCenter(items, NotificationCenterOptions{
+				OnOpen:        func(id string) { last.Opened = id },
+				OnAction:      func(id string) { last.Action = id },
+				OnToggle:      func(id string) { last.Toggled = id },
+				OnRemove:      func(id string) { last.Removed = id },
+				OnMarkAllRead: func() { last.MarkedAllRead = true },
+				OnClearAll:    func() { last.ClearedAll = true },
+			}).OnChange(func() { last.changes++ })
 		})
 	}, 640, 600)
+	return tt, items, last
 }
 
 func TestNotificationCenterReadAndAction(t *testing.T) {
-	items := sampleNotifications()
-	var last NotificationCenterResult
-	tt := notificationTester(&items, &last)
+	tt, items, last := notificationTester(t)
 	if !tt.HasText("2 unread") {
 		t.Fatalf("texts %q", tt.Texts())
 	}
-	if err := tt.Click("Unread: Invite accepted"); err != nil {
-		t.Fatal(err)
+	click(t, tt, "Unread: Invite accepted")
+	if !items.Peek()[1].Read || last.Opened != "b" || last.changes != 1 || !tt.HasText("1 unread") {
+		t.Fatalf("open: %+v %+v", items.Peek()[1], last)
 	}
-	if !items[1].Read || last.Opened != "b" || !tt.HasText("1 unread") {
-		t.Fatalf("open: %+v %+v", items[1], last)
+	click(t, tt, "View log")
+	if last.Action != "a" || items.Peek()[0].Read || last.changes != 1 {
+		t.Fatalf("action: %+v %+v", last, items.Peek()[0])
 	}
-	if err := tt.Click("View log"); err != nil {
-		t.Fatal(err)
+	click(t, tt, "Mark unread")
+	if items.Peek()[1].Read || last.Toggled != "b" {
+		t.Fatalf("toggle: %+v %+v", items.Peek()[1], last)
 	}
-	if last.Action != "a" || items[0].Read {
-		t.Fatalf("action: %+v %+v", last, items[0])
-	}
-	if err := tt.Click("Mark unread"); err != nil {
-		t.Fatal(err)
-	}
-	if items[1].Read || last.Toggled != "b" {
-		t.Fatalf("toggle: %+v %+v", items[1], last)
-	}
-	if err := tt.Click("Mark all read"); err != nil {
-		t.Fatal(err)
-	}
-	for _, n := range items {
+	click(t, tt, "Mark all read")
+	for _, n := range items.Peek() {
 		if !n.Read {
 			t.Fatalf("mark all: %+v", n)
 		}
@@ -69,28 +68,31 @@ func TestNotificationCenterReadAndAction(t *testing.T) {
 	}
 }
 
+func TestNotificationCenterFollowsSet(t *testing.T) {
+	tt, items, last := notificationTester(t)
+	next := sampleNotifications()
+	next[0].Title, next[0].Read = "Build fixed", true
+	items.Set(next)
+	tt.Frame()
+	if !tt.HasText("Build fixed") || !tt.HasText("1 unread") || tt.HasText("Build failed") || last.changes != 0 {
+		t.Fatalf("app's set: %q %d", tt.Texts(), last.changes)
+	}
+}
+
 func TestNotificationCenterRemoveAndClear(t *testing.T) {
-	items := sampleNotifications()
-	var last NotificationCenterResult
-	tt := notificationTester(&items, &last)
-	if err := tt.Click("Clear"); err != nil {
-		t.Fatal(err)
+	tt, items, last := notificationTester(t)
+	click(t, tt, "Clear")
+	if len(items.Peek()) != 2 || items.Peek()[0].ID != "b" || last.Removed != "a" {
+		t.Fatalf("remove: %+v %+v", items.Peek(), last)
 	}
-	if len(items) != 2 || items[0].ID != "b" || last.Removed != "a" {
-		t.Fatalf("remove: %+v %+v", items, last)
-	}
-	if err := tt.Click("Clear all"); err != nil {
-		t.Fatal(err)
-	}
-	if len(items) != 0 || !last.ClearedAll || !tt.HasText("You're all caught up") {
-		t.Fatalf("clear all: %+v %q", items, tt.Texts())
+	click(t, tt, "Clear all")
+	if len(items.Peek()) != 0 || !last.ClearedAll || !tt.HasText("You're all caught up") {
+		t.Fatalf("clear all: %+v %q", items.Peek(), tt.Texts())
 	}
 }
 
 func TestNotificationCenterKeyboard(t *testing.T) {
-	items := sampleNotifications()
-	var last NotificationCenterResult
-	tt := notificationTester(&items, &last)
+	tt, items, last := notificationTester(t)
 	tt.Key(0, ui.KeyTab) // Mark all read
 	tt.Key(0, ui.KeyTab) // Clear all
 	tt.Key(0, ui.KeyTab) // first notification
@@ -98,12 +100,12 @@ func TestNotificationCenterKeyboard(t *testing.T) {
 		t.Fatal("Tab did not enter the list")
 	}
 	tt.Key(0, ui.KeyEnter)
-	if !items[0].Read || last.Opened != "a" {
-		t.Fatalf("Enter: %+v", items[0])
+	if !items.Peek()[0].Read || last.Opened != "a" {
+		t.Fatalf("Enter: %+v", items.Peek()[0])
 	}
 	tt.Key(0, ui.KeyDelete)
-	if len(items) != 2 || items[0].ID != "b" {
-		t.Fatalf("Delete: %+v", items)
+	if len(items.Peek()) != 2 || items.Peek()[0].ID != "b" {
+		t.Fatalf("Delete: %+v", items.Peek())
 	}
 	tt.Key(0, ui.KeyTab)
 	if tt.Focused("Unread: Invite accepted") {
@@ -117,18 +119,15 @@ func TestNotificationCenterPanicsOnRepeatedID(t *testing.T) {
 			t.Fatal("no panic")
 		}
 	}()
-	items := []Notification{{ID: "x"}, {ID: "x"}}
-	ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		NotificationCenter(c, &items, NotificationCenterOptions{})
-	}, 300, 200)
+	items := ui.NewSignalFunc([]Notification{{ID: "x"}, {ID: "x"}}, nil)
+	ui.Render(used(func() { NotificationCenter(items, NotificationCenterOptions{}) }), 300, 200, 1)
 }
 
 func TestNotificationCenterSnapshot(t *testing.T) {
-	items := sampleNotifications()
-	snapshot(t, "notification_center", 520, 400, func(c *ui.Context) {
-		ui.Column(c).Padding(16).Height(400).Children(func() {
-			NotificationCenter(c, &items, NotificationCenterOptions{})
+	items := ui.NewSignalFunc(sampleNotifications(), nil)
+	snapshot(t, "notification_center", 520, 400, func() {
+		ui.Column().Style(s.Padding(16), s.Height(400)).Children(func() {
+			NotificationCenter(items, NotificationCenterOptions{})
 		})
 	})
 }

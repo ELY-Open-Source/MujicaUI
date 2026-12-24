@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package chart
 
 import (
@@ -8,11 +6,11 @@ import (
 	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/icons"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
@@ -63,48 +61,50 @@ func chartDescend(root ChartNode, path []string) ChartNode {
 	return n
 }
 
-// chartPath shows Back and the breadcrumb; reports a move up.
-func chartPath(c *ui.Context, root string, path *[]string, disabled bool) bool {
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	moved := false
-	ui.Row(c).Gap(u).AlignItems(ui.Center).Wrap().Children(func() {
-		back := core.IconAction(c, icons.Must("chevron-left"), core.Msg(c, "chart.back")).Disabled(disabled || len(*path) == 0)
-		if back.Clicked() && !back.IsDisabled() {
-			*path, moved = (*path)[:len(*path)-1], true
-		}
-		names := append([]string{root}, *path...)
-		for i, name := range names {
-			if i > 0 {
-				ui.Text(c, "›").TextColor(k.TextMuted)
-			}
-			if i == len(names)-1 {
-				ui.Text(c, name).FontWeight(600).SingleLine()
-				continue
-			}
-			crumb := ui.ButtonBase(c).MinHeight(theme.MinHitSize).Padding(0, u).Radius(theme.ControlRadius).Disabled(disabled).TextColor(k.AccentText)
-			internal.Ring(crumb, k.Focus, theme.ControlRadius)
-			crumb.Children(func() { ui.Text(c, name).Underline().SingleLine() })
-			if crumb.Clicked() && !crumb.IsDisabled() {
-				*path, moved = slices.Clone((*path)[:i]), true
-			}
-		}
-	})
-	if moved {
-		slog.Debug("mujica: chart path", "path", strings.Join(*path, "/"))
+// chartPath shows Back and the breadcrumb; moved runs after a move up.
+func chartPath(root func() string, path *ui.Signal[[]string], moved func()) {
+	k, u := core.Tokens(), core.Density().Unit()
+	back := core.Msg("chart.back")
+	up := func(to []string) {
+		path.Set(to)
+		slog.Debug("mujica: chart path", "path", strings.Join(to, "/"))
+		moved()
 	}
-	return moved
+	ui.Row().Style(s.Gap(u), s.Align(s.Center), s.Wrap(true)).Children(func() {
+		core.IconAction(icons.Must("chevron-left"), back, func() {
+			if at := path.Peek(); len(at) > 0 {
+				up(slices.Clone(at[:len(at)-1]))
+			}
+		}).Disabled(func() bool { return len(path.Get()) == 0 })
+		names := func() []string { return append([]string{root()}, path.Get()...) }
+		ui.DynamicOn(func() string { return strings.Join(names(), "\x00") }, func(string) {
+			all := ui.Untrack(names)
+			for i, name := range all {
+				if i > 0 {
+					ui.Text("›").Style(s.TextColor(k.TextMuted))
+				}
+				if i == len(all)-1 {
+					ui.Text(name).Style(s.FontWeight(600), s.SingleLine(true))
+					continue
+				}
+				crumb := ui.ButtonBase().Style(s.MinHeight(theme.MinHitSize), s.Padding(0, u), s.Radius(theme.ControlRadius), s.TextColor(k.AccentText))
+				crumb.OnClick(func() { up(slices.Clone(all[1 : i+1])) }).Children(func() {
+					ui.Text(name).Style(s.Underline(true), s.SingleLine(true))
+				})
+			}
+		})
+	})
 }
 
-// chartFit shortens s with an ellipsis to fit w.
-func chartFit(p *ui.Painter, s string, w, size float32) string {
-	r := []rune(s)
+// chartFit shortens str with an ellipsis to fit w.
+func chartFit(p *ui.Painter, str string, w, size float32) string {
+	r := []rune(str)
 	for len(r) > 0 {
 		t := string(r)
-		if len(r) < len([]rune(s)) {
+		if len(r) < len([]rune(str)) {
 			t += "…"
 		}
-		if tw, _ := p.MeasureText(0, ui.Span{Text: t, Size: size}); tw <= w {
+		if p.ShapeText(t, s.FontSize(size), 0).Width <= w {
 			return t
 		}
 		r = r[:len(r)-1]

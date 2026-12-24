@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package diagram
 
 import (
@@ -8,6 +6,7 @@ import (
 	"log/slog"
 
 	pele "github.com/Broderick-Westrope/pele-go"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -28,62 +27,103 @@ type inputs struct {
 	size   float32
 }
 
-// drawn is a scene, or its error, and their inputs.
+// drawn is a scene, or its error, and its source's length.
 type drawn struct {
-	in  inputs
-	sc  *scene
-	err error
+	bytes int
+	sc    *scene
+	err   error
 }
 
 // Mermaid draws Mermaid source in the window's colors, shrunk to fit.
-func Mermaid(c *ui.Context, source string, opts MermaidOptions) ui.Element {
-	in := inputs{source: source, pal: tokens(core.Tokens(c)), size: core.FontSize(c, theme.BodySize)}
-	root := ui.Column(c).FillWidth()
-	d := ui.Local(root, "mermaid.drawn", func() drawn { return drawn{} })
-	if d.in != in {
-		*d = drawn{in: in}
-		d.sc, d.err = render(source, in.pal, in.size, "")
-		report(d, len(source))
+func Mermaid[S ui.StringValue](source S, opts MermaidOptions) ui.Element {
+	if core.IsNil(source) {
+		if opts.Label != "" {
+			panic(fmt.Sprintf("mujica: Mermaid %q requires non-nil source", opts.Label))
+		}
+		panic("mujica: Mermaid requires non-nil source")
 	}
+	read, size := core.Str(source), core.FontSize(theme.BodySize)
+	in := ui.NewMemo(func() inputs { return inputs{source: read(), pal: tokens(core.Resolved()), size: size} })
+	made := ui.NewMemoFunc(func() drawn {
+		v := in.Get()
+		sc, err := render(v.source, v.pal, v.size, "")
+		return drawn{len(v.source), sc, err}
+	}, nil)
+	ui.Effect(func() { report(made.Get()) })
+	root := ui.Column().Style(s.Width(s.Fill))
 	return root.Children(func() {
-		if d.err != nil {
-			failed(c, d.err)
-			return
+		ui.Show(func() bool { return made.Get().err == nil },
+			func() { drawing(made, opts.Label) },
+			func() { failed(made) })
+	})
+}
+
+// picture shows the scene, which a leaving branch keeps.
+func drawing(made *ui.Memo[drawn], label string) {
+	fallback := core.Msg("mermaid.label")
+	last := &scene{}
+	shown := func() *scene {
+		if sc := made.Get().sc; sc != nil {
+			last = sc
 		}
-		sc := d.sc
-		label := opts.Label
-		if label == "" {
-			label = sc.title
+		return last
+	}
+	name := func() string {
+		if label != "" {
+			return label
 		}
-		if label == "" {
-			label = core.Msg(c, "mermaid.label")
+		if title := shown().title; title != "" {
+			return title
 		}
-		ui.Box(c).FillWidth().MaxWidth(sc.w).AspectRatio(sc.w / sc.h).Role(ui.RoleImage).Label(label).
-			Draw(func(p *ui.Painter, r ui.Rect) { p.Clip(r, 0, func() { sc.paint(p, r) }) })
+		return fallback
+	}
+	box := ui.Box().Style(s.Width(s.Fill), s.MaxWidth(func() float32 { return shown().w }),
+		s.AspectRatio(func() float32 {
+			if sc := shown(); sc.h > 0 {
+				return sc.w / sc.h
+			}
+			return 0
+		})).Role(ui.RoleImage).Label(name)
+	box.Draw(func(p *ui.Painter, r ui.Rect) {
+		if sc := made.Peek().sc; sc != nil {
+			p.Clip(r, 0, func() { sc.paint(p, r) })
+		}
+	})
+	ui.Effect(func() {
+		made.Get()
+		box.Repaint()
 	})
 }
 
 // report logs one render, never the source.
-func report(d *drawn, bytes int) {
+func report(d drawn) {
 	var pe *pele.Error
 	switch {
 	case d.err == nil:
-		slog.Debug("mujica: mermaid drew", "bytes", bytes, "runs", len(d.sc.runs), "width", d.sc.w, "height", d.sc.h)
+		slog.Debug("mujica: mermaid drew", "bytes", d.bytes, "runs", len(d.sc.runs), "width", d.sc.w, "height", d.sc.h)
 	case errors.As(d.err, &pe):
-		slog.Debug("mujica: mermaid failed", "bytes", bytes, "code", pe.Code, "line", pe.Line, "column", pe.Column)
+		slog.Debug("mujica: mermaid failed", "bytes", d.bytes, "code", pe.Code, "line", pe.Line, "column", pe.Column)
 	default:
-		slog.Debug("mujica: mermaid failed", "bytes", bytes, "code", "walk")
+		slog.Debug("mujica: mermaid failed", "bytes", d.bytes, "code", "walk")
 	}
 }
 
 // failed shows the error; Pele's gets its line and column.
-func failed(c *ui.Context, err error) {
-	body := err.Error()
-	var pe *pele.Error
-	if errors.As(err, &pe) && pe.Line > 0 {
-		body = fmt.Sprintf("%d:%d %s", pe.Line, pe.Column, body)
+func failed(made *ui.Memo[drawn]) {
+	said := ""
+	body := func() string {
+		err := made.Get().err
+		if err == nil {
+			return said
+		}
+		said = err.Error()
+		var pe *pele.Error
+		if errors.As(err, &pe) && pe.Line > 0 {
+			said = fmt.Sprintf("%d:%d %s", pe.Line, pe.Column, said)
+		}
+		return said
 	}
-	feedback.Alert(c, nil, body, feedback.AlertOptions{Severity: core.SeverityError, Title: core.Msg(c, "mermaid.failed")})
+	feedback.Alert(nil, body, feedback.AlertOptions{Severity: core.SeverityError, Title: core.Msg("mermaid.failed")})
 }
 
 // halo is where an outlined text's stroke is stamped.
@@ -94,15 +134,15 @@ func (sc *scene) paint(p *ui.Painter, r ui.Rect) {
 	k := r.W / sc.w
 	view := ui.Scaling(k, k).Then(ui.Translation(r.X, r.Y))
 	for _, run := range sc.runs {
-		p.Transform(run.t.Then(view), 0, 0, func() {
+		p.Transform(run.t.Then(view), func() {
 			for _, m := range run.marks {
 				switch {
 				case m.text != nil && m.halo > 0:
 					for _, at := range halo {
-						p.TextLayout(m.text, m.x+at[0]*m.halo, m.y+at[1]*m.halo, m.fill)
+						p.TextSpans(m.text, m.spans, m.x+at[0]*m.halo, m.y+at[1]*m.halo, m.fill)
 					}
 				case m.text != nil:
-					p.TextLayout(m.text, m.x, m.y, m.fill)
+					p.TextSpans(m.text, m.spans, m.x, m.y, m.fill)
 				default:
 					if m.fill.A > 0 {
 						p.FillPath(m.path, m.fill)

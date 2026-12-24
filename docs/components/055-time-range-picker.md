@@ -7,15 +7,14 @@
 ## 最小示例
 
 ```go
-shift := datetime.TimeRange{Start: datetime.TimeOfDay{Hour: 22}, End: datetime.TimeOfDay{Hour: 6}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
+shift := ui.NewSignal(datetime.TimeRange{Start: datetime.TimeOfDay{Hour: 22}, End: datetime.TimeOfDay{Hour: 6}})
+view := func() {
 	opts := datetime.TimeRangePickerOptions{Label: "Night shift", AllowOvernight: true}
-	if datetime.TimeRangePicker(c, &shift, opts).Changed() {
-		fmt.Println("shift", shift.Start, shift.End, shift.Overnight())
-	}
+	datetime.TimeRangePicker(shift, opts).OnChange(func() {
+		v := shift.Peek()
+		fmt.Println("shift", v.Start, v.End, v.Overnight())
+	})
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

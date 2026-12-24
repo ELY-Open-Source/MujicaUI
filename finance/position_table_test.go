@@ -1,15 +1,13 @@
-//go:build mujica_old
-
 package finance
 
 import (
 	"fmt"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
-	"github.com/ELY-Open-Source/MujicaUI/data"
 )
 
 func positionSample() []PositionRow {
@@ -19,15 +17,17 @@ func positionSample() []PositionRow {
 	}
 }
 
+// tradingBox sizes a table inside a tester.
+func tradingBox(w, h float32, view func()) {
+	ui.Column().Style(s.Width(s.Length(w)), s.Height(s.Length(h))).Children(view)
+}
+
 func TestPositionTableValuesAndClose(t *testing.T) {
-	var s data.DataTableState[string]
-	rows := positionSample()
-	closed := ""
-	tt := tradingTester(core.GreenUp, 1000, 400, func(c *ui.Context) {
-		ui.Box(c).Width(960).Height(300).Children(func() {
-			if id, ok := PositionTable(c, &s, rows, PositionTableOptions{}).Acted(); ok {
-				closed = id
-			}
+	selected := ui.NewSignal("")
+	closed, changes := "", 0
+	tt := tradingTester(t, core.GreenUp, 1000, 400, func() {
+		tradingBox(960, 300, func() {
+			PositionTable(selected, positionSample(), PositionTableOptions{OnAction: func(id string) { closed = id }}).OnChange(func() { changes++ })
 		})
 	})
 	for _, want := range []string{"41,208.00", "+1,208.00", "+3.02%", "−90.00", "−2.00%"} {
@@ -41,33 +41,39 @@ func TestPositionTableValuesAndClose(t *testing.T) {
 	if closed != "p2" {
 		t.Fatalf("closed %q", closed)
 	}
+	before := changes
+	_ = tt.Click("MUJC")
+	if selected.Peek() != "p1" || changes == before {
+		t.Fatalf("selected %q changes %d", selected.Peek(), changes)
+	}
 }
 
 // Selection follows the row ID when rows reorder and change.
 func TestPositionTableStableIDs(t *testing.T) {
-	var s data.DataTableState[string]
-	rows := positionSample()
-	tt := tradingTester(core.GreenUp, 1000, 400, func(c *ui.Context) {
-		ui.Box(c).Width(960).Height(300).Children(func() { PositionTable(c, &s, rows, PositionTableOptions{}) })
+	selected := ui.NewSignal("")
+	first := positionSample()
+	rows := ui.NewSignalFunc(first, nil)
+	tt := tradingTester(t, core.GreenUp, 1000, 400, func() {
+		tradingBox(960, 300, func() { PositionTable(selected, rows.Get, PositionTableOptions{}) })
 	})
 	_ = tt.Click("AVE")
-	rows = []PositionRow{{ID: "p3", Symbol: "OBLV", Quantity: 1, AvgCost: 1, Price: 1}, {ID: "p2", Symbol: "AVE", Quantity: 60, AvgCost: 90, Price: 91}, rows[0]}
+	rows.Set([]PositionRow{{ID: "p3", Symbol: "OBLV", Quantity: 1, AvgCost: 1, Price: 1}, {ID: "p2", Symbol: "AVE", Quantity: 60, AvgCost: 90, Price: 91}, first[0]})
 	tt.Frame()
-	if id, ok := s.Selected(); !ok || id != "p2" {
-		t.Fatalf("selection %q %v", id, ok)
+	if selected.Peek() != "p2" || !tt.HasText("5,460.00") {
+		t.Fatalf("selection %q texts %q", selected.Peek(), tt.Texts())
 	}
 }
 
 func TestPositionTableDisabledAndLargeData(t *testing.T) {
-	var s data.DataTableState[string]
+	selected := ui.NewSignal("")
 	rows := make([]PositionRow, 100_000)
 	for i := range rows {
 		rows[i] = PositionRow{ID: fmt.Sprint(i), Symbol: fmt.Sprintf("S%05d", i), Quantity: 1, AvgCost: 1, Price: 2}
 	}
 	closed := false
-	tt := tradingTester(core.GreenUp, 1000, 400, func(c *ui.Context) {
-		ui.Box(c).Width(960).Height(300).Children(func() {
-			_, closed = PositionTable(c, &s, rows, PositionTableOptions{Disabled: true}).Acted()
+	tt := tradingTester(t, core.GreenUp, 1000, 400, func() {
+		tradingBox(960, 300, func() {
+			PositionTable(selected, rows, PositionTableOptions{OnAction: func(string) { closed = true }}).Disabled(true)
 		})
 	})
 	_ = tt.Click("Close S00000")
@@ -80,10 +86,10 @@ func TestPositionTableDisabledAndLargeData(t *testing.T) {
 }
 
 func TestPositionTableSnapshot(t *testing.T) {
-	snapshot(t, "position_table", 1040, 220, func(c *ui.Context) {
-		ui.Column(c).Padding(16).Height(200).Width(1010).Children(func() {
-			s := ui.Local(c.Root(), "snap", func() data.DataTableState[string] { return data.DataTableState[string]{} })
-			PositionTable(c, s, positionSample(), PositionTableOptions{})
+	selected := ui.NewSignal("")
+	snapshot(t, "position_table", 1040, 220, func() {
+		ui.Column().Style(s.Padding(16), s.Height(s.Length(200)), s.Width(s.Length(1010))).Children(func() {
+			PositionTable(selected, positionSample(), PositionTableOptions{})
 		})
 	})
 }

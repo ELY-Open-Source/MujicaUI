@@ -7,8 +7,10 @@
 ## 最小示例
 
 ```go
-if input.NumberInput(c, &copies, input.NumberInputOptions{Min: 1, Max: 99, Label: "Copies"}).Changed() {
-	fmt.Println("copies", copies)
+copies := ui.NewSignal(1.0)
+view := func() {
+	field, _ := input.NumberInput(copies, input.NumberInputOptions{Min: 1, Max: 99, Label: "Copies"})
+	field.OnChange(func() { fmt.Println("copies", copies.Peek()) })
 }
 ```
 

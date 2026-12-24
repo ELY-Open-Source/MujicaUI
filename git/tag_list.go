@@ -1,8 +1,7 @@
-//go:build mujica_old
-
 package git
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -21,29 +20,34 @@ type GitTag struct {
 
 // TagListOptions configure a TagList.
 type TagListOptions struct {
-	Status data.DataStatus
-	Error  string
+	// Status and Error follow and show the load state.
+	Status func() data.DataStatus
+	Error  func() string
+	// OnAction runs on "jump" with the target hash.
+	OnAction func(action, item string)
+	// OnSubmit runs on Enter or a double click on a tag.
+	OnSubmit func(GitTag)
 }
 
-// TagList shows tags; Action "jump" carries the target hash.
-func TagList(c *ui.Context, s *data.ListState[string], tags []GitTag, opts TagListOptions) GitListResult {
-	var r GitListResult
-	k := core.Tokens(c)
-	v := data.List(c, s, len(tags), data.ListOptions[string]{
-		Key:    func(i int) string { return tagListKey(tags[i]) },
-		Label:  func(i int) string { return tags[i].Name },
-		Status: opts.Status, Error: opts.Error, Empty: core.Msg(c, "tag_list.empty"),
-	}, func(i int) {
-		t := tags[i]
-		small := core.FontSize(c, theme.CaptionSize)
-		ui.Icon(c, icons.Must("tag")).Size(14, 14).Shrink(0).TextColor(k.TextMuted)
-		ui.Text(c, t.Name).FontWeight(600).SingleLine().Shrink(0).MaxWidth(200)
-		ui.Text(c, t.Annotation).FontSize(small).TextColor(k.TextMuted).SingleLine().Grow(1).MinWidth(0)
-		ui.Text(c, gitShortHash(t.Target)).Font(theme.MonoFont).FontSize(small).TextColor(k.AccentText).Shrink(0)
-		gitRowActions(c, []GitAction{{ID: "jump", Label: core.Msg(c, "tag_list.jump"), Icon: "git-commit-horizontal"}}, t.Target, &r)
+// TagList shows tags; the action "jump" carries the target hash.
+func TagList[V ui.ListValue[GitTag]](selected *ui.Signal[string], tags V, opts TagListOptions) ui.Element {
+	gitListCheck("TagList", selected, tags, "tags")
+	k := core.Tokens()
+	empty := core.Msg("tag_list.empty")
+	actions := []GitAction{{ID: "jump", Label: core.Msg("tag_list.jump"), Icon: "git-commit-horizontal"}}
+	return data.List(selected, tags, data.ListOptions[GitTag, string]{
+		Key:    tagListKey,
+		Label:  func(t GitTag) string { return t.Name },
+		Status: opts.Status, Error: opts.Error, Empty: func() string { return empty },
+		OnSubmit: opts.OnSubmit,
+	}, func(t GitTag) {
+		small := core.FontSize(theme.CaptionSize)
+		ui.Icon(icons.Must("tag")).Style(s.Size(14, 14), s.NoShrink(true), s.TextColor(k.TextMuted))
+		ui.Text(t.Name).Style(s.FontWeight(600), s.SingleLine(true), s.NoShrink(true), s.MaxWidth(200))
+		ui.Text(t.Annotation).Style(s.FontSize(small), s.TextColor(k.TextMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+		ui.Text(gitShortHash(t.Target)).Style(s.Font(theme.MonoFont), s.FontSize(small), s.TextColor(k.AccentText), s.NoShrink(true))
+		gitRowActions(actions, t.Target, opts.OnAction)
 	})
-	r.Element, r.changed, r.submitted = v.Element, v.Changed(), v.Submitted()
-	return r
 }
 
 func tagListKey(t GitTag) string {

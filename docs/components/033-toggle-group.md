@@ -7,17 +7,17 @@
 ## 最小示例
 
 ```go
-align := []string{"left"}
+align := ui.NewSignalFunc([]string{"left"}, slices.Equal[[]string])
 items := []input.ToggleItem[string]{
 	{Value: "left", Label: "Left"},
 	{Value: "center", Label: "Center"},
 	{Value: "right", Label: "Right"},
 }
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	input.ToggleGroup(c, &align, items, input.ToggleGroupOptions{Label: "Align"})
+view := func() {
+	core.Use(nil, func() {
+		input.ToggleGroup(align, items, input.ToggleGroupOptions{Label: "Align"})
+	})
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

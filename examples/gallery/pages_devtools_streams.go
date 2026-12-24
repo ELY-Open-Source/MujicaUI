@@ -1,9 +1,8 @@
-//go:build mujica_old
-
 package main
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -13,119 +12,93 @@ import (
 	"github.com/ELY-Open-Source/MujicaUI/input"
 )
 
-func devLogStreamDemo(c *ui.Context, log func(string)) {
-	dtSection(c, "LogStream", func() {
-		s := devControls(c, "447", log, false)
-		type state struct {
-			lines  []code.LogLine
-			stream devtools.LogStreamState
-		}
-		st := ui.Local(c.Root(), "447", func() state {
-			return state{lines: []code.LogLine{{Level: code.LogInfo, Text: "server ready"}, {Level: code.LogWarn, Text: "slow query"}}}
-		})
-		if input.Button(c, "Append line", input.ButtonOptions{}).Clicked() {
-			st.lines = append(st.lines, code.LogLine{Time: c.Now(), Level: code.LogInfo, Text: fmt.Sprintf("request %d completed", len(st.lines))})
+func devLogStreamDemo(log func(string)) {
+	dtSection("LogStream", func() {
+		set := devControls("447", log, false)
+		lines := ui.NewSignalFunc([]code.LogLine{{ID: "1", Level: code.LogInfo, Text: "server ready"}, {ID: "2", Level: code.LogWarn, Text: "slow query"}}, nil)
+		stream := ui.NewSignal(devtools.LogStreamState{})
+		input.Button("Append line", func() {
+			all := lines.Peek()
+			lines.Set(append(slices.Clone(all), code.LogLine{ID: fmt.Sprint(len(all) + 1), Time: ui.Current().Now(), Level: code.LogInfo, Text: fmt.Sprintf("request %d completed", len(all))}))
 			log("line appended")
-		}
-		devPreview(c, s, func() {
-			data := st.lines
-			if s.empty {
-				data = nil
-			}
-			if devtools.LogStream(c, data, &st.stream, devtools.LogStreamOptions{}).Changed() {
-				log("pause or level changed")
-			}
+		}, input.ButtonOptions{})
+		devPreview(set, func() {
+			devtools.LogStream(devOrNone(set, lines.Get), stream, devtools.LogStreamOptions{}).OnChange(func() { log("pause or level changed") })
 		})
 	})
 }
 
-func devTraceWaterfallDemo(c *ui.Context, log func(string)) {
-	dtSection(c, "TraceWaterfall", func() {
-		s := devControls(c, "448", log, false)
-		spans := ui.Local(c.Root(), "448", func() []devtools.WaterfallSpan {
-			return []devtools.WaterfallSpan{{ID: "root", Name: "GET /api", Service: "gateway", Duration: 320 * time.Millisecond}, {ID: "db", Parent: "root", Name: "Query", Service: "database", Start: 40 * time.Millisecond, Duration: 90 * time.Millisecond}, {ID: "pay", Parent: "root", Name: "Charge", Service: "payments", Start: 230 * time.Millisecond, Duration: 80 * time.Millisecond, Error: true}}
-		})
-		devPreview(c, s, func() {
-			data := *spans
-			if s.empty {
-				data = nil
-			}
-			if devtools.TraceWaterfall(c, data, devtools.TraceWaterfallOptions{}).Changed() {
-				log("span selected")
-			}
+func devTraceWaterfallDemo(log func(string)) {
+	dtSection("TraceWaterfall", func() {
+		set := devControls("448", log, false)
+		spans := []devtools.WaterfallSpan{{ID: "root", Name: "GET /api", Service: "gateway", Duration: 320 * time.Millisecond}, {ID: "db", Parent: "root", Name: "Query", Service: "database", Start: 40 * time.Millisecond, Duration: 90 * time.Millisecond}, {ID: "pay", Parent: "root", Name: "Charge", Service: "payments", Start: 230 * time.Millisecond, Duration: 80 * time.Millisecond, Error: true}}
+		devPreview(set, func() {
+			devtools.TraceWaterfall(devOrNone(set, func() []devtools.WaterfallSpan { return spans }), devtools.TraceWaterfallOptions{}).OnChange(func() { log("span selected") })
 		})
 	})
 }
 
-func devSystemMonitorDemo(c *ui.Context, log func(string)) {
-	dtSection(c, "SystemMonitor", func() {
-		s := devControls(c, "450", log, true)
-		type state struct {
-			times   []time.Time
-			metrics []devtools.MonitorMetric
+func devSystemMonitorDemo(log func(string)) {
+	dtSection("SystemMonitor", func() {
+		set := devControls("450", log, true)
+		var first []time.Time
+		start := []devtools.MonitorMetric{{ID: "cpu", Name: "CPU", Unit: "%"}, {ID: "memory", Name: "Memory", Unit: "GB"}}
+		for i := range 20 {
+			first = append(first, time.Date(2026, 10, 5, 9, 0, i*5, 0, time.UTC))
+			start[0].Samples = append(start[0].Samples, 40+float64(i%7)*3)
+			start[1].Samples = append(start[1].Samples, 3.2+float64(i)*0.02)
 		}
-		st := ui.Local(c.Root(), "450", func() state {
-			out := state{metrics: []devtools.MonitorMetric{{Name: "CPU", Unit: "%"}, {Name: "Memory", Unit: "GB"}}}
-			for i := range 20 {
-				out.times = append(out.times, time.Date(2026, 10, 5, 9, 0, i*5, 0, time.UTC))
-				out.metrics[0].Samples = append(out.metrics[0].Samples, 40+float64(i%7)*3)
-				out.metrics[1].Samples = append(out.metrics[1].Samples, 3.2+float64(i)*0.02)
+		times, metrics := ui.NewSignalFunc(first, nil), ui.NewSignalFunc(start, nil)
+		input.Button("Append sample", func() {
+			at := times.Peek()
+			times.Set(append(slices.Clone(at), at[len(at)-1].Add(5*time.Second)))
+			all := slices.Clone(metrics.Peek())
+			for i := range all {
+				last := all[i].Samples[len(all[i].Samples)-1]
+				all[i].Samples = append(slices.Clone(all[i].Samples), last+0.1)
 			}
-			return out
-		})
-		if input.Button(c, "Append sample", input.ButtonOptions{}).Clicked() {
-			st.times = append(append([]time.Time(nil), st.times...), st.times[len(st.times)-1].Add(5*time.Second))
-			for i := range st.metrics {
-				last := st.metrics[i].Samples[len(st.metrics[i].Samples)-1]
-				st.metrics[i].Samples = append(append([]float64(nil), st.metrics[i].Samples...), last+0.1)
-			}
+			metrics.Set(all)
 			log("sample appended")
-		}
-		devPreview(c, s, func() {
-			times, metrics := st.times, st.metrics
-			if s.empty {
-				times, metrics = nil, nil
-			}
-			if devtools.SystemMonitor(c, times, metrics, devtools.SystemMonitorOptions{Status: s.status, Error: "Agent offline"}).Changed() {
-				log("retry requested")
-			}
+		}, input.ButtonOptions{})
+		devPreview(set, func() {
+			devtools.SystemMonitor(devOrNone(set, times.Get), devOrNone(set, metrics.Get), devtools.SystemMonitorOptions{Status: set.status.Get,
+				Error:   func() string { return "Agent offline" },
+				OnRetry: func() { log("retry requested") },
+			})
 		})
 	})
 }
 
-func devRefreshIntervalSelectorDemo(c *ui.Context, log func(string)) {
-	dtSection(c, "RefreshIntervalSelector", func() {
-		s := devControls(c, "451", log, false)
-		interval := ui.Local(c.Root(), "451", func() time.Duration { return 0 })
-		refreshing := ui.Local(c.Root(), "451-refreshing", func() bool { return false })
-		if input.Checkbox(c, refreshing, "Refreshing", input.CheckboxOptions{}).Changed() {
-			log("refresh state changed")
-		}
-		devPreview(c, s, func() {
-			r := devtools.RefreshIntervalSelector(c, interval, devtools.RefreshIntervalSelectorOptions{Refreshing: *refreshing})
-			if r.Refresh {
-				log("refresh requested")
-			}
-			if r.Changed {
-				log("interval changed")
-			}
+func devRefreshIntervalSelectorDemo(log func(string)) {
+	dtSection("RefreshIntervalSelector", func() {
+		set := devControls("451", log, false)
+		interval, refreshing := ui.NewSignal(time.Duration(0)), ui.NewSignal(false)
+		devCheck(refreshing, "Refreshing", "refresh state changed", log)
+		devPreview(set, func() {
+			devtools.RefreshIntervalSelector(interval, func() { log("refresh requested") }, devtools.RefreshIntervalSelectorOptions{Refreshing: refreshing.Get}).
+				OnChange(func() { log("interval changed") })
 		})
 	})
 }
 
-func devDashboardFilterBarDemo(c *ui.Context, log func(string)) {
-	dtSection(c, "DashboardFilterBar", func() {
-		s := devControls(c, "452", log, false)
-		filters := ui.Local(c.Root(), "452", func() devtools.DashboardFilters { return devtools.DashboardFilters{} })
-		devPreview(c, s, func() {
-			opts := devtools.DashboardFilterBarOptions{Envs: []string{"production", "staging"}, Tags: []string{"api", "db", "web"}}
-			if s.empty {
-				opts.Envs, opts.Tags = nil, nil
-				*filters = devtools.DashboardFilters{}
+func devDashboardFilterBarDemo(log func(string)) {
+	dtSection("DashboardFilterBar", func() {
+		set := devControls("452", log, false)
+		filters := ui.NewSignalFunc(devtools.DashboardFilters{}, nil)
+		// An empty set of choices takes the chosen ones with it.
+		ui.Watch(set.empty.Get, func(empty, _ bool) {
+			if empty {
+				filters.Set(devtools.DashboardFilters{})
 			}
-			if devtools.DashboardFilterBar(c, filters, opts).Changed() {
-				log("filters changed")
-			}
+		})
+		devPreview(set, func() {
+			ui.DynamicOn(set.empty.Get, func(empty bool) {
+				opts := devtools.DashboardFilterBarOptions{Envs: []string{"production", "staging"}, Tags: []string{"api", "db", "web"}}
+				if empty {
+					opts.Envs, opts.Tags = nil, nil
+				}
+				devtools.DashboardFilterBar(filters, opts).OnChange(func() { log("filters changed") })
+			})
 		})
 	})
 }

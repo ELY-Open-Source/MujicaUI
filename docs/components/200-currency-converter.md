@@ -7,16 +7,14 @@
 ## 最小示例
 
 ```go
-state := finance.CurrencyConverterState{Amount: 100, From: "USD", To: "JPY"}
-currencies := []finance.Currency{{Code: "USD", Name: "Dollar", Decimals: 2}, {Code: "JPY", Name: "Yen", Decimals: 0}}
-rate := 149.37
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := finance.CurrencyConverter(c, &state, currencies, finance.CurrencyConverterOptions{Rate: rate})
-	if r.PairChanged {
-		rate = 0
-		fmt.Println(state.From, state.To)
-	}
+amount, from, to := ui.NewSignal(100.0), ui.NewSignal("USD"), ui.NewSignal("JPY")
+rate := ui.NewSignal(149.37)
+currencies := []finance.Currency{{Code: "USD", Name: "US Dollar", Decimals: 2}, {Code: "JPY", Name: "Yen"}}
+view := func() {
+	core.Use(nil, func() {
+		finance.CurrencyConverter(amount, from, to, currencies, finance.CurrencyConverterOptions{Rate: rate.Get,
+			OnPairChange: func(from, to string) { rate.Set(0) }})
+	})
 }
 ui.Render(view, 960, 440, 1)
 ```

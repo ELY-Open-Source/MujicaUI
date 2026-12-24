@@ -7,14 +7,13 @@
 ## 最小示例
 
 ```go
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := chat.AttachmentChip(c, chat.Attachment{Name: "guests.csv", Size: 4096, Uploading: true, Progress: 0.4})
-	if r.Removed() {
-		fmt.Println("cancel the upload")
-	}
+file := chat.Attachment{Name: "guests.csv", Size: 4096, Uploading: true, Progress: 0.4}
+view := func() {
+	chat.AttachmentChip(func() chat.Attachment { return file }, chat.AttachmentChipOptions{
+		OnRemove: func() { fmt.Println("cancel the upload") },
+	})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

@@ -13,17 +13,16 @@
 		{Time: at.Add(time.Hour), Open: 102, High: 104, Low: 100, Close: 101, Volume: 1600},
 		{Time: at.Add(2 * time.Hour), Open: 101, High: 105, Low: 100, Close: 104, Volume: 900},
 	}
-	var window chart.MarketView
-	alerts := []chart.PriceAlertLine{{ID: "take-profit", Price: 105}}
-	triggered := ""
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		chart.CandlestickChart(c, candles, &window, chart.CandlestickOptions{Frame: chart.ChartFrame{Label: "BTC", Height: 200}, Alerts: &alerts, OnAlert: func(alert chart.PriceAlertLine, last chart.Candle) {
-			triggered = alert.ID
+	window := ui.NewSignal(chart.MarketView{})
+	alerts := ui.NewSignalFunc([]chart.PriceAlertLine{{ID: "take-profit", Price: 105}}, nil)
+	triggered := ui.NewSignal("")
+	view := func() {
+		chart.CandlestickChart(candles, window, chart.CandlestickOptions{Frame: chart.ChartFrame{Label: "BTC", Height: 200}, Alerts: alerts, OnAlert: func(alert chart.PriceAlertLine, last chart.Candle) {
+			triggered.Set(alert.ID)
 		}})
-		ui.Text(c, triggered)
+		ui.Text(triggered.Get)
 	}
-	ui.Render(view, 640, 400, 1)
+	ui.Render(func() { core.Use(nil, view) }, 640, 400, 1)
 ```
 
 ## 参数

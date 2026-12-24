@@ -7,14 +7,10 @@
 ## 最小示例
 
 ```go
-deadline := time.Date(2026, time.December, 31, 23, 59, 59, 0, time.Local)
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if datetime.Countdown(c, deadline, datetime.CountdownOptions{}).Finished() {
-		fmt.Println("happy new year")
-	}
+deadline := ui.NewSignal(time.Date(2026, time.December, 31, 23, 59, 59, 0, time.Local))
+view := func() {
+	datetime.Countdown(deadline.Get, datetime.CountdownOptions{OnFinish: func() { fmt.Println("happy new year") }})
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

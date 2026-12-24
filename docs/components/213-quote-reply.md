@@ -7,8 +7,8 @@
 ## 最小示例
 
 ```go
-if chat.QuoteReply(c, "Marie", "Let them eat cake.").Clicked() {
-	fmt.Println("jump to the quoted message")
+view := func() {
+	chat.QuoteReply("Marie", "Let them eat cake.", func() { fmt.Println("jump to the quoted message") })
 }
 ```
 

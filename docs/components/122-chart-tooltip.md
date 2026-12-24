@@ -7,12 +7,13 @@
 ## 最小示例
 
 ```go
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	k := core.Tokens(c)
-	chart.ChartTooltip(c, 40, 40, []chart.ChartTooltipLine{{Text: "Lauds"}, {Text: "Pews 5", Color: k.Info}, {Text: "Candles 2", Color: k.Success, Shape: 1}})
+view := func() {
+	k := core.Tokens()
+	chart.ChartTooltip(func() (float32, float32) { return 40, 40 }, func() []chart.ChartTooltipLine {
+		return []chart.ChartTooltipLine{{Text: "Lauds"}, {Text: "Pews 5", Color: k.Info}, {Text: "Candles 2", Color: k.Success, Shape: 1}}
+	})
 }
-ui.Render(view, 400, 200, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 200, 1)
 ```
 
 ## 参数

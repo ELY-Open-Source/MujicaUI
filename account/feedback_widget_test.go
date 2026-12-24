@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package account
 
 import (
@@ -13,17 +11,18 @@ import (
 func TestFeedbackWidgetValidatesSubmitsOnce(t *testing.T) {
 	var s FeedbackWidgetState
 	var sent []Feedback
-	attached := false
-	tt := accountTester(500, 500, func(c *ui.Context) {
-		r := FeedbackWidget(c, &s, FeedbackWidgetOptions{Attachments: func() { attached = true; ui.Text(c, "screenshot slot") }})
-		if f, ok := r.Submitted(); ok {
-			sent = append(sent, f)
-		}
+	attached, edits := false, 0
+	tt := accountTester(t, 500, 500, func() {
+		FeedbackWidget(&s, func(f Feedback) { sent = append(sent, f) },
+			FeedbackWidgetOptions{Attachments: func() { attached = true; ui.Text("screenshot slot") }}).OnChange(func() { edits++ })
 	})
 	if !attached || !tt.HasText("screenshot slot") {
 		t.Fatal("attachment slot not built")
 	}
 	_ = tt.Click("Idea")
+	if edits != 1 {
+		t.Fatalf("kind edit: %d changes", edits)
+	}
 	_ = tt.Click("Message")
 	tt.Type("short")
 	_ = tt.Click("Send feedback")
@@ -39,48 +38,48 @@ func TestFeedbackWidgetValidatesSubmitsOnce(t *testing.T) {
 	}
 	s.EndSubmit("")
 	tt.Frame()
-	if s.Draft.Text != "" {
+	if s.Draft.Text.Peek() != "" {
 		t.Fatal("sent draft kept")
+	}
+	before := edits
+	s.Draft.Text.Set("set from outside")
+	tt.Frame()
+	if !tt.HasText("set from outside") || edits != before {
+		t.Fatalf("outside set: %q", tt.Texts())
 	}
 }
 
 func TestFeedbackWidgetDisabled(t *testing.T) {
-	s := FeedbackWidgetState{Draft: Feedback{Text: "A long enough message."}}
+	s := draft(FeedbackBug, "A long enough message.")
 	sent := 0
-	tt := accountTester(500, 500, func(c *ui.Context) {
-		if _, ok := FeedbackWidget(c, &s, FeedbackWidgetOptions{Disabled: true}).Submitted(); ok {
-			sent++
-		}
+	tt := accountTester(t, 500, 500, func() {
+		FeedbackWidget(s, func(Feedback) { sent++ }, FeedbackWidgetOptions{}).Disabled(true)
 	})
 	_ = tt.Click("Bug")
 	_ = tt.Click("Praise")
 	_ = tt.Click("Send feedback")
-	if sent != 0 || s.Draft.Kind != FeedbackBug {
+	if sent != 0 || s.Draft.Kind.Peek() != FeedbackBug {
 		t.Fatal("disabled widget acted")
 	}
 }
 
 func TestFeedbackWidgetSnapshot(t *testing.T) {
-	snapshot(t, "feedback_widget", 460, 400, func(c *ui.Context) {
-		s := ui.Local(c.Root(), "s", func() FeedbackWidgetState {
-			return FeedbackWidgetState{Draft: Feedback{Kind: FeedbackBug, Text: "The ticker stutters on resize."}}
-		})
-		ui.Column(c).Padding(16).Children(func() {
-			FeedbackWidget(c, s, FeedbackWidgetOptions{Attachments: func() {
-				input.Button(c, "Attach screenshot", input.ButtonOptions{Variant: input.Secondary})
+	st := draft(FeedbackBug, "The ticker stutters on resize.")
+	snapshot(t, "feedback_widget", 460, 400, func() {
+		padded(func() {
+			FeedbackWidget(st, func(Feedback) {}, FeedbackWidgetOptions{Attachments: func() {
+				input.Button("Attach screenshot", func() {}, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Secondary }})
 			}})
 		})
 	})
 }
 
 func TestFeedbackWidgetPendingFreezesDraftAndAttachments(t *testing.T) {
-	s := FeedbackWidgetState{Draft: Feedback{Kind: FeedbackIdea, Text: "A long enough message."}}
+	s := draft(FeedbackIdea, "A long enough message.")
 	attachments := 0
-	tt := accountTester(500, 500, func(c *ui.Context) {
-		FeedbackWidget(c, &s, FeedbackWidgetOptions{Attachments: func() {
-			if input.Button(c, "Attach", input.ButtonOptions{}).Clicked() {
-				attachments++
-			}
+	tt := accountTester(t, 500, 500, func() {
+		FeedbackWidget(s, func(Feedback) {}, FeedbackWidgetOptions{Attachments: func() {
+			input.Button("Attach", func() { attachments++ }, input.ButtonOptions{})
 		}})
 	})
 	if err := tt.Click("Send feedback"); err != nil {
@@ -96,30 +95,39 @@ func TestFeedbackWidgetPendingFreezesDraftAndAttachments(t *testing.T) {
 	if err := tt.Click("Attach"); err != nil {
 		t.Fatal(err)
 	}
-	if s.Draft.Kind != FeedbackIdea || s.Draft.Text != "A long enough message." || attachments != 0 {
+	if s.Draft.Kind.Peek() != FeedbackIdea || s.Draft.Text.Peek() != "A long enough message." || attachments != 0 {
 		t.Fatal("pending feedback changes its draft or attachments")
 	}
 }
 
 func TestFeedbackWidgetFailurePreservesDraftAndInvalidLength(t *testing.T) {
-	s := FeedbackWidgetState{Draft: Feedback{Kind: FeedbackIdea, Text: "A long enough message."}}
-	tt := accountTester(600, 500, func(c *ui.Context) { FeedbackWidget(c, &s, FeedbackWidgetOptions{}) })
+	s := draft(FeedbackIdea, "A long enough message.")
+	tt := accountTester(t, 600, 500, func() { FeedbackWidget(s, func(Feedback) {}, FeedbackWidgetOptions{}) })
 	if err := tt.Click("Send feedback"); err != nil {
 		t.Fatal(err)
 	}
 	s.EndSubmit("Send failed.")
 	tt.Frame()
-	if s.Draft.Text != "A long enough message." || !tt.HasText("Send failed.") {
+	if s.Draft.Text.Peek() != "A long enough message." || !tt.HasText("Send failed.") {
 		t.Fatal("failed feedback loses its draft or message")
 	}
-	accountPanics(t, func(c *ui.Context) { FeedbackWidget(c, &s, FeedbackWidgetOptions{MinLength: 2001}) })
+	accountPanics(t, func() { FeedbackWidget(s, func(Feedback) {}, FeedbackWidgetOptions{MinLength: 2001}) })
 }
 
 func TestFeedbackWidgetDisabledKeepsFormState(t *testing.T) {
-	s := FeedbackWidgetState{Draft: Feedback{Text: "A long enough message."}}
+	s := draft(FeedbackBug, "A long enough message.")
 	s.Form.Submit()
-	accountTester(600, 500, func(c *ui.Context) { FeedbackWidget(c, &s, FeedbackWidgetOptions{Disabled: true}) })
-	if s.Form.Submitting() || !s.Form.Requested || s.Form.Fields != nil {
-		t.Fatal("disabled frame edits form state")
+	sent := 0
+	tt := accountTester(t, 600, 500, func() { FeedbackWidget(s, func(Feedback) { sent++ }, FeedbackWidgetOptions{}).Disabled(true) })
+	tt.Frame()
+	if s.Form.Submitting() || sent != 0 || s.Draft.Text.Peek() != "A long enough message." {
+		t.Fatal("disabled widget submits")
 	}
+}
+
+func draft(kind FeedbackKind, text string) *FeedbackWidgetState {
+	s := &FeedbackWidgetState{}
+	s.Draft.Kind.Set(kind)
+	s.Draft.Text.Set(text)
+	return s
 }

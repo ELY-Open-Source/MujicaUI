@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package devtools
 
 import (
@@ -34,4 +32,10 @@ func overlayUntil(tt *ui.Tester, cond func() bool) bool {
 func snapshotAfter(t *testing.T, name string, w, h float32, view func(), drive func(tt *ui.Tester)) {
 	t.Helper()
 	snaptest.Run(t, name, w, h, func() { core.Use(func() core.Settings { return core.Settings{} }, view) }, drive)
+}
+
+// devtoolsTester opens view under default settings and checks MyGo's reports as the test ends.
+func devtoolsTester(t *testing.T, view func(), w, h float32) *ui.Tester {
+	t.Helper()
+	return snaptest.Open(t, w, h, core.Settings{}, ui.TesterOptions{}, view)
 }

@@ -1,11 +1,10 @@
-//go:build mujica_old
-
 package files
 
 import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -14,27 +13,33 @@ import (
 var liveNow = time.Date(2026, 10, 5, 12, 0, 0, 0, time.UTC)
 
 type liveProbe struct {
-	status  LiveStatus
-	err     string
+	status  *ui.Signal[LiveStatus]
+	err     *ui.Signal[string]
 	retried int
 }
 
-func (p *liveProbe) view(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	ui.Column(c).Padding(12).Children(func() {
-		if LiveIndicator(c, p.status, LiveIndicatorOptions{LastSynced: liveNow.Add(-3 * time.Minute), Now: liveNow, Error: p.err}).Changed() {
-			p.retried++
-		}
+func newLiveProbe(status LiveStatus) *liveProbe {
+	return &liveProbe{status: ui.NewSignal(status), err: ui.NewSignal("")}
+}
+
+func (p *liveProbe) view() {
+	at := func(v time.Time) func() time.Time { return func() time.Time { return v } }
+	ui.Column().Style(s.Padding(12)).Children(func() {
+		LiveIndicator(p.status.Get, LiveIndicatorOptions{LastSynced: at(liveNow.Add(-3 * time.Minute)), Now: at(liveNow), Error: p.err.Get,
+			OnRetry: func() { p.retried++ }})
 	})
 }
 
 func TestLiveIndicatorStates(t *testing.T) {
-	p := &liveProbe{}
-	tt := ui.NewTester(p.view, 500, 120)
+	p := newLiveProbe(LiveSynced)
+	tt := show(t, 500, 120, p.view)
 	if !tt.HasText("All changes saved") || !tt.HasText("3 min ago") || tt.HasText("Retry") {
 		t.Fatalf("synced: %q", tt.Texts())
 	}
-	p.status = LiveOffline
+	if ann := newOfflineAnnouncements(t); len(ann) != 0 {
+		t.Fatalf("announced at the first view: %q", ann)
+	}
+	p.status.Set(LiveOffline)
 	tt.Frame()
 	if !tt.HasText("Offline, changes kept on this device") {
 		t.Fatalf("offline: %q", tt.Texts())
@@ -46,7 +51,8 @@ func TestLiveIndicatorStates(t *testing.T) {
 	if err := tt.Click("Retry"); err != nil {
 		t.Fatal(err)
 	}
-	p.status, p.err = LiveError, "server refused"
+	p.status.Set(LiveError)
+	p.err.Set("server refused")
 	tt.Frame()
 	if !tt.HasText("Sync failed: server refused") {
 		t.Fatalf("error: %q", tt.Texts())
@@ -56,7 +62,7 @@ func TestLiveIndicatorStates(t *testing.T) {
 	if p.retried != 2 {
 		t.Fatalf("retried %d", p.retried)
 	}
-	p.status = LiveSyncing
+	p.status.Set(LiveSyncing)
 	tt.Frame()
 	if !tt.HasText("Saving…") || tt.HasText("Retry") {
 		t.Fatalf("syncing: %q", tt.Texts())
@@ -65,10 +71,10 @@ func TestLiveIndicatorStates(t *testing.T) {
 
 func TestLiveAgo(t *testing.T) {
 	var got []string
-	ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		got = []string{liveAgo(c, 10*time.Second), liveAgo(c, 5*time.Hour), liveAgo(c, 50*time.Hour)}
-	}, 10, 10)
+	show(t, 10, 10, func() {
+		w := liveWords()
+		got = []string{w.ago(10 * time.Second), w.ago(5 * time.Hour), w.ago(50 * time.Hour)}
+	})
 	if got[0] != "just now" || got[1] != "5 h ago" || got[2] != "2 days ago" {
 		t.Fatalf("ago %q", got)
 	}
@@ -80,14 +86,20 @@ func TestLiveIndicatorInvalid(t *testing.T) {
 			t.Fatal("bad status did not panic")
 		}
 	}()
-	ui.NewTester((&liveProbe{status: 9}).view, 400, 100)
+	ui.NewTester(func() { core.Use(nil, newLiveProbe(9).view) }, 400, 100)
 }
 
 func TestLiveIndicatorSnapshot(t *testing.T) {
-	snapshot(t, "live_indicator", 520, 150, func(c *ui.Context) {
-		ui.Column(c).Gap(4).Children(func() {
-			LiveIndicator(c, LiveSynced, LiveIndicatorOptions{LastSynced: liveNow.Add(-3 * time.Minute), Now: liveNow})
-			LiveIndicator(c, LiveOffline, LiveIndicatorOptions{})
+	snapshot(t, "live_indicator", 520, 150, func() {
+		last := func() time.Time { return liveNow.Add(-3 * time.Minute) }
+		ui.Column().Style(s.Gap(4)).Children(func() {
+			LiveIndicator(func() LiveStatus { return LiveSynced }, LiveIndicatorOptions{LastSynced: last, Now: func() time.Time { return liveNow }})
+			LiveIndicator(func() LiveStatus { return LiveOffline }, LiveIndicatorOptions{})
 		})
 	})
+}
+
+// newOfflineAnnouncements is what a view that starts offline announces.
+func newOfflineAnnouncements(t *testing.T) []string {
+	return show(t, 500, 120, newLiveProbe(LiveOffline).view).Announcements()
 }

@@ -8,14 +8,13 @@
 
 ```go
 lines := []string{"package court", "", "func Seal() {}", "func Herald() {}"}
-view := code.MinimapView{Top: 0, Visible: 2}
-draw := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if code.Minimap(c, lines, &view, code.MinimapOptions{Language: "go"}).Changed() {
-		fmt.Println("scroll editor to", view.Top)
-	}
+at := ui.NewSignal(code.MinimapView{Top: 0, Visible: 2})
+view := func() {
+	code.Minimap(lines, at, code.MinimapOptions{Language: "go"}).OnChange(func() {
+		fmt.Println("scroll editor to", at.Peek().Top)
+	})
 }
-ui.Render(draw, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

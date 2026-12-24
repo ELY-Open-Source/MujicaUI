@@ -1,10 +1,10 @@
-//go:build mujica_old
-
 package files
 
 import (
 	"log/slog"
+	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -14,45 +14,22 @@ import (
 
 // FileGridOptions configure a FileGrid.
 type FileGridOptions struct {
-	// Revision changes when entries are edited in place.
-	Revision uint64
 	// Thumbnail builds a preview; nil or false shows FileIcon.
 	Thumbnail func(e FileEntry) bool
 	// ItemWidth defaults to 128 DIP, minimum 28.
 	ItemWidth float32
-	Disabled  bool
+	// OnOpen gets the entry the user opened.
+	OnOpen func(e FileEntry)
 }
 
-// FileGridResult is a FileGrid and what happened in this frame.
-type FileGridResult struct {
-	Element ui.Element
-	// Changed reports a new selection; Opened is the entry opened.
-	Changed bool
-	Opened  *FileEntry
-}
-
-// FileGridState is a FileGrid's selection and place.
-type FileGridState struct {
-	list     data.ListState[string]
-	data     *FileEntry
-	n        int
-	revision uint64
-	paths    []string
-}
-
-// Selected returns the chosen entries' paths.
-func (s *FileGridState) Selected() []string {
-	var out []string
-	for p := range s.list.Selection.All() {
-		out = append(out, p)
-	}
-	return out
-}
-
-// FileGrid virtualizes thumbnails, file selection and opening.
-func FileGrid(c *ui.Context, entries []FileEntry, s *FileGridState, opts FileGridOptions) FileGridResult {
-	if s == nil {
+// FileGrid virtualizes thumbnails, file selection and opening; selection holds the chosen paths.
+func FileGrid[V ui.ListValue[FileEntry]](entries V, selection *ui.Set[string], opts FileGridOptions) ui.Element {
+	if selection == nil {
 		panic("mujica: FileGrid needs a state")
+	}
+	read := core.List[FileEntry](entries)
+	if read == nil {
+		panic("mujica: FileGrid requires non-nil entries")
 	}
 	if opts.ItemWidth < 0 {
 		panic("mujica: FileGrid ItemWidth is negative")
@@ -61,73 +38,65 @@ func FileGrid(c *ui.Context, entries []FileEntry, s *FileGridState, opts FileGri
 	if w == 0 {
 		w = 128
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
 	if w < theme.MinHitSize {
 		panic("mujica: FileGrid ItemWidth is below the minimum hit size")
 	}
-	thumb := max(0, w-4*u)
-	var res FileGridResult
-	res.Element = ui.Column(c).MinHeight(0).Disabled(opts.Disabled)
-	disabled := res.Element.IsDisabled()
-	if disabled {
-		copy := *s
-		copy.list.Selection = filesSelectionCopy(s.list.Selection)
-		s = &copy
-	}
-	var first *FileEntry
-	if len(entries) > 0 {
-		first = &entries[0]
-	}
-	if s.data != first || s.n != len(entries) || s.revision != opts.Revision {
-		valid := make(map[string]bool, len(entries))
-		moved := len(s.paths) != len(entries)
-		for i, entry := range entries {
-			if entry.Path == "" || valid[entry.Path] {
-				panic("mujica: FileGrid needs unique entry paths")
-			}
-			valid[entry.Path] = true
-			if i >= len(s.paths) || s.paths[i] != entry.Path {
-				moved = true
-			}
-		}
-		for key := range s.list.Selection.All() {
-			if !valid[key] {
-				s.list.Selection.Remove(key)
-			}
-		}
-		if moved {
-			s.list.Grid = ui.GridState{}
-			s.paths = make([]string, len(entries))
-			for i, entry := range entries {
-				s.paths[i] = entry.Path
-			}
-		}
-		s.data, s.n, s.revision = first, len(entries), opts.Revision
-	}
-	res.Element.Children(func() {
-		v := data.List(c, &s.list, len(entries), data.ListOptions[string]{Multiple: true, Grid: true, ItemWidth: w, ItemHeight: thumb*0.75 + 56,
-			Key: func(i int) string { return entries[i].Path }, Label: func(i int) string { return entries[i].Name },
-			Empty: core.Msg(c, "file_grid.empty")}, func(i int) {
-			e := entries[i]
-			ui.Box(c).Height(thumb * 0.75).Shrink(0).Center().Clip().Radius(theme.ControlRadius).Background(k.Background).Children(func() {
+	k := core.Tokens()
+	thumb := max(0, w-4*core.Density().Unit())
+	all := ui.NewMemoFunc(func() []FileEntry { return filesUnique(read(), "mujica: FileGrid needs unique entry paths") }, nil)
+	filesPrune(all, selection)
+	last := ui.NewSignal("")
+	root := ui.Column().Style(s.MinHeight(0))
+	return root.Children(func() {
+		data.List(last, all, data.ListOptions[FileEntry, string]{
+			Key: fileEntryKey, Label: func(e FileEntry) string { return e.Name }, Selection: selection,
+			Grid: true, ItemWidth: w, ItemHeight: thumb*0.75 + 56,
+			Empty: filesText(core.Msg("file_grid.empty")),
+			OnSubmit: func(e FileEntry) {
+				slog.Debug("mujica: file_grid open", "dir", e.Dir)
+				if opts.OnOpen != nil {
+					opts.OnOpen(e)
+				}
+			},
+		}, func(e FileEntry) {
+			ui.Box().Style(s.Height(s.Length(thumb*0.75)), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Overflow(s.Clip),
+				s.Radius(theme.ControlRadius), s.Background(k.Background)).Children(func() {
 				if opts.Thumbnail == nil || !opts.Thumbnail(e) {
-					FileIcon(c, e.Name, FileIconOptions{Folder: e.Dir, Size: 40})
+					FileIcon(e.Name, FileIconOptions{Folder: e.Dir, Size: 40})
 				}
 			})
-			ui.Text(c, e.Name).SingleLine().TextAlign(ui.Center).FontSize(core.FontSize(c, theme.CaptionSize))
-		})
-		v.Element.Grow(1)
-		res.Changed = v.Changed() && !disabled
-		if key, ok := s.list.Selected(); ok && v.Submitted() && !res.Element.IsDisabled() {
-			for _, e := range entries {
-				if e.Path == key {
-					open := e
-					res.Opened = &open
-					slog.Debug("mujica: file_grid open", "dir", e.Dir)
-				}
+			ui.Text(e.Name).Style(s.SingleLine(true), s.TextAlign(s.Center), s.FontSize(core.FontSize(theme.CaptionSize)))
+		}).Style(s.Grow(1)).OnChange(func() { root.SetChanged() })
+	})
+}
+
+func fileEntryKey(e FileEntry) string { return e.Path }
+
+func filesText(text string) func() string { return func() string { return text } }
+
+// filesUnique panics with message unless every entry has a path of its own.
+func filesUnique(entries []FileEntry, message string) []FileEntry {
+	seen := make(map[string]bool, len(entries))
+	for _, e := range entries {
+		if e.Path == "" || seen[e.Path] {
+			panic(message)
+		}
+		seen[e.Path] = true
+	}
+	return entries
+}
+
+// filesPrune drops chosen paths that no entry has, as the entries change.
+func filesPrune(all *ui.Memo[[]FileEntry], selection *ui.Set[string]) {
+	ui.WatchFunc(all.Get, func(entries, _ []FileEntry) {
+		valid := map[string]bool{}
+		for _, e := range entries {
+			valid[e.Path] = true
+		}
+		for _, p := range slices.Clone(selection.PeekKeys()) {
+			if !valid[p] {
+				selection.Delete(p)
 			}
 		}
-	})
-	return res
+	}, nil)
 }

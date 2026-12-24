@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package main
 
 import (
@@ -8,6 +6,7 @@ import (
 	"strconv"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/chart"
@@ -15,161 +14,128 @@ import (
 	"github.com/ELY-Open-Source/MujicaUI/datetime"
 )
 
-func c1CalendarDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		status, start string
-		year          int
-	}
-	s := ui.Local(c.Root(), "108", func() state { return state{status: "Ready", start: "Monday", year: 2026} })
-	c1Section(c, "CalendarHeatmap", func() { ui.Select(c, &s.start, []string{"Locale", "Sunday", "Monday", "Saturday"}) }, func() {
-		frame, show := c1Frame(c, "Prayers", &s.status)
+func c1CalendarDemo(log func(string)) {
+	status, start, year := ui.NewSignal("Ready"), ui.NewSignal("Monday"), ui.NewSignal(2026)
+	c1Section("CalendarHeatmap", func() { ui.Select(start, []string{"Locale", "Sunday", "Monday", "Saturday"}) }, func() {
+		frame, show := c1Frame("Prayers", status)
 		frame.Height = 160
-		values := map[core.Date]float64{}
-		if show {
-			d := core.Date{Year: s.year, Month: time.January, Day: 1}
-			for i := range 366 {
-				if (i*37)%5 != 0 {
-					values[d.AddDays(i)] = float64((i * 13) % 9)
+		values := func() map[core.Date]float64 {
+			out := map[core.Date]float64{}
+			if show() {
+				d := core.Date{Year: year.Get(), Month: time.January, Day: 1}
+				for i := range 366 {
+					if (i*37)%5 != 0 {
+						out[d.AddDays(i)] = float64((i * 13) % 9)
+					}
 				}
 			}
+			return out
 		}
-		start := map[string]datetime.WeekStart{"Locale": datetime.WeekStartLocale, "Sunday": datetime.WeekStartSunday, "Monday": datetime.WeekStartMonday, "Saturday": datetime.WeekStartSaturday}[s.start]
-		r := chart.CalendarHeatmap(c, &s.year, values, chart.CalendarHeatmapOptions{Frame: frame, WeekStart: start})
-		c1Log(log, "CalendarHeatmap", r)
-		if r.ValueChanged() {
-			log("CalendarHeatmap: year " + strconv.Itoa(s.year))
-		}
+		starts := map[string]datetime.WeekStart{"Locale": datetime.WeekStartLocale, "Sunday": datetime.WeekStartSunday, "Monday": datetime.WeekStartMonday, "Saturday": datetime.WeekStartSaturday}
+		ui.DynamicOn(start.Get, func(start string) {
+			el := chart.CalendarHeatmap(year, values, chart.CalendarHeatmapOptions{Frame: c1Log(log, "CalendarHeatmap", frame), WeekStart: starts[start]})
+			c1Changed(el, log, "CalendarHeatmap", func() string { return "CalendarHeatmap: year " + strconv.Itoa(year.Peek()) })
+		})
 	})
 }
 
-func c1HistogramDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		status     string
-		bins       float64
-		cumulative bool
-		values     []float64
+func c1HistogramDemo(log func(string)) {
+	status, bins, cumulative := ui.NewSignal("Ready"), ui.NewSignal(10.0), ui.NewSignal(false)
+	sample := make([]float64, 500)
+	for i := range sample {
+		sample[i] = 50 + 12*math.Sin(float64(i)*1.7)*math.Cos(float64(i)*0.31)
 	}
-	s := ui.Local(c.Root(), "109", func() state {
-		v := make([]float64, 500)
-		for i := range v {
-			v[i] = 50 + 12*math.Sin(float64(i)*1.7)*math.Cos(float64(i)*0.31)
-		}
-		return state{status: "Ready", bins: 10, values: v}
-	})
-	c1Section(c, "Histogram", func() {
-		ui.Text(c, fmt.Sprintf("%.0f bins", s.bins))
-		ui.StepSlider(c, &s.bins, 3, 30, 1).Width(140)
-		ui.Checkbox(c, &s.cumulative, "Cumulative")
+	c1Section("Histogram", func() {
+		ui.Text(func() string { return fmt.Sprintf("%.0f bins", bins.Get()) })
+		ui.StepSlider(bins, 3, 30, 1).Style(s.Width(140))
+		ui.Checkbox(cumulative, "Cumulative")
 	}, func() {
-		frame, show := c1Frame(c, "Ages", &s.status)
-		values := s.values
-		if !show {
-			values = nil
-		}
-		c1Log(log, "Histogram", chart.Histogram(c, values, chart.HistogramOptions{Frame: frame, Bins: int(s.bins), Cumulative: s.cumulative}))
+		frame, show := c1Frame("Ages", status)
+		ui.DynamicOn(cumulative.Get, func(cumulative bool) {
+			chart.Histogram(c1Fixed(show, sample), chart.HistogramOptions{Frame: c1Log(log, "Histogram", frame), Bins: func() int { return int(bins.Get()) }, Cumulative: cumulative})
+		})
 	})
 }
 
-func c1BoxDemo(c *ui.Context, log func(string)) {
-	type state struct{ status string }
-	s := ui.Local(c.Root(), "110", func() state { return state{status: "Ready"} })
-	c1Section(c, "BoxPlot", func() {}, func() {
-		frame, show := c1Frame(c, "Hymns", &s.status)
+func c1BoxDemo(log func(string)) {
+	status := ui.NewSignal("Ready")
+	c1Section("BoxPlot", func() {}, func() {
+		frame, show := c1Frame("Hymns", status)
 		groups := []chart.BoxGroup{
 			{Name: "Choir", Values: []float64{1, 2, 3, 4, 5, 6, 7, 8, 9, 24}},
 			{Name: "Nave", Values: []float64{4, 5, 5, 6, 7, 8}},
 			{Name: "Crypt", Values: []float64{12, 14, 15, 18, 22, 25}},
 		}
-		if !show {
-			groups = nil
-		}
-		c1Log(log, "BoxPlot", chart.BoxPlot(c, groups, chart.BoxPlotOptions{Frame: frame}))
+		chart.BoxPlot(c1Fixed(show, groups), chart.BoxPlotOptions{Frame: c1Log(log, "BoxPlot", frame)})
 	})
 }
 
-func c1WaterfallDemo(c *ui.Context, log func(string)) {
-	type state struct{ status string }
-	s := ui.Local(c.Root(), "111", func() state { return state{status: "Ready"} })
-	c1Section(c, "WaterfallChart", func() {}, func() {
-		frame, show := c1Frame(c, "Ledger", &s.status)
+func c1WaterfallDemo(log func(string)) {
+	status := ui.NewSignal("Ready")
+	c1Section("WaterfallChart", func() {}, func() {
+		frame, show := c1Frame("Ledger", status)
 		steps := []chart.WaterfallStep{
 			{Label: "Tithes", Value: 12}, {Label: "Repairs", Value: -5}, {Label: "Q1", Kind: chart.WaterfallSubtotal},
 			{Label: "Alms", Value: 4}, {Label: "Bread", Value: -2}, {Label: "Year", Kind: chart.WaterfallTotal},
 		}
-		if !show {
-			steps = nil
-		}
-		c1Log(log, "WaterfallChart", chart.WaterfallChart(c, steps, chart.WaterfallChartOptions{Frame: frame}))
+		chart.WaterfallChart(c1Fixed(show, steps), chart.WaterfallChartOptions{Frame: c1Log(log, "WaterfallChart", frame)})
 	})
 }
 
-func c1FunnelDemo(c *ui.Context, log func(string)) {
-	type state struct{ status string }
-	s := ui.Local(c.Root(), "112", func() state { return state{status: "Ready"} })
-	c1Section(c, "FunnelChart", func() {}, func() {
-		frame, show := c1Frame(c, "Order", &s.status)
+func c1FunnelDemo(log func(string)) {
+	status := ui.NewSignal("Ready")
+	c1Section("FunnelChart", func() {}, func() {
+		frame, show := c1Frame("Order", status)
 		stages := []chart.ChartSlice{{Label: "Visitors", Value: 1000}, {Label: "Novices", Value: 400}, {Label: "Vows", Value: 100}, {Label: "Priors", Value: 12}}
-		if !show {
-			stages = nil
-		}
-		c1Log(log, "FunnelChart", chart.FunnelChart(c, stages, chart.FunnelChartOptions{Frame: frame}))
+		chart.FunnelChart(c1Fixed(show, stages), chart.FunnelChartOptions{Frame: c1Log(log, "FunnelChart", frame)})
 	})
 }
 
-func c1BulletDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		status        string
-		value, target float64
-		vertical      bool
-	}
-	s := ui.Local(c.Root(), "113", func() state { return state{status: "Ready", value: 270, target: 250} })
-	c1Section(c, "BulletChart", func() {
-		ui.Text(c, fmt.Sprintf("Value %.0f", s.value))
-		ui.StepSlider(c, &s.value, 0, 300, 10).Width(140)
-		ui.Checkbox(c, &s.vertical, "Vertical")
+func c1BulletDemo(log func(string)) {
+	status, value, vertical := ui.NewSignal("Ready"), ui.NewSignal(270.0), ui.NewSignal(false)
+	target := 250.0
+	c1Section("BulletChart", func() {
+		ui.Text(func() string { return fmt.Sprintf("Value %.0f", value.Get()) })
+		ui.StepSlider(value, 0, 300, 10).Style(s.Width(140))
+		ui.Checkbox(vertical, "Vertical")
 	}, func() {
-		frame, _ := c1Frame(c, "Alms", &s.status)
-		if s.vertical {
-			frame.Height = 200
-		}
-		target := s.target
-		c1Log(log, "BulletChart", chart.BulletChart(c, s.value, chart.BulletChartOptions{Frame: frame, Target: &target, Bands: []float64{150, 225, 300}, Vertical: s.vertical}))
+		frame, _ := c1Frame("Alms", status)
+		ui.DynamicOn(vertical.Get, func(vertical bool) {
+			f := c1Log(log, "BulletChart", frame)
+			if vertical {
+				f.Height = 200
+			}
+			chart.BulletChart(value, chart.BulletChartOptions{Frame: f, Target: &target, Bands: []float64{150, 225, 300}, Vertical: vertical})
+		})
 	})
 }
 
-func c1SparkDemo(c *ui.Context, log func(string)) {
-	type state struct{ status string }
-	s := ui.Local(c.Root(), "114", func() state { return state{status: "Ready"} })
-	c1Section(c, "Sparkline", func() {}, func() {
-		frame, show := c1Frame(c, "Bells", &s.status)
+func c1SparkDemo(log func(string)) {
+	status := ui.NewSignal("Ready")
+	c1Section("Sparkline", func() {}, func() {
+		frame, show := c1Frame("Bells", status)
 		values := []float64{3, 5, 4, math.NaN(), 7, 6, 9, 8, 11}
-		if !show {
-			values = nil
-		}
-		ui.Row(c).Gap(24).Wrap().Children(func() {
+		ui.Row().Style(s.Gap(24), s.Wrap(true)).Children(func() {
 			for _, k := range []chart.SparklineKind{chart.SparklineLine, chart.SparklineBar, chart.SparklineArea} {
 				f := frame
 				f.Label = fmt.Sprintf("Bells %d", k+1)
-				c1Log(log, f.Label, chart.Sparkline(c, values, chart.SparklineOptions{Frame: f, Kind: k}))
+				chart.Sparkline(c1Fixed(show, values), chart.SparklineOptions{Frame: c1Log(log, f.Label, f), Kind: func() chart.SparklineKind { return k }})
 			}
 		})
 	})
 }
 
-func c1GaugeDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		status string
-		value  float64
-		full   bool
-	}
-	s := ui.Local(c.Root(), "115", func() state { return state{status: "Ready", value: 72} })
-	c1Section(c, "Gauge", func() {
-		ui.Text(c, fmt.Sprintf("Value %.0f", s.value))
-		ui.StepSlider(c, &s.value, 0, 100, 1).Width(140)
-		ui.Checkbox(c, &s.full, "Full circle")
+func c1GaugeDemo(log func(string)) {
+	status, value, full := ui.NewSignal("Ready"), ui.NewSignal(72.0), ui.NewSignal(false)
+	c1Section("Gauge", func() {
+		ui.Text(func() string { return fmt.Sprintf("Value %.0f", value.Get()) })
+		ui.StepSlider(value, 0, 100, 1).Style(s.Width(140))
+		ui.Checkbox(full, "Full circle")
 	}, func() {
-		frame, _ := c1Frame(c, "Nave", &s.status)
+		frame, _ := c1Frame("Nave", status)
 		segments := []chart.GaugeSegment{{To: 60, Label: "Calm", Tone: chart.GaugeGood}, {To: 85, Label: "Busy", Tone: chart.GaugeWarning}, {To: 100, Label: "Crowded", Tone: chart.GaugeDanger}}
-		c1Log(log, "Gauge", chart.Gauge(c, s.value, chart.GaugeOptions{Frame: frame, Max: 100, Unit: "%", Segments: segments, Full: s.full}))
+		ui.DynamicOn(full.Get, func(full bool) {
+			chart.Gauge(value, chart.GaugeOptions{Frame: c1Log(log, "Gauge", frame), Max: 100, Unit: "%", Segments: segments, Full: full})
+		})
 	})
 }

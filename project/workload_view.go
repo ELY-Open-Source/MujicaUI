@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package project
 
 import (
@@ -7,6 +5,7 @@ import (
 	"math"
 	"strconv"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -27,72 +26,71 @@ type WorkloadViewOptions struct {
 	// Unit labels the amounts; empty uses hours.
 	Unit  string
 	Label string
-	// Version changes when loads change in place.
-	Version int
 }
 
 // WorkloadView virtualizes member loads with capacity and overload marks.
-func WorkloadView(c *ui.Context, loads []Workload, opts WorkloadViewOptions) ui.Element {
-	k := core.Tokens(c)
-	d := core.Density(c)
+func WorkloadView[V ui.ListValue[Workload]](loads V, opts WorkloadViewOptions) ui.Element {
+	read := core.List[Workload](loads)
+	projectRequire("WorkloadView", opts.Label, "loads", read)
+	k := core.Tokens()
+	d := core.Density()
 	unit := opts.Unit
 	if unit == "" {
-		unit = core.Msg(c, "workload_view.hours")
+		unit = core.Msg("workload_view.hours")
 	}
 	label := opts.Label
 	if label == "" {
-		label = core.Msg(c, "workload_view.label")
+		label = core.Msg("workload_view.label")
 	}
-	root := ui.Column(c).Grow(1).MinHeight(0).Role(ui.RoleList).Label(label)
-	cache := ui.Local(root, "workload-summary", func() workloadCache { return workloadCache{} })
-	var first *Workload
-	if len(loads) > 0 {
-		first = &loads[0]
-	}
-	if !cache.ready || cache.first != first || cache.n != len(loads) || cache.version != opts.Version {
-		*cache = workloadSummary(loads)
-		cache.first, cache.n, cache.version, cache.ready = first, len(loads), opts.Version, true
-	}
-	top := cache.top
-	state := ui.Local(root, "workload-list", func() *ui.ListState { return &ui.ListState{} })
-	st := *state
-	st.Key = func(i int) any { return loads[i].Member.ID }
+	data := ui.NewMemoFunc(func() workloadData { return workloadSummary(read()) }, nil)
+	ui.Effect(func() { data.Get() })
+	byID := ui.NewMemoFunc(func() map[string]Workload { return data.Get().byID }, nil)
+	root := ui.Column().Style(s.Grow(1), s.MinHeight(0)).Role(ui.RoleList).Label(label)
 	num := func(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
-	root.Children(func() {
-		over := cache.over
-		if over > 0 {
-			ui.Row(c).Gap(d.Unit()).AlignItems(ui.Center).TextColor(k.Danger).Role(ui.RoleStatus).Padding(d.Unit()).Children(func() {
-				ui.Icon(c, icons.Must("triangle-alert")).Size(14, 14)
-				ui.Text(c, core.CalendarCount(c, "workload_view.overloaded", over)).FontSize(core.FontSize(c, theme.CaptionSize))
-			})
-		}
-		ui.List(c, st, len(loads), func(i int) {
-			l := loads[i]
-			hot := l.Assigned > l.Capacity
-			text := fmt.Sprintf("%s / %s %s", num(l.Assigned), num(l.Capacity), unit)
-			note := ""
-			if hot {
-				note = fmt.Sprintf(core.Msg(c, "workload_view.over"), num(l.Assigned-l.Capacity), unit)
-			}
-			ui.Row(c).MinHeight(d.ControlHeight()).Gap(d.Unit() * 3).AlignItems(ui.Center).PaddingX(d.Unit()).Role(ui.RoleListItem).
-				Label(l.Member.Name + ", " + text + " " + note).Children(func() {
-				display.Avatar(c, l.Member.Name, display.AvatarOptions{Size: 24})
-				ui.Text(c, l.Member.Name).Width(d.ControlHeight() * 4).Shrink(0).SingleLine().Ellipsis("…").TextColor(k.Text)
-				ui.Box(c).Grow(1).Height(10).Draw(func(p *ui.Painter, r ui.Rect) { workloadBar(p, r, l, top, k.Border, k.AccentText, k.Danger, k.Text) })
-				fg := k.TextMuted
-				if hot {
-					fg = k.Danger
-					ui.Icon(c, icons.Must("triangle-alert")).Size(14, 14).TextColor(fg)
+	row := func(id string, _ ui.ListRow) {
+		item := projectRow(byID, id)
+		hot := func() bool { l := item(); return l.Assigned > l.Capacity }
+		name := func() string { return item().Member.Name }
+		text := func() string { l := item(); return fmt.Sprintf("%s / %s %s", num(l.Assigned), num(l.Capacity), unit) }
+		line := ui.Row().Style(s.MinHeight(d.ControlHeight()), s.Gap(d.Unit()*3), s.Align(s.Center), s.PaddingX(d.Unit())).Role(ui.RoleListItem).
+			Label(func() string {
+				note := ""
+				if l := item(); hot() {
+					note = fmt.Sprintf(core.Msg("workload_view.over"), num(l.Assigned-l.Capacity), unit)
 				}
-				ui.Text(c, text).Width(d.ControlHeight() * 3).Shrink(0).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(fg).FontFeatures("tnum").TextAlign(ui.End)
+				return name() + ", " + text() + " " + note
 			})
-		}).Grow(1).MinHeight(d.ControlHeight() * 3)
+		line.Children(func() {
+			display.Avatar(name, display.AvatarOptions{Size: 24})
+			ui.Text(name).Style(s.Width(d.ControlHeight()*4), s.NoShrink(true), s.SingleLine(true), s.Ellipsis("…"), s.TextColor(k.Text))
+			bar := ui.Box().Style(s.Grow(1), s.Height(10))
+			bar.Draw(func(p *ui.Painter, r ui.Rect) {
+				workloadBar(p, r, item(), data.Peek().top, k.Border, k.AccentText, k.Danger, k.Text)
+			})
+			ui.Effect(func() {
+				data.Get()
+				bar.Repaint()
+			})
+			ui.Show(hot, func() { ui.Icon(icons.Must("triangle-alert")).Style(s.Size(14, 14), s.TextColor(k.Danger)) })
+			projectCaption(text, k.TextMuted).Style(s.Width(d.ControlHeight()*3), s.NoShrink(true), s.FontFeatures("tnum"),
+				s.TextAlign(s.End), s.When(hot, s.TextColor(k.Danger)))
+		})
+	}
+	return root.Children(func() {
+		ui.Show(func() bool { return data.Get().over > 0 }, func() {
+			ui.Row().Style(s.Gap(d.Unit()), s.Align(s.Center), s.TextColor(k.Danger), s.Padding(d.Unit())).Role(ui.RoleStatus).Children(func() {
+				ui.Icon(icons.Must("triangle-alert")).Style(s.Size(14, 14))
+				ui.Text(func() string { return core.CalendarCount("workload_view.overloaded", data.Get().over) }).
+					Style(s.FontSize(core.FontSize(theme.CaptionSize)))
+			})
+		})
+		ui.List(func() []string { return data.Get().ids }, func(id string) string { return id }, row).
+			Style(s.Grow(1), s.MinHeight(d.ControlHeight()*3))
 	})
-	return root
 }
 
 // workloadBar draws assigned work, overload hatching and capacity marks.
-func workloadBar(p *ui.Painter, r ui.Rect, l Workload, top float64, track, fill, hot, tick ui.Color) {
+func workloadBar(p *ui.Painter, r ui.Rect, l Workload, top float64, track, fill, hot, tick s.Color) {
 	x := func(v float64) float32 { return r.X + r.W*float32(v/top) }
 	p.Fill(r, track, 3)
 	p.Fill(ui.Rect{X: r.X, Y: r.Y, W: x(min(l.Assigned, l.Capacity)) - r.X, H: r.H}, fill, 3)
@@ -106,21 +104,22 @@ func workloadBar(p *ui.Painter, r ui.Rect, l Workload, top float64, track, fill,
 	p.Line(cx, r.Y-3, cx, r.Y+r.H+3, 2, tick)
 }
 
-type workloadCache struct {
-	first            *Workload
-	n, version, over int
-	top              float64
-	ready            bool
+type workloadData struct {
+	ids  []string
+	byID map[string]Workload
+	over int
+	top  float64
 }
 
-func workloadSummary(loads []Workload) workloadCache {
-	out := workloadCache{}
-	seen := map[string]bool{}
+func workloadSummary(loads []Workload) workloadData {
+	out := workloadData{byID: map[string]Workload{}}
 	for _, l := range loads {
-		if l.Member.ID == "" || seen[l.Member.ID] || l.Assigned < 0 || l.Capacity <= 0 || math.IsNaN(l.Assigned) || math.IsNaN(l.Capacity) || math.IsInf(l.Assigned, 0) || math.IsInf(l.Capacity, 0) {
+		_, seen := out.byID[l.Member.ID]
+		if l.Member.ID == "" || seen || l.Assigned < 0 || l.Capacity <= 0 || math.IsNaN(l.Assigned) || math.IsNaN(l.Capacity) || math.IsInf(l.Assigned, 0) || math.IsInf(l.Capacity, 0) {
 			panic("mujica: WorkloadView needs unique member IDs and finite non-negative loads with positive capacity")
 		}
-		seen[l.Member.ID] = true
+		out.ids = append(out.ids, l.Member.ID)
+		out.byID[l.Member.ID] = l
 		out.top = max(out.top, l.Assigned, l.Capacity)
 		if l.Assigned > l.Capacity {
 			out.over++

@@ -1,10 +1,9 @@
-//go:build mujica_old
-
 package chat
 
 import (
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -26,48 +25,61 @@ const (
 
 // MessageHeaderOptions configure a MessageHeader; zero fields are hidden.
 type MessageHeaderOptions struct {
-	Model  string
-	Time   time.Time
-	Status MessageStatus
+	Model string
+	Time  time.Time
+	// Status follows; nil is MessageNoStatus.
+	Status func() MessageStatus
 }
 
 // MessageHeader shows a message's model, time and status as icon and text.
-func MessageHeader(c *ui.Context, opts MessageHeaderOptions) ui.Element {
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	small := core.FontSize(c, theme.CaptionSize)
-	row := ui.Row(c).Gap(u * 2).AlignItems(ui.Center).FontSize(small).TextColor(k.TextMuted)
-	row.Children(func() {
-		if opts.Model != "" {
-			ui.Text(c, opts.Model).FontWeight(600).TextColor(k.Text).SingleLine()
+func MessageHeader(opts MessageHeaderOptions) ui.Element {
+	status := ui.NewMemo(func() MessageStatus {
+		if opts.Status == nil {
+			return MessageNoStatus
 		}
-		if !opts.Time.IsZero() {
-			ui.Text(c, opts.Time.Format(core.Msg(c, "message_header.time"))).FontFeatures("tnum").SingleLine()
-		}
-		if opts.Status == MessageNoStatus {
-			return
-		}
-		key, icon, color := "", "", k.TextMuted
-		switch opts.Status {
-		case MessageSending:
-			key, icon = "message_header.sending", "clock"
-		case MessageStreaming:
-			key = "message_header.streaming"
-		case MessageSent:
-			key, icon = "message_header.sent", "check"
-		case MessageFailed:
-			key, icon, color = "message_header.failed", "circle-alert", k.Danger
-		default:
+		v := opts.Status()
+		if v < MessageNoStatus || v > MessageFailed {
 			panic("mujica: unknown MessageStatus")
 		}
-		ui.Row(c).Gap(u).AlignItems(ui.Center).TextColor(color).Children(func() {
-			if icon == "" {
-				core.Spinner(c, core.SpinnerOptions{Size: 12, Label: core.Msg(c, key)})
-			} else {
-				ui.Icon(c, icons.Must(icon)).Size(12, 12)
-			}
-			ui.Text(c, core.Msg(c, key)).SingleLine()
-		})
+		return v
 	})
-	return row
+	k := core.Tokens()
+	u := core.Density().Unit()
+	row := ui.Row().Style(s.Gap(u*2), s.Align(s.Center), s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(k.TextMuted))
+	return row.Children(func() {
+		if opts.Model != "" {
+			ui.Text(opts.Model).Style(s.FontWeight(600), s.TextColor(k.Text), s.SingleLine(true))
+		}
+		if !opts.Time.IsZero() {
+			ui.Text(opts.Time.Format(core.Msg("message_header.time"))).Style(s.FontFeatures("tnum"), s.SingleLine(true))
+		}
+		ui.DynamicOn(status.Get, messageHeaderStatus)
+	})
+}
+
+// messageHeaderStatus shows one status.
+func messageHeaderStatus(status MessageStatus) {
+	k := core.Tokens()
+	u := core.Density().Unit()
+	key, icon, color := "", "", k.TextMuted
+	switch status {
+	case MessageNoStatus:
+		return
+	case MessageSending:
+		key, icon = "message_header.sending", "clock"
+	case MessageStreaming:
+		key = "message_header.streaming"
+	case MessageSent:
+		key, icon = "message_header.sent", "check"
+	case MessageFailed:
+		key, icon, color = "message_header.failed", "circle-alert", k.Danger
+	}
+	ui.Row().Style(s.Gap(u), s.Align(s.Center), s.TextColor(color)).Children(func() {
+		if icon == "" {
+			core.Spinner(core.SpinnerOptions{Size: 12, Label: func() string { return core.Msg(key) }})
+		} else {
+			ui.Icon(icons.Must(icon)).Style(s.Size(12, 12))
+		}
+		ui.Text(core.Msg(key)).Style(s.SingleLine(true))
+	})
 }

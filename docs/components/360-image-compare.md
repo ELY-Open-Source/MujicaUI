@@ -8,12 +8,11 @@
 
 ```go
 before, after := ui.NewBitmap(examplePhoto), ui.NewBitmap(examplePhoto)
-split := 0.5
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	media.ImageCompare(c, before, after, &split, media.ImageCompareOptions{})
+split := ui.NewSignal(0.5)
+view := func() {
+	media.ImageCompare(before, after, split, media.ImageCompareOptions{})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

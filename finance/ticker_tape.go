@@ -1,13 +1,11 @@
-//go:build mujica_old
-
 package finance
 
 import (
 	"fmt"
 	"log/slog"
 	"math"
-	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -18,6 +16,8 @@ import (
 
 // TickerItem is one symbol on a TickerTape.
 type TickerItem struct {
+	// ID identifies the symbol on the tape; unique.
+	ID            string
 	Symbol        string
 	Price         float64
 	ChangePercent float64
@@ -35,15 +35,10 @@ type TickerTapeOptions struct {
 	Label string
 }
 
-type tickerTapeState struct {
-	offset float32
-	last   time.Time
-	page   int
-	paused bool
-}
+func tickerTapeID(it TickerItem) string { return it.ID }
 
 // TickerTape loops quotes, pausing on hover or focus.
-func TickerTape(c *ui.Context, items []TickerItem, opts TickerTapeOptions) ui.Element {
+func TickerTape[V ui.ListValue[TickerItem]](items V, opts TickerTapeOptions) ui.Element {
 	if opts.Speed < 0 || opts.PerPage < 0 {
 		panic("mujica: TickerTape Speed and PerPage cannot be negative")
 	}
@@ -57,103 +52,120 @@ func TickerTape(c *ui.Context, items []TickerItem, opts TickerTapeOptions) ui.El
 	}
 	label := opts.Label
 	if label == "" {
-		label = core.Msg(c, "ticker_tape.label")
+		label = core.Msg("ticker_tape.label")
 	}
-	k := core.Tokens(c)
-	d := core.Density(c)
-	e := ui.Row(c).MinHeight(d.ControlHeight()).AlignItems(ui.Center).Background(k.Surface).
-		BorderWidth(theme.BorderWidth, 0).BorderColor(k.Border).Focusable().Role(ui.RoleGroup).Label(label)
-	e.FocusRing(false)
-	st := ui.Local(e, "tape", func() tickerTapeState { return tickerTapeState{} })
-	if c.Preferences().ReduceMotion || len(items) == 0 {
-		tickerTapePages(c, e, st, items, per, dec)
-		return e
+	if core.IsNil(items) {
+		panic(fmt.Sprintf("mujica: TickerTape %q requires non-nil items", label))
 	}
-	paused := e.Hovered() || e.FocusWithin()
-	if paused != st.paused {
-		st.paused = paused
-		slog.Debug("mujica: ticker_tape paused", "paused", paused)
+	read := core.List[TickerItem](items)
+	all := ui.NewMemoFunc(func() []TickerItem {
+		list := read()
+		core.Unique(list, tickerTapeID, fmt.Sprintf("mujica: TickerTape %q", label))
+		return list
+	}, nil)
+	all.Peek()
+	k, d, c := core.Tokens(), core.Density(), ui.Current()
+	root := ui.Row().Style(s.MinHeight(d.ControlHeight()), s.Align(s.Center), s.Background(k.Surface),
+		s.BorderWidth(theme.BorderWidth, 0), s.BorderColor(k.Border)).Focusable().Role(ui.RoleGroup).Label(label)
+	root.FocusRing(false)
+	hovered, page := ui.NewSignal(false), ui.NewSignal(0)
+	root.OnHover(func(in bool) { hovered.Set(in) })
+	still := func() bool { return c.Preferences().ReduceMotion || len(all.Get()) == 0 }
+	pages := func() int { return max(1, (len(all.Get())+per-1)/per) }
+	at := func() int { return min(page.Get(), pages()-1) }
+	turn := func(by int) {
+		if !ui.Untrack(still) {
+			return
+		}
+		n := ui.Untrack(pages)
+		page.Set((ui.Untrack(at) + by + n) % n)
+		slog.Debug("mujica: ticker_tape page", "page", page.Peek())
 	}
-	now := c.Now()
-	if !paused && !st.last.IsZero() {
-		st.offset += float32(now.Sub(st.last).Seconds()) * speed
-	}
-	st.last = now
-	if !paused {
-		c.AnimationFrame()
-	}
-	e.Description(core.Msg(c, "ticker_tape.pause_hint"))
-	e.ClipX().Children(func() {
-		strip := ui.Row(c).Absolute().Top(0).Bottom(0).AlignItems(ui.Center)
-		if w := strip.Bounds().W / 2; w > 0 {
-			st.offset = float32(math.Mod(float64(st.offset), float64(w)))
+	root.OnShortcut(0, ui.KeyRight, func() { turn(1) })
+	root.OnShortcut(0, ui.KeyLeft, func() { turn(-1) })
+	return root.Children(func() {
+		ui.DynamicOn(still, func(paged bool) {
+			if paged {
+				tickerTapePages(all, per, dec, pages, at, turn)
+				return
+			}
+			tickerTapeLoop(root, all, hovered, speed, dec)
+		})
+	})
+}
+
+// tickerTapeLoop scrolls two copies of the items.
+func tickerTapeLoop(root ui.Element, all *ui.Memo[[]TickerItem], hovered *ui.Signal[bool], speed float32, dec int) {
+	hint := core.Msg("ticker_tape.pause_hint")
+	root.Description(hint)
+	ui.OnCleanup(func() { root.Description("") })
+	var strip ui.Element
+	var run float64
+	offset := ui.NewSignal[float32](0)
+	loop := ui.OnFrame(func(f ui.Frame) bool {
+		run += f.Delta.Seconds() * float64(speed)
+		if w := float64(strip.Bounds().W / 2); w > 0 {
+			run = math.Mod(run, w)
 		}
 		// Quarter steps keep the moving text on the renderer's grid.
-		strip.Left(-float32(math.Round(float64(st.offset)*4)) / 4)
+		offset.Set(-float32(math.Round(run*4)) / 4)
+		return true
+	})
+	ui.Watch(func() bool { return hovered.Get() || root.FocusWithin() }, func(paused, was bool) {
+		if paused {
+			loop.Stop()
+		} else {
+			loop.Start()
+		}
+		if paused != was {
+			slog.Debug("mujica: ticker_tape paused", "paused", paused)
+		}
+	})
+	ui.Box().Style(s.Grow(1), s.MinWidth(0), s.AlignSelf(s.Stretch), s.Overflow(s.Clip)).Children(func() {
+		strip = ui.Row().Style(s.Position(s.Absolute), s.Top(0), s.Bottom(0), s.Align(s.Center), s.Left(offset))
 		strip.Children(func() {
 			// The second copy fills in as the first scrolls out.
 			for n := range 2 {
-				r := ui.Row(c.Key(n)).AlignItems(ui.Center).Shrink(0)
+				r := ui.Row().Style(s.Align(s.Center), s.NoShrink(true))
 				if n == 1 {
 					r.Role(ui.RoleNone)
 				}
 				r.Children(func() {
-					for _, it := range items {
-						tickerTapeItem(c, it, dec)
-					}
+					ui.For(all, tickerTapeID, func(it TickerItem) { tickerTapeItem(it, dec) })
 				})
 			}
 		})
 	})
-	return e
 }
 
 // tickerTapePages shows one page of items, for reduced motion.
-func tickerTapePages(c *ui.Context, e ui.Element, st *tickerTapeState, items []TickerItem, per, dec int) {
-	pages := max(1, (len(items)+per-1)/per)
-	st.page = min(st.page, pages-1)
-	turn := func(by int) {
-		if !e.IsDisabled() {
-			st.page = (st.page + by + pages) % pages
-			slog.Debug("mujica: ticker_tape page", "page", st.page)
-		}
-	}
-	if e.Shortcut(0, ui.KeyRight) {
-		turn(1)
-	}
-	if e.Shortcut(0, ui.KeyLeft) {
-		turn(-1)
-	}
-	k := core.Tokens(c)
-	e.Children(func() {
-		ui.Row(c).Grow(1).MinWidth(0).ClipX().AlignItems(ui.Center).Children(func() {
-			for _, it := range items[st.page*per : min(len(items), (st.page+1)*per)] {
-				tickerTapeItem(c, it, dec)
-			}
-		})
-		if pages < 2 {
-			return
-		}
-		if core.IconAction(c, icons.Must("chevron-left"), core.Msg(c, "ticker_tape.previous")).Clicked() {
-			turn(-1)
-		}
-		ui.Text(c, fmt.Sprintf("%d / %d", st.page+1, pages)).TextColor(k.TextMuted).FontSize(core.FontSize(c, theme.CaptionSize)).FontFeatures("tnum")
-		if core.IconAction(c, icons.Must("chevron-right"), core.Msg(c, "ticker_tape.next")).Clicked() {
-			turn(1)
-		}
+func tickerTapePages(all *ui.Memo[[]TickerItem], per, dec int, pages, at func() int, turn func(by int)) {
+	k := core.Tokens()
+	ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip), s.Align(s.Center)).Children(func() {
+		ui.For(func() []TickerItem {
+			list, p := all.Get(), at()
+			return list[min(len(list), p*per):min(len(list), (p+1)*per)]
+		}, tickerTapeID, func(it TickerItem) { tickerTapeItem(it, dec) })
+	})
+	ui.Show(func() bool { return pages() > 1 }, func() {
+		core.IconAction(icons.Must("chevron-left"), core.Msg("ticker_tape.previous"), func() { turn(-1) })
+		ui.Text(func() string { return fmt.Sprintf("%d / %d", at()+1, pages()) }).Style(s.TextColor(k.TextMuted),
+			s.FontSize(core.FontSize(theme.CaptionSize)), s.FontFeatures("tnum"))
+		core.IconAction(icons.Must("chevron-right"), core.Msg("ticker_tape.next"), func() { turn(1) })
 	})
 }
 
 // tickerTapeItem is one symbol, price and change.
-func tickerTapeItem(c *ui.Context, it TickerItem, dec int) {
-	u := core.Density(c).Unit()
+func tickerTapeItem(it TickerItem, dec int) {
+	u := core.Density().Unit()
 	sign := core.TrendSign(it.ChangePercent)
-	ui.Row(c).Gap(u*1.5).AlignItems(ui.Center).Padding(0, u*4).Shrink(0).Children(func() {
-		ui.Text(c, it.Symbol).FontWeight(600).SingleLine()
-		ui.Text(c, data.StatisticFormat(it.Price, dec)).FontFeatures("tnum").SingleLine()
-		ui.Row(c).Gap(u / 2).AlignItems(ui.Center).TextColor(core.TrendColor(c, sign)).Label(core.TrendWord(c, sign) + " " + data.StatisticSigned(it.ChangePercent, 2) + "%").Children(func() {
-			ui.Icon(c, core.TrendIcon(sign)).Size(12, 12)
-			ui.Text(c, data.StatisticSigned(it.ChangePercent, 2)+"%").FontFeatures("tnum").SingleLine()
+	ui.Row().Style(s.Gap(u*1.5), s.Align(s.Center), s.Padding(0, u*4), s.NoShrink(true)).Children(func() {
+		ui.Text(it.Symbol).Style(s.FontWeight(600), s.SingleLine(true))
+		ui.Text(data.StatisticFormat(it.Price, dec)).Style(s.FontFeatures("tnum"), s.SingleLine(true))
+		ui.Row().Style(s.Gap(u/2), s.Align(s.Center), s.TextColor(core.TrendColor(sign))).
+			Label(core.TrendWord(sign) + " " + data.StatisticSigned(it.ChangePercent, 2) + "%").Children(func() {
+			ui.Icon(core.TrendIcon(sign)).Style(s.Size(12, 12))
+			ui.Text(data.StatisticSigned(it.ChangePercent, 2)+"%").Style(s.FontFeatures("tnum"), s.SingleLine(true))
 		})
 	})
 }

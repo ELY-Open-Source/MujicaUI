@@ -9,11 +9,13 @@
 ## 最小示例
 
 ```go
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	finance.BidAskBar(c, 6234, 3820, finance.BidAskBarOptions{})
+bid, ask := ui.NewSignal(620.0), ui.NewSignal(380.0)
+view := func() {
+	core.Use(nil, func() {
+		finance.BidAskBar(bid, ask, finance.BidAskBarOptions{})
+	})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(view, 960, 440, 1)
 ```
 
 ## 参数

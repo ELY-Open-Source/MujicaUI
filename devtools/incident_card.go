@@ -1,17 +1,15 @@
-//go:build mujica_old
-
 package devtools
 
 import (
 	"fmt"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/agent"
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/internal"
-	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
 // IncidentStatus tracks investigation; zero means IncidentInvestigating.
@@ -34,8 +32,9 @@ const (
 	ImpactCritical
 )
 
-// IncidentUpdate is one timeline entry, oldest first.
+// IncidentUpdate is one timeline entry, oldest first; ID names its row.
 type IncidentUpdate struct {
+	ID     string
 	At     time.Time
 	Status IncidentStatus
 	Text   string
@@ -51,68 +50,94 @@ type Incident struct {
 }
 
 // IncidentCard shows an incident's title, status, impact and update timeline.
-func IncidentCard(c *ui.Context, inc Incident) ui.Element {
-	if inc.Title == "" {
-		panic("mujica: IncidentCard needs a Title")
+func IncidentCard(inc func() Incident) ui.Element {
+	if inc == nil {
+		panic("mujica: IncidentCard requires non-nil inc")
 	}
-	status := incidentStatusWord(c, inc.Status)
-	if inc.Impact < ImpactNone || inc.Impact > ImpactCritical {
-		panic(fmt.Sprintf("mujica: unknown IncidentImpact %d", int(inc.Impact)))
-	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	sev := [...]core.Severity{core.SeverityInfo, core.SeverityWarning, core.SeverityError, core.SeverityError}[inc.Impact]
-	impact := core.Msg(c, [...]string{"incident_card.none", "incident_card.minor", "incident_card.major", "incident_card.critical"}[inc.Impact])
-	card := agent.AgentCard(c).Label(inc.Title + ", " + status)
-	card.Children(func() {
-		ui.Row(c).Gap(u * 2).AlignItems(ui.Center).Children(func() {
-			devtoolsTitle(c, inc.Title).Grow(1).Shrink(1)
-			if inc.Status == IncidentResolved {
-				devtoolsSeverity(c, core.SeveritySuccess, status)
-			} else {
-				devtoolsSeverity(c, core.SeverityWarning, status)
-			}
-		})
-		ui.Row(c).Gap(u * 3).AlignItems(ui.Center).Children(func() {
-			devtoolsSeverity(c, sev, fmt.Sprintf(core.Msg(c, "incident_card.impact"), impact))
-			if !inc.Started.IsZero() {
-				agent.AgentCaption(c, fmt.Sprintf(core.Msg(c, "incident_card.started"), inc.Started.Format("2006-01-02 15:04")))
-			}
-		})
-		if len(inc.Updates) > 0 {
-			agent.AgentRows(c, len(inc.Updates), func(i int) { incidentUpdate(c, k, inc.Updates[i], i == len(inc.Updates)-1) }).Shrink(1).MaxHeight(320)
+	id := func(up IncidentUpdate) string { return up.ID }
+	now := ui.NewMemoFunc(func() Incident {
+		v := inc()
+		if v.Title == "" {
+			panic("mujica: IncidentCard needs a Title")
 		}
+		incidentStatusWord(v.Status)
+		if v.Impact < ImpactNone || v.Impact > ImpactCritical {
+			panic(fmt.Sprintf("mujica: unknown IncidentImpact %d", int(v.Impact)))
+		}
+		core.Unique(v.Updates, id, fmt.Sprintf("mujica: IncidentCard %q", v.Title))
+		return v
+	}, nil)
+	ui.Effect(func() { now.Get() })
+	u := core.Density().Unit()
+	card := agent.AgentCard().Label(func() string { return now.Get().Title + ", " + incidentStatusWord(now.Get().Status) })
+	return card.Children(func() {
+		ui.Row().Style(s.Gap(u*2), s.Align(s.Center)).Children(func() {
+			devtoolsTitle(func() string { return now.Get().Title }).Style(s.Grow(1), s.Shrink(1))
+			ui.DynamicOn(func() IncidentStatus { return now.Get().Status }, func(v IncidentStatus) {
+				if v == IncidentResolved {
+					devtoolsSeverity(core.SeveritySuccess, incidentStatusWord(v))
+				} else {
+					devtoolsSeverity(core.SeverityWarning, incidentStatusWord(v))
+				}
+			})
+		})
+		ui.Row().Style(s.Gap(u*3), s.Align(s.Center)).Children(func() {
+			ui.DynamicOn(func() IncidentImpact { return now.Get().Impact }, func(v IncidentImpact) {
+				sev := [...]core.Severity{core.SeverityInfo, core.SeverityWarning, core.SeverityError, core.SeverityError}[v]
+				impact := core.Msg([...]string{"incident_card.none", "incident_card.minor", "incident_card.major", "incident_card.critical"}[v])
+				devtoolsSeverity(sev, fmt.Sprintf(core.Msg("incident_card.impact"), impact))
+			})
+			ui.Show(func() bool { return !now.Get().Started.IsZero() }, func() {
+				agent.AgentCaption(func() string {
+					return fmt.Sprintf(core.Msg("incident_card.started"), now.Get().Started.Format("2006-01-02 15:04"))
+				})
+			})
+		})
+		ui.Show(func() bool { return len(now.Get().Updates) > 0 }, func() {
+			agent.AgentRows(func() []IncidentUpdate { return now.Get().Updates }, id, func(up IncidentUpdate) {
+				incidentUpdate(up, func() bool {
+					all := now.Get().Updates
+					return len(all) > 0 && all[len(all)-1].ID == up.ID
+				})
+			}).Style(s.Shrink(1), s.MaxHeight(320))
+		})
 	})
-	return card
 }
 
 // incidentUpdate draws one timeline entry on a diamond rail.
-func incidentUpdate(c *ui.Context, k theme.Tokens, up IncidentUpdate, last bool) {
-	u := core.Density(c).Unit()
-	ui.Row(c).Gap(u * 3).AlignItems(ui.Stretch).Children(func() {
-		ui.Box(c).Width(12).Shrink(0).Draw(func(p *ui.Painter, r ui.Rect) {
-			cx := internal.Snap(p, r.X+r.W/2)
-			cy := internal.Snap(p, r.Y+9)
-			if !last {
+func incidentUpdate(up IncidentUpdate, isLast func() bool) {
+	k := core.Tokens()
+	u := core.Density().Unit()
+	last := ui.NewMemo(isLast)
+	ui.Row().Style(s.Gap(u*3), s.Align(s.Stretch)).Children(func() {
+		rail := ui.Box().Style(s.Width(12), s.NoShrink(true))
+		rail.Draw(func(p *ui.Painter, r ui.Rect) {
+			cx := r.X + r.W/2
+			cy := r.Y + 9
+			if !last.Peek() {
 				p.Line(cx, cy+5, cx, r.Y+r.H, 1, k.ControlBorder)
 			}
 			p.FillPath(internal.Diamond(cx, cy, 9), k.Ornament)
 		})
-		ui.Column(c).Grow(1).Shrink(1).Gap(u/2).Padding(0, 0, u*2, 0).Children(func() {
-			ui.Row(c).Gap(u * 2).Children(func() {
-				ui.Text(c, incidentStatusWord(c, up.Status)).FontWeight(600)
+		ui.Effect(func() {
+			last.Get()
+			rail.Repaint()
+		})
+		ui.Column().Style(s.Grow(1), s.Shrink(1), s.Gap(u/2), s.Padding(0, 0, u*2, 0)).Children(func() {
+			ui.Row().Style(s.Gap(u * 2)).Children(func() {
+				ui.Text(incidentStatusWord(up.Status)).Style(s.FontWeight(600))
 				if !up.At.IsZero() {
-					agent.AgentCaption(c, up.At.Format("15:04"))
+					agent.AgentCaption(up.At.Format("15:04"))
 				}
 			})
-			ui.Text(c, up.Text).TextColor(k.TextMuted)
+			ui.Text(up.Text).Style(s.TextColor(k.TextMuted))
 		})
 	})
 }
 
-func incidentStatusWord(c *ui.Context, s IncidentStatus) string {
-	if s < IncidentInvestigating || s > IncidentResolved {
-		panic(fmt.Sprintf("mujica: unknown IncidentStatus %d", int(s)))
+func incidentStatusWord(v IncidentStatus) string {
+	if v < IncidentInvestigating || v > IncidentResolved {
+		panic(fmt.Sprintf("mujica: unknown IncidentStatus %d", int(v)))
 	}
-	return core.Msg(c, [...]string{"incident_card.investigating", "incident_card.identified", "incident_card.monitoring", "incident_card.resolved"}[s])
+	return core.Msg([...]string{"incident_card.investigating", "incident_card.identified", "incident_card.monitoring", "incident_card.resolved"}[v])
 }

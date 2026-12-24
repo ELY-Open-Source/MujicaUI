@@ -1,8 +1,7 @@
-//go:build mujica_old
-
 package chart
 
 import (
+	"fmt"
 	"math"
 	"strings"
 
@@ -22,14 +21,29 @@ type RadarChartOptions struct {
 }
 
 // RadarChart draws series as polygons over three or more axes.
-func RadarChart(c *ui.Context, axes []string, series []ChartSeries, opts RadarChartOptions) ChartResult {
-	if n := chartCheckSeries(series); len(axes) < 3 || n != len(axes) && len(series) > 0 || opts.Max < 0 {
-		panic("mujica: RadarChart needs three or more axes, one value per axis and Max ≥ 0")
+func RadarChart[V ui.ListValue[ChartSeries]](axes []string, series V, opts RadarChartOptions) ui.Element {
+	const needs = "mujica: RadarChart needs three or more axes, one value per axis and Max ≥ 0"
+	if len(axes) < 3 || opts.Max < 0 {
+		panic(needs)
 	}
-	ch := NewChart(c, opts.Frame)
-	k := core.Tokens(c)
+	ch := NewChart(opts.Frame)
+	if core.IsNil(series) {
+		panic(fmt.Sprintf("mujica: RadarChart %q requires non-nil series", opts.Frame.Label))
+	}
+	list := core.List[ChartSeries](series)
+	size := core.FontSize(theme.CaptionSize)
+	return ch.Build(func() ChartSpec {
+		data := list()
+		if n := chartCheckSeries(data); n != len(axes) && len(data) > 0 {
+			panic(needs)
+		}
+		return radarSpec(ch, axes, data, opts, size)
+	})
+}
+
+func radarSpec(ch *chart, axes []string, series []ChartSeries, opts RadarChartOptions, size float32) ChartSpec {
+	k := core.Resolved()
 	pal := internal.Palette(k)
-	size := core.FontSize(c, theme.CaptionSize)
 	keys := make([]ChartLegendItem, len(series))
 	top := opts.Max
 	for i, s := range series {
@@ -62,7 +76,7 @@ func RadarChart(c *ui.Context, axes []string, series []ChartSeries, opts RadarCh
 		parts := []string{axes[i]}
 		for _, s := range series {
 			if !ch.Hidden(s.Name) {
-				parts = append(parts, s.Name+" "+ChartValue(c, s.Values[i], opts.Format))
+				parts = append(parts, s.Name+" "+ChartValue(s.Values[i], opts.Format))
 			}
 		}
 		return strings.Join(parts, " · ")
@@ -139,6 +153,5 @@ func RadarChart(c *ui.Context, axes []string, series []ChartSeries, opts RadarCh
 			}
 		}
 	}
-	res, _ := ch.Build(spec)
-	return res
+	return spec
 }

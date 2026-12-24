@@ -1,19 +1,27 @@
-//go:build mujica_old
-
 package chart
 
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"github.com/ELY-Open-Source/MujicaUI/core"
+	"github.com/ELY-Open-Source/MujicaUI/internal/snaptest"
 )
+
+func heatPath() *ui.Signal[[]string] {
+	return ui.NewSignalFunc([]string(nil), func(a, b []string) bool { return false })
+}
 
 func TestMarketHeatmapAreaDrillAndKeys(t *testing.T) {
 	root := mktHeat()
-	var path []string
-	built := false
-	tt := chatTester(640, 400, func(c *ui.Context) {
-		built = MarketHeatmap(c, &path, root, MarketHeatmapOptions{Frame: ChartFrame{Label: "Market"}}).Element.Valid()
+	path := heatPath()
+	changes := 0
+	var el ui.Element
+	tt := snaptest.Open(t, 640, 400, core.Settings{}, ui.TesterOptions{}, func() {
+		el = MarketHeatmap(path, func() HeatNode { return root }, MarketHeatmapOptions{Frame: ChartFrame{Label: "Market"}}).
+			OnChange(func() { changes++ })
 	})
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyHome)
@@ -21,29 +29,34 @@ func TestMarketHeatmapAreaDrillAndKeys(t *testing.T) {
 		t.Fatalf("readout %q", tt.Texts())
 	}
 	tt.Key(0, ui.KeyEnter)
-	if len(path) != 1 || path[0] != "Technology" {
-		t.Fatalf("path %v", path)
+	if got := path.Peek(); len(got) != 1 || got[0] != "Technology" || changes != 1 {
+		t.Fatalf("path %v changes %d", got, changes)
 	}
 	tt.Key(0, ui.KeyBackspace)
-	if len(path) != 0 {
-		t.Fatalf("back %v", path)
+	if len(path.Peek()) != 0 || changes != 2 {
+		t.Fatalf("back %v changes %d", path.Peek(), changes)
 	}
-	if !built {
+	if !el.Valid() {
 		t.Fatal("element missing")
 	}
 	if root.total() != 9830 {
 		t.Fatalf("cap %v", root.total())
 	}
-	marketsPanic(t, func(c *ui.Context) {
-		MarketHeatmap(c, &path, HeatNode{Name: "Bad", Cap: -1}, MarketHeatmapOptions{Frame: ChartFrame{Label: "x"}})
+	path.Set([]string{"Energy"})
+	tt.Frame()
+	if !tt.HasText("Energy") || changes != 2 {
+		t.Fatalf("set from outside: %q changes %d", tt.Texts(), changes)
+	}
+	marketsPanic(t, func() {
+		MarketHeatmap(heatPath(), func() HeatNode { return HeatNode{Name: "Bad", Cap: -1} }, MarketHeatmapOptions{Frame: ChartFrame{Label: "x"}})
 	})
 }
-func TestMarketHeatmapSnapshot(t *testing.T) {
-	var path []string
-	snapshot(t, "market_heatmap", 640, 400, func(c *ui.Context) {
-		ui.Column(c).Padding(16).Gap(12).Fill().Children(func() {
-			MarketHeatmap(c, &path, mktHeat(), MarketHeatmapOptions{Frame: ChartFrame{Label: "S&P 500", Height: 280}})
 
+func TestMarketHeatmapSnapshot(t *testing.T) {
+	path := heatPath()
+	snapshot(t, "market_heatmap", 640, 400, func() {
+		ui.Column().Style(s.Padding(16), s.Gap(12), s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			MarketHeatmap(path, mktHeat, MarketHeatmapOptions{Frame: ChartFrame{Label: "S&P 500", Height: 280}})
 		})
 	})
 }

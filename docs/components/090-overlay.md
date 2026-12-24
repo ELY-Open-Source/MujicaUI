@@ -7,14 +7,13 @@
 ## 最小示例
 
 ```go
-open := true
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	overlay.Overlay(c, &open, overlay.OverlayOptions{Place: overlay.OverlayBottomRight, Label: "Now playing"}, func() {
-		ui.Text(c, "Symbol I: △")
+open := ui.NewSignal(true)
+view := func() {
+	overlay.Overlay(open, overlay.OverlayOptions{Place: overlay.OverlayBottomRight, Label: "Now playing"}, func() {
+		ui.Text("Symbol I: △")
 	})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 签名：`func Overlay(c *ui.Context, open *bool, opts OverlayOptions, content func()) ui.Element`。

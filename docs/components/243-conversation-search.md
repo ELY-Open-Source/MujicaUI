@@ -7,16 +7,16 @@
 ## 最小示例
 
 ```go
-query := "seat"
-hits := []chat.ConversationSearchHit{{ID: "1", Title: "Ballroom seating plan"}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	v := chat.ConversationSearch(c, &query, hits, chat.ConversationSearchOptions{})
-	if v.QueryChanged {
-		log.Println("search", query)
-	}
+query := ui.NewSignal("")
+hits := ui.NewSignalFunc([]chat.ConversationSearchHit(nil), nil)
+view := func() {
+	chat.ConversationSearch(query, hits, func(id string) {
+		fmt.Println("open", id)
+	}, chat.ConversationSearchOptions{}).OnChange(func() {
+		hits.Set([]chat.ConversationSearchHit{{ID: "1", Title: query.Peek()}})
+	})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

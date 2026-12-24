@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package code
 
 import (
@@ -8,12 +6,12 @@ import (
 	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/icons"
 	"github.com/ELY-Open-Source/MujicaUI/input"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/overlay"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
@@ -27,160 +25,221 @@ type TerminalTab struct {
 
 // TerminalTabsOptions configure TerminalTabs.
 type TerminalTabsOptions struct {
-	Disabled bool
+	// OnRename and OnClose run with the ID of the tab the user renamed or closed.
+	OnRename func(id string)
+	OnClose  func(id string)
 }
 
-// TerminalTabsResult is TerminalTabs and what happened in this frame.
-type TerminalTabsResult struct {
-	Element ui.Element
-	// Renamed and Closed hold a tab ID.
-	Changed bool
-	Renamed string
-	Closed  string
-}
-
+// terminalTabsState is what the tabs share: the rename and the close asked for.
 type terminalTabsState struct {
-	editing, draft, closing string
-	confirm                 bool
+	editing, draft, closing *ui.Signal[string]
+	confirm                 *ui.Signal[bool]
 }
 
 // TerminalTabs shows renamable, closable terminal tabs.
-func TerminalTabs(c *ui.Context, tabs *[]TerminalTab, active *string, opts TerminalTabsOptions, content func(id string)) TerminalTabsResult {
+func TerminalTabs(tabs *ui.Signal[[]TerminalTab], active *ui.Signal[string], opts TerminalTabsOptions, content func(id string)) ui.Element {
 	if tabs == nil || active == nil || content == nil {
 		panic("mujica: TerminalTabs needs tabs, active and content")
 	}
-	at := slices.IndexFunc(*tabs, func(t TerminalTab) bool { return t.ID == *active })
-	if len(*tabs) > 0 && at < 0 {
-		panic("mujica: TerminalTabs active is not a tab ID")
+	id := func(t TerminalTab) string { return t.ID }
+	of := ui.NewMemoFunc(func() map[string]TerminalTab {
+		all := tabs.Get()
+		core.Unique(all, id, "mujica: TerminalTabs")
+		out := make(map[string]TerminalTab, len(all))
+		for _, t := range all {
+			out[t.ID] = t
+		}
+		return out
+	}, nil)
+	ids := func() []string {
+		of.Get()
+		var out []string
+		for _, t := range tabs.Get() {
+			out = append(out, t.ID)
+		}
+		return out
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	var res TerminalTabsResult
-	res.Element = ui.Column(c).MinHeight(0).Disabled(opts.Disabled)
-	st := ui.Local(res.Element, "terminal_tabs", func() terminalTabsState { return terminalTabsState{} })
-	disabled := res.Element.IsDisabled()
-	if disabled {
-		st.editing, st.confirm = "", false
+	// The place among the tabs of the chosen one, which TabsBase chooses by.
+	place := func(all []string, chosen string) int {
+		i := slices.Index(all, chosen)
+		if i < 0 && len(all) > 0 {
+			panic("mujica: TerminalTabs active is not a tab ID")
+		}
+		return i
 	}
-	remove := func(id string) {
-		i := slices.IndexFunc(*tabs, func(t TerminalTab) bool { return t.ID == id })
+	at := ui.NewSignal(place(ui.Untrack(ids), active.Peek()))
+	ui.Watch(func() [2]int { return [2]int{place(ids(), active.Get()), at.Get()} }, func(v, _ [2]int) { at.Set(v[0]) })
+	st := terminalTabsState{ui.NewSignal(""), ui.NewSignal(""), ui.NewSignal(""), ui.NewSignal(false)}
+	k := core.Tokens()
+	u := core.Density().Unit()
+	root := ui.Column().Style(s.MinHeight(0))
+	disabled := core.Disabled(root)
+	remove := func(gone string) {
+		all := slices.Clone(tabs.Peek())
+		i := slices.IndexFunc(all, func(t TerminalTab) bool { return t.ID == gone })
 		if i < 0 {
 			return
 		}
-		*tabs = slices.Delete(*tabs, i, i+1)
-		if *active == id && len(*tabs) > 0 {
-			*active = (*tabs)[min(i, len(*tabs)-1)].ID
-			res.Changed = true
+		all = slices.Delete(all, i, i+1)
+		if active.Peek() == gone && len(all) > 0 {
+			active.Set(all[min(i, len(all)-1)].ID)
 		}
-		res.Closed = id
-		slog.Debug("mujica: terminal_tabs close", "id", id)
+		tabs.Set(all)
+		root.SetChanged()
+		slog.Debug("mujica: terminal_tabs close", "id", gone)
+		if opts.OnClose != nil {
+			opts.OnClose(gone)
+		}
 	}
 	askClose := func(t TerminalTab) {
 		if t.Busy {
-			st.closing, st.confirm = t.ID, true
+			st.closing.Set(t.ID)
+			st.confirm.Set(true)
 			return
 		}
 		remove(t.ID)
 	}
-	res.Element.Children(func() {
-		strip := ui.ScrollHorizontal(c).Shrink(0).MinWidth(0).Padding(theme.FocusGap+theme.FocusWidth, theme.FocusGap+theme.FocusWidth, 0, theme.FocusGap+theme.FocusWidth)
-		strip.Draw(func(p *ui.Painter, r ui.Rect) { p.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - 1, W: r.W, H: 1}, k.Border, 0) })
-		strip.Children(func() {
-			idx := max(at, 0)
-			base := ui.TabsBase(c, &idx, len(*tabs))
-			base.List.Gap(u).Label(core.Msg(c, "terminal_tabs.label"))
-			base.List.Children(func() {
-				for i, t := range *tabs {
-					rename := func(title string) {
-						(*tabs)[i].Title = title
-						res.Renamed = t.ID
-						slog.Debug("mujica: terminal_tabs rename", "id", t.ID)
-					}
-					terminalTabsTab(c, base.Tab(i), t, i == at, st, rename, askClose, disabled)
-				}
-			})
-			if base.List.Changed() && !disabled {
-				*active = (*tabs)[idx].ID
-				res.Changed = true
-				slog.Debug("mujica: terminal_tabs select", "id", *active)
-			}
-		})
-		if len(*tabs) == 0 {
-			CodeCaption(c, core.Msg(c, "terminal_tabs.empty")).Padding(u * 4)
+	rename := func(tab, title string) {
+		all := slices.Clone(tabs.Peek())
+		i := slices.IndexFunc(all, func(t TerminalTab) bool { return t.ID == tab })
+		if i < 0 {
 			return
 		}
-		ui.Column(c).Grow(1).MinHeight(0).Padding(u*2, 0, 0, 0).Children(func() { content(*active) })
-	})
-	if st.confirm {
-		title := ""
-		for _, t := range *tabs {
-			if t.ID == st.closing {
-				title = t.Title
-			}
+		if all[i].Title != title {
+			all[i].Title = title
+			tabs.Set(all)
+			root.SetChanged()
 		}
-		r := overlay.AlertDialog(c, &st.confirm, overlay.AlertDialogOptions{Title: fmt.Sprintf(core.Msg(c, "terminal_tabs.confirm"), title),
-			Description: core.Msg(c, "terminal_tabs.busy"), ConfirmLabel: core.Msg(c, "terminal_tabs.close")})
-		if r.Confirmed && !disabled {
-			remove(st.closing)
+		slog.Debug("mujica: terminal_tabs rename", "id", tab)
+		if opts.OnRename != nil {
+			opts.OnRename(tab)
 		}
 	}
-	return res
+	const pad = theme.FocusGap + theme.FocusWidth
+	return root.Children(func() {
+		ui.Box().Role(ui.RoleScroll).Style(s.Overflow(s.ScrollX), s.NoShrink(true), s.MinWidth(0), s.Padding(pad, pad, 0, pad)).
+			Draw(func(p *ui.Painter, r ui.Rect) { p.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - 1, W: r.W, H: 1}, k.Border, 0) }).Children(func() {
+			base := ui.TabsBase(at)
+			row := base.List.Style(s.Direction(s.Horizontal), s.Gap(u)).Label(core.Msg("terminal_tabs.label"))
+			row.OnChange(func() {
+				all := tabs.Peek()
+				if i := at.Peek(); i >= 0 && i < len(all) {
+					active.Set(all[i].ID)
+					root.SetChanged()
+					slog.Debug("mujica: terminal_tabs select", "id", all[i].ID)
+				}
+			})
+			row.Children(func() {
+				ui.For(ids, func(tab string) string { return tab }, func(tab string) {
+					terminalTabsTab(base.Tab(), func() TerminalTab { return of.Get()[tab] }, func() bool { return active.Get() == tab }, st, rename, askClose)
+				})
+			})
+		})
+		ui.Show(func() bool { return len(tabs.Get()) == 0 }, func() {
+			CodeCaption(core.Msg("terminal_tabs.empty")).Style(s.Padding(u * 4))
+		}, func() {
+			ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Padding(u*2, 0, 0, 0)).Children(func() {
+				ui.DynamicOn(active.Get, content)
+			})
+		})
+		core.CloseBlocked(root, st.confirm, nil, func() {
+			overlay.AlertDialog(st.confirm, overlay.AlertDialogOptions{
+				Title:        func() string { return fmt.Sprintf(core.Msg("terminal_tabs.confirm"), of.Get()[st.closing.Get()].Title) },
+				Description:  func() string { return core.Msg("terminal_tabs.busy") },
+				ConfirmLabel: func() string { return core.Msg("terminal_tabs.close") },
+				OnAction: func(string) {
+					if !disabled() {
+						remove(st.closing.Peek())
+					}
+				},
+			})
+		})
+	})
 }
 
-// terminalTabsTab builds one tab with title and close.
-func terminalTabsTab(c *ui.Context, tab ui.Element, t TerminalTab, on bool, st *terminalTabsState, rename func(string), askClose func(TerminalTab), disabled bool) {
-	k := core.Tokens(c)
-	d := core.Density(c)
+// terminalTabsTab fills one tab with title and close.
+func terminalTabsTab(tab ui.Element, get func() TerminalTab, on func() bool, st terminalTabsState, rename func(id, title string), askClose func(TerminalTab)) {
+	k := core.Tokens()
+	d := core.Density()
 	u := d.Unit()
-	tab.MinHeight(d.ControlHeight()).Padding(0, u, 0, u*3).Gap(u).AlignItems(ui.Center).Radius(theme.ControlRadius, theme.ControlRadius, 0, 0).Label(t.Title)
-	if t.Busy {
-		tab.Description(core.Msg(c, "terminal_tabs.running"))
-	}
-	fg := k.TextMuted
-	switch {
-	case on:
-		tab.Background(k.Selection).FontWeight(600)
-		fg = k.Text
-	case tab.Hovered():
-		tab.Background(k.SurfaceHover)
-		fg = k.Text
-	}
-	internal.Ease(tab, core.Motion(c, theme.StateDuration), fg)
+	chosen := ui.NewMemo(on)
+	selected := s.Of(s.Background(k.Selection), s.FontWeight(600), s.TextColor(k.Text))
+	tab.Style(s.MinHeight(d.ControlHeight()), s.Padding(0, u, 0, u*3), s.Gap(u), s.Align(s.Center),
+		s.Radius(theme.ControlRadius, theme.ControlRadius, 0, 0), s.TextColor(k.TextMuted),
+		s.Hover(s.Background(k.SurfaceHover), s.TextColor(k.Text)), s.When(chosen, s.Of(selected, s.Hover(selected))), core.Ease())
+	tab.Label(func() string { return get().Title })
+	tab.Description(func() string {
+		if get().Busy {
+			return core.Msg("terminal_tabs.running")
+		}
+		return ""
+	})
 	tab.FocusRing(false).DrawOver(func(p *ui.Painter, r ui.Rect) {
-		if on {
+		if chosen.Peek() {
 			p.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - 2, W: r.W, H: 2}, k.AccentText, 0)
 		}
 		if tab.FocusVisible() {
-			internal.FocusRing(p, r, theme.ControlRadius, k.Focus)
+			p.FocusRing(r, theme.ControlRadius)
 		}
 	})
-	if !disabled && st.editing == "" && (tab.DoubleClicked() || tab.Shortcut(0, ui.KeyF2)) {
-		st.editing, st.draft = t.ID, t.Title
+	ui.Effect(func() {
+		chosen.Get()
+		tab.Repaint()
+	})
+	begin := func() {
+		if st.editing.Peek() == "" {
+			t := get()
+			st.draft.Set(t.Title)
+			st.editing.Set(t.ID)
+		}
 	}
-	if !disabled && tab.Shortcut(0, ui.KeyDelete) {
-		askClose(t)
-	}
+	tab.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Kind == ui.PointerPress && ev.Button == 0 && ev.Clicks == 2 {
+			begin()
+		}
+	})
+	tab.OnKey(func(ev ui.KeyEvent) bool {
+		if ev.Mods != 0 || st.editing.Peek() != "" {
+			return false
+		}
+		switch ev.Key {
+		case ui.KeyF2:
+			begin()
+			return true
+		case ui.KeyDelete:
+			askClose(ui.Untrack(get))
+			return true
+		}
+		return false
+	})
 	tab.Children(func() {
-		if st.editing == t.ID {
-			in := input.TextInput(c, &st.draft, input.TextInputOptions{Label: core.Msg(c, "terminal_tabs.rename")})
-			in.Element.Width(u * 36)
-			core.AutoFocus(c, in.Input)
-			switch {
-			case in.Input.Shortcut(0, ui.KeyEscape):
-				st.editing = ""
-			case in.Submitted() && strings.TrimSpace(st.draft) != "":
-				rename(strings.TrimSpace(st.draft))
-				st.editing = ""
+		ui.Show(func() bool { return st.editing.Get() == get().ID }, func() {
+			box, in := input.TextInput(st.draft, input.TextInputOptions{Label: core.Msg("terminal_tabs.rename"), OnSubmit: func() {
+				title := strings.TrimSpace(st.draft.Peek())
+				if title == "" {
+					return
+				}
+				rename(st.editing.Peek(), title)
+				st.editing.Set("")
 				tab.Focus()
-			}
-			return
-		}
-		ui.Text(c, t.Title).SingleLine()
-		if t.Busy {
-			ui.Box(c).Size(6, 6).Shrink(0).Role(ui.RoleNone).Background(k.AccentText).Radius(3)
-		}
-		if core.IconAction(c, icons.Must("x"), fmt.Sprintf(core.Msg(c, "terminal_tabs.closeTab"), t.Title)).Clicked() && !disabled {
-			askClose(t)
-		}
+			}})
+			box.Style(s.Width(u * 36))
+			in.AutoFocus()
+			in.OnKey(func(ev ui.KeyEvent) bool {
+				if ev.Mods != 0 || ev.Key != ui.KeyEscape {
+					return false
+				}
+				st.editing.Set("")
+				return true
+			})
+		}, func() {
+			ui.Text(func() string { return get().Title }).Style(s.SingleLine(true))
+			ui.Show(func() bool { return get().Busy }, func() {
+				ui.Box().Style(s.Size(6, 6), s.NoShrink(true), s.Background(k.AccentText), s.Radius(3)).Role(ui.RoleNone)
+			})
+			core.IconAction(icons.Must("x"), func() string { return fmt.Sprintf(core.Msg("terminal_tabs.closeTab"), get().Title) }, func() {
+				askClose(ui.Untrack(get))
+			})
+		})
 	})
 }

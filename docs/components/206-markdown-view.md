@@ -7,8 +7,10 @@
 ## 最小示例
 
 ```go
-if url, ok := chat.MarkdownView(c, "# Decree\n\nSee **the guide** at [the court](https://example.com).").Link(); ok {
-	fmt.Println("open", url)
+view := func() {
+	chat.MarkdownView("# Decree\n\nSee **the guide** at [the court](https://example.com).", chat.MarkdownViewOptions{
+		OnLink: func(url string) { fmt.Println("open", url) },
+	})
 }
 ```
 

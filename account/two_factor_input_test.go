@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package account
 
 import (
@@ -13,22 +11,17 @@ import (
 
 func TestTwoFactorInputPasteCompleteAndResend(t *testing.T) {
 	logs := accountLogs(t)
-	code, done, resent := "", 0, 0
-	opts := TwoFactorInputOptions{ResendAt: time.Now().Add(-time.Second)}
-	tt := accountTester(420, 220, func(c *ui.Context) {
-		r := TwoFactorInput(c, &code, opts)
-		if r.Completed() {
-			done++
-		}
-		if r.Resend() {
-			resent++
-		}
+	code, done, resent, edits := ui.NewSignal(""), 0, 0, 0
+	resendAt, failure := ui.NewSignal(time.Time{}), ui.NewSignal("")
+	tt := accountTester(t, 420, 220, func() {
+		TwoFactorInput(code, TwoFactorInputOptions{ResendAt: resendAt.Get, Error: failure.Get,
+			OnComplete: func() { done++ }, OnResend: func() { resent++ }}).OnChange(func() { edits++ })
 	})
 	tt.Key(0, ui.KeyTab)
 	tt.SetClipboard("381 942")
 	tt.Command("paste")
-	if code != "381942" || done != 1 {
-		t.Fatalf("paste: %d digits, %d completions", len(code), done)
+	if code.Peek() != "381942" || done != 1 || edits != 1 {
+		t.Fatalf("paste: %d digits, %d completions", len(code.Peek()), done)
 	}
 	if strings.Contains(logs.String(), "381942") {
 		t.Fatal("the code reached the log")
@@ -39,8 +32,8 @@ func TestTwoFactorInputPasteCompleteAndResend(t *testing.T) {
 	if resent != 1 {
 		t.Fatal("resend not reported")
 	}
-	opts.ResendAt = tt.Now().Add(65 * time.Second)
-	opts.Error = "That code has expired."
+	resendAt.Set(tt.Now().Add(65 * time.Second))
+	failure.Set("That code has expired.")
 	tt.Frame()
 	if !tt.HasText("Resend in 1:05") && !tt.HasText("Resend in 1:04") || !tt.HasText("That code has expired.") {
 		t.Fatalf("countdown: %q", tt.Texts())
@@ -49,33 +42,42 @@ func TestTwoFactorInputPasteCompleteAndResend(t *testing.T) {
 	if resent != 1 {
 		t.Fatal("resent during countdown")
 	}
+	tt.Advance(66 * time.Second)
+	if !has(tt, "Resend code") {
+		t.Fatalf("countdown stuck: %q", tt.Texts())
+	}
+	code.Set("12")
+	tt.Frame()
+	if !tt.HasText("1") || edits != 1 {
+		t.Fatalf("outside set: %q", tt.Texts())
+	}
 }
 
 func TestTwoFactorInputDisabled(t *testing.T) {
-	code := "12"
-	tt := accountTester(420, 220, func(c *ui.Context) {
-		TwoFactorInput(c, &code, TwoFactorInputOptions{Disabled: true})
+	code := ui.NewSignal("12")
+	tt := accountTester(t, 420, 220, func() {
+		TwoFactorInput(code, TwoFactorInputOptions{}).Disabled(true)
 	})
 	tt.Key(0, ui.KeyTab)
 	tt.Type("3456")
-	if code != "12" {
+	if code.Peek() != "12" {
 		t.Fatal("disabled input changed")
 	}
 }
 
 func TestTwoFactorInputSnapshot(t *testing.T) {
-	snapshot(t, "two_factor_input", 420, 160, func(c *ui.Context) {
-		code := ui.Local(c.Root(), "code", func() string { return "3819" })
-		ui.Column(c).Padding(16).Children(func() {
-			TwoFactorInput(c, code, TwoFactorInputOptions{ResendAt: c.Now().Add(42 * time.Second)})
+	snapshot(t, "two_factor_input", 420, 160, func() {
+		code, at := ui.NewSignal("3819"), ui.Current().Now().Add(42*time.Second)
+		padded(func() {
+			TwoFactorInput(code, TwoFactorInputOptions{ResendAt: func() time.Time { return at }})
 		})
 	})
 }
 
 func TestTwoFactorInputCountdownRoundsUp(t *testing.T) {
-	tt := accountTester(420, 220, func(c *ui.Context) {
-		code := ""
-		TwoFactorInput(c, &code, TwoFactorInputOptions{ResendAt: c.Now().Add(100 * time.Millisecond)})
+	tt := accountTester(t, 420, 220, func() {
+		at := ui.Current().Now().Add(100 * time.Millisecond)
+		TwoFactorInput(ui.NewSignal(""), TwoFactorInputOptions{ResendAt: func() time.Time { return at }})
 	})
 	if !tt.HasText("Resend in 0:01") {
 		t.Fatal("positive wait must show one remaining second")
@@ -93,6 +95,6 @@ func TestTwoFactorInputInvalidValueKeepsSecretOutOfPanic(t *testing.T) {
 			t.Fatal("code appears in panic")
 		}
 	}()
-	code := secret
-	accountTester(420, 220, func(c *ui.Context) { TwoFactorInput(c, &code, TwoFactorInputOptions{}) })
+	code := ui.NewSignal(secret)
+	accountTester(t, 420, 220, func() { TwoFactorInput(code, TwoFactorInputOptions{}) })
 }

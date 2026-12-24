@@ -7,11 +7,10 @@
 ## 最小示例
 
 ```go
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	chart.ChartEmptyState(c, data.DataFailed, chart.ChartEmptyStateOptions{Height: 180, Error: "The archive did not answer"})
+view := func() {
+	chart.ChartEmptyState(func() data.DataStatus { return data.DataFailed }, chart.ChartEmptyStateOptions{Height: 180, Error: func() string { return "The archive did not answer" }})
 }
-ui.Render(view, 400, 240, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 240, 1)
 ```
 
 ## 参数

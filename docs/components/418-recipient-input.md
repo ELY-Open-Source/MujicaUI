@@ -7,13 +7,12 @@
 ## 最小示例
 
 ```go
-var to []string
+to := ui.NewSignalFunc[[]string](nil, nil)
 contacts := []messaging.Contact{{Name: "Uika Misumi", Email: "uika@example.com"}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	messaging.RecipientInput(c, &to, messaging.RecipientInputOptions{Contacts: contacts, Label: "To"})
+view := func() {
+	messaging.RecipientInput(to, messaging.RecipientInputOptions{Contacts: func() []messaging.Contact { return contacts }, Label: "To"})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

@@ -1,12 +1,13 @@
-//go:build mujica_old
-
 package main
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/chat"
@@ -38,215 +39,208 @@ func chatSampleMessages(now time.Time) []chat.SessionMessage {
 
 func chatSampleCards() []chat.CapabilityCard {
 	return []chat.CapabilityCard{
-		{Title: "Write", Description: "Letters, speeches and verse.", Icon: icons.Must("file-text"), Examples: []string{"Draft a royal decree", "Write a sonnet"}},
-		{Title: "Plan", Description: "Banquets, seating and schedules.", Icon: icons.Must("calendar"), Examples: []string{"Plan a ball for 200 guests"}},
-		{Title: "Research", Description: "History, heraldry and music.", Icon: icons.Must("search"), Examples: []string{"Explain the minuet"}},
+		{ID: "write", Title: "Write", Description: "Letters, speeches and verse.", Icon: icons.Must("file-text"), Examples: []string{"Draft a royal decree", "Write a sonnet"}},
+		{ID: "plan", Title: "Plan", Description: "Banquets, seating and schedules.", Icon: icons.Must("calendar"), Examples: []string{"Plan a ball for 200 guests"}},
+		{ID: "research", Title: "Research", Description: "History, heraldry and music.", Icon: icons.Must("search"), Examples: []string{"Explain the minuet"}},
 	}
 }
 
-func chatDemoConversationList(c *ui.Context, log func(string)) {
-	type state struct {
-		list       chat.ConversationListState
-		items      []chat.ChatConversation
-		many, rich bool
-		disabled   bool
-	}
-	s := *ui.Local(c.Root(), "241", func() *state { return &state{items: chatHistory(time.Now())} })
-	choiceDemo(c, func() {
-		if input.Switch(c, &s.many, "100,000 conversations", input.SwitchOptions{}).Changed() {
-			s.items = chatHistory(time.Now())
-			if s.many {
-				now := time.Now()
+func chatDemoConversationList(log func(string)) {
+	now := ui.Current().Now()
+	selected := ui.NewSignal("")
+	items := ui.NewSignalFunc(chatHistory(now), nil)
+	many, rich, disabled := ui.NewSignal(false), ui.NewSignal(false), ui.NewSignal(false)
+	choiceDemo(func() {
+		input.Switch(many, "100,000 conversations", input.SwitchOptions{}).OnChange(func() {
+			list := chatHistory(now)
+			if many.Peek() {
 				for i := range 100000 {
-					s.items = append(s.items, chat.ChatConversation{ID: fmt.Sprint("n", i), Title: fmt.Sprintf("Archive %d", i), Updated: now.Add(-time.Duration(i) * 7 * time.Minute)})
+					list = append(list, chat.ChatConversation{ID: fmt.Sprint("n", i), Title: fmt.Sprintf("Archive %d", i), Updated: now.Add(-time.Duration(i) * 7 * time.Minute)})
 				}
 			}
-			log(fmt.Sprintf("conversations = %d", len(s.items)))
-		}
-		choiceFlag(c, &s.rich, "ConversationItem rows", log)
-		choiceFlag(c, &s.disabled, "Disabled", log)
+			items.Set(list)
+			log(fmt.Sprintf("conversations = %d", len(list)))
+		})
+		choiceFlag(rich, "ConversationItem rows", log)
+		choiceFlag(disabled, "Disabled", log)
 	}, func() {
-		var row func(conv chat.ChatConversation)
-		if s.rich {
-			row = func(conv chat.ChatConversation) {
-				v := chat.ConversationItem(c, &conv, chat.ConversationItemOptions{Selected: conv.ID == s.list.Selected})
-				if v.Opened {
-					s.list.Selected = conv.ID
-					log("open " + conv.Title)
+		ui.DynamicOn(rich.Get, func(on bool) {
+			var row func(conv chat.ChatConversation)
+			if on {
+				row = func(conv chat.ChatConversation) {
+					chat.ConversationItem(ui.NewSignal(conv), chat.ConversationItemOptions{
+						Selected: func() bool { return conv.ID == selected.Get() },
+						OnOpen: func() {
+							selected.Set(conv.ID)
+							log("open " + conv.Title)
+						}})
 				}
 			}
-		}
-		v := chat.ConversationList(c, &s.list, s.items, chat.ConversationListOptions{Label: "History", Disabled: s.disabled}, row)
-		v.Element.Width(380).Height(380)
-		if v.Changed() {
-			log("select " + s.list.Selected)
-		}
-		if v.Submitted() {
-			log("open " + s.list.Selected)
-		}
+			chat.ConversationList(selected, items, chat.ConversationListOptions{Label: "History",
+				OnSubmit: func(id string) { log("open " + id) }}, row).
+				Style(s.Size(380, 380)).Disabled(disabled).OnChange(func() { log("select " + selected.Peek()) })
+		})
 	})
 }
 
-func chatDemoConversationItem(c *ui.Context, log func(string)) {
-	type state struct {
-		convs              []chat.ChatConversation
-		selected, disabled bool
+func chatDemoConversationItem(log func(string)) {
+	var convs []*ui.Signal[chat.ChatConversation]
+	for _, conv := range chatHistory(ui.Current().Now())[:3] {
+		convs = append(convs, ui.NewSignal(conv))
 	}
-	s := *ui.Local(c.Root(), "242", func() *state { return &state{convs: chatHistory(time.Now())[:3]} })
-	choiceDemo(c, func() {
-		choiceFlag(c, &s.selected, "Selected", log)
-		choiceFlag(c, &s.disabled, "Disabled", log)
+	selected, disabled := ui.NewSignal(false), ui.NewSignal(false)
+	choiceDemo(func() {
+		choiceFlag(selected, "Selected", log)
+		choiceFlag(disabled, "Disabled", log)
 	}, func() {
-		ui.Column(c).Width(420).Gap(4).Children(func() {
-			for i := range s.convs {
-				conv := &s.convs[i]
-				ui.Row(c.Key(conv.ID)).Children(func() {
-					v := chat.ConversationItem(c, conv, chat.ConversationItemOptions{Selected: s.selected && i == 0, Disabled: s.disabled})
-					switch {
-					case v.Opened:
-						log("open " + conv.Title)
-					case v.Renamed:
-						log("rename to " + conv.Title)
-					case v.PinToggled:
-						conv.Pinned = !conv.Pinned
-						log(fmt.Sprintf("pinned %s = %v", conv.Title, conv.Pinned))
-					case v.Exported:
-						log("export " + conv.Title)
-					case v.Deleted:
-						log("delete " + conv.Title)
-					}
+		ui.Column().Style(s.Width(420), s.Gap(4)).Disabled(disabled).Children(func() {
+			for i, conv := range convs {
+				title := func() string { return conv.Peek().Title }
+				chat.ConversationItem(conv, chat.ConversationItemOptions{
+					Selected: func() bool { return selected.Get() && i == 0 },
+					OnOpen:   func() { log("open " + title()) },
+					OnRename: func(string) { log("rename to " + title()) },
+					OnPin: func() {
+						v := conv.Peek()
+						v.Pinned = !v.Pinned
+						conv.Set(v)
+						log(fmt.Sprintf("pinned %s = %v", v.Title, v.Pinned))
+					},
+					OnExport: func() { log("export " + title()) },
+					OnDelete: func() { log("delete " + title()) },
 				})
 			}
 		})
 	})
 }
 
-func chatDemoConversationSearch(c *ui.Context, log func(string)) {
-	type state struct {
-		query, asked string
-		at           time.Time
-		hits         []chat.ConversationSearchHit
-		fail, slow   bool
-		disabled     bool
+func chatDemoConversationSearch(log func(string)) {
+	c := ui.Current()
+	query := ui.NewSignal("")
+	asked := ui.NewSignal("")
+	hits := ui.NewSignalFunc([]chat.ConversationSearchHit(nil), nil)
+	fail, slow, disabled := ui.NewSignal(false), ui.NewSignal(false), ui.NewSignal(false)
+	answer := func() {
+		q := query.Peek()
+		var found []chat.ConversationSearchHit
+		for _, conv := range chatHistory(c.Now()) {
+			if low := strings.ToLower(q); low != "" && strings.Contains(strings.ToLower(conv.Title), low) {
+				found = append(found, chat.ConversationSearchHit{ID: conv.ID, Title: conv.Title, Snippet: "…mentions " + strings.ToLower(conv.Title) + "…"})
+			}
+		}
+		hits.Set(found)
+		asked.Set(q)
+		log(fmt.Sprintf("results for %q: %d", q, len(found)))
 	}
-	s := *ui.Local(c.Root(), "243", func() *state { return &state{} })
-	choiceDemo(c, func() {
-		choiceFlag(c, &s.slow, "Slow server", log)
-		choiceFlag(c, &s.fail, "Fail searches", log)
-		choiceFlag(c, &s.disabled, "Disabled", log)
+	cancel := func() {}
+	ui.OnCleanup(func() { cancel() })
+	type request struct {
+		query, asked string
+		slow         bool
+	}
+	ui.Watch(func() request { return request{query.Get(), asked.Get(), slow.Get()} }, func(now, prev request) {
+		if now.query == now.asked {
+			cancel()
+			return
+		}
+		if !now.slow {
+			cancel()
+			answer()
+		} else if now.query != prev.query || now.asked != prev.asked {
+			cancel()
+			cancel = c.After(choiceDelay, answer)
+		}
+	})
+	choiceDemo(func() {
+		choiceFlag(slow, "Slow server", log)
+		choiceFlag(fail, "Fail searches", log)
+		choiceFlag(disabled, "Disabled", log)
 	}, func() {
-		loading := s.asked != s.query
-		if loading && (!s.slow || choiceDue(c, s.at)) {
-			s.asked, s.hits, loading = s.query, nil, false
-			for _, conv := range chatHistory(time.Now()) {
-				if q := strings.ToLower(s.query); q != "" && strings.Contains(strings.ToLower(conv.Title), q) {
-					s.hits = append(s.hits, chat.ConversationSearchHit{ID: conv.ID, Title: conv.Title, Snippet: "…mentions " + strings.ToLower(conv.Title) + "…"})
-				}
-			}
-			log(fmt.Sprintf("results for %q: %d", s.query, len(s.hits)))
-		}
-		errText := ""
-		if s.fail && s.query != "" {
-			errText = "The archive did not answer."
-		}
-		ui.Column(c).Width(420).Children(func() {
-			v := chat.ConversationSearch(c, &s.query, s.hits, chat.ConversationSearchOptions{Loading: loading, Error: errText, Disabled: s.disabled, Label: "Search conversations"})
-			if v.QueryChanged {
-				s.at = c.Now()
-				log(fmt.Sprintf("query %q", s.query))
-			}
-			if v.Chosen != "" {
-				log("open " + v.Chosen)
-			}
-			if v.Retry {
-				s.fail, s.asked = false, ""
-				log("retry")
-			}
+		ui.Column().Style(s.Width(420)).Children(func() {
+			chat.ConversationSearch(query, hits, func(id string) { log("open " + id) }, chat.ConversationSearchOptions{
+				Loading: func() bool { return asked.Get() != query.Get() },
+				Error: func() string {
+					if fail.Get() && query.Get() != "" {
+						return "The archive did not answer."
+					}
+					return ""
+				},
+				OnRetry: func() {
+					fail.Set(false)
+					asked.Set("")
+					log("retry")
+				},
+				Label: "Search conversations"}).
+				Disabled(disabled).OnChange(func() { log(fmt.Sprintf("query %q", query.Peek())) })
 		})
 	})
 }
 
-func chatDemoProjectList(c *ui.Context, log func(string)) {
-	type state struct {
-		list     chat.ProjectListState
-		owner    map[string]string
-		disabled bool
-	}
-	s := *ui.Local(c.Root(), "244", func() *state {
-		return &state{owner: map[string]string{"a": "p1", "b": "p1", "c": "p3", "f": "p2"}}
-	})
+func chatDemoProjectList(log func(string)) {
+	now := ui.Current().Now()
+	list := &chat.ProjectListState{Selected: ui.NewSignal("")}
+	owner := ui.NewSignalFunc(map[string]string{"a": "p1", "b": "p1", "c": "p3", "f": "p2"}, nil)
+	disabled := ui.NewSignal(false)
 	projects := []chat.ChatProject{{ID: "p1", Name: "Coronation", Folder: "Court"}, {ID: "p2", Name: "Gardens", Folder: "Court"}, {ID: "p3", Name: "Music"}}
-	choiceDemo(c, func() {
-		choiceFlag(c, &s.disabled, "Disabled", log)
+	choiceDemo(func() {
+		choiceFlag(disabled, "Disabled", log)
 	}, func() {
-		ui.Row(c).Gap(24).AlignItems(ui.Start).Children(func() {
-			ui.Column(c).Width(380).Children(func() {
+		ui.Row().Style(s.Gap(24), s.Align(s.Start)).Children(func() {
+			ui.Column().Style(s.Width(380)).Children(func() {
 				convs := func(id string) []chat.ChatConversation {
 					var out []chat.ChatConversation
-					for _, conv := range chatHistory(time.Now()) {
-						if s.owner[conv.ID] == id {
+					for _, conv := range chatHistory(now) {
+						if owner.Get()[conv.ID] == id {
 							out = append(out, conv)
 						}
 					}
 					return out
 				}
-				v := chat.ProjectList(c, &s.list, projects, convs, chat.ProjectListOptions{Label: "Projects", Disabled: s.disabled})
-				switch {
-				case v.Moved:
-					s.owner[v.MoveID] = v.MoveTo
-					log(fmt.Sprintf("move %s to %s", v.MoveID, v.MoveTo))
-				case v.Changed:
-					log("project " + s.list.Selected)
-				case v.Opened != "":
-					log("open " + v.Opened)
-				}
+				chat.ProjectList(list, projects, convs, chat.ProjectListOptions{Label: "Projects",
+					OnOpen: func(id string) { log("open " + id) },
+					OnMove: func(conversation, project string) {
+						next := maps.Clone(owner.Peek())
+						next[conversation] = project
+						owner.Set(next)
+						log(fmt.Sprintf("move %s to %s", conversation, project))
+					}}).Disabled(disabled).OnChange(func() { log("project " + list.Selected.Peek()) })
 			})
-			choiceLabeled(c, "Drag onto a project", func() {
-				conv := chatHistory(time.Now())[3]
-				v := chat.ConversationItem(c, &conv, chat.ConversationItemOptions{Draggable: true})
-				v.Element.Width(300)
-				if v.Opened {
-					log("open " + conv.Title)
-				}
+			choiceLabeled("Drag onto a project", func() {
+				conv := chatHistory(now)[3]
+				chat.ConversationItem(ui.NewSignal(conv), chat.ConversationItemOptions{Draggable: true,
+					OnOpen: func() { log("open " + conv.Title) }}).Style(s.Width(300))
 			})
 		})
 	})
 }
 
-func chatDemoProjectKnowledgePanel(c *ui.Context, log func(string)) {
-	type state struct {
-		files    []chat.KnowledgeFile
-		next     int
-		small    bool
-		disabled bool
-	}
-	s := *ui.Local(c.Root(), "245", func() *state {
-		return &state{files: []chat.KnowledgeFile{{ID: "1", Name: "etiquette.pdf", Tokens: 120000}, {ID: "2", Name: "menu.md", Tokens: 30000}}}
-	})
-	choiceDemo(c, func() {
-		choiceFlag(c, &s.small, "Capacity 150,000", log)
-		choiceFlag(c, &s.disabled, "Disabled", log)
+func chatDemoProjectKnowledgePanel(log func(string)) {
+	files := ui.NewSignalFunc([]chat.KnowledgeFile{{ID: "1", Name: "etiquette.pdf", Tokens: 120000}, {ID: "2", Name: "menu.md", Tokens: 30000}}, nil)
+	next := 0
+	small, disabled := ui.NewSignal(false), ui.NewSignal(false)
+	choiceDemo(func() {
+		choiceFlag(small, "Capacity 150,000", log)
+		choiceFlag(disabled, "Disabled", log)
 	}, func() {
-		capacity := 400000
-		if s.small {
-			capacity = 150000
-		}
-		ui.Column(c).Width(440).Children(func() {
-			v := chat.ProjectKnowledgePanel(c, s.files, chat.ProjectKnowledgePanelOptions{Capacity: capacity, Disabled: s.disabled})
-			if v.Add {
-				s.next++
-				s.files = append(s.files, chat.KnowledgeFile{ID: fmt.Sprint("n", s.next), Name: fmt.Sprintf("notes-%d.txt", s.next), Tokens: 15000})
-				log("add (the demo invents a file)")
-			}
-			if v.Removed != "" {
-				for i, f := range s.files {
-					if f.ID == v.Removed {
-						s.files = append(s.files[:i:i], s.files[i+1:]...)
-						log("remove " + f.Name)
-						break
-					}
+		ui.Column().Style(s.Width(440)).Disabled(disabled).Children(func() {
+			ui.DynamicOn(small.Get, func(on bool) {
+				capacity := 400000
+				if on {
+					capacity = 150000
 				}
-			}
+				chat.ProjectKnowledgePanel(files, func() {
+					next++
+					files.Set(append(slices.Clone(files.Peek()), chat.KnowledgeFile{ID: fmt.Sprint("n", next), Name: fmt.Sprintf("notes-%d.txt", next), Tokens: 15000}))
+					log("add (the demo invents a file)")
+				}, func(id string) {
+					all := files.Peek()
+					if i := slices.IndexFunc(all, func(f chat.KnowledgeFile) bool { return f.ID == id }); i >= 0 {
+						name := all[i].Name
+						files.Set(slices.Delete(slices.Clone(all), i, i+1))
+						log("remove " + name)
+					}
+				}, chat.ProjectKnowledgePanelOptions{Capacity: capacity})
+			})
 		})
 	})
 }

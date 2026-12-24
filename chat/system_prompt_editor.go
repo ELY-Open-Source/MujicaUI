@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package chat
 
 import (
@@ -8,6 +6,7 @@ import (
 	"runtime"
 	"unicode/utf8"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -22,79 +21,101 @@ type SystemPromptEditorOptions struct {
 	// Default is what Restore default puts back.
 	Default string
 	// Saved is the text last saved; differences show as unsaved.
-	Saved string
+	Saved func() string
 	// MaxLength limits characters, blocking Save beyond it; zero is none.
 	MaxLength int
 	// Saving shows the caller's save in progress and blocks editing.
-	Saving   bool
-	Disabled bool
-}
-
-// SystemPromptEditorView is a built editor and its requests.
-type SystemPromptEditorView struct {
-	Element ui.Element
-	// Save asks to save *value; Restored reports the default returned.
-	Save, Restored bool
+	Saving func() bool
+	// OnSave asks to save the value.
+	OnSave func()
+	// OnRestore runs after the default is put back.
+	OnRestore func()
 }
 
 // SystemPromptEditor edits a system prompt with count, restore and save.
-func SystemPromptEditor(c *ui.Context, value *string, opts SystemPromptEditorOptions) SystemPromptEditorView {
+func SystemPromptEditor(value *ui.Signal[string], opts SystemPromptEditorOptions) ui.Element {
 	if value == nil {
 		panic("mujica: SystemPromptEditor needs a value")
 	}
 	if opts.MaxLength < 0 {
 		panic("mujica: SystemPromptEditor MaxLength is negative")
 	}
-	k := core.Tokens(c)
-	d := core.Density(c)
-	blocked := opts.Disabled || opts.Saving
-	col := ui.Column(c).Gap(d.Unit() * 2).Disabled(blocked)
-	v := SystemPromptEditorView{Element: col}
-	dirty := *value != opts.Saved
-	over := opts.MaxLength > 0 && utf8.RuneCountInString(*value) > opts.MaxLength
-	col.Children(func() {
-		ui.Row(c).Gap(d.Unit() * 2).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, core.Msg(c, "system_prompt_editor.title")).Font(theme.SerifFont).FontSize(core.FontSize(c, theme.H3Size)).TextColor(k.Text).Grow(1)
-			if dirty {
-				ui.Row(c).Gap(d.Unit()).AlignItems(ui.Center).Role(ui.RoleStatus).Children(func() {
-					ui.Box(c).Size(8, 8).Draw(func(p *ui.Painter, r ui.Rect) {
-						p.FillPath(internal.Diamond(r.X+4, r.Y+4, 8), k.Warning)
-					})
-					ui.Text(c, core.Msg(c, "system_prompt_editor.unsaved")).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.Warning)
-				})
-			}
-		})
-		input.TextArea(c, value, input.TextAreaOptions{Label: core.Msg(c, "system_prompt_editor.title"), MinHeight: 120, MaxHeight: 320,
-			MaxLength: opts.MaxLength, Disabled: blocked})
-		ui.Row(c).Gap(d.Unit() * 2).AlignItems(ui.Center).Children(func() {
-			// With MaxLength the TextArea shows "n / max" itself.
-			count := ""
-			if opts.MaxLength == 0 {
-				count = fmt.Sprintf(core.Msg(c, "system_prompt_editor.count"), utf8.RuneCountInString(*value))
-			}
-			ui.Text(c, count).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted).Grow(1)
-			if input.Button(c, core.Msg(c, "system_prompt_editor.restore"), input.ButtonOptions{Variant: input.Ghost, Icon: icons.Must("refresh-cw"),
-				Disabled: blocked || *value == opts.Default}).Clicked() && !col.IsDisabled() {
-				*value, v.Restored = opts.Default, true
-			}
-			v.Save = input.Button(c, core.Msg(c, "system_prompt_editor.save"), input.ButtonOptions{Loading: opts.Saving, Disabled: opts.Disabled || !dirty || over}).Clicked()
-		})
-	})
+	k := core.Tokens()
+	d := core.Density()
+	saving := func() bool { return opts.Saving != nil && opts.Saving() }
+	saved := func() string {
+		if opts.Saved == nil {
+			return ""
+		}
+		return opts.Saved()
+	}
+	length := func() int { return utf8.RuneCountInString(value.Get()) }
+	dirty := func() bool { return value.Get() != saved() }
+	over := func() bool { return opts.MaxLength > 0 && length() > opts.MaxLength }
+	col := ui.Column().Style(s.Gap(d.Unit() * 2))
+	save := func() {
+		if ui.Untrack(saving) || !ui.Untrack(dirty) || ui.Untrack(over) {
+			return
+		}
+		slog.Debug("mujica: system_prompt_editor save", "len", len(value.Peek()))
+		if opts.OnSave != nil {
+			opts.OnSave()
+		}
+	}
 	mods := ui.Ctrl
 	if runtime.GOOS == "darwin" {
 		mods = ui.Cmd
 	}
-	if col.Shortcut(mods, ui.KeyS) && dirty && !over {
-		v.Save = true
+	off := core.Disabled(col)
+	col.OnShortcut(mods, ui.KeyS, func() {
+		if !off() {
+			save()
+		}
+	})
+	body := func() {
+		ui.Row().Style(s.Gap(d.Unit()*2), s.Align(s.Center)).Children(func() {
+			ui.Text(core.Msg("system_prompt_editor.title")).Style(s.Font(theme.SerifFont), s.FontSize(core.FontSize(theme.H3Size)), s.TextColor(k.Text), s.Grow(1))
+			ui.Show(dirty, func() {
+				ui.Row().Style(s.Gap(d.Unit()), s.Align(s.Center)).Role(ui.RoleStatus).Children(func() {
+					ui.Box().Style(s.Size(8, 8)).Draw(func(p *ui.Painter, r ui.Rect) {
+						p.FillPath(internal.Diamond(r.X+4, r.Y+4, 8), k.Warning)
+					})
+					ui.Text(core.Msg("system_prompt_editor.unsaved")).Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(k.Warning))
+				})
+			})
+		})
+		area := input.TextAreaOptions{Label: core.Msg("system_prompt_editor.title"), MinHeight: 120, MaxHeight: 320}
+		if opts.MaxLength > 0 {
+			area.MaxLength = func() int { return opts.MaxLength }
+		}
+		_, in := input.TextArea(value, area)
+		in.OnChange(func() { col.SetChanged() })
+		ui.Row().Style(s.Gap(d.Unit()*2), s.Align(s.Center)).Children(func() {
+			// With MaxLength the TextArea shows "n / max" itself.
+			ui.Text(func() string {
+				if opts.MaxLength != 0 {
+					return ""
+				}
+				return fmt.Sprintf(core.Msg("system_prompt_editor.count"), length())
+			}).Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(k.TextMuted), s.Grow(1))
+			input.Button(core.Msg("system_prompt_editor.restore"), func() {
+				if saving() || value.Peek() == opts.Default {
+					return
+				}
+				value.Set(opts.Default)
+				col.SetChanged()
+				slog.Debug("mujica: system_prompt_editor restore")
+				if opts.OnRestore != nil {
+					opts.OnRestore()
+				}
+			}, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Ghost }, Icon: func() *ui.SVG { return icons.Must("refresh-cw") }}).
+				Disabled(func() bool { return value.Get() == opts.Default })
+			input.Button(core.Msg("system_prompt_editor.save"), save, input.ButtonOptions{Loading: saving}).
+				Disabled(func() bool { return !dirty() || over() })
+		})
 	}
-	if col.IsDisabled() {
-		v.Save = false
-	}
-	switch {
-	case v.Save:
-		slog.Debug("mujica: system_prompt_editor save", "len", len(*value))
-	case v.Restored:
-		slog.Debug("mujica: system_prompt_editor restore")
-	}
-	return v
+	return col.Children(func() {
+		// Saving blocks the parts inside, leaving col's own Disabled to the caller.
+		ui.Column().Style(s.Gap(d.Unit() * 2)).Disabled(saving).Children(body)
+	})
 }

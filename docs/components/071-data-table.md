@@ -13,23 +13,21 @@ type relic struct {
 	Age  int
 }
 rows := []relic{{1, "Censer", 300}, {2, "Altar", 120}, {3, "Bell", 80}}
-var state data.DataTableState[int]
+selected := ui.NewSignal(0)
 opts := data.DataTableOptions[relic, int]{
 	Key: func(r relic) int { return r.ID },
 	Columns: []data.DataColumn[relic]{
 		{ID: "name", Title: "Name", Sortable: true,
 			Text:    func(r relic) string { return r.Name },
 			Compare: func(a, b relic) int { return cmp.Compare(a.Name, b.Name) }},
-		{ID: "age", Title: "Age", Width: 80, Align: ui.End, Sortable: true,
+		{ID: "age", Title: "Age", Width: 80, Align: s.End, Sortable: true,
 			Text:    func(r relic) string { return strconv.Itoa(r.Age) },
 			Compare: func(a, b relic) int { return cmp.Compare(a.Age, b.Age) }},
 	},
 }
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	data.DataTable(c, &state, rows, opts).Element.Size(360, 240)
+view := func() {
+	data.DataTable(selected, rows, opts).Style(s.Size(360, 240))
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

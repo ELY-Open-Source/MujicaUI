@@ -1,198 +1,182 @@
-//go:build mujica_old
-
 package main
 
 // Code snippets of the Agent pages, the same as their compiled Examples.
 
 const toolCallCardCode = `call := agent.ToolCall{ID: "1", Name: "read_file", Args: "{\"path\":\"ledger.md\"}",
 	Result: "{\"lines\":40}", State: agent.AgentDone, Duration: 420 * time.Millisecond}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	agent.ToolCallCard(c, call, agent.ToolCallCardOptions{OpenArgs: true})
+view := func() {
+	agent.ToolCallCard(func() agent.ToolCall { return call }, agent.ToolCallCardOptions{OpenArgs: true})
 }
-ui.Render(view, 400, 300, 1)`
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)`
 
-const toolCallGroupCode = `open := false
+const toolCallGroupCode = `open := ui.NewSignal(false)
 calls := []agent.ToolCall{
 	{ID: "a", Name: "list_dir", State: agent.AgentDone, Duration: 300 * time.Millisecond},
 	{ID: "b", Name: "read_file", State: agent.AgentFailed, Error: "not found"},
 }
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	agent.ToolCallGroup(c, &open, calls, agent.ToolCallGroupOptions{})
+view := func() {
+	agent.ToolCallGroup(open, calls, agent.ToolCallGroupOptions{})
 }
-ui.Render(view, 400, 300, 1)`
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)`
 
-const toolApprovalDialogCode = `open := true
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := agent.ToolApprovalDialog(c, &open, agent.ToolApprovalOptions{
+const toolApprovalDialogCode = `open := ui.NewSignal(true)
+view := func() {
+	agent.ToolApprovalDialog(open, agent.ToolApprovalOptions{
 		Tool: "delete_files", Args: "{\"glob\":\"*.tmp\"}", Reason: "Clean the build folder.",
+		OnAction: func(id string) {
+			if id == agent.ToolAllow {
+				fmt.Println("run the tool")
+			}
+		},
 	})
-	if r.Allowed {
-		fmt.Println("run the tool")
-	}
 }
-ui.Render(view, 400, 300, 1)`
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)`
 
-const permissionPromptCode = `open := true
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := agent.PermissionPrompt(c, &open, agent.PermissionPromptOptions{
+const permissionPromptCode = `open := ui.NewSignal(true)
+view := func() {
+	agent.PermissionPrompt(open, agent.PermissionPromptOptions{
 		Title: "Write to the ledger?", Scope: "Write access to ~/court/ledger",
+		OnAction: func(id string) {
+			if id == agent.PermissionAllowAlways {
+				fmt.Println("remember the grant")
+			}
+		},
 	})
-	if r.Choice == agent.PermissionAllowAlways {
-		fmt.Println("remember the grant")
-	}
 }
-ui.Render(view, 400, 300, 1)`
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)`
 
 const agentStepListCode = `steps := []agent.AgentStep{
 	{ID: "read", Title: "Read the guest list", State: agent.AgentDone, Duration: time.Second},
 	{ID: "seat", Title: "Assign the seats", State: agent.AgentFailed, Detail: "Table 4 is full."},
 	{ID: "send", Title: "Send invitations", State: agent.AgentPending},
 }
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if r := agent.AgentStepList(c, steps, agent.AgentStepListOptions{}); r.Retry != "" {
-		fmt.Println("retry", r.Retry)
-	}
+view := func() {
+	agent.AgentStepList(steps, agent.AgentStepListOptions{
+		OnRetry: func(id string) { fmt.Println("retry", id) },
+	})
 }
-ui.Render(view, 400, 300, 1)`
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)`
 
-const agentPlanCode = `items := []agent.PlanItem{
+const agentPlanCode = `items := ui.NewSignalFunc([]agent.PlanItem{
 	{ID: "a", Text: "Read the guest list", State: agent.AgentDone},
 	{ID: "b", Text: "Assign the seats", State: agent.AgentRunning},
 	{ID: "c", Text: "Order the flowers"},
+}, nil)
+view := func() {
+	agent.AgentPlan(items, agent.AgentPlanOptions{})
 }
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	agent.AgentPlan(c, &items, agent.AgentPlanOptions{})
-}
-ui.Render(view, 400, 300, 1)`
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)`
 
-const agentStatusCode = `view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	agent.AgentStatus(c, agent.AgentWaiting, agent.AgentStatusOptions{})
+const agentStatusCode = `state := ui.NewSignal(agent.AgentWaiting)
+view := func() {
+	agent.AgentStatus(state.Get, agent.AgentStatusOptions{})
 }
-ui.Render(view, 400, 300, 1)`
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)`
 
-const agentProgressCode = `view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	agent.AgentProgress(c, 0.4, agent.AgentProgressOptions{Action: "Reading ledger.md"})
+const agentProgressCode = `done := ui.NewSignal(0.4)
+view := func() {
+	agent.AgentProgress(done, agent.AgentProgressOptions{
+		Action: func() string { return "Reading ledger.md" },
+	})
 }
-ui.Render(view, 400, 300, 1)`
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)`
 
 const subAgentTreeCode = `agents := []agent.SubAgent{{ID: "lead", Name: "Steward", State: agent.AgentRunning, Children: []agent.SubAgent{
 	{ID: "cook", Name: "Cook", Task: "Plan the menu", State: agent.AgentWaiting},
 }}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	agent.SubAgentTree(c, agents, agent.SubAgentTreeOptions{})
+view := func() {
+	agent.SubAgentTree(agents, agent.SubAgentTreeOptions{})
 }
-ui.Render(view, 400, 300, 1)`
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)`
 
-const fileChangeCardCode = `decision := agent.FilePending
+const fileChangeCardCode = `decision := ui.NewSignal(agent.FilePending)
 change := agent.FileChange{Path: "ledger.md", Old: "Guests: 40\n", New: "Guests: 42\n"}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if agent.FileChangeCard(c, &decision, change, agent.FileChangeCardOptions{}).OpenDiff {
-		fmt.Println("open the full diff")
-	}
+view := func() {
+	agent.FileChangeCard(decision, func() agent.FileChange { return change }, agent.FileChangeCardOptions{
+		OnOpenDiff: func() { fmt.Println("open the full diff") },
+	})
 }
-ui.Render(view, 400, 300, 1)`
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)`
 
 const multiFileDiffReviewCode = `files := []agent.FileChange{
 	{Path: "ledger.md", Old: "Guests: 40\n", New: "Guests: 42\n"},
 	{Path: "menu.md", Old: "soup\n", New: "soup\ntart\n"},
 }
-decisions := make([]agent.FileDecision, len(files))
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	agent.MultiFileDiffReview(c, &decisions, files, agent.MultiFileDiffReviewOptions{})
+decisions := ui.NewSignalFunc(make([]agent.FileDecision, len(files)), nil)
+view := func() {
+	agent.MultiFileDiffReview(decisions, files, agent.MultiFileDiffReviewOptions{})
 }
-ui.Render(view, 400, 300, 1)`
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)`
 
 const commandExecutionCardCode = `run := agent.CommandRun{Command: "go test ./...", Dir: "~/court", Running: true, Output: "\x1b[32mok\x1b[0m court\n"}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if agent.CommandExecutionCard(c, run, agent.CommandExecutionCardOptions{}).Changed() {
-		fmt.Println("abort the process")
-	}
+view := func() {
+	agent.CommandExecutionCard(func() agent.CommandRun { return run }, agent.CommandExecutionCardOptions{
+		OnAbort: func() { fmt.Println("abort the process") },
+	})
 }
-ui.Render(view, 400, 300, 1)`
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)`
 
-const screenshotStreamCode = `var st agent.ScreenshotStreamState
-var frames []agent.ScreenshotFrame // appended as the agent captures them
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	agent.ScreenshotStream(c, &st, frames, agent.ScreenshotStreamOptions{})
+const screenshotStreamCode = `st := ui.NewSignal(agent.ScreenshotStreamState{})
+frames := ui.NewSignalFunc([]agent.ScreenshotFrame(nil), nil) // appended as the agent captures them
+view := func() {
+	agent.ScreenshotStream(st, frames, agent.ScreenshotStreamOptions{})
 }
-ui.Render(view, 400, 300, 1)`
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)`
 
 const artifactPanelCode = `art := agent.Artifact{Title: "seating.go", Language: "go", Content: "package court\n"}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if agent.ArtifactPanel(c, art, agent.ArtifactPanelOptions{}).Exported {
-		fmt.Println("save the file")
-	}
+view := func() {
+	agent.ArtifactPanel(func() agent.Artifact { return art }, agent.ArtifactPanelOptions{
+		OnExport: func() { fmt.Println("save the file") },
+	})
 }
-ui.Render(view, 400, 300, 1)`
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)`
 
-const artifactVersionSwitcherCode = `current := 1
+const artifactVersionSwitcherCode = `current := ui.NewSignal(1)
 versions := []agent.ArtifactVersion{{Label: "v1", Note: "First draft"}, {Label: "v2", Note: "Added music"}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if agent.ArtifactVersionSwitcher(c, &current, versions, agent.ArtifactVersionSwitcherOptions{}).Compare {
-		fmt.Println("diff v1 and v2")
-	}
+view := func() {
+	agent.ArtifactVersionSwitcher(current, versions, agent.ArtifactVersionSwitcherOptions{
+		OnCompare: func() { fmt.Println("diff v1 and v2") },
+	})
 }
-ui.Render(view, 400, 300, 1)`
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)`
 
 const sandboxStatusCode = `info := agent.SandboxInfo{Name: "sandbox-7", State: agent.SandboxRunning,
 	Resources: []agent.SandboxResource{{Name: "CPU", Used: 1.5, Limit: 2, Unit: "cores"}}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	agent.SandboxStatus(c, info, agent.SandboxStatusOptions{})
+view := func() {
+	agent.SandboxStatus(func() agent.SandboxInfo { return info }, agent.SandboxStatusOptions{})
 }
-ui.Render(view, 400, 300, 1)`
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)`
 
 const mcpServerListCode = `servers := []agent.MCPServer{{ID: "fs", Name: "filesystem", Transport: "stdio", State: agent.MCPConnected, Tools: 12}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if r := agent.MCPServerList(c, servers, agent.MCPServerListOptions{}); r.Action == agent.MCPStop {
-		fmt.Println("stop", r.Server)
-	}
+view := func() {
+	agent.MCPServerList(servers, func(server string, action agent.MCPAction) {
+		if action == agent.MCPStop {
+			fmt.Println("stop", server)
+		}
+	}, agent.MCPServerListOptions{})
 }
-ui.Render(view, 400, 300, 1)`
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)`
 
-const memoryPanelCode = `entries := []agent.MemoryEntry{{ID: "1", Text: "Lady Sakiko prefers the east wing.", Source: "Chat"}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if r := agent.MemoryPanel(c, &entries, agent.MemoryPanelOptions{}); r.Deleted != "" {
-		fmt.Println("forget", r.Deleted)
-	}
+const memoryPanelCode = `entries := ui.NewSignalFunc([]agent.MemoryEntry{{ID: "1", Text: "Lady Sakiko prefers the east wing.", Source: "Chat"}}, nil)
+view := func() {
+	agent.MemoryPanel(entries, agent.MemoryPanelOptions{
+		OnDelete: func(id string) { fmt.Println("forget", id) },
+	})
 }
-ui.Render(view, 400, 300, 1)`
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)`
 
-const checkpointListCode = `current := "c2"
+const checkpointListCode = `current := ui.NewSignal("c2")
 points := []agent.Checkpoint{{ID: "c2", Label: "Menu drafted"}, {ID: "c1", Label: "Start"}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if agent.CheckpointList(c, &current, points, agent.CheckpointListOptions{}).Changed() {
-		fmt.Println("restore", current)
-	}
+view := func() {
+	list := agent.CheckpointList(current, points, agent.CheckpointListOptions{})
+	list.OnChange(func() { fmt.Println("restore", current.Peek()) })
 }
-ui.Render(view, 400, 300, 1)`
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)`
 
-const humanInputRequestCode = `answer := ""
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := agent.HumanInputRequest(c, &answer, agent.HumanInputRequestOptions{
+const humanInputRequestCode = `answer := ui.NewSignal("")
+view := func() {
+	agent.HumanInputRequest(answer, func() { fmt.Println("reply", answer.Peek()) }, agent.HumanInputRequestOptions{
 		Question: "Which hall?", Options: []string{"East wing", "Great hall"}, AllowFree: true,
 	})
-	if r.Submitted {
-		fmt.Println("reply", answer)
-	}
 }
-ui.Render(view, 400, 300, 1)`
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)`

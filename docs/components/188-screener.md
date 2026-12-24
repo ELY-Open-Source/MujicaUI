@@ -7,17 +7,13 @@
 ## 最小示例
 
 ```go
-var state finance.ScreenerState
+conditions := ui.NewSignalFunc([]finance.ScreenerCondition{}, slices.Equal[[]finance.ScreenerCondition])
 fields := []finance.ScreenerField{{ID: "pe", Label: "P/E", Decimals: 1}}
-rows := []finance.ScreenerRow{{Symbol: "AAPL", Values: map[string]float64{"pe": 34}}, {Symbol: "XOM", Values: map[string]float64{"pe": 13}}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := finance.Screener(c, &state, fields, rows, finance.ScreenerOptions{})
-	if r.Changed || r.Save || r.Table.Changed() || r.Table.Submitted() || r.Table.SortChanged() || r.Table.Retried() {
-		fmt.Println(state.Conditions)
-	}
+rows := []finance.ScreenerRow{{ID: "AAPL", Symbol: "AAPL", Values: map[string]float64{"pe": 34}}, {ID: "XOM", Symbol: "XOM", Values: map[string]float64{"pe": 13}}}
+view := func() {
+	finance.Screener(conditions, fields, rows, finance.ScreenerOptions{}).OnChange(func() { fmt.Println(conditions.Peek()) })
 }
-ui.Render(view, 960, 440, 1)
+ui.Render(func() { core.Use(nil, view) }, 960, 440, 1)
 ```
 
 ## 参数

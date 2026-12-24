@@ -1,13 +1,11 @@
-//go:build mujica_old
-
 package agent
 
 import (
 	"testing"
+	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 var subAgentSample = []SubAgent{
@@ -19,19 +17,16 @@ var subAgentSample = []SubAgent{
 	}},
 }
 
-func subAgentTester(opts SubAgentTreeOptions, changes *int) *ui.Tester {
-	opts.Still = true
-	return ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if SubAgentTree(c, subAgentSample, opts).Changed() {
-			*changes++
-		}
-	}, 560, 300)
+func subAgentTester(disabled bool, changes *int) *ui.Tester {
+	return ui.NewTester(view(func() {
+		SubAgentTree(func() []SubAgent { return subAgentSample }, SubAgentTreeOptions{Still: true}).Disabled(disabled).
+			OnChange(func() { *changes++ })
+	}), 560, 300)
 }
 
 func TestSubAgentTreeExpandByPointerAndKeys(t *testing.T) {
 	changes := 0
-	tt := subAgentTester(SubAgentTreeOptions{}, &changes)
+	tt := subAgentTester(false, &changes)
 	if tt.HasText("Musician") || !tt.HasText("Running") {
 		t.Fatalf("texts %q", tt.Texts())
 	}
@@ -45,7 +40,8 @@ func TestSubAgentTreeExpandByPointerAndKeys(t *testing.T) {
 	if !tt.HasText("Sommelier") || !tt.HasText("Failed") {
 		t.Fatal("Right did not expand Cook")
 	}
-	tt.Key(0, ui.KeyRight) // already open: nothing
+	tt.Key(0, ui.KeyRight) // already open: MyGo goes to the first child
+	tt.Key(0, ui.KeyLeft)  // and back to its parent
 	tt.Key(0, ui.KeyLeft)
 	if tt.HasText("Sommelier") || changes != 3 {
 		t.Fatalf("Left: changes %d", changes)
@@ -54,7 +50,7 @@ func TestSubAgentTreeExpandByPointerAndKeys(t *testing.T) {
 
 func TestSubAgentTreeDisabled(t *testing.T) {
 	changes := 0
-	tt := subAgentTester(SubAgentTreeOptions{Disabled: true}, &changes)
+	tt := subAgentTester(true, &changes)
 	_ = tt.Click("Steward")
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyRight)
@@ -69,17 +65,19 @@ func TestSubAgentTreeRejectsDuplicateIDs(t *testing.T) {
 			t.Fatal("no panic")
 		}
 	}()
-	ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		SubAgentTree(c, []SubAgent{{ID: "a", Name: "x", Children: []SubAgent{{ID: "a", Name: "y"}}}}, SubAgentTreeOptions{})
-	}, 200, 200)
+	ui.NewTester(view(func() {
+		SubAgentTree(func() []SubAgent {
+			return []SubAgent{{ID: "a", Name: "x", Children: []SubAgent{{ID: "a", Name: "y"}}}}
+		}, SubAgentTreeOptions{})
+	}), 200, 200)
 }
 
 func TestSubAgentTreeSnapshot(t *testing.T) {
-	snapshotAfter(t, "sub_agent_tree", 540, 200, func(c *ui.Context) {
-		ui.Column(c).Padding(12).Children(func() { SubAgentTree(c, subAgentSample, SubAgentTreeOptions{Still: true}) })
+	snapshotAfter(t, "sub_agent_tree", 540, 200, func() {
+		ui.Column().Style(s.Padding(12)).Children(func() { SubAgentTree(func() []SubAgent { return subAgentSample }, SubAgentTreeOptions{Still: true}) })
 	}, func(tt *ui.Tester) {
 		_ = tt.Click("Steward")
+		tt.Advance(time.Second)
 		_ = tt.Click("Cook")
 	})
 }

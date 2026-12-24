@@ -7,14 +7,14 @@
 ## 最小示例
 
 ```go
-account := ""
+account := ui.NewSignal("")
 accounts := []finance.PortfolioAccount{{ID: "a", Name: "Brokerage", Total: 120000, DayPnL: 1250, TotalReturn: 20000, Cost: 100000}, {ID: "b", Name: "Retirement", Total: 80000, DayPnL: -300, TotalReturn: 5000, Cost: 75000}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := finance.PortfolioSummary(c, &account, accounts, finance.PortfolioSummaryOptions{})
-	if r.Changed() {
-		fmt.Println(account)
-	}
+view := func() {
+	core.Use(nil, func() {
+		finance.PortfolioSummary(account, accounts, finance.PortfolioSummaryOptions{}).OnChange(func() {
+			fmt.Println(account.Peek())
+		})
+	})
 }
 ui.Render(view, 960, 440, 1)
 ```

@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package chart
 
 import (
@@ -7,6 +5,7 @@ import (
 	"math"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -26,8 +25,8 @@ func TestBoxSummary(t *testing.T) {
 }
 
 func TestBoxPlotReadout(t *testing.T) {
-	h := &chartHarness{build: func(c *ui.Context) ChartResult {
-		return BoxPlot(c, boxGroups, BoxPlotOptions{Frame: ChartFrame{Label: "Hymns"}})
+	h := &chartHarness{build: func(on func(int)) ui.Element {
+		return BoxPlot(boxGroups, BoxPlotOptions{Frame: ChartFrame{Label: "Hymns", OnPoint: on}})
 	}}
 	tt := ui.NewTester(h.view, 520, 420)
 	tabTo(t, tt, "Hymns")
@@ -37,15 +36,15 @@ func TestBoxPlotReadout(t *testing.T) {
 	}
 	b := h.box(tt)
 	tt.Key(0, ui.KeyEscape)
-	tt.Move(b.X+52+(b.W-64)*0.75, b.Y+100)
+	tt.MoveTo(ui.Point{X: b.X + 52 + (b.W-64)*0.75, Y: b.Y + 100})
 	if got := chartReadout(tt); got != "Nave · median 5 · quartiles 5–6 · whiskers 4–7 · 0 outliers" {
 		t.Fatalf("hover %q", got)
 	}
 }
 
 func TestBoxPlotEmpty(t *testing.T) {
-	h := &chartHarness{build: func(c *ui.Context) ChartResult {
-		return BoxPlot(c, []BoxGroup{{Name: "a"}}, BoxPlotOptions{Frame: ChartFrame{Label: "Hymns"}})
+	h := &chartHarness{build: func(on func(int)) ui.Element {
+		return BoxPlot([]BoxGroup{{Name: "a"}}, BoxPlotOptions{Frame: ChartFrame{Label: "Hymns", OnPoint: on}})
 	}}
 	if tt := ui.NewTester(h.view, 520, 420); !tt.HasText("No data") {
 		t.Fatalf("empty: %q", tt.Texts())
@@ -53,9 +52,9 @@ func TestBoxPlotEmpty(t *testing.T) {
 }
 
 func TestBoxPlotSnapshot(t *testing.T) {
-	snapshot(t, "box_plot", 520, 320, func(c *ui.Context) {
-		ui.Column(c).Padding(16).Children(func() {
-			BoxPlot(c, append(boxGroups, BoxGroup{Name: "Crypt", Values: []float64{12, 14, 15, 18, 22, 25}}), BoxPlotOptions{Frame: ChartFrame{Label: "Hymns"}})
+	snapshot(t, "box_plot", 520, 320, func() {
+		ui.Column().Style(s.Padding(16)).Children(func() {
+			BoxPlot(append(boxGroups, BoxGroup{Name: "Crypt", Values: []float64{12, 14, 15, 18, 22, 25}}), BoxPlotOptions{Frame: ChartFrame{Label: "Hymns"}})
 		})
 	})
 }

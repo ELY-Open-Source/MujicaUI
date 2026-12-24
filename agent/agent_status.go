@@ -1,8 +1,7 @@
-//go:build mujica_old
-
 package agent
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -18,20 +17,29 @@ type AgentStatusOptions struct {
 }
 
 // AgentStatus shows a state by icon shape and word.
-func AgentStatus(c *ui.Context, state AgentState, opts AgentStatusOptions) ui.Element {
-	label := opts.Label
-	if label == "" {
-		label = agentWord(c, state) // panics on an unknown state
+func AgentStatus(state func() AgentState, opts AgentStatusOptions) ui.Element {
+	if state == nil {
+		panic("mujica: AgentStatus requires non-nil state")
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	tone, _ := agentTone(k, state)
-	pill := ui.Row(c).Shrink(0).AlignSelf(ui.Start).AlignItems(ui.Center).Gap(u*1.5).Padding(u, u*2.5).
-		Radius(theme.CardRadius).Border(theme.BorderWidth, tone).Background(k.Surface).
+	v := ui.NewMemo(state)
+	k := core.Tokens()
+	u := core.Density().Unit()
+	label := func() string {
+		word := agentWord(v.Get()) // panics on an unknown state
+		if opts.Label != "" {
+			return opts.Label
+		}
+		return word
+	}
+	tone := func() s.Color {
+		c, _ := agentTone(k, v.Get())
+		return c
+	}
+	pill := ui.Row().Style(s.NoShrink(true), s.AlignSelf(s.Start), s.Align(s.Center), s.Gap(u*1.5), s.Padding(u, u*2.5),
+		s.Radius(theme.CardRadius), s.BorderWidth(theme.BorderWidth), s.BorderColor(tone), s.Background(k.Surface)).
 		Role(ui.RoleStatus).Label(label)
-	pill.Children(func() {
-		agentMark(c, state, 14, opts.Still)
-		ui.Text(c, label).FontSize(core.FontSize(c, theme.CaptionSize+1)).TextColor(k.Text).SingleLine()
+	return pill.Children(func() {
+		agentMark(v.Get, 14, opts.Still)
+		ui.Text(label).Style(s.FontSize(core.FontSize(theme.CaptionSize+1)), s.TextColor(k.Text), s.SingleLine(true))
 	})
-	return pill
 }

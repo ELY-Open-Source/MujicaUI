@@ -1,10 +1,9 @@
-//go:build mujica_old
-
 package main
 
 import (
 	"fmt"
 	"image"
+	"slices"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -14,67 +13,57 @@ import (
 	"github.com/ELY-Open-Source/MujicaUI/input"
 )
 
-type multiFileDemoState struct {
-	decisions []agent.FileDecision
-	disabled  bool
-}
-
 var agentDemoFiles = []agent.FileChange{
 	agentDemoChange,
 	{Path: "court/menu.md", Old: "soup\nroast\n", New: "soup\nroast\ntart\n"},
 	{Path: "court/old-plan.md", Old: "Hold the ball in the cellar.\n"},
 }
 
-func multiFileDiffDemo(c *ui.Context, log func(string)) {
-	s := ui.Local(c.Root(), "271", func() multiFileDemoState {
-		return multiFileDemoState{decisions: make([]agent.FileDecision, len(agentDemoFiles))}
-	})
-	overlayControls(c, func() {
-		overlayCheck(c, log, &s.disabled, "Disabled")
-		if input.Button(c, "Reset", input.ButtonOptions{Variant: input.Secondary}).Clicked() {
-			clear(s.decisions)
+// agentSecondary is the variant of the demos' second actions.
+func agentSecondary() input.ButtonVariant { return input.Secondary }
+
+func multiFileDiffDemo(log func(string)) {
+	decisions := ui.NewSignalFunc(make([]agent.FileDecision, len(agentDemoFiles)), nil)
+	disabled := ui.NewSignal(false)
+	overlayControls(func() {
+		overlayCheck(log, disabled, "Disabled")
+		input.Button("Reset", func() {
+			decisions.Set(make([]agent.FileDecision, len(agentDemoFiles)))
 			log("reset")
-		}
+		}, input.ButtonOptions{Variant: agentSecondary})
 	})
-	if agent.MultiFileDiffReview(c, &s.decisions, agentDemoFiles, agent.MultiFileDiffReviewOptions{Disabled: s.disabled}).Changed() {
-		log(fmt.Sprintf("decisions = %v", s.decisions))
-	}
+	agent.MultiFileDiffReview(decisions, agentDemoFiles, agent.MultiFileDiffReviewOptions{}).Disabled(disabled).
+		OnChange(func() { log(fmt.Sprintf("decisions = %v", decisions.Peek())) })
 }
 
-type commandDemoState struct {
-	run      agent.CommandRun
-	disabled bool
-	lines    int
-}
-
-func commandExecutionDemo(c *ui.Context, log func(string)) {
-	s := ui.Local(c.Root(), "272", func() commandDemoState {
-		return commandDemoState{run: agent.CommandRun{Command: "go test ./court/...", Dir: "~/projects/court", Running: true}}
-	})
-	overlayControls(c, func() {
-		overlayCheck(c, log, &s.disabled, "Disabled")
-		if input.Button(c, "Print a line", input.ButtonOptions{Variant: input.Secondary}).Clicked() {
-			s.lines++
-			color := []string{"32mok  ", "33mwarn", "31mFAIL"}[s.lines%3]
-			s.run.Output += fmt.Sprintf("\x1b[%s\x1b[0m court/case%d  0.%02ds\n", color, s.lines, s.lines)
+func commandExecutionDemo(log func(string)) {
+	run := ui.NewSignal(agent.CommandRun{Command: "go test ./court/...", Dir: "~/projects/court", Running: true})
+	disabled := ui.NewSignal(false)
+	lines := 0
+	overlayControls(func() {
+		overlayCheck(log, disabled, "Disabled")
+		input.Button("Print a line", func() {
+			lines++
+			color := []string{"32mok  ", "33mwarn", "31mFAIL"}[lines%3]
+			r := run.Peek()
+			r.Output += fmt.Sprintf("\x1b[%s\x1b[0m court/case%d  0.%02ds\n", color, lines, lines)
+			run.Set(r)
 			log("printed a line")
-		}
-		if input.Button(c, "Restart", input.ButtonOptions{Variant: input.Secondary}).Clicked() {
-			s.run.Running, s.run.Output, s.lines = true, "", 0
+		}, input.ButtonOptions{Variant: agentSecondary})
+		input.Button("Restart", func() {
+			r := run.Peek()
+			r.Running, r.Output, lines = true, "", 0
+			run.Set(r)
 			log("restarted")
-		}
+		}, input.ButtonOptions{Variant: agentSecondary})
 	})
-	if agent.CommandExecutionCard(c, s.run, agent.CommandExecutionCardOptions{Disabled: s.disabled}).Changed() {
-		s.run.Running, s.run.ExitCode, s.run.Duration = false, 130, time.Duration(s.lines)*time.Second
-		s.run.Output += "\x1b[31maborted by user\x1b[0m\n"
+	agent.CommandExecutionCard(run.Get, agent.CommandExecutionCardOptions{OnAbort: func() {
+		r := run.Peek()
+		r.Running, r.ExitCode, r.Duration = false, 130, time.Duration(lines)*time.Second
+		r.Output += "\x1b[31maborted by user\x1b[0m\n"
+		run.Set(r)
 		log("abort requested")
-	}
-}
-
-type screenshotDemoState struct {
-	st       agent.ScreenshotStreamState
-	frames   []agent.ScreenshotFrame
-	disabled bool
+	}}).Disabled(disabled)
 }
 
 // agentDemoFrame paints a frame with a moving block.
@@ -93,197 +82,148 @@ func agentDemoFrame(i int) agent.ScreenshotFrame {
 	return agent.ScreenshotFrame{Image: ui.NewBitmap(img), Caption: fmt.Sprintf("Clicked button %d", i+1), At: time.Duration(i) * 2 * time.Second}
 }
 
-func screenshotStreamDemo(c *ui.Context, log func(string)) {
-	s := ui.Local(c.Root(), "273", func() screenshotDemoState {
-		return screenshotDemoState{frames: []agent.ScreenshotFrame{agentDemoFrame(0), agentDemoFrame(1)}}
+func screenshotStreamDemo(log func(string)) {
+	st := ui.NewSignal(agent.ScreenshotStreamState{})
+	frames := ui.NewSignalFunc([]agent.ScreenshotFrame{agentDemoFrame(0), agentDemoFrame(1)}, nil)
+	disabled := ui.NewSignal(false)
+	overlayControls(func() {
+		overlayCheck(log, disabled, "Disabled")
+		input.Button("Capture a frame", func() {
+			next := append(slices.Clone(frames.Peek()), agentDemoFrame(len(frames.Peek())))
+			frames.Set(next)
+			log(fmt.Sprintf("frame %d arrived", len(next)))
+		}, input.ButtonOptions{Variant: agentSecondary})
 	})
-	overlayControls(c, func() {
-		overlayCheck(c, log, &s.disabled, "Disabled")
-		if input.Button(c, "Capture a frame", input.ButtonOptions{Variant: input.Secondary}).Clicked() {
-			s.frames = append(s.frames, agentDemoFrame(len(s.frames)))
-			log(fmt.Sprintf("frame %d arrived", len(s.frames)))
-		}
+	agent.ScreenshotStream(st, frames, agent.ScreenshotStreamOptions{Height: 220}).Disabled(disabled).
+		OnChange(func() { log(fmt.Sprintf("frame %d, paused = %v", st.Peek().Index+1, st.Peek().Paused)) })
+}
+
+func artifactPanelDemo(log func(string)) {
+	kind, disabled := ui.NewSignal("Code"), ui.NewSignal(false)
+	overlayControls(func() {
+		ui.Select(kind, []string{"Code", "Document"}).OnChange(func() { log("kind = " + kind.Peek()) })
+		overlayCheck(log, disabled, "Disabled")
 	})
-	if agent.ScreenshotStream(c, &s.st, s.frames, agent.ScreenshotStreamOptions{Height: 220, Disabled: s.disabled}).Changed() {
-		log(fmt.Sprintf("frame %d, paused = %v", s.st.Index+1, s.st.Paused))
-	}
-}
-
-type artifactDemoState struct {
-	kind     string
-	disabled bool
-}
-
-func artifactPanelDemo(c *ui.Context, log func(string)) {
-	s := ui.Local(c.Root(), "274", func() artifactDemoState { return artifactDemoState{kind: "Code"} })
-	overlayControls(c, func() {
-		if ui.Select(c, &s.kind, []string{"Code", "Document"}).Changed() {
-			log("kind = " + s.kind)
+	ui.DynamicOn(kind.Get, func(picked string) {
+		art := agent.Artifact{Title: "seating.go", Language: "go",
+			Content: "package court\n\n// Seats maps guests to tables.\nfunc Seats() map[string]int {\n\treturn map[string]int{\"Sakiko\": 1, \"Uika\": 2}\n}\n"}
+		opts := agent.ArtifactPanelOptions{Height: 200,
+			OnCopy:   func() { log("copied to the clipboard") },
+			OnExport: func() { log("export requested") }}
+		if picked == "Document" {
+			art = agent.Artifact{Title: "Invitation", Kind: agent.ArtifactDocument, Content: "# You are invited\n\nThe masquerade begins at nine.\n"}
+			opts.Preview = func() {
+				display.Heading("You are invited", display.HeadingOptions{})
+				ui.Text("The masquerade begins at nine.")
+			}
 		}
-		overlayCheck(c, log, &s.disabled, "Disabled")
+		agent.ArtifactPanel(func() agent.Artifact { return art }, opts).Disabled(disabled)
 	})
-	art := agent.Artifact{Title: "seating.go", Language: "go",
-		Content: "package court\n\n// Seats maps guests to tables.\nfunc Seats() map[string]int {\n\treturn map[string]int{\"Sakiko\": 1, \"Uika\": 2}\n}\n"}
-	opts := agent.ArtifactPanelOptions{Height: 200, Disabled: s.disabled}
-	if s.kind == "Document" {
-		art = agent.Artifact{Title: "Invitation", Kind: agent.ArtifactDocument, Content: "# You are invited\n\nThe masquerade begins at nine.\n"}
-		opts.Preview = func() {
-			display.Heading(c, "You are invited", display.HeadingOptions{})
-			ui.Text(c, "The masquerade begins at nine.")
-		}
-	}
-	r := agent.ArtifactPanel(c, art, opts)
-	if r.Copied {
-		log("copied to the clipboard")
-	}
-	if r.Exported {
-		log("export requested")
-	}
 }
 
-type versionDemoState struct {
-	current  int
-	disabled bool
-}
-
-func artifactVersionDemo(c *ui.Context, log func(string)) {
-	s := ui.Local(c.Root(), "275", func() versionDemoState { return versionDemoState{current: 2} })
-	overlayControls(c, func() { overlayCheck(c, log, &s.disabled, "Disabled") })
+func artifactVersionDemo(log func(string)) {
+	current, disabled := ui.NewSignal(2), ui.NewSignal(false)
+	overlayControls(func() { overlayCheck(log, disabled, "Disabled") })
 	versions := []agent.ArtifactVersion{{Label: "v1", Note: "First draft"}, {Label: "v2", Note: "Added the quartet"}, {Label: "v3", Note: "Moved the wine table"}}
-	r := agent.ArtifactVersionSwitcher(c, &s.current, versions, agent.ArtifactVersionSwitcherOptions{Disabled: s.disabled})
-	if r.Changed {
-		log("version = " + versions[s.current].Label)
-	}
-	if r.Compare {
-		log("compare " + versions[s.current-1].Label + " and " + versions[s.current].Label)
-	}
+	agent.ArtifactVersionSwitcher(current, versions, agent.ArtifactVersionSwitcherOptions{OnCompare: func() {
+		log("compare " + versions[current.Peek()-1].Label + " and " + versions[current.Peek()].Label)
+	}}).Disabled(disabled).OnChange(func() { log("version = " + versions[current.Peek()].Label) })
 }
 
-type sandboxDemoState struct {
-	state   string
-	cpu     float64
-	expires time.Time
-}
-
-func sandboxStatusDemo(c *ui.Context, log func(string)) {
-	s := ui.Local(c.Root(), "276", func() sandboxDemoState {
-		return sandboxDemoState{state: "Running", cpu: 1.2, expires: time.Now().Add(10 * time.Minute)}
-	})
+func sandboxStatusDemo(log func(string)) {
+	picked, cpu := ui.NewSignal("Running"), ui.NewSignal(1.2)
+	expires := ui.NewSignal(ui.Current().Now().Add(10 * time.Minute))
 	names := []string{"Starting", "Running", "Stopped", "Failed"}
-	state := agent.SandboxStarting
-	overlayControls(c, func() {
-		if ui.Select(c, &s.state, names).Changed() {
-			log("state = " + s.state)
-		}
-		overlaySlider(c, log, &s.cpu, "CPU", "cores", 0, 2, 0.1)
-		if input.Button(c, "Extend 5 min", input.ButtonOptions{Variant: input.Secondary}).Clicked() {
-			s.expires = s.expires.Add(5 * time.Minute)
+	overlayControls(func() {
+		ui.Select(picked, names).OnChange(func() { log("state = " + picked.Peek()) })
+		overlaySlider(log, cpu, "CPU", "cores", 0, 2, 0.1)
+		input.Button("Extend 5 min", func() {
+			expires.Set(expires.Peek().Add(5 * time.Minute))
 			log("extended")
-		}
+		}, input.ButtonOptions{Variant: agentSecondary})
 	})
-	for i, n := range names {
-		if n == s.state {
-			state = agent.SandboxState(i)
+	agent.SandboxStatus(func() agent.SandboxInfo {
+		state, name := agent.SandboxStarting, picked.Get()
+		for i, n := range names {
+			if n == name {
+				state = agent.SandboxState(i)
+			}
 		}
-	}
-	agent.SandboxStatus(c, agent.SandboxInfo{Name: "sandbox-7", State: state, Expires: s.expires, Resources: []agent.SandboxResource{
-		{Name: "CPU", Used: s.cpu, Limit: 2, Unit: "cores"}, {Name: "Memory", Used: 3.1, Limit: 4, Unit: "GB"},
-	}}, agent.SandboxStatusOptions{})
-}
-
-type mcpDemoState struct {
-	servers  []agent.MCPServer
-	disabled bool
-}
-
-func mcpServerListDemo(c *ui.Context, log func(string)) {
-	s := ui.Local(c.Root(), "277", func() mcpDemoState {
-		return mcpDemoState{servers: []agent.MCPServer{
-			{ID: "fs", Name: "filesystem", Transport: "stdio", State: agent.MCPConnected, Tools: 12},
-			{ID: "gh", Name: "github", Transport: "http", State: agent.MCPError, Error: "401 Unauthorized"},
-			{ID: "db", Name: "postgres", Transport: "stdio", State: agent.MCPStopped},
+		return agent.SandboxInfo{Name: "sandbox-7", State: state, Expires: expires.Get(), Resources: []agent.SandboxResource{
+			{Name: "CPU", Used: cpu.Get(), Limit: 2, Unit: "cores"}, {Name: "Memory", Used: 3.1, Limit: 4, Unit: "GB"},
 		}}
-	})
-	overlayControls(c, func() { overlayCheck(c, log, &s.disabled, "Disabled") })
-	r := agent.MCPServerList(c, s.servers, agent.MCPServerListOptions{Disabled: s.disabled})
-	if r.Action == agent.MCPNone {
-		return
-	}
-	log(fmt.Sprintf("%s: %s", r.Server, [...]string{"", "start", "stop", "reconnect"}[r.Action]))
-	for i := range s.servers {
-		if s.servers[i].ID != r.Server {
-			continue
+	}, agent.SandboxStatusOptions{})
+}
+
+func mcpServerListDemo(log func(string)) {
+	servers := ui.NewSignalFunc([]agent.MCPServer{
+		{ID: "fs", Name: "filesystem", Transport: "stdio", State: agent.MCPConnected, Tools: 12},
+		{ID: "gh", Name: "github", Transport: "http", State: agent.MCPError, Error: "401 Unauthorized"},
+		{ID: "db", Name: "postgres", Transport: "stdio", State: agent.MCPStopped},
+	}, nil)
+	disabled := ui.NewSignal(false)
+	overlayControls(func() { overlayCheck(log, disabled, "Disabled") })
+	agent.MCPServerList(servers, func(server string, action agent.MCPAction) {
+		log(fmt.Sprintf("%s: %s", server, [...]string{"", "start", "stop", "reconnect"}[action]))
+		next := slices.Clone(servers.Peek())
+		for i := range next {
+			if next[i].ID != server {
+				continue
+			}
+			switch action {
+			case agent.MCPStop:
+				next[i].State = agent.MCPStopped
+			default:
+				next[i].State, next[i].Tools, next[i].Error = agent.MCPConnected, 5, ""
+			}
 		}
-		switch r.Action {
-		case agent.MCPStop:
-			s.servers[i].State = agent.MCPStopped
-		default:
-			s.servers[i].State, s.servers[i].Tools, s.servers[i].Error = agent.MCPConnected, 5, ""
-		}
-	}
+		servers.Set(next)
+	}, agent.MCPServerListOptions{}).Disabled(disabled)
 }
 
-type memoryDemoState struct {
-	entries  []agent.MemoryEntry
-	disabled bool
+func memoryPanelDemo(log func(string)) {
+	entries := ui.NewSignalFunc([]agent.MemoryEntry{
+		{ID: "1", Text: "Lady Sakiko prefers the east wing.", Source: "Chat, 3 Oct"},
+		{ID: "2", Text: "The quartet needs two days' notice.", Source: "Plan, 1 Oct"},
+		{ID: "3", Text: "Claret is served after nine.", Source: "Ledger"},
+	}, nil)
+	disabled := ui.NewSignal(false)
+	overlayControls(func() { overlayCheck(log, disabled, "Disabled") })
+	agent.MemoryPanel(entries, agent.MemoryPanelOptions{
+		OnEdit:   func(id string) { log("edited " + id) },
+		OnDelete: func(id string) { log("deleted " + id) },
+	}).Disabled(disabled)
 }
 
-func memoryPanelDemo(c *ui.Context, log func(string)) {
-	s := ui.Local(c.Root(), "278", func() memoryDemoState {
-		return memoryDemoState{entries: []agent.MemoryEntry{
-			{ID: "1", Text: "Lady Sakiko prefers the east wing.", Source: "Chat, 3 Oct"},
-			{ID: "2", Text: "The quartet needs two days' notice.", Source: "Plan, 1 Oct"},
-			{ID: "3", Text: "Claret is served after nine.", Source: "Ledger"},
-		}}
-	})
-	overlayControls(c, func() { overlayCheck(c, log, &s.disabled, "Disabled") })
-	r := agent.MemoryPanel(c, &s.entries, agent.MemoryPanelOptions{Disabled: s.disabled})
-	if r.Edited != "" {
-		log("edited " + r.Edited)
-	}
-	if r.Deleted != "" {
-		log("deleted " + r.Deleted)
-	}
-}
-
-type checkpointDemoState struct {
-	current  string
-	disabled bool
-}
-
-func checkpointListDemo(c *ui.Context, log func(string)) {
-	s := ui.Local(c.Root(), "279", func() checkpointDemoState { return checkpointDemoState{current: "c3"} })
-	overlayControls(c, func() { overlayCheck(c, log, &s.disabled, "Disabled") })
+func checkpointListDemo(log func(string)) {
+	current, disabled := ui.NewSignal("c3"), ui.NewSignal(false)
+	overlayControls(func() { overlayCheck(log, disabled, "Disabled") })
 	points := []agent.Checkpoint{{ID: "c3", Label: "Seats assigned", Note: "12 files changed"},
 		{ID: "c2", Label: "Menu drafted", Note: "3 files changed"}, {ID: "c1", Label: "Start"}}
-	if agent.CheckpointList(c, &s.current, points, agent.CheckpointListOptions{Disabled: s.disabled}).Changed() {
-		log("rolled back to " + s.current)
-	}
+	agent.CheckpointList(current, points, agent.CheckpointListOptions{}).Disabled(disabled).
+		OnChange(func() { log("rolled back to " + current.Peek()) })
 }
 
-type humanDemoState struct {
-	answer   string
+type agentInputKey struct {
 	free     bool
 	deadline time.Time
-	disabled bool
 }
 
-func humanInputDemo(c *ui.Context, log func(string)) {
-	s := ui.Local(c.Root(), "280", func() humanDemoState { return humanDemoState{free: true} })
-	overlayControls(c, func() {
-		overlayCheck(c, log, &s.free, "AllowFree")
-		overlayCheck(c, log, &s.disabled, "Disabled")
-		if input.Button(c, "Start a 30 s timer", input.ButtonOptions{Variant: input.Secondary}).Clicked() {
-			s.deadline = time.Now().Add(30 * time.Second)
+func humanInputDemo(log func(string)) {
+	answer, free, disabled := ui.NewSignal(""), ui.NewSignal(true), ui.NewSignal(false)
+	deadline := ui.NewSignal(time.Time{})
+	c := ui.Current()
+	overlayControls(func() {
+		overlayCheck(log, free, "AllowFree")
+		overlayCheck(log, disabled, "Disabled")
+		input.Button("Start a 30 s timer", func() {
+			deadline.Set(c.Now().Add(30 * time.Second))
 			log("timer started")
-		}
+		}, input.ButtonOptions{Variant: agentSecondary})
 	})
-	r := agent.HumanInputRequest(c, &s.answer, agent.HumanInputRequestOptions{Question: "Which hall should host the masquerade?",
-		Options: []string{"East wing", "Great hall"}, AllowFree: s.free, Deadline: s.deadline, Disabled: s.disabled})
-	if r.Submitted {
-		log("answer sent: " + s.answer)
-	}
-	if r.TimedOut {
-		log("timed out")
-	}
+	ui.DynamicOn(func() agentInputKey { return agentInputKey{free.Get(), deadline.Get()} }, func(k agentInputKey) {
+		agent.HumanInputRequest(answer, func() { log("answer sent: " + answer.Peek()) }, agent.HumanInputRequestOptions{
+			Question: "Which hall should host the masquerade?", Options: []string{"East wing", "Great hall"},
+			AllowFree: k.free, Deadline: k.deadline, OnTimeout: func() { log("timed out") }}).Disabled(disabled)
+	})
 }

@@ -7,15 +7,14 @@
 ## 最小示例
 
 ```go
-current := 1
+current := ui.NewSignal(1)
 versions := []agent.ArtifactVersion{{Label: "v1", Note: "First draft"}, {Label: "v2", Note: "Added music"}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if agent.ArtifactVersionSwitcher(c, &current, versions, agent.ArtifactVersionSwitcherOptions{}).Compare {
-		fmt.Println("diff v1 and v2")
-	}
+view := func() {
+	agent.ArtifactVersionSwitcher(current, versions, agent.ArtifactVersionSwitcherOptions{
+		OnCompare: func() { fmt.Println("diff v1 and v2") },
+	})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 签名：`func ArtifactVersionSwitcher(c *ui.Context, current *int, versions []ArtifactVersion, opts ArtifactVersionSwitcherOptions) ArtifactVersionResult`。没有版本、`*current` 越界或版本 `Label` 为空时 panic。

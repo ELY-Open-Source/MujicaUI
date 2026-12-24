@@ -1,11 +1,10 @@
-//go:build mujica_old
-
 package agent
 
 import (
 	"fmt"
 	"log/slog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -20,73 +19,72 @@ type ArtifactVersion struct {
 
 // ArtifactVersionSwitcherOptions configure an ArtifactVersionSwitcher.
 type ArtifactVersionSwitcherOptions struct {
-	Disabled bool
-}
-
-// ArtifactVersionResult reports this frame's events.
-type ArtifactVersionResult struct {
-	Element ui.Element
-	// Changed reports *current moved.
-	Changed bool
-	// Compare asks to diff current against the previous version.
-	Compare bool
+	// OnCompare asks to diff current against the previous version.
+	OnCompare func()
 }
 
 // ArtifactVersionSwitcher steps between artifact versions.
-func ArtifactVersionSwitcher(c *ui.Context, current *int, versions []ArtifactVersion, opts ArtifactVersionSwitcherOptions) ArtifactVersionResult {
-	if current == nil || len(versions) == 0 || *current < 0 || *current >= len(versions) {
-		panic("mujica: ArtifactVersionSwitcher needs versions and a current index inside them")
+func ArtifactVersionSwitcher[V ui.ListValue[ArtifactVersion]](current *ui.Signal[int], versions V, opts ArtifactVersionSwitcherOptions) ui.Element {
+	const need = "mujica: ArtifactVersionSwitcher needs versions and a current index inside them"
+	read := core.List[ArtifactVersion](versions)
+	if current == nil || read == nil {
+		panic(need)
 	}
-	for i, v := range versions {
-		if v.Label == "" {
-			panic(fmt.Sprintf("mujica: ArtifactVersionSwitcher version %d needs a Label", i))
-		}
+	type shown struct {
+		i, n     int
+		v        ArtifactVersion
+		previous string
 	}
-	u := core.Density(c).Unit()
-	n := len(versions)
-	var r ArtifactVersionResult
-	r.Element = ui.Row(c).Shrink(0).Gap(u * 2).AlignItems(ui.Center).Disabled(opts.Disabled).
-		Label(core.Msg(c, "artifact_version_switcher.label"))
-	locked := r.Element.IsDisabled()
-	move := func(d int) {
-		if to := *current + d; !locked && to >= 0 && to < n {
-			*current, r.Changed = to, true
+	at := ui.NewMemo(func() shown {
+		all, i := read(), current.Get()
+		if len(all) == 0 || i < 0 || i >= len(all) {
+			panic(need)
 		}
-	}
-	r.Element.Children(func() {
-		if core.IconAction(c, icons.Must("chevron-left"), core.Msg(c, "artifact_version_switcher.older")).Disabled(locked || *current == 0).Clicked() {
-			move(-1)
-		}
-		v := versions[*current]
-		ui.Column(c).Shrink(1).Role(ui.RoleStatus).Label(v.Label).Children(func() {
-			ui.Row(c).Gap(u * 2).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, v.Label).FontWeight(600).SingleLine()
-				AgentCaption(c, fmt.Sprintf(core.Msg(c, "artifact_version_switcher.count"), *current+1, n))
-			})
-			if v.Note != "" {
-				AgentCaption(c, v.Note).SingleLine()
-			}
-		})
-		if core.IconAction(c, icons.Must("chevron-right"), core.Msg(c, "artifact_version_switcher.newer")).Disabled(locked || *current == n-1).Clicked() {
-			move(1)
-		}
-		if *current > 0 {
-			label := fmt.Sprintf(core.Msg(c, "artifact_version_switcher.compare"), versions[*current-1].Label)
-			if AgentToggle(c, label, "arrow-up-down", locked) {
-				r.Compare = true
+		for j, v := range all {
+			if v.Label == "" {
+				panic(fmt.Sprintf("mujica: ArtifactVersionSwitcher version %d needs a Label", j))
 			}
 		}
+		out := shown{i: i, n: len(all), v: all[i]}
+		if i > 0 {
+			out.previous = all[i-1].Label
+		}
+		return out
 	})
-	if !locked {
-		if r.Element.Shortcut(0, ui.KeyLeft) {
-			move(-1)
-		}
-		if r.Element.Shortcut(0, ui.KeyRight) {
-			move(1)
+	u := core.Density().Unit()
+	count, compare := core.Msg("artifact_version_switcher.count"), core.Msg("artifact_version_switcher.compare")
+	root := ui.Row().Style(s.NoShrink(true), s.Gap(u*2), s.Align(s.Center)).Label(core.Msg("artifact_version_switcher.label"))
+	move := func(d int) {
+		if to := current.Peek() + d; to >= 0 && to < at.Peek().n {
+			current.Set(to)
+			slog.Debug("mujica: artifact_version_switcher event", "current", to)
+			root.SetChanged()
 		}
 	}
-	if r.Changed || r.Compare {
-		slog.Debug("mujica: artifact_version_switcher event", "current", *current, "compare", r.Compare)
-	}
-	return r
+	root.OnShortcut(0, ui.KeyLeft, func() { move(-1) })
+	root.OnShortcut(0, ui.KeyRight, func() { move(1) })
+	return root.Children(func() {
+		core.IconAction(icons.Must("chevron-left"), core.Msg("artifact_version_switcher.older"), func() { move(-1) }).
+			Disabled(func() bool { return at.Get().i == 0 })
+		label := func() string { return at.Get().v.Label }
+		ui.Column().Style(s.Shrink(1)).Role(ui.RoleStatus).Label(label).Children(func() {
+			ui.Row().Style(s.Gap(u*2), s.Align(s.Center)).Children(func() {
+				ui.Text(label).Style(s.FontWeight(600), s.SingleLine(true))
+				AgentCaption(func() string { return fmt.Sprintf(count, at.Get().i+1, at.Get().n) })
+			})
+			ui.Show(func() bool { return at.Get().v.Note != "" }, func() {
+				AgentCaption(func() string { return at.Get().v.Note }).Style(s.SingleLine(true))
+			})
+		})
+		core.IconAction(icons.Must("chevron-right"), core.Msg("artifact_version_switcher.newer"), func() { move(1) }).
+			Disabled(func() bool { return at.Get().i == at.Get().n-1 })
+		ui.Show(func() bool { return at.Get().i > 0 }, func() {
+			AgentToggle(func() string { return fmt.Sprintf(compare, at.Get().previous) }, "arrow-up-down", func() {
+				slog.Debug("mujica: artifact_version_switcher event", "current", current.Peek(), "compare", true)
+				if opts.OnCompare != nil {
+					opts.OnCompare()
+				}
+			})
+		})
+	})
 }

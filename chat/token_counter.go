@@ -1,11 +1,10 @@
-//go:build mujica_old
-
 package chat
 
 import (
 	"fmt"
 	"strconv"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -16,37 +15,57 @@ import (
 // tokenWarnShare sets the warning threshold.
 const tokenWarnShare = 0.9
 
+// tokenState is what a TokenCounter shows.
+type tokenState struct{ used, limit int }
+
 // TokenCounter displays estimates, limits and threshold warnings.
-func TokenCounter(c *ui.Context, used, limit int) ui.Element {
-	if used < 0 || limit <= 0 {
-		panic("mujica: TokenCounter needs used >= 0 and limit > 0")
+func TokenCounter(used, limit func() int) ui.Element {
+	if used == nil {
+		panic("mujica: TokenCounter requires non-nil used")
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	label := fmt.Sprintf(core.Msg(c, "token_counter.label"), tokenThousands(used), tokenThousands(limit))
-	color, icon := k.TextMuted, ""
-	switch {
-	case used > limit:
-		color, icon = k.Danger, "circle-alert"
-		label += ", " + fmt.Sprintf(core.Msg(c, "token_counter.over"), tokenThousands(used-limit))
-	case float64(used) >= tokenWarnShare*float64(limit):
-		color, icon = k.Warning, "triangle-alert"
+	if limit == nil {
+		panic("mujica: TokenCounter requires non-nil limit")
 	}
-	row := ui.Row(c).Gap(u).AlignItems(ui.Center).Shrink(0).TextColor(color).Role(ui.RoleStatus).Label(label)
-	row.Children(func() {
-		if icon != "" {
-			ui.Icon(c, icons.Must(icon)).Size(12, 12)
+	at := ui.NewMemo(func() tokenState {
+		t := tokenState{used(), limit()}
+		if t.used < 0 || t.limit <= 0 {
+			panic("mujica: TokenCounter needs used >= 0 and limit > 0")
 		}
-		ui.Text(c, "≈ "+tokenThousands(used)+" / "+tokenThousands(limit)).FontSize(core.FontSize(c, theme.CaptionSize)).FontFeatures("tnum").SingleLine()
+		return t
 	})
-	return row
+	k := core.Tokens()
+	u := core.Density().Unit()
+	over := func() bool { t := at.Get(); return t.used > t.limit }
+	near := func() bool { t := at.Get(); return float64(t.used) >= tokenWarnShare*float64(t.limit) }
+	label := func() string {
+		t := at.Get()
+		text := fmt.Sprintf(core.Msg("token_counter.label"), tokenThousands(t.used), tokenThousands(t.limit))
+		if over() {
+			text += ", " + fmt.Sprintf(core.Msg("token_counter.over"), tokenThousands(t.used-t.limit))
+		}
+		return text
+	}
+	row := ui.Row().Style(s.Gap(u), s.Align(s.Center), s.NoShrink(true), s.TextColor(k.TextMuted),
+		s.When(near, s.TextColor(k.Warning)), s.When(over, s.TextColor(k.Danger))).Role(ui.RoleStatus).Label(label)
+	return row.Children(func() {
+		ui.Show(near, func() {
+			ui.Icon(func() *ui.SVG {
+				if over() {
+					return icons.Must("circle-alert")
+				}
+				return icons.Must("triangle-alert")
+			}).Style(s.Size(12, 12))
+		})
+		ui.Text(func() string { t := at.Get(); return "≈ " + tokenThousands(t.used) + " / " + tokenThousands(t.limit) }).
+			Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.FontFeatures("tnum"), s.SingleLine(true))
+	})
 }
 
 // tokenThousands writes n with comma thousands separators.
 func tokenThousands(n int) string {
-	s := strconv.Itoa(n)
-	for i := len(s) - 3; i > 0; i -= 3 {
-		s = s[:i] + "," + s[i:]
+	t := strconv.Itoa(n)
+	for i := len(t) - 3; i > 0; i -= 3 {
+		t = t[:i] + "," + t[i:]
 	}
-	return s
+	return t
 }

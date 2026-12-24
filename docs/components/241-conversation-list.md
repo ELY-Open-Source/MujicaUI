@@ -7,18 +7,14 @@
 ## 最小示例
 
 ```go
-var state chat.ConversationListState
-convs := []chat.ChatConversation{
-	{ID: "1", Title: "Court etiquette", Updated: time.Now()},
-	{ID: "2", Title: "Royal letters", Updated: time.Now().AddDate(0, 0, -30), Pinned: true},
+selected := ui.NewSignal("")
+items := []chat.ChatConversation{{ID: "1", Title: "Court etiquette", Updated: time.Now()}}
+view := func() {
+	chat.ConversationList(selected, items, chat.ConversationListOptions{}, nil).OnChange(func() {
+		fmt.Println(selected.Peek())
+	})
 }
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if chat.ConversationList(c, &state, convs, chat.ConversationListOptions{Label: "History"}, nil).Changed() {
-		log.Println("open", state.Selected)
-	}
-}
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

@@ -7,13 +7,12 @@
 ## 最小示例
 
 ```go
-	value := chart.Interval("1h")
-	favorites := []chart.Interval{"1m", "1h", "1D"}
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		chart.IntervalSelector(c, &value, &favorites, chart.IntervalSelectorOptions{})
-	}
-	ui.Render(view, 640, 400, 1)
+value := ui.NewSignal(chart.Interval("1h"))
+favorites := ui.NewSignalFunc([]chart.Interval{"1m", "1h", "1D"}, slices.Equal[[]chart.Interval])
+view := func() {
+	chart.IntervalSelector(value, favorites)
+}
+ui.Render(func() { core.Use(nil, view) }, 640, 400, 1)
 ```
 
 ## 参数

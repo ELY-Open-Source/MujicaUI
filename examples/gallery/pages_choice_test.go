@@ -1,14 +1,14 @@
-//go:build mujica_old
-
 package main
 
 import (
 	"slices"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
+	"github.com/ELY-Open-Source/MujicaUI/internal/snaptest"
 )
 
 // choiceDemoTester runs the demo of page id at text scale and returns its tester and event log.
@@ -19,13 +19,19 @@ func choiceDemoTester(t *testing.T, id string, scale float32) (*ui.Tester, *[]st
 		t.Fatalf("no page %s", id)
 	}
 	events := &[]string{}
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{Mode: core.Light})
-		ui.Scroll(c).Fill().Padding(24).Children(func() {
-			choicePages[i].Demo(c, func(s string) { *events = append(*events, s) })
+	tt := ui.NewTester(func() {
+		core.Use(func() core.Settings { return core.Settings{Mode: core.Light} }, func() {
+			ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(24)).Children(func() {
+				choicePages[i].Demo(func(e string) { *events = append(*events, e) })
+			})
 		})
 	}, 900, 700)
+	t.Cleanup(func() {
+		snaptest.Clean(t, tt)
+		tt.Close()
+	})
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: scale})
+	tt.Frame()
 	return tt, events
 }
 

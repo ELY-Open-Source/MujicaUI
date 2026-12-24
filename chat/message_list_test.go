@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package chat
 
 import (
@@ -7,43 +5,47 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
-// messageListApp is a chat of n messages with stable IDs.
+// messageListApp is a chat of messages with stable IDs.
 type messageListApp struct {
-	ids   []string
+	ids   *ui.Signal[[]string]
 	state MessageListState
 	built int
-	res   MessageListResult
 }
 
 func newMessageListApp(n int) *messageListApp {
-	a := &messageListApp{}
+	var ids []string
 	for i := range n {
-		a.ids = append(a.ids, fmt.Sprintf("m%d", i))
+		ids = append(ids, fmt.Sprintf("m%d", i))
 	}
-	return a
+	return &messageListApp{ids: ui.NewSignalFunc(ids, func(a, b []string) bool { return false })}
 }
 
-func (a *messageListApp) view(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	a.built = 0
+func (a *messageListApp) view() {
 	day := time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
-	a.res = MessageList(c, &a.state, len(a.ids), MessageListOptions{
-		ID:   func(i int) string { return a.ids[i] },
-		Date: func(i int) time.Time { return day.Add(time.Duration(i/3) * 24 * time.Hour) },
-	}, func(i int) {
+	id := func(s string) string { return s }
+	MessageList(&a.state, a.ids, id, MessageListOptions[string]{
+		Date: func(s string) time.Time {
+			var i int
+			fmt.Sscanf(s, "m%d", &i)
+			return day.Add(time.Duration(i/3) * 24 * time.Hour)
+		},
+	}, func(s string) {
 		a.built++
-		ui.Text(c, "Message "+a.ids[i]).Padding(8)
+		ui.Text("Message " + s).Style(sPad())
 	})
 }
 
+func (a *messageListApp) add(ids ...string) { a.ids.Set(append(a.ids.Peek(), ids...)) }
+
+func sPad() s.Attr { return s.Padding(8) }
+
 func TestMessageListVirtualizedAndFollowsEnd(t *testing.T) {
 	a := newMessageListApp(100000)
-	tt := ui.NewTester(a.view, 400, 300)
+	tt := open(t, 400, 300, a.view)
 	tt.Frame()
 	if a.built == 0 || a.built > 60 {
 		t.Fatalf("built %d rows of 100000", a.built)
@@ -51,48 +53,48 @@ func TestMessageListVirtualizedAndFollowsEnd(t *testing.T) {
 	if !tt.HasText("Message m99999") || !a.state.AtEnd() {
 		t.Fatal("list did not start at the newest message")
 	}
-	a.ids = append(a.ids, "m100000")
+	a.add("m100000")
 	tt.Frame()
 	tt.Frame()
-	if !tt.HasText("Message m100000") || a.res.Unread() != 0 {
-		t.Fatalf("new message not followed, unread %d", a.res.Unread())
+	if !tt.HasText("Message m100000") || a.state.Unread() != 0 {
+		t.Fatalf("new message not followed, unread %d", a.state.Unread())
 	}
 }
 
 func TestMessageListStopsFollowingAndCountsUnread(t *testing.T) {
 	a := newMessageListApp(50)
-	tt := ui.NewTester(a.view, 400, 300)
+	tt := open(t, 400, 300, a.view)
 	tt.Frame()
-	tt.Scroll(200, 150, 0, -2000)
+	tt.Scroll(ui.Point{X: 200, Y: 150}, 0, -2000)
 	tt.Frame()
 	if a.state.AtEnd() {
 		t.Fatal("still at end after scrolling up")
 	}
-	a.ids = append(a.ids, "n1", "n2")
+	a.add("n1", "n2")
 	tt.Frame()
 	tt.Frame()
-	if tt.HasText("Message n2") || a.res.Unread() != 2 {
-		t.Fatalf("followed while scrolled up, unread %d", a.res.Unread())
+	if tt.HasText("Message n2") || a.state.Unread() != 2 {
+		t.Fatalf("followed while scrolled up, unread %d", a.state.Unread())
 	}
 	if err := tt.Click("Scroll to latest, 2 new"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
 	tt.Frame()
-	if !tt.HasText("Message n2") || a.res.Unread() != 0 {
-		t.Fatalf("jump did not reach the end, unread %d", a.res.Unread())
+	if !tt.HasText("Message n2") || a.state.Unread() != 0 {
+		t.Fatalf("jump did not reach the end, unread %d", a.state.Unread())
 	}
 }
 
 func TestMessageListKeepsPlaceByID(t *testing.T) {
 	a := newMessageListApp(50)
-	tt := ui.NewTester(a.view, 400, 300)
+	tt := open(t, 400, 300, a.view)
 	tt.Frame()
-	tt.Scroll(200, 150, 0, -600)
+	tt.Scroll(ui.Point{X: 200, Y: 150}, 0, -600)
 	tt.Frame()
 	r, _ := tt.Find("Message m40")
 	// Older messages load above; the one in view stays put.
-	a.ids = append([]string{"old1", "old2", "old3"}, a.ids...)
+	a.ids.Set(append([]string{"old1", "old2", "old3"}, a.ids.Peek()...))
 	tt.Frame()
 	r2, ok := tt.Find("Message m40")
 	if !ok || r2.Y != r.Y {
@@ -102,7 +104,7 @@ func TestMessageListKeepsPlaceByID(t *testing.T) {
 
 func TestMessageListDaySeparators(t *testing.T) {
 	a := newMessageListApp(6)
-	tt := ui.NewTester(a.view, 400, 600)
+	tt := open(t, 400, 600, a.view)
 	tt.Frame()
 	for _, d := range []string{"Mar 1, 2026", "Mar 2, 2026"} {
 		if !tt.HasText(d) {
@@ -112,20 +114,23 @@ func TestMessageListDaySeparators(t *testing.T) {
 }
 
 func TestMessageListNeedsID(t *testing.T) {
-	defer func() {
-		if recover() == nil {
-			t.Fatal("no panic without ID")
-		}
-	}()
-	var s MessageListState
-	ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		MessageList(c, &s, 1, MessageListOptions{}, func(int) {})
-	}, 200, 100)
+	var st MessageListState
+	mustPanic(t, "mujica: MessageList needs ID and row", func() {
+		render(func() {
+			MessageList(&st, []string{"a"}, (func(string) string)(nil), MessageListOptions[string]{}, func(string) {})
+		})
+	})
+	mustPanic(t, "mujica: MessageList duplicate key a", func() {
+		render(func() {
+			MessageList(&st, []string{"a", "a"}, func(s string) string { return s }, MessageListOptions[string]{}, func(string) {})
+		})
+	})
 }
 
 func TestMessageListSnapshot(t *testing.T) {
-	snapshot(t, "message_list", 420, 320, func(c *ui.Context) {
-		(*ui.Local(c.Root(), "app", func() *messageListApp { return newMessageListApp(6) })).view(c)
+	a := newMessageListApp(6)
+	snapshot(t, "message_list", 420, 320, func() {
+		a.state = MessageListState{}
+		a.view()
 	})
 }

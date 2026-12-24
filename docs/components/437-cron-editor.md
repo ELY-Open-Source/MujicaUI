@@ -7,16 +7,14 @@
 ## 最小示例
 
 ```go
-expr := "0 9 * * MON-FRI"
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if datetime.CronEditor(c, &expr, datetime.CronEditorOptions{Location: time.Local}).Changed() {
-		if _, err := datetime.ParseCron(expr); err == nil {
-			fmt.Println("schedule", expr)
+expr := ui.NewSignal("0 9 * * MON-FRI")
+view := func() {
+	datetime.CronEditor(expr, datetime.CronEditorOptions{Location: time.Local}).OnChange(func() {
+		if _, err := datetime.ParseCron(expr.Peek()); err == nil {
+			fmt.Println("schedule", expr.Peek())
 		}
-	}
+	})
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

@@ -1,11 +1,11 @@
-//go:build mujica_old
-
 package feedback
 
 import (
 	"slices"
 	"testing"
+	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -13,41 +13,34 @@ import (
 )
 
 type overlayProbe struct {
-	loading        bool
 	saves, outside int
 	cancels        int
 	cancel, label  string
 }
 
-func overlayTester(p *overlayProbe) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Gap(12).Children(func() {
-			r := LoadingOverlay(c, p.loading, LoadingOverlayOptions{Cancel: p.cancel, Label: p.label}, func() {
-				ui.Column(c).Padding(24).Children(func() {
-					if input.Button(c, "Save", input.ButtonOptions{}).Clicked() {
-						p.saves++
-					}
+func overlayTester(t *testing.T, p *overlayProbe) (*ui.Tester, *ui.Signal[bool]) {
+	t.Helper()
+	loading := ui.NewSignal(false)
+	return motionFrames(t, func() {
+		ui.Column().Style(s.Gap(12)).Children(func() {
+			LoadingOverlay(loading, LoadingOverlayOptions{Cancel: p.cancel, Label: p.label, OnCancel: func() { p.cancels++ }}, func() {
+				ui.Column().Style(s.Padding(24)).Children(func() {
+					input.Button("Save", func() { p.saves++ }, input.ButtonOptions{})
 				})
 			})
-			if r.Canceled {
-				p.cancels++
-			}
-			if input.Button(c, "Outside", input.ButtonOptions{}).Clicked() {
-				p.outside++
-			}
+			input.Button("Outside", func() { p.outside++ }, input.ButtonOptions{})
 		})
-	}, 500, 400)
+	}, 500, 400), loading
 }
 
 func TestLoadingOverlayBlocksOnlyItsRegion(t *testing.T) {
 	p := &overlayProbe{}
-	tt := overlayTester(p)
+	tt, loading := overlayTester(t, p)
 	_ = tt.Click("Save")
-	p.loading = true
+	loading.Set(true)
 	tt.Frame()
 	r, _ := tt.Find("Save")
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Key(0, ui.KeyEnter)
 	if err := tt.Click("Outside"); err != nil {
 		t.Fatal(err)
@@ -61,8 +54,8 @@ func TestLoadingOverlayBlocksOnlyItsRegion(t *testing.T) {
 	if a := tt.Announcements(); !slices.Contains(a, "Loading…") {
 		t.Fatalf("announcements %q", a)
 	}
-	p.loading = false
-	tt.Frame()
+	loading.Set(false)
+	tt.Advance(time.Second)
 	_ = tt.Click("Save")
 	if p.saves != 2 || tt.HasText("Loading…") {
 		t.Fatalf("after loading saves %d", p.saves)
@@ -71,12 +64,13 @@ func TestLoadingOverlayBlocksOnlyItsRegion(t *testing.T) {
 
 func TestLoadingOverlayCancelAndFocus(t *testing.T) {
 	p := &overlayProbe{cancel: "Stop", label: "Importing"}
-	tt := overlayTester(p)
+	tt, loading := overlayTester(t, p)
 	tt.Key(0, ui.KeyTab)
 	if !tt.Focused("Save") {
 		t.Fatal("Save not focused")
 	}
-	p.loading = true
+	loading.Set(true)
+	tt.Frame()
 	tt.Frame()
 	if !tt.Focused("Stop") {
 		t.Fatal("focus left the region instead of moving to cancel")
@@ -85,9 +79,7 @@ func TestLoadingOverlayCancelAndFocus(t *testing.T) {
 	if p.cancels != 1 {
 		t.Fatalf("Escape cancels %d", p.cancels)
 	}
-	if err := tt.Click("Stop"); err != nil {
-		t.Fatal(err)
-	}
+	click(t, tt, "Stop")
 	if p.cancels != 2 || p.saves != 0 {
 		t.Fatalf("cancels %d saves %d", p.cancels, p.saves)
 	}
@@ -95,9 +87,9 @@ func TestLoadingOverlayCancelAndFocus(t *testing.T) {
 
 func TestLoadingOverlayFocusWithoutCancel(t *testing.T) {
 	p := &overlayProbe{}
-	tt := overlayTester(p)
+	tt, loading := overlayTester(t, p)
 	tt.Key(0, ui.KeyTab)
-	p.loading = true
+	loading.Set(true)
 	tt.Frame()
 	tt.Frame()
 	if !tt.Focused("Loading…") {
@@ -110,13 +102,13 @@ func TestLoadingOverlayFocusWithoutCancel(t *testing.T) {
 }
 
 func TestLoadingOverlaySnapshot(t *testing.T) {
-	snapshot(t, "loading_overlay", 420, 220, func(c *ui.Context) {
-		ui.Column(c).Padding(16).Children(func() {
-			LoadingOverlay(c, true, LoadingOverlayOptions{Cancel: "Cancel"}, func() {
-				ui.Column(c).Padding(16).Gap(8).AlignItems(ui.Start).Background(core.Tokens(c).Surface).Radius(4).Children(func() {
-					ui.Text(c, "Quarterly report")
-					ui.Text(c, "Revenue, churn and pipeline for Q3.")
-					input.Button(c, "Export", input.ButtonOptions{})
+	snapshot(t, "loading_overlay", 420, 220, func() {
+		ui.Column().Style(s.Padding(16)).Children(func() {
+			LoadingOverlay(true, LoadingOverlayOptions{Cancel: "Cancel"}, func() {
+				ui.Column().Style(s.Padding(16), s.Gap(8), s.Align(s.Start), s.Background(core.Tokens().Surface), s.Radius(4)).Children(func() {
+					ui.Text("Quarterly report")
+					ui.Text("Revenue, churn and pipeline for Q3.")
+					input.Button("Export", func() {}, input.ButtonOptions{})
 				})
 			})
 		})

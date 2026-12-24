@@ -7,16 +7,17 @@
 ## 最小示例
 
 ```go
-var s messaging.MemberListState
+selected := ui.NewSignal("")
 members := []messaging.Member{
 	{ID: "1", Name: "Sakiko", Presence: messaging.PresenceOnline, Role: "Leader"},
 	{ID: "2", Name: "Umiri", Presence: messaging.PresenceOffline},
 }
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if r := messaging.MemberList(c, &s, members, messaging.MemberListOptions{}); r.Opened != "" {
-		_ = r.Opened // show that member's profile
-	}
+view := func() {
+	core.Use(nil, func() {
+		messaging.MemberList(selected, members, messaging.MemberListOptions{
+			OnOpen: func(id string) {}, // show that member's profile
+		})
+	})
 }
 ui.Render(view, 400, 300, 1)
 ```

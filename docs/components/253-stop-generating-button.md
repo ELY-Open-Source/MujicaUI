@@ -7,14 +7,11 @@
 ## 最小示例
 
 ```go
-generating := true
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if chat.StopGeneratingButton(c, chat.StopGeneratingButtonOptions{Generating: generating}).Changed() {
-		generating = false
-	}
+generating := ui.NewSignal(true)
+view := func() {
+	chat.StopGeneratingButton(func() { generating.Set(false) }, chat.StopGeneratingButtonOptions{Generating: generating.Get})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

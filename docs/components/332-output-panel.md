@@ -7,17 +7,20 @@
 ## 最小示例
 
 ```go
-channels := []code.OutputChannel{{Name: "Build", Lines: []string{"compiling court", "\x1b[32mok\x1b[0m"}}}
-var state code.OutputPanelState
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := code.OutputPanel(c, channels, &state, code.OutputPanelOptions{})
-	r.Element.Height(240)
-	if r.Cleared != "" {
-		channels[state.Channel].Lines = nil
-	}
+channels := ui.NewSignalFunc([]code.OutputChannel{{ID: "build", Name: "Build", Lines: []string{"compiling court", "\x1b[32mok\x1b[0m"}}}, nil)
+channel, follow := ui.NewSignal("build"), ui.NewSignal(true)
+view := func() {
+	code.OutputPanel(channels, channel, follow, code.OutputPanelOptions{OnClear: func(name string) {
+		all := slices.Clone(channels.Peek())
+		for i := range all {
+			if all[i].Name == name {
+				all[i].Lines = nil
+			}
+		}
+		channels.Set(all)
+	}}).Style(s.Height(240))
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

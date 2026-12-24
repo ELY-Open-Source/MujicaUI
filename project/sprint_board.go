@@ -1,11 +1,9 @@
-//go:build mujica_old
-
 package project
 
 import (
 	"fmt"
-	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -30,87 +28,75 @@ type SprintBoardOptions struct {
 }
 
 // SprintBoard combines iteration information, completion and a task board.
-func SprintBoard(c *ui.Context, sprint Sprint, tasks *[]Task, opts SprintBoardOptions) KanbanResult {
+func SprintBoard(sprint Sprint, tasks *ui.Signal[[]Task], opts SprintBoardOptions) ui.Element {
 	core.DatetimeCheckDate("SprintBoard Start", sprint.Start)
 	core.DatetimeCheckDate("SprintBoard End", sprint.End)
 	if sprint.Start.IsZero() || sprint.End.Compare(sprint.Start) < 0 {
 		panic(fmt.Sprintf("mujica: SprintBoard dates %v..%v are not a span", sprint.Start, sprint.End))
 	}
-	k := core.Tokens(c)
-	d := core.Density(c)
-	today := core.DatetimeToday(c, opts.Today)
-	var r KanbanResult
-	col := ui.Column(c).Gap(d.Unit() * 4).Grow(1).MinHeight(0).Role(ui.RoleGroup).Label(sprint.Name)
-	cache := ui.Local(col, "sprint-counts", func() sprintCache { return sprintCache{} })
-	var first *Task
-	if len(*tasks) > 0 {
-		first = &(*tasks)[0]
-	}
-	if !cache.ready || cache.first != first || cache.n != len(*tasks) || cache.version != opts.Board.Version || !slices.Equal(cache.statuses, opts.Board.Statuses) {
-		*cache = sprintCache{first: first, n: len(*tasks), version: opts.Board.Version, statuses: slices.Clone(opts.Board.Statuses), ready: true}
-		for _, t := range *tasks {
+	projectRequire("SprintBoard", sprint.Name, "tasks", tasks)
+	k := core.Tokens()
+	d := core.Density()
+	today := core.DatetimeToday(opts.Today)
+	type counts struct{ done, total int }
+	count := ui.NewMemo(func() counts {
+		var out counts
+		for _, t := range tasks.Get() {
 			if g := projectStatus(opts.Board.Statuses, t.Status).Group; g != StatusCanceled {
-				cache.total++
+				out.total++
 				if g == StatusCompleted {
-					cache.done++
+					out.done++
 				}
 			}
 		}
-	}
-	done, total := cache.done, cache.total
-	col.Children(func() {
-		ui.Row(c).Gap(d.Unit() * 6).AlignItems(ui.Center).Wrap().Children(func() {
-			ui.Column(c).Gap(d.Unit()).Grow(1).Children(func() {
-				ui.Text(c, sprint.Name).Font(theme.SerifFont).FontSize(core.FontSize(c, theme.H2Size)).TextColor(k.Text)
+		return out
+	})
+	col := ui.Column().Style(s.Gap(d.Unit()*4), s.Grow(1), s.MinHeight(0)).Role(ui.RoleGroup).Label(sprint.Name)
+	return col.Children(func() {
+		ui.Row().Style(s.Gap(d.Unit()*6), s.Align(s.Center), s.Wrap(true)).Children(func() {
+			ui.Column().Style(s.Gap(d.Unit()), s.Grow(1)).Children(func() {
+				ui.Text(sprint.Name).Style(s.Font(theme.SerifFont), s.FontSize(core.FontSize(theme.H2Size)), s.TextColor(k.Text))
 				if sprint.Goal != "" {
-					ui.Text(c, sprint.Goal).TextColor(k.TextMuted)
+					ui.Text(sprint.Goal).Style(s.TextColor(k.TextMuted))
 				}
-				ui.Text(c, datetime.WeekViewTitle(c, sprint.Start, sprint.End)).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted)
+				projectCaption(datetime.WeekViewTitle(sprint.Start, sprint.End), k.TextMuted)
 			})
-			sprintStat(c, sprintDaysLeft(c, sprint, today), core.Msg(c, "sprint_board.time"))
-			frac := 0.0
-			if total > 0 {
-				frac = float64(done) / float64(total)
+			sprintStat(func() string { return sprintDaysLeft(sprint, today()) }, core.Msg("sprint_board.time"))
+			frac := func() float64 {
+				if v := count.Get(); v.total > 0 {
+					return float64(v.done) / float64(v.total)
+				}
+				return 0
 			}
-			ui.Column(c).Width(d.ControlHeight() * 5).Gap(d.Unit()).Children(func() {
-				ui.Text(c, fmt.Sprintf(core.Msg(c, "sprint_board.done"), done, total)).TextColor(k.Text).FontFeatures("tnum")
-				feedback.Progress(c, frac, feedback.ProgressOptions{Label: core.Msg(c, "sprint_board.progress")})
+			ui.Column().Style(s.Width(d.ControlHeight()*5), s.Gap(d.Unit())).Children(func() {
+				ui.Text(func() string {
+					v := count.Get()
+					return fmt.Sprintf(core.Msg("sprint_board.done"), v.done, v.total)
+				}).Style(s.TextColor(k.Text), s.FontFeatures("tnum"))
+				feedback.Progress(frac, feedback.ProgressOptions{Label: core.Msg("sprint_board.progress")})
 			})
 		})
-		ui.Box(c).Height(12).FillWidth().Draw(func(p *ui.Painter, rr ui.Rect) { internal.RuleDiamond(p, rr, 8, 6, k.Ornament) })
-		r = KanbanBoard(c, tasks, opts.Board)
+		ui.Box().Style(s.Height(12), s.Width(s.Fill)).Draw(func(p *ui.Painter, rr ui.Rect) { internal.RuleDiamond(p, rr, 8, 6, k.Ornament) })
+		KanbanBoard(tasks, opts.Board).OnChange(func() { col.SetChanged() })
 	})
-	if _, moved := r.Moved(); moved {
-		cache.ready = false
-		c.Invalidate()
-	}
-	r.Element = col
-	return r
 }
 
 // sprintDaysLeft formats remaining time relative to the iteration.
-func sprintDaysLeft(c *ui.Context, s Sprint, today core.Date) string {
+func sprintDaysLeft(sp Sprint, today core.Date) string {
 	switch {
-	case today.Compare(s.Start) < 0:
-		return core.CalendarCount(c, "sprint_board.starts_in", int(s.Start.Civil().Sub(today.Civil()).Hours()/24))
-	case today.Compare(s.End) > 0:
-		return core.Msg(c, "sprint_board.ended")
+	case today.Compare(sp.Start) < 0:
+		return core.CalendarCount("sprint_board.starts_in", int(sp.Start.Civil().Sub(today.Civil()).Hours()/24))
+	case today.Compare(sp.End) > 0:
+		return core.Msg("sprint_board.ended")
 	}
-	return core.CalendarCount(c, "sprint_board.left", int(s.End.Civil().Sub(today.Civil()).Hours()/24)+1)
+	return core.CalendarCount("sprint_board.left", int(sp.End.Civil().Sub(today.Civil()).Hours()/24)+1)
 }
 
 // sprintStat is a figure above its caption.
-func sprintStat(c *ui.Context, value, caption string) {
-	k := core.Tokens(c)
-	ui.Column(c).Gap(2).Role(ui.RoleStatus).Label(caption + ": " + value).Children(func() {
-		ui.Text(c, value).Font(theme.SerifFont).FontSize(core.FontSize(c, theme.H3Size)).TextColor(k.AccentText)
-		ui.Text(c, caption).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted)
+func sprintStat(value func() string, caption string) {
+	k := core.Tokens()
+	ui.Column().Style(s.Gap(2)).Role(ui.RoleStatus).Label(func() string { return caption + ": " + value() }).Children(func() {
+		ui.Text(value).Style(s.Font(theme.SerifFont), s.FontSize(core.FontSize(theme.H3Size)), s.TextColor(k.AccentText))
+		projectCaption(caption, k.TextMuted)
 	})
-}
-
-type sprintCache struct {
-	first                   *Task
-	n, version, done, total int
-	statuses                []WorkflowStatus
-	ready                   bool
 }

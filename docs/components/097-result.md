@@ -7,15 +7,17 @@
 ## 最小示例
 
 ```go
-r := feedback.Result(c, feedback.ResultOptions{
+feedback.Result(feedback.ResultOptions{
 	Kind:        feedback.ResultForbidden,
 	Description: "You need the Editor role to change billing.",
-	Actions:     []string{"Request access", "Go back"},
+	Actions:     []feedback.ResultAction{{ID: "request", Label: "Request access"}, {ID: "back", Label: "Go back"}},
+	OnAction: func(id string) {
+		switch id {
+		case "request": // send the request
+		case "back": // navigate back
+		}
+	},
 })
-switch r.Action {
-case 0: // send the request
-case 1: // navigate back
-}
 ```
 
 签名：`func Result(c *ui.Context, opts ResultOptions) ResultResult`

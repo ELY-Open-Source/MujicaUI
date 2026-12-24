@@ -10,9 +10,10 @@
 var state chart.NetworkGraphState
 nodes := []chart.GraphNode{{ID: "a", Label: "Abbot"}, {ID: "b", Label: "Prior"}, {ID: "c", Label: "Novice"}}
 edges := []chart.GraphEdge{{From: "a", To: "b"}, {From: "b", To: "c"}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	chart.NetworkGraph(c, &state, nodes, edges, chart.NetworkGraphOptions{Frame: chart.ChartFrame{Label: "House"}, Force: true})
+view := func() {
+	core.Use(nil, func() {
+		chart.NetworkGraph(&state, nodes, edges, chart.NetworkGraphOptions{Frame: chart.ChartFrame{Label: "House"}, Force: true})
+	})
 }
 ui.Render(view, 400, 300, 1)
 ```

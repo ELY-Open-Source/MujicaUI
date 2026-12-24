@@ -1,12 +1,12 @@
-//go:build mujica_old
-
 package media
 
 import (
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -17,6 +17,8 @@ import (
 
 // StripFrame is one thumbnail of a VideoThumbnailStrip.
 type StripFrame struct {
+	// ID identifies the frame; unique.
+	ID string
 	// Image is a bitmap or SVG; nil leaves it empty.
 	Image ui.ImageSource
 	At    time.Duration
@@ -26,94 +28,114 @@ type StripFrame struct {
 type VideoThumbnailStripOptions struct {
 	// FrameWidth is each cell's width; zero means 96.
 	FrameWidth float32
-	Disabled   bool
 }
 
 const stripGap = 4
 
-type stripKey struct{}
-
-// VideoThumbnailStrip shows the frames fitting around *current.
-func VideoThumbnailStrip(c *ui.Context, current *int, frames []StripFrame, opts VideoThumbnailStripOptions) core.ChoiceResult {
-	if len(frames) == 0 || *current < 0 || *current >= len(frames) {
-		panic("mujica: VideoThumbnailStrip current out of range")
-	}
+// VideoThumbnailStrip shows the frames fitting around current.
+func VideoThumbnailStrip[V ui.ListValue[StripFrame]](current *ui.Signal[int], frames V, opts VideoThumbnailStripOptions) ui.Element {
+	const outside = "mujica: VideoThumbnailStrip current out of range"
 	if opts.FrameWidth < 0 {
 		panic("mujica: VideoThumbnailStrip FrameWidth must not be negative")
 	}
+	need(current, "mujica: VideoThumbnailStrip requires non-nil value signal")
+	need(frames, outside)
+	read := core.List[StripFrame](frames)
+	id := func(f StripFrame) string { return f.ID }
+	all := checked(read, func(list []StripFrame) { core.Unique(list, id, "mujica: VideoThumbnailStrip") })
+	at := ui.NewMemo(func() int {
+		i, n := current.Get(), len(all.Get())
+		if i < 0 || i >= n {
+			panic(outside)
+		}
+		return i
+	})
+	ui.Untrack(at.Get)
 	fw := opts.FrameWidth
 	if fw == 0 {
 		fw = 96
 	}
 	fh := fw * 9 / 16
-	k := core.Tokens(c)
-	old := *current
-	row := ui.Row(c).Gap(core.Density(c).Unit()).AlignItems(ui.Center).Disabled(opts.Disabled)
-	row.Children(func() {
-		prev := core.IconAction(c, icons.Must("chevron-left"), core.Msg(c, "video_thumbnail_strip.previous")).Disabled(*current == 0)
-		view := ui.Row(c).Grow(1).MinWidth(fw).Height(fh + 4).Gap(stripGap).Clip().Focusable().
-			Role(ui.RoleGroup).Label(core.Msg(c, "video_thumbnail_strip.label")).
-			Description(fmt.Sprintf(core.Msg(c, "video_thumbnail_strip.position"), *current+1, len(frames), core.MediaClock(frames[*current].At)))
-		internal.Ring(view, k.Focus, theme.ControlRadius)
-		next := core.IconAction(c, icons.Must("chevron-right"), core.Msg(c, "video_thumbnail_strip.next")).Disabled(*current == len(frames)-1)
-		live := !row.IsDisabled()
-		switch {
-		case live && (prev.Clicked() || view.Shortcut(0, ui.KeyLeft)):
-			*current = max(0, *current-1)
-		case live && (next.Clicked() || view.Shortcut(0, ui.KeyRight)):
-			*current = min(len(frames)-1, *current+1)
-		case live && view.Shortcut(0, ui.KeyHome):
-			*current = 0
-		case live && view.Shortcut(0, ui.KeyEnd):
-			*current = len(frames) - 1
+	k := core.Tokens()
+	row := ui.Row()
+	row.Style(s.Gap(core.Density().Unit()), s.Align(s.Center))
+	jump := func(i int) {
+		i = max(0, min(len(all.Peek())-1, i))
+		if i != current.Peek() {
+			current.Set(i)
+			slog.Debug("mujica: video_strip jump", "index", i)
+			row.SetChanged()
 		}
-		// Only frames that fit are built, around *current.
-		w := view.Bounds().W
-		if w <= 0 {
-			// The count needs the width: lay out, then rebuild.
-			c.AnimationFrame()
-		}
-		n := max(1, int((w+stripGap)/(fw+stripGap)))
-		start := ui.Local(view, stripKey{}, func() int { return 0 })
-		*start = max(0, min(*start, *current, len(frames)-n))
-		if *current >= *start+n {
-			*start = *current - n + 1
-		}
-		view.Children(func() {
-			for i := *start; i < min(len(frames), *start+n); i++ {
-				if stripCell(c, k, frames[i], i, i == *current, fw, fh) && live {
-					*current = i
-				}
+	}
+	last := func() bool { return at.Get() == len(all.Get())-1 }
+	position := core.Msg("video_thumbnail_strip.position")
+	return row.Children(func() {
+		core.IconAction(icons.Must("chevron-left"), core.Msg("video_thumbnail_strip.previous"), func() { jump(current.Peek() - 1) }).
+			Disabled(func() bool { return at.Get() == 0 })
+		view := ui.Row().Focusable().Role(ui.RoleGroup).Label(core.Msg("video_thumbnail_strip.label")).Description(func() string {
+			i := at.Get()
+			return fmt.Sprintf(position, i+1, len(all.Get()), core.MediaClock(all.Get()[i].At))
+		})
+		view.Style(s.Grow(1), s.MinWidth(fw), s.Height(fh+4), s.Gap(stripGap), s.Overflow(s.Clip))
+		view.Style(s.Radius(theme.ControlRadius))
+		view.OnKey(func(ev ui.KeyEvent) bool {
+			if ev.Mods != 0 {
+				return false
 			}
+			i, ok := chartCursor(ev.Key, current.Peek(), len(all.Peek()))
+			if ok {
+				jump(i)
+			}
+			return ok
+		})
+		core.IconAction(icons.Must("chevron-right"), core.Msg("video_thumbnail_strip.next"), func() { jump(current.Peek() + 1) }).
+			Disabled(last)
+		// Only frames that fit are built, around current.
+		width, start := view.Size(), 0
+		shown := ui.NewMemoFunc(func() []StripFrame {
+			list, i := all.Get(), at.Get()
+			n := max(1, int((width.Get().Width+stripGap)/(fw+stripGap)))
+			start = max(0, min(start, i, len(list)-n))
+			if i >= start+n {
+				start = i - n + 1
+			}
+			return list[start:min(len(list), start+n)]
+		}, nil)
+		view.Children(func() {
+			ui.For(shown, id, func(f StripFrame) {
+				index := func() int { return slices.IndexFunc(all.Get(), func(o StripFrame) bool { return o.ID == f.ID }) }
+				frame := func() StripFrame {
+					if i := index(); i >= 0 {
+						return all.Get()[i]
+					}
+					return f
+				}
+				stripCell(k, frame, func() bool { return index() == at.Get() }, func() { jump(index()) }, fw, fh)
+			})
 		})
 	})
-	changed := *current != old
-	if changed {
-		slog.Debug("mujica: video_strip jump", "index", *current)
-	}
-	return core.NewChoiceResult(row, changed)
 }
 
-// stripCell draws one frame and reports a click on it.
-func stripCell(c *ui.Context, k theme.Tokens, f StripFrame, i int, on bool, fw, fh float32) bool {
-	cell := ui.Box(c.Key(i)).Size(fw, fh).Shrink(0).Radius(theme.ControlRadius).Clip().Background(VideoBlack).
-		Cursor(ui.CursorPointer).AlignSelf(ui.Center)
-	edge, width := k.Border, theme.BorderWidth
-	if on {
-		edge, width = k.AccentText, 2
-	}
-	cell.Border(width, edge)
+// stripCell draws one frame; a click runs pick.
+func stripCell(k theme.Tokens, f func() StripFrame, on func() bool, pick func(), fw, fh float32) {
+	cell := ui.Box().OnClick(pick)
+	cell.Style(s.Size(s.Length(fw), s.Length(fh)), s.NoShrink(true), s.Radius(theme.ControlRadius), s.Overflow(s.Clip), s.Background(VideoBlack),
+		s.Cursor(s.CursorPointer), s.AlignSelf(s.Center), s.Dynamic(func() s.Attr {
+			if on() {
+				return s.Of(s.BorderWidth(2), s.BorderColor(k.AccentText))
+			}
+			return s.Of(s.BorderWidth(theme.BorderWidth), s.BorderColor(k.Border))
+		}))
 	cell.Children(func() {
-		if f.Image != nil {
-			ui.Image(c, f.Image).Fit(ui.Cover).Size(fw, fh)
-		}
-		ui.Text(c, core.MediaClock(f.At)).Absolute().Left(4).Bottom(3).FontSize(core.FontSize(c, theme.CaptionSize)).
-			TextColor(ui.Hex("#F2EBDD")).Background(ui.RGBA(0, 0, 0, 0.6)).FontFeatures("tnum")
-		if on {
-			ui.Box(c).Absolute().Top(3).Right(3).Size(10, 10).Draw(func(p *ui.Painter, r ui.Rect) {
-				p.FillPath(internal.Diamond(internal.Snap(p, r.X+5), internal.Snap(p, r.Y+5), 10), k.AccentText)
+		ui.Show(func() bool { return f().Image != nil }, func() {
+			ui.Image(func() ui.ImageSource { return f().Image }).Fit(ui.Cover).Style(s.Size(s.Length(fw), s.Length(fh)))
+		})
+		ui.Text(func() string { return core.MediaClock(f().At) }).Style(s.Position(s.Absolute), s.Left(4), s.Bottom(3),
+			s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(s.Hex("#F2EBDD")), s.Background(s.RGBA(0, 0, 0, 0.6)), s.FontFeatures("tnum"))
+		ui.Show(on, func() {
+			ui.Box().Style(s.Position(s.Absolute), s.Top(3), s.Right(3), s.Size(10, 10)).Draw(func(p *ui.Painter, r ui.Rect) {
+				p.FillPath(internal.Diamond(r.X+5, r.Y+5, 10), k.AccentText)
 			})
-		}
+		})
 	})
-	return cell.Clicked()
 }

@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package diagram
 
 import (
@@ -10,6 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -22,16 +21,17 @@ type scene struct {
 
 // run is ink under one transform.
 type run struct {
-	t     ui.Transform
+	t     ui.Matrix
 	marks []mark
 }
 
 // mark is a path, or a line of text.
 type mark struct {
 	path         *ui.Path
-	fill, stroke ui.Color
+	fill, stroke s.Color
 	width        float32
 	text         *ui.TextLayout
+	spans        []ui.Span
 	x, y, halo   float32
 }
 
@@ -47,6 +47,7 @@ type line struct {
 	x, y   float32
 	anchor string
 	spans  []ui.Span
+	ink    s.Color
 }
 
 // walker turns Pele's SVG into a scene.
@@ -63,8 +64,8 @@ type walker struct {
 // parse reads pele-go's SVG; size is its font size.
 func parse(svg string, pal palette, size float32, font string) (*scene, error) {
 	w := &walker{pal: pal, font: font}
-	root := style{fill: ui.RGB(0, 0, 0), fillA: 1, strokeA: 1, alpha: 1, width: 1, cap: ui.ButtCap, join: ui.MiterJoin,
-		size: size, root: size, family: font, anchor: "start"}
+	root := style{fill: s.RGB(0, 0, 0), fillA: 1, strokeA: 1, alpha: 1, width: 1, cap: ui.ButtCap, join: ui.MiterJoin,
+		size: size, root: size, family: font, anchor: "start", t: ui.Identity}
 	dec := xml.NewDecoder(strings.NewReader(svg))
 	for {
 		tok, err := dec.Token()
@@ -233,20 +234,36 @@ func (w *walker) chars(s string) {
 	// MyGo reads size zero as unset: draw nothing.
 	case f.st.size > 0 && (f.name == "text" || f.name == "tspan"):
 		st := &f.st
-		sp := ui.Span{Font: st.family, Size: st.size, Weight: st.weight, Italic: st.italic, Underline: st.underline,
-			Strikethrough: st.struck, BaselineShift: st.shift, Color: st.fill.Alpha(st.fillA * st.alpha)}
-		if sp.Color.A == 0 {
-			sp.Color = st.stroke.Alpha(st.strokeA * st.alpha)
+		ink := st.fill.Alpha(st.fillA * st.alpha)
+		if ink.A == 0 {
+			ink = st.stroke.Alpha(st.strokeA * st.alpha)
 		}
 		l := &w.lines[len(w.lines)-1]
 		for _, word := range words(s, st.word != 0) {
-			sp.Text, sp.LetterSpacing = word, st.spacing
-			if word == " " || word == string(nbsp) {
-				sp.LetterSpacing += st.word
+			if len(l.spans) == 0 {
+				l.ink = ink
 			}
-			l.spans = append(l.spans, sp)
+			l.spans = append(l.spans, st.span(word, ink))
 		}
 	}
+}
+
+// span is a word in st's look; an unset ink takes the line's.
+func (st *style) span(word string, ink s.Color) ui.Span {
+	spacing := st.spacing
+	if word == " " || word == string(nbsp) {
+		spacing += st.word
+	}
+	look := []s.Attr{st.base(), s.Underline(st.underline), s.Strikethrough(st.struck), s.BaselineShift(st.shift), s.LetterSpacing(spacing)}
+	if ink != (s.Color{}) && ink != s.Transparent {
+		look = append(look, s.TextColor(ink))
+	}
+	return ui.Span{Text: word, Style: s.Of(look...)}
+}
+
+// base is the font st's text is shaped in.
+func (st *style) base() s.Attr {
+	return s.Of(s.Font(st.family), s.FontSize(st.size), s.FontWeight(st.weight), s.Italic(st.italic))
 }
 
 // nbsp is a word separator, as the space is.
@@ -279,18 +296,18 @@ func (w *walker) close() error {
 
 // text shapes the lines read and places them by anchor.
 func (w *walker) text(st *style) {
-	font := ui.Font{Family: st.family, Size: st.size, Weight: st.weight, Italic: st.italic}
+	font := st.base()
 	for _, l := range w.lines {
 		if len(l.spans) == 0 {
 			continue
 		}
 		layout := ui.ShapeRichText(l.spans, font, 0)
-		rows := layout.Lines()
+		rows := layout.Lines
 		if len(rows) == 0 {
 			continue
 		}
-		width, _ := layout.Size()
-		m := mark{text: layout, x: l.x, y: l.y - rows[0].Baseline, fill: l.spans[0].Color}
+		width := layout.Width
+		m := mark{text: layout, spans: l.spans, x: l.x, y: l.y - rows[0].Baseline, fill: l.ink}
 		switch l.anchor {
 		case "middle":
 			m.x -= width / 2

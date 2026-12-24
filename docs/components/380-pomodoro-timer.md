@@ -7,16 +7,15 @@
 ## 最小示例
 
 ```go
-var state project.PomodoroState
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := project.PomodoroTimer(c, &state, project.PomodoroTimerOptions{Focus: 25 * time.Minute})
-	if r.Changed() {
-		log.Println("timer", state.Phase(), state.Running())
-	}
-	if phase, ok := r.Finished(); ok {
-		log.Println("finished", phase)
-	}
+state := ui.NewSignalFunc(project.PomodoroState{}, nil)
+view := func() {
+	core.Use(nil, func() {
+		timer := project.PomodoroTimer(state, project.PomodoroTimerOptions{
+			Focus:    25 * time.Minute,
+			OnFinish: func(phase project.PomodoroPhase) { log.Println("finished", phase) },
+		})
+		timer.OnChange(func() { log.Println("timer", state.Peek().Phase(), state.Peek().Running()) })
+	})
 }
 ui.Render(view, 1000, 700, 1)
 ```

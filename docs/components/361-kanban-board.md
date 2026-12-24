@@ -8,16 +8,17 @@
 
 ```go
 statuses := []project.WorkflowStatus{{ID: "todo", Name: "To do", Group: project.StatusUnstarted}, {ID: "done", Name: "Done", Group: project.StatusCompleted}}
-tasks := []project.Task{{ID: "ENG-1", Title: "Plan the release", Status: "todo"}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := project.KanbanBoard(c, &tasks, project.KanbanBoardOptions{Columns: []project.KanbanColumn{{Status: "todo"}, {Status: "done", WIP: 2}}, Statuses: statuses})
-	if move, ok := r.Moved(); ok {
-		log.Println("move", move.ID, move.To, move.Index)
-	}
-	if id, ok := r.Opened(); ok {
-		log.Println("open", id)
-	}
+tasks := ui.NewSignalFunc([]project.Task{{ID: "ENG-1", Title: "Plan the release", Status: "todo"}}, nil)
+view := func() {
+	core.Use(nil, func() {
+		project.KanbanBoard(tasks, project.KanbanBoardOptions{
+			Columns: func() []project.KanbanColumn {
+				return []project.KanbanColumn{{Status: "todo"}, {Status: "done", WIP: 2}}
+			}, Statuses: statuses,
+			OnMove: func(move project.KanbanMove) { log.Println("move", move.ID, move.To, move.Index) },
+			OnOpen: func(id string) { log.Println("open", id) },
+		})
+	})
 }
 ui.Render(view, 1000, 700, 1)
 ```

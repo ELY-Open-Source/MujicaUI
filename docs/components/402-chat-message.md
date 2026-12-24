@@ -9,12 +9,13 @@
 ```go
 prev := messaging.ChatEntry{ID: "1", Author: "Uika", Time: time.Now(), Text: "Rehearsal at nine."}
 m := messaging.ChatEntry{ID: "2", Author: "Uika", Time: time.Now(), Text: "Bring the masks.", Edited: true}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	messaging.ChatMessage(c, prev, messaging.ChatMessageOptions{})
-	messaging.ChatMessage(c, m, messaging.ChatMessageOptions{
-		Continued: messaging.ChatContinues(prev, m),
-		Reactions: func() { display.Tag(c, "👍 2", display.TagOptions{}) },
+view := func() {
+	core.Use(nil, func() {
+		messaging.ChatMessage(prev, messaging.ChatMessageOptions{})
+		messaging.ChatMessage(m, messaging.ChatMessageOptions{
+			Continued: messaging.ChatContinues(prev, m),
+			Reactions: func() { display.Tag("👍 2", display.TagOptions{}) },
+		})
 	})
 }
 ui.Render(view, 400, 300, 1)

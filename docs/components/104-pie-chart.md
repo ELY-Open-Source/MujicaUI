@@ -8,9 +8,10 @@
 
 ```go
 slices := []chart.ChartSlice{{Label: "Wax", Value: 50}, {Label: "Oil", Value: 30}, {Label: "Salt", Value: 4}, {Label: "Ash", Value: 3}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	chart.PieChart(c, slices, chart.PieChartOptions{Frame: chart.ChartFrame{Label: "Stores"}, Donut: true, MinAngle: 20})
+view := func() {
+	core.Use(nil, func() {
+		chart.PieChart(slices, chart.PieChartOptions{Frame: chart.ChartFrame{Label: "Stores"}, Donut: true, MinAngle: func() float64 { return 20 }})
+	})
 }
 ui.Render(view, 400, 300, 1)
 ```

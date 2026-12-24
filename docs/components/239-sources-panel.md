@@ -9,13 +9,10 @@
 ```go
 var cites chat.CitationState
 sources := []chat.Source{{Title: "Hall of Mirrors", URL: "https://example.org/hall"}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if n, ok := chat.SourcesPanel(c, sources, &cites).Opened(); ok {
-		fmt.Println("open", sources[n-1].URL)
-	}
+view := func() {
+	chat.SourcesPanel(sources, &cites, func(n int) { fmt.Println("open", sources[n-1].URL) })
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

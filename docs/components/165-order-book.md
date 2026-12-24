@@ -9,16 +9,16 @@
 ## 最小示例
 
 ```go
-var state finance.OrderBookState
+group := ui.NewSignal(0.0)
 book := finance.OrderBookData{
 	Bids: []finance.BookLevel{{Price: 100.00, Size: 5}, {Price: 99.99, Size: 3}},
 	Asks: []finance.BookLevel{{Price: 100.01, Size: 1}, {Price: 100.02, Size: 2}},
 }
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if price, side, ok := finance.OrderBook(c, &state, book, finance.OrderBookOptions{Groups: []float64{0.01, 0.05}}).Clicked(); ok {
-		fmt.Println("order at", price, side)
-	}
+view := func() {
+	core.Use(nil, func() {
+		finance.OrderBook(group, func() finance.OrderBookData { return book }, finance.OrderBookOptions{Groups: []float64{0.01, 0.05},
+			OnClick: func(price float64, side finance.OrderSide) { fmt.Println("order at", price, side) }})
+	})
 }
 ui.Render(view, 400, 300, 1)
 ```

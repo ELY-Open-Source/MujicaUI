@@ -7,12 +7,12 @@
 ## 最小示例
 
 ```go
-bold := false
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	input.Toggle(c, &bold, "", input.ToggleOptions{Icon: icons.Must("bold"), Label: "Bold"})
+bold := ui.NewSignal(false)
+view := func() {
+	core.Use(nil, func() {
+		input.Toggle(bold, "", input.ToggleOptions{Icon: icons.Must("bold"), Label: "Bold"})
+	})
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

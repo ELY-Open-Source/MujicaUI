@@ -7,15 +7,12 @@
 ## 最小示例
 
 ```go
-items := []media.PlaylistItem{{ID: "a", Title: "Overture"}, {ID: "b", Title: "Masquerade"}}
-current := "a"
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if r := media.Playlist(c, &items, media.PlaylistOptions{Current: current}); r.Played != "" {
-		current = r.Played
-	}
+items := ui.NewSignalFunc([]media.PlaylistItem{{ID: "a", Title: "Overture"}, {ID: "b", Title: "Masquerade"}}, nil)
+current := ui.NewSignal("a")
+view := func() {
+	media.Playlist(items, media.PlaylistOptions{Current: current.Get, OnPlay: current.Set})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

@@ -1,11 +1,11 @@
-//go:build mujica_old
-
 package feedback
 
 import (
 	"strconv"
+	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/chart"
@@ -18,7 +18,7 @@ func tokenUsageSample() []TokenUsage {
 
 func TestTokenUsageChartBarsKeyboard(t *testing.T) {
 	usage := tokenUsageSample()
-	h := &chartHarness{build: func(c *ui.Context) chart.ChartResult { return TokenUsageChart(c, usage, TokenUsageChartOptions{}) }}
+	h := &chartHarness{build: func() ui.Element { return TokenUsageChart(usage, TokenUsageChartOptions{}) }}
 	tt := ui.NewTester(h.view, 520, 420)
 	tabTo(t, tt, "Token usage")
 	want := []string{"Plan · Input 1200", "Plan · Output 300", "Search · Input 4800"}
@@ -34,49 +34,44 @@ func TestTokenUsageChartBarsKeyboard(t *testing.T) {
 }
 
 func TestTokenUsageChartLineEmptyInvalid(t *testing.T) {
-	usage := tokenUsageSample()
-	h := &chartHarness{build: func(c *ui.Context) chart.ChartResult {
-		return TokenUsageChart(c, usage, TokenUsageChartOptions{Line: true, Frame: chart.ChartFrame{Label: "Tokens per step"}})
+	usage := ui.NewSignalFunc(tokenUsageSample(), nil)
+	h := &chartHarness{build: func() ui.Element {
+		return TokenUsageChart(usage, TokenUsageChartOptions{Line: true, Frame: chart.ChartFrame{Label: "Tokens per step"}})
 	}}
 	tt := ui.NewTester(h.view, 520, 420)
 	tabTo(t, tt, "Tokens per step")
 	tt.Key(0, ui.KeyRight)
-	if h.res.Point < 0 {
-		t.Fatal("line chart has no keyboard path")
+	if got := chartReadout(tt); !strings.Contains(got, "Input 1200") {
+		t.Fatalf("line chart has no keyboard path: %q", got)
 	}
-	usage = nil
+	usage.Set(nil)
 	tt.Frame()
 	if !tt.HasText("No data") {
 		t.Fatalf("empty: %q", tt.Texts())
 	}
-	defer func() {
-		if recover() == nil {
-			t.Fatal("negative tokens did not panic")
-		}
-	}()
-	ui.Render(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		TokenUsageChart(c, []TokenUsage{{Label: "x", Input: -1}}, TokenUsageChartOptions{})
-	}, 300, 200, 1)
+	mustPanic(t, "negative tokens", func() {
+		TokenUsageChart([]TokenUsage{{Label: "x", Input: -1}}, TokenUsageChartOptions{})
+	})
 }
 
 func TestTokenUsageChartSnapshot(t *testing.T) {
 	usage := tokenUsageSample()
-	snapshot(t, "token_usage_chart", 520, 360, func(c *ui.Context) {
-		ui.Column(c).Padding(16).Children(func() {
-			TokenUsageChart(c, usage, TokenUsageChartOptions{})
+	snapshot(t, "token_usage_chart", 520, 360, func() {
+		ui.Column().Style(s.Padding(16)).Children(func() {
+			TokenUsageChart(usage, TokenUsageChartOptions{})
 		})
 	})
 }
 
 func TestTokenUsageChartLocaleRefresh(t *testing.T) {
-	locale := core.EnUS
+	locale := ui.NewSignal(core.EnUS)
 	usage := tokenUsageSample()
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{Locale: locale})
-		TokenUsageChart(c, usage, TokenUsageChartOptions{})
+	tt := ui.NewTester(func() {
+		core.Use(func() core.Settings { return core.Settings{Locale: locale.Get()} }, func() {
+			TokenUsageChart(usage, TokenUsageChartOptions{})
+		})
 	}, 520, 420)
-	locale = core.ZhCN
+	locale.Set(core.ZhCN)
 	tt.Frame()
 	if !tt.HasText("输入") || !tt.HasText("输出") {
 		t.Fatalf("stale legend: %q", tt.Texts())
@@ -88,26 +83,42 @@ func TestTokenUsageChartLargeDataBounded(t *testing.T) {
 	for i := range usage {
 		usage[i] = TokenUsage{Label: strconv.Itoa(i), Input: 1, Output: 2}
 	}
-	var cache *tokenUsageSeries
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		r := TokenUsageChart(c, usage, TokenUsageChartOptions{})
-		cache = *ui.Local(r.Element, "series", func() *tokenUsageSeries { panic("missing series cache") })
+	reads := 0
+	tt := motionFrames(t, func() {
+		TokenUsageChart(func() []TokenUsage { reads++; return usage }, TokenUsageChartOptions{})
 	}, 520, 420)
-	if len(cache.labels) > 256 {
-		t.Fatalf("built %d categories", len(cache.labels))
+	tabTo(t, tt, "Token usage")
+	categories := map[string]bool{}
+	in, out, last := 0, 0, ""
+	for range 600 {
+		tt.Key(0, ui.KeyRight)
+		got := chartReadout(tt)
+		if got == last {
+			break
+		}
+		last = got
+		at := strings.LastIndex(got, " ")
+		n, err := strconv.Atoi(got[at+1:])
+		if err != nil {
+			t.Fatalf("readout %q", got)
+		}
+		label, series, _ := strings.Cut(got[:at], " · ")
+		categories[label] = true
+		if series == "Input" {
+			in += n
+		} else {
+			out += n
+		}
 	}
-	in, out := 0.0, 0.0
-	for i := range cache.labels {
-		in += cache.series[0].Values[i]
-		out += cache.series[1].Values[i]
+	if len(categories) > 256 {
+		t.Fatalf("built %d categories", len(categories))
 	}
 	if in != 100000 || out != 200000 {
 		t.Fatalf("aggregated totals %v %v", in, out)
 	}
-	first := &cache.series[0].Values[0]
+	first := reads
 	tt.Frame()
-	if &cache.series[0].Values[0] != first {
+	if reads != first {
 		t.Fatal("unchanged data reaggregated")
 	}
 }

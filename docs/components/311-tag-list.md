@@ -7,15 +7,14 @@
 ## 最小示例
 
 ```go
-var state data.ListState[string]
+selected := ui.NewSignal("")
 tags := []git.GitTag{{Name: "v1.1.0", Target: "a1b2c3d4", Annotation: "Release"}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := git.TagList(c, &state, tags, git.TagListOptions{})
-	r.Element.Height(200)
-	if _, hash, ok := r.Action(); ok {
-		_ = hash // show the tagged commit
-	}
+view := func() {
+	core.Use(nil, func() {
+		git.TagList(selected, tags, git.TagListOptions{OnAction: func(_, hash string) {
+			_ = hash // show the tagged commit
+		}}).Style(s.Height(200))
+	})
 }
 ui.Render(view, 400, 300, 1)
 ```

@@ -1,10 +1,9 @@
-//go:build mujica_old
-
 package feedback
 
 import (
 	"log/slog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -17,50 +16,67 @@ import (
 type InterruptButtonOptions struct {
 	// Confirm asks before interrupting.
 	Confirm bool
-	// Interrupting shows the stop in progress until the run ends.
-	Interrupting bool
+	// Interrupting follows and shows the stop in progress until the run ends.
+	Interrupting func() bool
 	// Label replaces the built-in "Stop".
 	Label string
 }
 
-// InterruptButton stops a running agent; Changed reports the interrupt.
-func InterruptButton(c *ui.Context, running bool, opts InterruptButtonOptions) core.ChoiceResult {
-	if opts.Interrupting && !running {
-		panic("mujica: InterruptButton cannot be Interrupting while not running")
+// InterruptButton stops a running agent; onInterrupt runs on the interrupt.
+func InterruptButton[V ui.BoolValue](running V, onInterrupt func(), opts InterruptButtonOptions) ui.Element {
+	if core.IsNil(running) {
+		panic("mujica: InterruptButton requires non-nil running")
+	}
+	if onInterrupt == nil {
+		panic("mujica: InterruptButton requires non-nil onInterrupt")
 	}
 	label := opts.Label
 	if label == "" {
-		label = core.Msg(c, "interrupt_button.stop")
+		label = core.Msg("interrupt_button.stop")
 	}
-	shown := label
-	if opts.Interrupting {
-		shown = core.Msg(c, "interrupt_button.stopping")
+	on, stopping := boolOf(running), option(opts.Interrupting)
+	check := func() bool {
+		r := on()
+		if stopping() && !r {
+			panic("mujica: InterruptButton cannot be Interrupting while not running")
+		}
+		return r
 	}
-	live := running && !opts.Interrupting
-	var res core.ChoiceResult
-	wrap := ui.Row(c).Shrink(0)
-	res.Element = wrap
-	wrap.Children(func() {
-		b := input.Button(c, shown, input.ButtonOptions{Variant: input.Danger, Icon: icons.Must("circle-x"), Loading: opts.Interrupting, Disabled: !running})
-		open := ui.Local(wrap, "confirm", func() bool { return false })
-		if !live || b.IsDisabled() {
-			*open = false
+	live := func() bool { return check() && !stopping() }
+	busy := core.Msg("interrupt_button.stopping")
+	shown := func() string {
+		check()
+		if stopping() {
+			return busy
 		}
-		clicked := b.Clicked() && live && !b.IsDisabled()
-		switch {
-		case clicked && opts.Confirm:
-			*open = true
-		case clicked:
-			res = core.NewChoiceResult(res.Element, true)
+		return label
+	}
+	open := ui.NewSignal(false)
+	var b ui.Element
+	interrupt := func() {
+		if ui.Untrack(live) && !core.Disabled(b)() {
+			slog.Debug("mujica: interrupt button interrupt")
+			onInterrupt()
 		}
-		r := overlay.Popconfirm(c, b, open, overlay.PopconfirmOptions{Title: core.Msg(c, "interrupt_button.confirm"),
-			Description: core.Msg(c, "interrupt_button.detail"), ConfirmLabel: label, CancelLabel: core.Msg(c, "interrupt_button.keep"), Danger: true})
-		if r.Confirmed && live && !b.IsDisabled() {
-			res = core.NewChoiceResult(res.Element, true)
-		}
+	}
+	title, detail, keep := core.Msg("interrupt_button.confirm"), core.Msg("interrupt_button.detail"), core.Msg("interrupt_button.keep")
+	wrap := ui.Row().Style(s.Shrink(0))
+	return wrap.Children(func() {
+		b = input.Button(shown, func() {
+			if !ui.Untrack(live) {
+				return
+			}
+			if opts.Confirm {
+				open.Set(true)
+				return
+			}
+			interrupt()
+		}, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Danger }, Icon: func() *ui.SVG { return icons.Must("circle-x") }, Loading: stopping})
+		b.Disabled(func() bool { return !check() })
+		core.CloseBlocked(b, open, func() bool { return !live() }, func() {
+			overlay.Popconfirm(b, open, overlay.PopconfirmOptions{Title: func() string { return title },
+				Description: func() string { return detail }, ConfirmLabel: func() string { return label }, CancelLabel: func() string { return keep }, Danger: true,
+				OnAction: func(string) { interrupt() }})
+		})
 	})
-	if res.Changed() {
-		slog.Debug("mujica: interrupt button interrupt")
-	}
-	return res
 }

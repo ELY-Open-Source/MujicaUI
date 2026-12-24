@@ -1,12 +1,12 @@
-//go:build mujica_old
-
 package git
 
 import (
 	"fmt"
 	"log/slog"
+	"maps"
 	"strconv"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -14,23 +14,10 @@ import (
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
-// DiffViewerState keeps a DiffViewer's diff, opened folds and scroll place.
-type DiffViewerState struct {
-	list     ui.ListState
-	from, to string
-	diff     []internal.DiffLine
-	rows     []diffViewerRow
-	expanded map[int]bool
-	split    bool
-	context  int
-	built    bool
-	dirty    bool
-}
-
 // DiffViewerOptions configure a DiffViewer.
 type DiffViewerOptions struct {
-	// SideBySide shows old and new in two columns.
-	SideBySide bool
+	// SideBySide follows and shows old and new in two columns.
+	SideBySide func() bool
 	// Context is unchanged lines kept around changes; zero means 3.
 	Context int
 	// Language picks syntax colors, as "go"; empty is plain.
@@ -43,8 +30,30 @@ type diffViewerRow struct {
 	fold, hidden int
 }
 
+// diffViewerItem is a row with the lines it shows.
+type diffViewerItem struct {
+	diffViewerRow
+	old, new internal.DiffLine
+	split    bool
+	numW     float32
+}
+
+// diffViewerDiff is one comparison; a new one closes every fold.
+type diffViewerDiff struct {
+	lines []internal.DiffLine
+	n     int
+}
+
+type diffViewerFolds struct {
+	n    int
+	open map[int]bool
+}
+
 // DiffViewer compares two texts by line; give it a height.
-func DiffViewer(c *ui.Context, s *DiffViewerState, from, to string, opts DiffViewerOptions) ui.Element {
+func DiffViewer[F, T ui.StringValue](from F, to T, opts DiffViewerOptions) ui.Element {
+	if core.IsNil(from) || core.IsNil(to) {
+		panic("mujica: DiffViewer requires non-nil text")
+	}
 	ctx := opts.Context
 	if ctx == 0 {
 		ctx = 3
@@ -52,69 +61,101 @@ func DiffViewer(c *ui.Context, s *DiffViewerState, from, to string, opts DiffVie
 	if ctx < 0 {
 		panic("mujica: DiffViewer Context is negative")
 	}
-	if !s.built || s.from != from || s.to != to {
-		s.diff = internal.LineDiff(internal.SplitLines(from), internal.SplitLines(to))
-		s.from, s.to, s.built, s.dirty, s.expanded = from, to, true, true, map[int]bool{}
-		add, del := internal.DiffStats(s.diff)
-		slog.Debug("mujica: diff viewer diff", "lines", len(s.diff), "added", add, "deleted", del)
+	readFrom, readTo := core.Str(from), core.Str(to)
+	n := 0
+	diff := ui.NewMemoFunc(func() diffViewerDiff {
+		d := internal.LineDiff(internal.SplitLines(readFrom()), internal.SplitLines(readTo()))
+		add, del := internal.DiffStats(d)
+		slog.Debug("mujica: diff viewer diff", "lines", len(d), "added", add, "deleted", del)
+		n++
+		return diffViewerDiff{d, n}
+	}, nil)
+	u := core.Density().Unit()
+	// expanded holds the opened folds of comparison n, by their first line.
+	expanded := ui.NewSignalFunc(diffViewerFolds{}, nil)
+	opened := func(n int) map[int]bool {
+		if f := expanded.Get(); f.n == n {
+			return f.open
+		}
+		return map[int]bool{}
 	}
-	if s.dirty || s.split != opts.SideBySide || s.context != ctx {
-		s.rows = diffViewerRows(s.diff, ctx, s.expanded, opts.SideBySide)
-		s.split, s.context, s.dirty = opts.SideBySide, ctx, false
+	items := ui.NewMemoFunc(func() []diffViewerItem {
+		d := diff.Get()
+		split := opts.SideBySide != nil && opts.SideBySide()
+		rows := diffViewerRows(d.lines, ctx, opened(d.n), split)
+		numW := float32(len(strconv.Itoa(max(len(d.lines), 1))))*8 + u*3
+		out := make([]diffViewerItem, len(rows))
+		for i, r := range rows {
+			out[i] = diffViewerItem{diffViewerRow: r, split: split, numW: numW}
+			if r.left >= 0 {
+				out[i].old = d.lines[r.left]
+			}
+			if r.right >= 0 {
+				out[i].new = d.lines[r.right]
+			}
+		}
+		return out
+	}, nil)
+	k := core.Tokens()
+	unfold := func(r diffViewerRow) {
+		n := diff.Peek().n
+		open := map[int]bool{r.fold: true}
+		if f := expanded.Peek(); f.n == n {
+			maps.Copy(open, f.open)
+		}
+		expanded.Set(diffViewerFolds{n, open})
+		slog.Debug("mujica: diff viewer unfold", "at", r.fold, "lines", r.hidden)
 	}
-	k := core.Tokens(c)
-	digits := float32(len(strconv.Itoa(max(len(s.diff), 1))))
-	numW := digits*8 + core.Density(c).Unit()*3
-	e := ui.List(c, &s.list, len(s.rows), func(i int) {
-		r := s.rows[i]
+	key := func(it diffViewerItem) [3]int { return [3]int{it.left, it.right, it.fold} }
+	l := ui.List(items, key, func(r diffViewerItem, _ ui.ListRow) {
 		if r.hidden > 0 {
-			diffViewerFold(c, s, r)
+			diffViewerFold(r.diffViewerRow, unfold)
 			return
 		}
-		row := ui.Row(c).AlignItems(ui.Stretch).MinHeight(theme.MinHitSize)
-		row.Children(func() {
-			if !opts.SideBySide {
-				diffViewerCell(c, s.diff[r.left], opts.Language, numW, true)
+		ui.Row().Style(s.Align(s.Stretch), s.MinHeight(theme.MinHitSize)).Children(func() {
+			if !r.split {
+				diffViewerCell(r.old, opts.Language, r.numW, true)
 				return
 			}
-			for _, side := range []int{r.left, r.right} {
-				half := ui.Row(c).Grow(1).Basis(0).MinWidth(0).AlignItems(ui.Stretch).Clip()
-				half.Children(func() {
-					if side < 0 {
-						half.Background(k.Background)
-						return
-					}
-					diffViewerCell(c, s.diff[side], opts.Language, numW, false)
-				})
+			for _, side := range []struct {
+				at   int
+				line internal.DiffLine
+			}{{r.left, r.old}, {r.right, r.new}} {
+				half := ui.Row().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Align(s.Stretch), s.Overflow(s.Clip))
+				if side.at < 0 {
+					half.Style(s.Background(k.Background))
+					continue
+				}
+				half.Children(func() { diffViewerCell(side.line, opts.Language, r.numW, false) })
 			}
 		})
 	})
-	e.Background(k.Surface).Border(theme.BorderWidth, k.Border).Radius(theme.ControlRadius).Font(theme.MonoFont)
-	return e
+	return l.Style(s.Background(k.Surface), s.BorderWidth(theme.BorderWidth), s.BorderColor(k.Border), s.Radius(theme.ControlRadius), s.Font(theme.MonoFont)).Element
 }
 
 // diffViewerCell shows one diff line with numbers, sign and tint.
-func diffViewerCell(c *ui.Context, d internal.DiffLine, language string, numW float32, both bool) {
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	small := core.FontSize(c, theme.CaptionSize)
+func diffViewerCell(d internal.DiffLine, language string, numW float32, both bool) {
+	k := core.Tokens()
+	u := core.Density().Unit()
+	small := core.FontSize(theme.CaptionSize)
 	sign, col, name := " ", k.TextMuted, ""
 	switch d.Op {
 	case internal.DiffDelete:
-		sign, col, name = "−", k.Danger, core.Msg(c, "diff_viewer.deleted")
+		sign, col, name = "−", k.Danger, core.Msg("diff_viewer.deleted")
 	case internal.DiffInsert:
-		sign, col, name = "+", k.Success, core.Msg(c, "diff_viewer.added")
+		sign, col, name = "+", k.Success, core.Msg("diff_viewer.added")
 	}
-	cell := ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center)
+	cell := ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center))
 	if d.Op != internal.DiffEqual {
-		cell.Background(col.Mix(k.Surface, 0.88))
+		cell.Style(s.Background(col.Alpha(0.12)))
 	}
 	num := func(n int) {
 		t := ""
 		if n > 0 {
 			t = strconv.Itoa(n)
 		}
-		ui.Text(c, t).FontSize(small).FontFeatures("tnum").TextColor(k.TextMuted).Width(numW).TextAlign(ui.End).Shrink(0).Padding(0, u, 0, 0)
+		ui.Text(t).Style(s.FontSize(small), s.FontFeatures("tnum"), s.TextColor(k.TextMuted), s.Width(s.Length(numW)), s.TextAlign(s.End),
+			s.NoShrink(true), s.Padding(0, u, 0, 0))
 	}
 	cell.Children(func() {
 		if both || d.Op != internal.DiffInsert {
@@ -123,12 +164,12 @@ func diffViewerCell(c *ui.Context, d internal.DiffLine, language string, numW fl
 		if both || d.Op == internal.DiffInsert {
 			num(d.New)
 		}
-		ui.Text(c, sign).FontWeight(700).TextColor(col).Width(u * 4).TextAlign(ui.Center).Shrink(0)
+		ui.Text(sign).Style(s.FontWeight(700), s.TextColor(col), s.Width(s.Length(u*4)), s.TextAlign(s.Center), s.NoShrink(true))
 		spans, _ := internal.CodeSpans(k, language, d.Text, false)
 		if len(spans) == 0 || d.Text == "" {
 			spans = []ui.Span{{Text: " "}}
 		}
-		t := ui.RichText(c, spans...).NoWrap().MinWidth(0).Padding(u*0.5, u*2, u*0.5, 0)
+		t := ui.Spans(spans).Style(s.NoWrap(true), s.MinWidth(0), s.Padding(u*0.5, u*2, u*0.5, 0))
 		if name != "" {
 			t.Label(name + ": " + d.Text)
 		}
@@ -136,27 +177,16 @@ func diffViewerCell(c *ui.Context, d internal.DiffLine, language string, numW fl
 }
 
 // diffViewerFold is the button standing for hidden unchanged lines.
-func diffViewerFold(c *ui.Context, s *DiffViewerState, r diffViewerRow) {
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	b := ui.ButtonBase(c).Justify(ui.Start).Gap(u*2).MinHeight(theme.MinHitSize).Padding(0, u*3).Background(k.Background).
-		TextColor(k.TextMuted).Cursor(ui.CursorPointer)
-	label := fmt.Sprintf(core.Msg(c, "diff_viewer.fold"), r.hidden)
-	b.Label(label)
-	internal.Ring(b, k.Focus, 0)
-	if b.Hovered() {
-		b.Background(k.SurfaceHover).TextColor(k.Text)
-	}
-	b.Transition(core.ColorFade)
-	b.Children(func() {
-		ui.Text(c, "⋯").FontWeight(700)
-		ui.Text(c, label).Font(theme.SerifFont).FontSize(core.FontSize(c, theme.CaptionSize))
+func diffViewerFold(r diffViewerRow, unfold func(diffViewerRow)) {
+	k := core.Tokens()
+	u := core.Density().Unit()
+	label := fmt.Sprintf(core.Msg("diff_viewer.fold"), r.hidden)
+	ui.ButtonBase().OnClick(func() { unfold(r) }).Label(label).Style(s.Justify(s.Start), s.Gap(u*2), s.MinHeight(theme.MinHitSize),
+		s.Padding(0, u*3), s.Background(k.Background), s.TextColor(k.TextMuted), s.Cursor(s.CursorPointer),
+		s.Hover(s.Background(k.SurfaceHover), s.TextColor(k.Text)), core.ColorFade).FocusRingOffset(-2).Children(func() {
+		ui.Text("⋯").Style(s.FontWeight(700))
+		ui.Text(label).Style(s.Font(theme.SerifFont), s.FontSize(core.FontSize(theme.CaptionSize)))
 	})
-	if b.Clicked() && !b.IsDisabled() {
-		s.expanded[r.fold] = true
-		s.dirty = true
-		slog.Debug("mujica: diff viewer unfold", "at", r.fold, "lines", r.hidden)
-	}
 }
 
 // diffViewerRows folds long unchanged runs and pairs split sides.

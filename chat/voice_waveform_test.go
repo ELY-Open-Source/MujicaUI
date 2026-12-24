@@ -1,14 +1,15 @@
-//go:build mujica_old
-
 package chat
 
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
+
+func floats(v []float32) *ui.Signal[[]float32] {
+	return ui.NewSignalFunc(v, func(a, b []float32) bool { return false })
+}
 
 func voiceLevels(n int, v float32) []float32 {
 	out := make([]float32, n)
@@ -19,15 +20,12 @@ func voiceLevels(n int, v float32) []float32 {
 }
 
 func TestVoiceWaveformSilenceHint(t *testing.T) {
-	levels := append(voiceLevels(30, 0.6), voiceLevels(10, 0.01)...)
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		VoiceWaveform(c, levels, VoiceWaveformOptions{SilentFor: 12})
-	}, 400, 100)
+	levels := floats(append(voiceLevels(30, 0.6), voiceLevels(10, 0.01)...))
+	tt := open(t, 400, 100, func() { VoiceWaveform(levels, VoiceWaveformOptions{SilentFor: 12}) })
 	if tt.HasText("No sound detected") {
 		t.Fatal("hint before 12 silent samples")
 	}
-	levels = append(levels, voiceLevels(2, 0.02)...)
+	levels.Set(append(levels.Peek(), voiceLevels(2, 0.02)...))
 	tt.Frame()
 	if !tt.HasText("No sound detected") {
 		t.Fatal("no hint after 12 silent samples")
@@ -39,17 +37,9 @@ func TestVoiceWaveformSilenceHint(t *testing.T) {
 
 func TestVoiceWaveformBadLevels(t *testing.T) {
 	for _, l := range [][]float32{{-0.1}, {1.5}} {
-		func() {
-			defer func() {
-				if recover() == nil {
-					t.Errorf("%v: no panic", l)
-				}
-			}()
-			ui.NewTester(func(c *ui.Context) {
-				core.Use(c, core.Settings{})
-				VoiceWaveform(c, l, VoiceWaveformOptions{})
-			}, 100, 100)
-		}()
+		mustPanic(t, "mujica: VoiceWaveform levels must be from 0 to 1", func() {
+			render(func() { VoiceWaveform(l, VoiceWaveformOptions{}) })
+		})
 	}
 }
 
@@ -58,10 +48,10 @@ func TestVoiceWaveformSnapshot(t *testing.T) {
 	for i := range levels {
 		levels[i] = float32((i*7)%10) / 10
 	}
-	snapshot(t, "voice_waveform", 420, 110, func(c *ui.Context) {
-		ui.Column(c).Padding(12).Gap(12).Children(func() {
-			VoiceWaveform(c, levels, VoiceWaveformOptions{})
-			VoiceWaveform(c, voiceLevels(40, 0), VoiceWaveformOptions{Width: 160})
+	snapshot(t, "voice_waveform", 420, 110, func() {
+		ui.Column().Style(s.Padding(12), s.Gap(12)).Children(func() {
+			VoiceWaveform(levels, VoiceWaveformOptions{})
+			VoiceWaveform(voiceLevels(40, 0), VoiceWaveformOptions{Width: 160})
 		})
 	})
 }

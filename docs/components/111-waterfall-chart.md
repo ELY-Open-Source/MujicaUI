@@ -12,9 +12,10 @@ steps := []chart.WaterfallStep{
 	{Label: "Repairs", Value: -5},
 	{Label: "Year", Kind: chart.WaterfallTotal},
 }
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	chart.WaterfallChart(c, steps, chart.WaterfallChartOptions{Frame: chart.ChartFrame{Label: "Ledger"}})
+view := func() {
+	core.Use(func() core.Settings { return core.Settings{} }, func() {
+		chart.WaterfallChart(steps, chart.WaterfallChartOptions{Frame: chart.ChartFrame{Label: "Ledger"}})
+	})
 }
 ui.Render(view, 400, 300, 1)
 ```

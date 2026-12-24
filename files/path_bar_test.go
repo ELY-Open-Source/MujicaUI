@@ -1,25 +1,21 @@
-//go:build mujica_old
-
 package files
 
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
-func pathBarTester(p *string, opts PathBarOptions, w int, went *[]string) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Row(c).Width(float32(w)).Children(func() {
-			if r := PathBar(c, *p, opts); r.Navigated != "" {
-				*went = append(*went, r.Navigated)
-				*p = r.Navigated
-			}
+func pathBarTester(t *testing.T, p *ui.Signal[string], opts PathBarOptions, disabled bool, w int, went *[]string) *ui.Tester {
+	return show(t, float32(w+20), 300, func() {
+		ui.Row().Style(s.Width(float32(w))).Children(func() {
+			PathBar(p, func(to string) {
+				*went = append(*went, to)
+				p.Set(to)
+			}, opts).Disabled(disabled)
 		})
-	}, w+20, 300)
+	})
 }
 
 func TestPathSegments(t *testing.T) {
@@ -34,9 +30,9 @@ func TestPathSegments(t *testing.T) {
 }
 
 func TestPathBarClickNavigates(t *testing.T) {
-	p := "/Users/ada/court/seals"
+	p := ui.NewSignal("/Users/ada/court/seals")
 	var went []string
-	tt := pathBarTester(&p, PathBarOptions{}, 600, &went)
+	tt := pathBarTester(t, p, PathBarOptions{}, false, 600, &went)
 	if err := tt.Click("ada"); err != nil {
 		t.Fatal(err)
 	}
@@ -52,12 +48,14 @@ func TestPathBarClickNavigates(t *testing.T) {
 }
 
 func TestPathBarFoldsMiddle(t *testing.T) {
-	p := "/Users/ada/chronicles/of/the/royal/court/seals"
+	p := ui.NewSignal("/Users/ada/chronicles/of/the/royal/court/seals")
 	var went []string
-	tt := pathBarTester(&p, PathBarOptions{RootLabel: "Disk"}, 300, &went)
+	tt := pathBarTester(t, p, PathBarOptions{RootLabel: "Disk"}, false, 300, &went)
 	if !tt.HasText("Disk") || !tt.HasText("seals") || tt.HasText("chronicles") {
 		t.Fatalf("narrow bar shows %q", tt.Texts())
 	}
+	// The fold follows the width of the first layout.
+	tt.Frame()
 	if err := tt.Click("Hidden folders"); err != nil {
 		t.Fatal(err)
 	}
@@ -73,18 +71,18 @@ func TestPathBarFoldsMiddle(t *testing.T) {
 }
 
 func TestPathBarKeyboardAndDisabled(t *testing.T) {
-	p := "/a/b/c"
+	p := ui.NewSignal("/a/b/c")
 	var went []string
-	tt := pathBarTester(&p, PathBarOptions{}, 600, &went)
+	tt := pathBarTester(t, p, PathBarOptions{}, false, 600, &went)
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyRight)
 	tt.Key(0, ui.KeyEnter)
 	if len(went) != 1 || went[0] != "/a" {
 		t.Fatalf("keyboard went %v", went)
 	}
-	p = "/a/b/c"
+	p.Set("/a/b/c")
 	went = nil
-	tt = pathBarTester(&p, PathBarOptions{Disabled: true}, 600, &went)
+	tt = pathBarTester(t, p, PathBarOptions{}, true, 600, &went)
 	_ = tt.Click("a")
 	if len(went) != 0 {
 		t.Fatal("disabled bar navigated")
@@ -92,11 +90,12 @@ func TestPathBarKeyboardAndDisabled(t *testing.T) {
 }
 
 func TestPathBarSnapshot(t *testing.T) {
-	snapshot(t, "path_bar", 460, 110, func(c *ui.Context) {
-		ui.Column(c).Padding(12).Gap(12).Children(func() {
-			PathBar(c, "/Users/ada/court/seals", PathBarOptions{RootLabel: "Disk"})
-			ui.Row(c).Width(300).Children(func() {
-				PathBar(c, "/Users/ada/chronicles/of/the/royal/court/seals", PathBarOptions{RootLabel: "Disk"})
+	snapshot(t, "path_bar", 460, 110, func() {
+		none := func(string) {}
+		ui.Column().Style(s.Padding(12), s.Gap(12)).Children(func() {
+			PathBar("/Users/ada/court/seals", none, PathBarOptions{RootLabel: "Disk"})
+			ui.Row().Style(s.Width(300)).Children(func() {
+				PathBar("/Users/ada/chronicles/of/the/royal/court/seals", none, PathBarOptions{RootLabel: "Disk"})
 			})
 		})
 	})

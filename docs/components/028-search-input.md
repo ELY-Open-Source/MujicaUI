@@ -7,13 +7,17 @@
 ## 最小示例
 
 ```go
-matches := 0
-if query != "" {
-	matches = strings.Count(text, query)
+query, current := ui.NewSignal(""), ui.NewSignal(0)
+text := "rose lys rose crown rose"
+matches := func() int {
+	if query.Get() == "" {
+		return 0
+	}
+	return strings.Count(text, query.Get())
 }
-r := input.SearchInput(c, &query, input.SearchInputOptions{Find: true, Matches: matches, Current: &current})
-if r.Moved() {
-	fmt.Println("show match", current)
+view := func() {
+	input.SearchInput(query, input.SearchInputOptions{Find: true, Matches: matches, Current: current,
+		OnMove: func() { fmt.Println("show match", current.Peek()) }})
 }
 ```
 

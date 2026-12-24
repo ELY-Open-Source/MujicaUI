@@ -1,17 +1,15 @@
-//go:build mujica_old
-
 package files
 
 import (
 	"fmt"
 	"log/slog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/code"
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/icons"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
@@ -49,154 +47,174 @@ const (
 
 // TransferQueueOptions configure a TransferQueue.
 type TransferQueueOptions struct {
-	Disabled bool
-	// Revision changes when items are edited in place.
-	Revision uint64
+	// OnAction gets what the user asked of the transfer id.
+	OnAction func(a TransferAction, id string)
 }
 
-// TransferQueueResult exposes the queue and requested item action.
-type TransferQueueResult struct {
-	Element ui.Element
-	Action  TransferAction
-	// ID is the transfer the action is for.
-	ID string
-}
-
-// TransferQueueState is the queue's place.
-type TransferQueueState struct {
-	rows           ui.ListState
-	data           *QueuedTransfer
-	n              int
-	revision       uint64
+// transferMap is the queue by ID, in order.
+type transferMap struct {
+	ids            []string
+	byID           map[string]QueuedTransfer
 	active, failed int
-	started        bool
+}
+
+func transferIndex(items []QueuedTransfer) transferMap {
+	m := transferMap{byID: make(map[string]QueuedTransfer, len(items))}
+	for _, t := range items {
+		if _, twin := m.byID[t.ID]; t.ID == "" || twin {
+			panic("mujica: Transfer needs a unique ID")
+		}
+		m.byID[t.ID] = t
+		m.ids = append(m.ids, t.ID)
+		if t.Status < TransferQueued || t.Status > TransferDone || t.Done < 0 || t.Total < 0 || t.Total > 0 && t.Done > t.Total {
+			panic("mujica: Transfer " + t.ID + " has an invalid status or size")
+		}
+		switch t.Status {
+		case TransferActive, TransferQueued:
+			m.active++
+		case TransferFailed:
+			m.failed++
+		}
+	}
+	return m
 }
 
 // TransferQueue virtualizes uploads, downloads and their available actions.
-func TransferQueue(c *ui.Context, items []QueuedTransfer, s *TransferQueueState, opts TransferQueueOptions) TransferQueueResult {
-	if s == nil {
-		panic("mujica: TransferQueue needs a state")
+func TransferQueue[V ui.ListValue[QueuedTransfer]](items V, opts TransferQueueOptions) ui.Element {
+	read := core.List[QueuedTransfer](items)
+	if read == nil {
+		panic("mujica: TransferQueue requires non-nil items")
 	}
-	var first *QueuedTransfer
-	if len(items) > 0 {
-		first = &items[0]
-	}
-	if !s.started || s.data != first || s.n != len(items) || s.revision != opts.Revision {
-		s.active, s.failed = 0, 0
-		ids := make(map[string]bool, len(items))
-		for _, t := range items {
-			if t.ID == "" || ids[t.ID] {
-				panic("mujica: Transfer needs a unique ID")
-			}
-			ids[t.ID] = true
-			if t.Status < TransferQueued || t.Status > TransferDone || t.Done < 0 || t.Total < 0 || t.Total > 0 && t.Done > t.Total {
-				panic("mujica: Transfer " + t.ID + " has an invalid status or size")
-			}
-			switch t.Status {
-			case TransferActive, TransferQueued:
-				s.active++
-			case TransferFailed:
-				s.failed++
-			}
+	all := ui.NewMemoFunc(func() transferMap { return transferIndex(read()) }, nil)
+	ui.Effect(func() { all.Get() })
+	d := core.Density()
+	summary, empty := core.Msg("transfer_queue.summary"), core.Msg("transfer_queue.empty")
+	act := func(a TransferAction, id string) {
+		slog.Debug("mujica: transfer_queue action", "action", a, "id", id)
+		if opts.OnAction != nil {
+			opts.OnAction(a, id)
 		}
-		s.data, s.n, s.revision, s.started = first, len(items), opts.Revision, true
 	}
-	d := core.Density(c)
-	var res TransferQueueResult
-	res.Element = code.CodePanel(c).Disabled(opts.Disabled)
-	disabled := res.Element.IsDisabled()
-	res.Element.Children(func() {
-		code.CodeHeader(c, func() {
-			ui.Text(c, fmt.Sprintf(core.Msg(c, "transfer_queue.summary"), s.active, s.failed)).Role(ui.RoleStatus)
+	root := code.CodePanel()
+	return root.Children(func() {
+		code.CodeHeader(func() {
+			ui.Text(func() string { return fmt.Sprintf(summary, all.Get().active, all.Get().failed) }).Role(ui.RoleStatus)
 		})
-		if len(items) == 0 {
-			code.CodeCaption(c, core.Msg(c, "transfer_queue.empty")).Padding(d.Unit() * 4)
-			return
-		}
-		s.rows.Key = func(i int) any { return items[i].ID }
-		s.rows.Label = func(i int) string { return items[i].Name }
-		ui.List(c, &s.rows, len(items), func(i int) {
-			if a := transferRow(c, items[i]); a != TransferNone && !disabled {
-				res.Action, res.ID = a, items[i].ID
-				slog.Debug("mujica: transfer_queue action", "action", a, "id", items[i].ID)
-			}
-		}).Grow(1).MinHeight(d.ControlHeight() * 3)
+		ui.Show(func() bool { return len(all.Get().ids) == 0 }, func() {
+			code.CodeCaption(empty).Style(s.Padding(d.Unit() * 4))
+		}, func() {
+			ui.List(func() []string { return all.Get().ids }, func(id string) string { return id }, func(id string, _ ui.ListRow) {
+				last := all.Peek().byID[id]
+				transferRow(func() QueuedTransfer {
+					// A row on its way out keeps what it showed.
+					if t, ok := all.Get().byID[id]; ok {
+						last = t
+					}
+					return last
+				}, func(a TransferAction) { act(a, id) })
+			}).RowLabel(func(id string) string { return all.Get().byID[id].Name }).Style(s.Grow(1), s.MinHeight(d.ControlHeight()*3))
+		})
 	})
-	return res
 }
 
-// transferRow builds one transfer and returns the action clicked.
-func transferRow(c *ui.Context, t QueuedTransfer) TransferAction {
-	k := core.Tokens(c)
-	d := core.Density(c)
+// transferRow builds one transfer with its actions.
+func transferRow(t func() QueuedTransfer, act func(TransferAction)) {
+	k, d := core.Tokens(), core.Density()
 	u := d.Unit()
-	action := TransferNone
-	ui.Row(c).MinHeight(d.ControlHeight()+2*u).Padding(u, u*3).Gap(u * 3).AlignItems(ui.Center).Children(func() {
-		FileIcon(c, t.Name, FileIconOptions{})
-		ui.Column(c).Grow(1).MinWidth(0).Gap(u).Children(func() {
-			ui.Row(c).Gap(u).AlignItems(ui.Center).Children(func() {
-				dir, key := "arrow-down", "transfer_queue.download"
-				if t.Upload {
-					dir, key = "arrow-up", "transfer_queue.upload"
-				}
-				ui.Icon(c, icons.Must(dir)).Size(14, 14).Shrink(0).TextColor(k.TextMuted).Label(core.Msg(c, key)).Role(ui.RoleImage)
-				ui.Text(c, t.Name).SingleLine().MinWidth(0)
+	frac := func() float32 {
+		v := t()
+		switch {
+		case v.Status == TransferDone:
+			return 1
+		case v.Total > 0:
+			return float32(v.Done) / float32(v.Total)
+		}
+		return 0
+	}
+	ui.Row().Style(s.MinHeight(d.ControlHeight()+2*u), s.Padding(u, u*3), s.Gap(u*3), s.Align(s.Center)).Children(func() {
+		name := func() string { return t().Name }
+		FileIcon(name, FileIconOptions{})
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(u)).Children(func() {
+			ui.Row().Style(s.Gap(u), s.Align(s.Center)).Children(func() {
+				ui.DynamicOn(func() bool { return t().Upload }, func(upload bool) {
+					dir, key := "arrow-down", "transfer_queue.download"
+					if upload {
+						dir, key = "arrow-up", "transfer_queue.upload"
+					}
+					ui.Icon(icons.Must(dir)).Style(s.Size(14, 14), s.NoShrink(true), s.TextColor(k.TextMuted)).Label(core.Msg(key)).Role(ui.RoleImage)
+				})
+				ui.Text(name).Style(s.SingleLine(true), s.MinWidth(0))
 			})
-			frac := float32(0)
-			if t.Total > 0 {
-				frac = float32(t.Done) / float32(t.Total)
-			}
-			if t.Status == TransferDone {
-				frac = 1
-			}
-			ui.Box(c).Height(4).Shrink(0).Role(ui.RoleNone).Draw(func(p *ui.Painter, r ui.Rect) {
+			bar := ui.Box().Style(s.Height(4), s.NoShrink(true)).Role(ui.RoleNone)
+			bar.Draw(func(p *ui.Painter, r ui.Rect) {
 				p.Fill(r, k.Border, 2)
-				fill := k.AccentText
-				if t.Status == TransferFailed {
+				part, fill := ui.Untrack(frac), k.AccentText
+				if ui.Untrack(t).Status == TransferFailed {
 					fill = k.Danger
 				}
-				if frac > 0 {
-					p.Fill(ui.Rect{X: internal.Snap(p, r.X), Y: internal.Snap(p, r.Y), W: internal.Snap(p, max(r.W*frac, r.H)), H: r.H}, fill, 2)
+				if part > 0 {
+					p.Fill(ui.Rect{X: r.X, Y: r.Y, W: max(r.W*part, r.H), H: r.H}, fill, 2)
 				}
 			})
-			transferStatusText(c, t, frac)
+			ui.Effect(func() {
+				frac()
+				t()
+				bar.Repaint()
+			})
+			transferStatusText(t, frac)
 		})
-		var acts []TransferAction
-		switch t.Status {
-		case TransferActive, TransferQueued:
-			acts = []TransferAction{TransferPause}
-		case TransferPaused:
-			acts = []TransferAction{TransferResume}
-		case TransferFailed:
-			acts = []TransferAction{TransferRetry}
-		}
-		acts = append(acts, TransferRemove)
-		for _, a := range acts {
-			icon, key := transferActionIcon(a)
-			if core.IconAction(c, icon, fmt.Sprintf(core.Msg(c, key), t.Name)).Clicked() {
-				action = a
+		first := func() TransferAction {
+			switch t().Status {
+			case TransferActive, TransferQueued:
+				return TransferPause
+			case TransferPaused:
+				return TransferResume
+			case TransferFailed:
+				return TransferRetry
 			}
+			return TransferNone
 		}
+		ui.Show(func() bool { return first() != TransferNone }, func() { transferButton(first, name, act) })
+		transferButton(func() TransferAction { return TransferRemove }, name, act)
 	})
-	return action
 }
 
-func transferStatusText(c *ui.Context, t QueuedTransfer, frac float32) {
-	k := core.Tokens(c)
-	text, col := "", k.TextMuted
-	switch t.Status {
-	case TransferQueued:
-		text = core.Msg(c, "transfer_queue.queued")
-	case TransferActive:
-		text = fmt.Sprintf("%.0f%% · %s / %s", frac*100, code.ProcessListBytes(uint64(t.Done)), code.ProcessListBytes(uint64(t.Total)))
-	case TransferPaused:
-		text = fmt.Sprintf(core.Msg(c, "transfer_queue.paused"), frac*100)
-	case TransferFailed:
-		text, col = fmt.Sprintf(core.Msg(c, "transfer_queue.failed"), t.Error), k.Danger
-	case TransferDone:
-		text, col = core.Msg(c, "transfer_queue.done"), k.Success
-	}
-	ui.Text(c, text).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(col).SingleLine()
+func transferButton(a func() TransferAction, name func() string, act func(TransferAction)) {
+	core.IconAction(func() *ui.SVG {
+		icon, _ := transferActionIcon(a())
+		return icon
+	}, func() string {
+		_, key := transferActionIcon(a())
+		return fmt.Sprintf(core.Msg(key), name())
+	}, func() { act(a()) })
+}
+
+func transferStatusText(t func() QueuedTransfer, frac func() float32) {
+	k := core.Tokens()
+	queued, paused := core.Msg("transfer_queue.queued"), core.Msg("transfer_queue.paused")
+	failed, done := core.Msg("transfer_queue.failed"), core.Msg("transfer_queue.done")
+	ui.Text(func() string {
+		v := t()
+		switch v.Status {
+		case TransferQueued:
+			return queued
+		case TransferActive:
+			return fmt.Sprintf("%.0f%% · %s / %s", frac()*100, code.ProcessListBytes(uint64(v.Done)), code.ProcessListBytes(uint64(v.Total)))
+		case TransferPaused:
+			return fmt.Sprintf(paused, frac()*100)
+		case TransferFailed:
+			return fmt.Sprintf(failed, v.Error)
+		}
+		return done
+	}).Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.SingleLine(true), s.Dynamic(func() s.Attr {
+		switch t().Status {
+		case TransferFailed:
+			return s.TextColor(k.Danger)
+		case TransferDone:
+			return s.TextColor(k.Success)
+		}
+		return s.TextColor(k.TextMuted)
+	}))
 }
 
 var transferPauseIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 5v14M15 5v14"/></svg>`))

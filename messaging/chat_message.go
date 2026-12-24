@@ -1,10 +1,9 @@
-//go:build mujica_old
-
 package messaging
 
 import (
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/chat"
@@ -45,12 +44,12 @@ func ChatContinues(prev, cur ChatEntry) bool {
 }
 
 // ChatMessage displays text, timestamps, edits and interaction slots.
-func ChatMessage(c *ui.Context, m ChatEntry, opts ChatMessageOptions) ui.Element {
+func ChatMessage(m ChatEntry, opts ChatMessageOptions) ui.Element {
 	if m.Author == "" {
 		panic("mujica: ChatMessage needs an Author")
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
+	k := core.Tokens()
+	u := core.Density().Unit()
 	role := chat.MessageAssistant
 	if m.Own {
 		role = chat.MessageUser
@@ -59,32 +58,32 @@ func ChatMessage(c *ui.Context, m ChatEntry, opts ChatMessageOptions) ui.Element
 	const avatar = 32
 	if !opts.Continued {
 		bo.Name = m.Author
-		bo.Avatar = func() { display.Avatar(c, m.Author, display.AvatarOptions{Image: m.Image, Size: avatar}) }
+		bo.Avatar = func() {
+			display.Avatar(m.Author, display.AvatarOptions{Image: func() *ui.Bitmap { return m.Image }, Size: avatar})
+		}
 	} else {
-		bo.Avatar = func() { ui.Box(c).Width(avatar).Shrink(0) }
+		bo.Avatar = func() { ui.Box().Style(s.Width(avatar), s.NoShrink(true)) }
 	}
-	e := chat.MessageBubble(c, role, bo, func() {
+	e := chat.MessageBubble(role, bo, func() {
 		if opts.Reply != nil {
 			opts.Reply()
 		}
-		ui.Text(c, m.Text).Selectable().FocusRing(false).LineHeight(theme.LineHeight)
-		ui.Row(c).Gap(u * 2).AlignItems(ui.Center).Children(func() {
+		ui.Text(m.Text).Selectable().FocusRing(false).Style(s.LineHeight(theme.LineHeight))
+		ui.Row().Style(s.Gap(u*2), s.Align(s.Center)).Children(func() {
+			small := s.Of(s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(k.TextMuted), s.SingleLine(true))
 			if !m.Time.IsZero() {
-				ui.Text(c, m.Time.Format(core.Msg(c, "chat_message.time"))).FontSize(core.FontSize(c, theme.CaptionSize)).
-					TextColor(k.TextMuted).FontFeatures("tnum").SingleLine()
+				ui.Text(m.Time.Format(core.Msg("chat_message.time"))).Style(small, s.FontFeatures("tnum"))
 			}
 			if m.Edited {
-				ui.Text(c, core.Msg(c, "chat_message.edited")).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted).
-					Italic().SingleLine()
+				ui.Text(core.Msg("chat_message.edited")).Style(small, s.Italic(true))
 			}
 		})
 		if opts.Reactions != nil {
-			ui.Row(c).Gap(u).Wrap().Children(opts.Reactions)
+			ui.Row().Style(s.Gap(u), s.Wrap(true)).Children(opts.Reactions)
 		}
 	})
 	if opts.Continued {
-		e.Label(m.Author)
-		e.Margin(-u*2, 0, 0, 0)
+		e.Label(m.Author).Style(s.Margin(-u*2, 0, 0, 0))
 	}
 	return e
 }

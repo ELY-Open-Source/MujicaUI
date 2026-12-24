@@ -1,10 +1,9 @@
-//go:build mujica_old
-
 package messaging
 
 import (
 	"fmt"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -12,23 +11,29 @@ import (
 )
 
 // UnreadDivider marks where unread messages begin; count zero shows "New".
-func UnreadDivider(c *ui.Context, count int) ui.Element {
-	if count < 0 {
-		panic("mujica: UnreadDivider count must not be negative")
+func UnreadDivider(count func() int) ui.Element {
+	if count == nil {
+		panic("mujica: UnreadDivider requires non-nil count")
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	text := core.Msg(c, "unread_divider.new")
-	if count > 0 {
-		text = fmt.Sprintf(core.Msg(c, "unread_divider.count"), count)
-	}
-	row := ui.Row(c).FillWidth().Gap(u * 2).AlignItems(ui.Center).MinHeight(theme.MinHitSize).Role(ui.RoleStatus).Label(text)
-	row.Children(func() {
-		line := func() { ui.Box(c).Height(1).Grow(1).Background(k.Danger) }
+	k := core.Tokens()
+	u := core.Density().Unit()
+	fresh, many := core.Msg("unread_divider.new"), core.Msg("unread_divider.count")
+	text := ui.NewMemo(func() string {
+		n := count()
+		if n < 0 {
+			panic("mujica: UnreadDivider count must not be negative")
+		}
+		if n == 0 {
+			return fresh
+		}
+		return fmt.Sprintf(many, n)
+	})
+	row := ui.Row().Style(s.Width(s.Fill), s.Gap(u*2), s.Align(s.Center), s.MinHeight(theme.MinHitSize)).Role(ui.RoleStatus).Label(text)
+	return row.Children(func() {
+		line := func() { ui.Box().Style(s.Height(1), s.Grow(1), s.Background(k.Danger)) }
 		line()
-		ui.Text(c, text).FontSize(core.FontSize(c, theme.CaptionSize)).FontWeight(600).TextColor(k.Danger).SingleLine().
-			Padding(0, u*2).Radius(theme.ControlRadius).Border(theme.BorderWidth, k.Danger)
+		ui.Text(text).Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.FontWeight(600), s.TextColor(k.Danger), s.SingleLine(true),
+			s.Padding(0, u*2), s.Radius(theme.ControlRadius), s.BorderWidth(theme.BorderWidth), s.BorderColor(k.Danger))
 		line()
 	})
-	return row
 }

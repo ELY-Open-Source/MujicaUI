@@ -9,11 +9,10 @@
 ```go
 call := agent.ToolCall{ID: "1", Name: "read_file", Args: "{\"path\":\"ledger.md\"}",
 	Result: "{\"lines\":40}", State: agent.AgentDone, Duration: 420 * time.Millisecond}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	agent.ToolCallCard(c, call, agent.ToolCallCardOptions{OpenArgs: true})
+view := func() {
+	agent.ToolCallCard(func() agent.ToolCall { return call }, agent.ToolCallCardOptions{OpenArgs: true})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 签名：`func ToolCallCard(c *ui.Context, call ToolCall, opts ToolCallCardOptions) ChoiceResult`。`call.Name` 为空时 panic。

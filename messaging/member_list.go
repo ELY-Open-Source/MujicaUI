@@ -1,15 +1,14 @@
-//go:build mujica_old
-
 package messaging
 
 import (
 	"fmt"
 	"log/slog"
+	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
-	"github.com/ELY-Open-Source/MujicaUI/data"
 	"github.com/ELY-Open-Source/MujicaUI/display"
 	"github.com/ELY-Open-Source/MujicaUI/icons"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
@@ -27,43 +26,32 @@ type Member struct {
 // MemberListOptions configure a MemberList.
 type MemberListOptions struct {
 	// Height is the list's height; zero means 360.
-	Height   float32
-	Disabled bool
+	Height float32
+	// OnOpen runs on Enter or double-click.
+	OnOpen func(id string)
 }
 
-// MemberListState keeps a MemberList's place and choice.
-type MemberListState struct {
-	rows   ui.ListState
-	cursor int
-	// Selected is the chosen member's ID; empty is none.
-	Selected  string
-	cache     memberRows
-	looked    string
-	lookedGen int
+type memberData struct {
+	rows            []string
+	members         map[string]Member
+	online, offline int
 }
 
-type memberRows struct {
-	first   *Member
-	n       int
-	rows    []int
-	online  int
-	offline int
-	gen     int
-}
+// Row keys: the two headers, and a member's ID after memberKey.
+const (
+	memberOnline  = "h:online"
+	memberOffline = "h:offline"
+	memberKey     = "m:"
+)
 
-// MemberListResult is a MemberList's element and this frame's events.
-type MemberListResult struct {
-	Element ui.Element
-	changed bool
-	// Opened contains the ID activated by Enter or double-click.
-	Opened string
-}
-
-// Changed reports a new selection.
-func (r MemberListResult) Changed() bool { return r.changed }
-
-// MemberList virtualizes online and offline groups.
-func MemberList(c *ui.Context, s *MemberListState, members []Member, opts MemberListOptions) MemberListResult {
+// MemberList virtualizes online and offline groups; selected is the chosen member's ID, empty for none.
+func MemberList[V ui.ListValue[Member]](selected *ui.Signal[string], members V, opts MemberListOptions) ui.Element {
+	if selected == nil {
+		panic("mujica: MemberList requires non-nil selected")
+	}
+	if core.IsNil(members) {
+		panic("mujica: MemberList requires non-nil members")
+	}
 	if opts.Height < 0 {
 		panic("mujica: MemberList Height must not be negative")
 	}
@@ -71,127 +59,114 @@ func MemberList(c *ui.Context, s *MemberListState, members []Member, opts Member
 	if h == 0 {
 		h = 360
 	}
-	memberGroup(s, members)
-	k := core.Tokens(c)
-	d := core.Density(c)
-	rows := s.cache.rows
-	if s.looked != s.Selected || s.lookedGen != s.cache.gen {
-		s.looked, s.lookedGen, s.cursor = s.Selected, s.cache.gen, -1
-		for i, r := range rows {
-			if s.Selected != "" && r >= 0 && members[r].ID == s.Selected {
-				s.cursor = i
-				break
-			}
+	read := core.List[Member](members)
+	all := ui.NewMemoFunc(func() memberData { return memberGroup(read()) }, func(_, _ memberData) bool { return false })
+	cursorOf := func(id string) string {
+		if id == "" {
+			return ""
 		}
+		return memberKey + id
 	}
-	s.rows.Selected = &s.cursor
-	s.rows.Header = func(i int) bool { return rows[i] < 0 }
-	s.rows.Key = func(i int) any {
-		if rows[i] < 0 {
-			return rows[i]
+	cursor := ui.NewSignal(cursorOf(selected.Peek()))
+	ui.Watch(selected.Get, func(id, _ string) { cursor.Set(cursorOf(id)) })
+	k := core.Tokens()
+	d := core.Density()
+	onlineText, offlineText := core.Msg("member_list.online"), core.Msg("member_list.offline")
+	header := func(key string) string {
+		if key == memberOnline {
+			return fmt.Sprintf(onlineText, all.Get().online)
 		}
-		return members[rows[i]].ID
+		return fmt.Sprintf(offlineText, all.Get().offline)
 	}
-	s.rows.Label = func(i int) string {
-		if rows[i] < 0 {
-			return memberHeader(c, s, rows[i])
-		}
-		return members[rows[i]].Name
-	}
-	var r MemberListResult
-	box := ui.Column(c).Height(h).Disabled(opts.Disabled)
-	r.Element = box
-	box.Children(func() {
-		if len(rows) == 0 {
-			ui.Text(c, core.Msg(c, "member_list.empty")).TextColor(k.TextMuted)
-			return
-		}
-		restore := data.DataSelectTheme(c, 0)
-		l := ui.List(c, &s.rows, len(rows), func(i int) {
-			if rows[i] < 0 {
-				ui.Row(c).MinHeight(d.ControlHeight()).Padding(0, d.Unit()*3).AlignItems(ui.Center).Background(k.Surface).Children(func() {
-					ui.Text(c, memberHeader(c, s, rows[i])).FontSize(core.FontSize(c, theme.CaptionSize)).FontWeight(600).TextColor(k.TextMuted)
+	isHeader := func(key string) bool { return !strings.HasPrefix(key, memberKey) }
+	member := func(key string) Member { return all.Get().members[key] }
+	box := ui.Column().Style(s.Height(h))
+	return box.Children(func() {
+		ui.Show(func() bool { return len(all.Get().rows) == 0 }, func() {
+			ui.Text(core.Msg("member_list.empty")).Style(s.TextColor(k.TextMuted))
+		}, func() {
+			list := ui.List(func() []string { return all.Get().rows }, func(key string) string { return key },
+				func(key string, _ ui.ListRow) {
+					if isHeader(key) {
+						ui.Row().Style(s.MinHeight(d.ControlHeight()), s.Padding(0, d.Unit()*3), s.Align(s.Center), s.Grow(1),
+							s.Background(k.Surface)).Children(func() {
+							ui.Text(func() string { return header(key) }).Style(s.FontSize(core.FontSize(theme.CaptionSize)),
+								s.FontWeight(600), s.TextColor(k.TextMuted))
+						})
+						return
+					}
+					memberRow(k, func() Member { return member(key) }, func() bool { return cursor.Get() == key })
 				})
-				return
-			}
-			m := members[rows[i]]
-			ui.Row(c).MinHeight(d.ControlHeight()).Padding(0, d.Unit()*3).Gap(d.Unit() * 2).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Shrink(0).Children(func() {
-					display.Avatar(c, m.Name, display.AvatarOptions{Image: m.Image, Size: 28})
-					ui.Box(c).Absolute().Right(-2).Bottom(-2).Padding(1.5).Radius(6).Background(k.Surface).Children(func() {
-						OnlineStatus(c, m.Presence, OnlineStatusOptions{HideText: true, Size: 9})
-					})
-				})
-				t := ui.Text(c, m.Name).SingleLine().Grow(1).MinWidth(0)
-				if m.Presence == PresenceOffline {
-					t.TextColor(k.TextMuted)
+			list.Header(isHeader).Select(cursor).RowLabel(func(key string) string {
+				if isHeader(key) {
+					return header(key)
 				}
-				if m.Role != "" {
-					display.Badge(c, display.BadgeOptions{Text: m.Role, Tone: display.BadgeNeutral}, nil)
+				return member(key).Name
+			}).SelectionColor(k.Selection).OnActivate(func(key string) {
+				id := strings.TrimPrefix(key, memberKey)
+				slog.Debug("mujica: member_list choose", "id", id, "opened", id)
+				if opts.OnOpen != nil {
+					opts.OnOpen(id)
 				}
-				if i == s.cursor {
-					ui.Icon(c, icons.Must("check")).Size(14, 14).TextColor(k.AccentText)
+			}).Style(s.Grow(1), s.MinHeight(0), s.Background(k.Surface), s.BorderWidth(theme.BorderWidth), s.BorderColor(k.Border),
+				s.Radius(theme.ControlRadius), s.Padding(d.Unit())).OnChange(func() {
+				id := strings.TrimPrefix(cursor.Peek(), memberKey)
+				if id == selected.Peek() {
+					return
 				}
+				selected.Set(id)
+				slog.Debug("mujica: member_list choose", "id", id)
+				box.SetChanged()
 			})
 		})
-		restore()
-		l.Grow(1).Background(k.Surface).Border(theme.BorderWidth, k.Border).Radius(theme.ControlRadius).Padding(d.Unit())
-		if l.IsDisabled() {
-			return
-		}
-		if l.Changed() && s.cursor >= 0 && rows[s.cursor] >= 0 {
-			s.Selected, r.changed = members[rows[s.cursor]].ID, true
-			s.looked = s.Selected
-		}
-		if l.Submitted() && s.cursor >= 0 && rows[s.cursor] >= 0 {
-			r.Opened = members[rows[s.cursor]].ID
-		}
 	})
-	if r.changed || r.Opened != "" {
-		slog.Debug("mujica: member_list choose", "id", s.Selected, "opened", r.Opened)
-	}
-	return r
 }
 
-func memberHeader(c *ui.Context, s *MemberListState, row int) string {
-	if row == -1 {
-		return fmt.Sprintf(core.Msg(c, "member_list.online"), s.cache.online)
-	}
-	return fmt.Sprintf(core.Msg(c, "member_list.offline"), s.cache.offline)
+func memberRow(k theme.Tokens, m func() Member, chosen func() bool) {
+	d := core.Density()
+	ui.Row().Style(s.MinHeight(d.ControlHeight()), s.Padding(0, d.Unit()*3), s.Gap(d.Unit()*2), s.Align(s.Center), s.Grow(1)).
+		Children(func() {
+			ui.Box().Style(s.NoShrink(true)).Children(func() {
+				display.Avatar(func() string { return m().Name },
+					display.AvatarOptions{Image: func() *ui.Bitmap { return m().Image }, Size: 28})
+				ui.Box().Style(s.Position(s.Absolute), s.Right(-2), s.Bottom(-2), s.Padding(1.5), s.Radius(6),
+					s.Background(k.Surface)).Children(func() {
+					OnlineStatus(func() PresenceStatus { return m().Presence }, OnlineStatusOptions{HideText: true, Size: 9})
+				})
+			})
+			ui.Text(func() string { return m().Name }).Style(s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+				s.When(func() bool { return m().Presence == PresenceOffline }, s.TextColor(k.TextMuted)))
+			ui.Show(func() bool { return m().Role != "" }, func() {
+				display.Badge(display.BadgeOptions{Text: func() string { return m().Role }, Tone: display.BadgeNeutral}, nil)
+			})
+			ui.Show(chosen, func() { ui.Icon(icons.Must("check")).Style(s.Size(14, 14), s.TextColor(k.AccentText)) })
+		})
 }
 
-// memberGroup rebuilds the sections only when members changed.
-func memberGroup(s *MemberListState, members []Member) {
-	var first *Member
-	if len(members) > 0 {
-		first = &members[0]
-	}
-	if s.cache.rows != nil && s.cache.first == first && s.cache.n == len(members) {
-		return
-	}
-	seen := make(map[string]bool, len(members))
-	on, off := []int{-1}, []int{-2}
-	for i, m := range members {
-		if m.ID == "" || m.Name == "" || seen[m.ID] {
+// memberGroup splits members into the online and offline sections.
+func memberGroup(members []Member) memberData {
+	data := memberData{members: make(map[string]Member, len(members))}
+	on, off := []string{memberOnline}, []string{memberOffline}
+	for _, m := range members {
+		key := memberKey + m.ID
+		if _, twin := data.members[key]; m.ID == "" || m.Name == "" || twin {
 			panic("mujica: MemberList members need unique IDs and names: " + m.ID)
 		}
-		seen[m.ID] = true
+		data.members[key] = m
 		m.Presence.key()
 		if m.Presence == PresenceOffline {
-			off = append(off, i)
+			off = append(off, key)
 		} else {
-			on = append(on, i)
+			on = append(on, key)
 		}
 	}
-	s.cache = memberRows{first: first, n: len(members), online: len(on) - 1, offline: len(off) - 1, gen: s.cache.gen + 1}
-	if len(on) > 1 {
-		s.cache.rows = append(s.cache.rows, on...)
+	data.online, data.offline = len(on)-1, len(off)-1
+	if data.online > 0 {
+		data.rows = append(data.rows, on...)
 	}
-	if len(off) > 1 {
-		s.cache.rows = append(s.cache.rows, off...)
+	if data.offline > 0 {
+		data.rows = append(data.rows, off...)
 	}
-	if s.cache.rows == nil {
-		s.cache.rows = []int{}
-	}
-	slog.Debug("mujica: member_list grouped", "online", s.cache.online, "offline", s.cache.offline)
+	slog.Debug("mujica: member_list grouped", "online", data.online, "offline", data.offline)
+	return data
 }

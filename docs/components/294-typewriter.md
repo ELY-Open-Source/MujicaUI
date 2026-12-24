@@ -7,14 +7,12 @@
 ## 最小示例
 
 ```go
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := feedback.Typewriter(c, "The court assembles at dusk.", feedback.TypewriterOptions{Speed: 30, Skippable: true})
-	if r.Changed() {
+view := func() {
+	feedback.Typewriter("The court assembles at dusk.", feedback.TypewriterOptions{Speed: 30, Skippable: true, OnDone: func() {
 		// show the next message
-	}
+	}})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 签名：`func Typewriter(c *ui.Context, text string, opts TypewriterOptions) ChoiceResult`

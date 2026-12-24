@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package media
 
 import (
@@ -50,7 +48,7 @@ func cropperClampSize(w, h int, room image.Point, aspect float64) (int, int) {
 }
 
 // cropperKeys: arrows move, Shift+arrows resize, 1% per press.
-func cropperKeys(stage ui.Element, cr *ImageCrop, size image.Point, aspect float64) {
+func cropperKeys(ev ui.KeyEvent, cr *ImageCrop, size image.Point, aspect float64) bool {
 	step := max(1, size.X/100)
 	r := cr.Rect
 	move := func(dx, dy int) { cr.Rect = cropperDragRect(r, 1, dx, dy, size, aspect) }
@@ -62,22 +60,15 @@ func cropperKeys(stage ui.Element, cr *ImageCrop, size image.Point, aspect float
 		w, h = cropperClampSize(w, h, image.Pt(size.X-r.Min.X, size.Y-r.Min.Y), aspect)
 		cr.Rect = image.Rectangle{Min: r.Min, Max: r.Min.Add(image.Pt(w, h))}
 	}
+	arrows := map[ui.Key]image.Point{ui.KeyLeft: {-step, 0}, ui.KeyRight: {step, 0}, ui.KeyUp: {0, -step}, ui.KeyDown: {0, step}}
+	d, ok := arrows[ev.Key]
 	switch {
-	case stage.Shortcut(0, ui.KeyLeft):
-		move(-step, 0)
-	case stage.Shortcut(0, ui.KeyRight):
-		move(step, 0)
-	case stage.Shortcut(0, ui.KeyUp):
-		move(0, -step)
-	case stage.Shortcut(0, ui.KeyDown):
-		move(0, step)
-	case stage.Shortcut(ui.Shift, ui.KeyRight):
-		grow(step, 0)
-	case stage.Shortcut(ui.Shift, ui.KeyLeft):
-		grow(-step, 0)
-	case stage.Shortcut(ui.Shift, ui.KeyDown):
-		grow(0, step)
-	case stage.Shortcut(ui.Shift, ui.KeyUp):
-		grow(0, -step)
+	case ok && ev.Mods == 0:
+		move(d.X, d.Y)
+	case ok && ev.Mods == ui.Shift:
+		grow(d.X, d.Y)
+	default:
+		return false
 	}
+	return true
 }

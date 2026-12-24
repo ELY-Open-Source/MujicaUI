@@ -7,12 +7,12 @@
 ## 最小示例
 
 ```go
-readers := []display.AvatarItem{{Name: "Uika"}, {Name: "Mutsumi"}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	messaging.ReadReceipt(c, messaging.ReceiptRead, messaging.ReadReceiptOptions{Readers: readers})
+readers := []display.AvatarItem{{ID: "u", Name: "Uika"}, {ID: "m", Name: "Mutsumi"}}
+view := func() {
+	messaging.ReadReceipt(func() messaging.ReceiptState { return messaging.ReceiptRead },
+		messaging.ReadReceiptOptions{Readers: func() []display.AvatarItem { return readers }})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

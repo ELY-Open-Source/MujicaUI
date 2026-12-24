@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package chart
 
 import (
@@ -10,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -26,8 +25,9 @@ type HeatNode struct {
 
 // MarketHeatmapOptions configure a MarketHeatmap.
 type MarketHeatmapOptions struct {
-	Frame   ChartFrame
-	Version int
+	Frame ChartFrame
+	// Version follows; raise it when nodes change in place.
+	Version func() int
 	Scale   float64
 }
 
@@ -47,107 +47,151 @@ type MarketHeatTile struct {
 	branch      bool
 }
 
-func MarketHeatmap(c *ui.Context, path *[]string, root HeatNode, opts MarketHeatmapOptions) ChartResult {
+func MarketHeatmap(path *ui.Signal[[]string], root func() HeatNode, opts MarketHeatmapOptions) ui.Element {
 	if opts.Scale < 0 || math.IsNaN(opts.Scale) || math.IsInf(opts.Scale, 0) || path == nil {
 		panic("mujica: MarketHeatmap Scale is negative")
 	}
+	if root == nil {
+		panic(fmt.Sprintf("mujica: MarketHeatmap %q requires non-nil root", opts.Frame.Label))
+	}
 	scale := cmp.Or(opts.Scale, 3)
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	size := core.FontSize(c, theme.CaptionSize)
-	var res ChartResult
-	wrap := ui.Column(c).Gap(u * 2).MinWidth(0)
-	wrap.Children(func() {
-		res.value = chartPath(c, root.Name, path, wrap.IsDisabled())
-		node := marketHeatDescend(root, *path)
-		memo := ui.Local(wrap, "mujica.heat", func() MarketHeatMemo { return MarketHeatMemo{} })
-		if id := strings.Join(*path, "/") + "|" + ChartID(node.Children) + fmt.Sprint(opts.Version); id != memo.id {
-			marketHeatCheck(root)
-			memo.id, memo.Tiles, memo.Caps = id, nil, nil
-			memo.Rects = nil
-			for _, ch := range node.Children {
-				t := MarketHeatTile{ch.Name, ch.total(), ch.change(), len(ch.Children) > 0}
-				if t.Cap > 0 {
-					memo.Tiles = append(memo.Tiles, t)
-				}
-			}
-			slices.SortStableFunc(memo.Tiles, func(a, b MarketHeatTile) int { return cmp.Compare(b.Cap, a.Cap) })
-			for _, t := range memo.Tiles {
-				memo.Caps = append(memo.Caps, t.Cap)
-			}
+	k, u := core.Tokens(), core.Density().Unit()
+	words := heatWords{opens: core.Msg("chart.opens"), trend: [3]string{core.TrendWord(-1), core.TrendWord(0), core.TrendWord(1)}}
+	// Mixes need resolved colors, so the trend is kept as its direction.
+	redUp := core.TrendColor(1) == k.Danger
+	color := func(ch float64) s.Color {
+		r := core.Resolved()
+		up, down := r.Success, r.Danger
+		if redUp {
+			up, down = down, up
 		}
-		tiles, caps := memo.Tiles, memo.Caps
-		color := func(ch float64) ui.Color {
-			return k.Surface.Mix(core.TrendColor(c, core.TrendSign(ch)), float32(0.15+0.85*min(math.Abs(ch)/scale, 1)))
+		col := r.TextMuted
+		switch core.TrendSign(ch) {
+		case 1:
+			col = up
+		case -1:
+			col = down
 		}
-		ch := NewChart(c, opts.Frame)
-		spec := ChartSpec{Marks: len(tiles)}
-		spec.Readout = func(i int) string {
-			t := tiles[i]
-			s := fmt.Sprintf("%s · %s %s%% · %s", t.Name, core.TrendWord(c, core.TrendSign(t.Change)), data.StatisticSigned(t.Change, 2), data.StatisticFormat(t.Cap, 0))
-			if t.branch {
-				s += " · " + core.Msg(c, "chart.opens")
+		return r.Surface.Mix(col, float32(0.15+0.85*min(math.Abs(ch)/scale, 1)))
+	}
+	size := core.FontSize(theme.CaptionSize)
+	wrap := ui.Column().Style(s.Gap(u*2), s.MinWidth(0))
+	drill := func(to []string) {
+		path.Set(to)
+		wrap.SetChanged()
+	}
+	return wrap.Children(func() {
+		chartPath(func() string { return root().Name }, path, func() { wrap.SetChanged() })
+		memo := &MarketHeatMemo{}
+		ch := NewChart(opts.Frame)
+		ch.Build(func() ChartSpec {
+			all, at := root(), path.Get()
+			node := marketHeatDescend(all, at)
+			version := 0
+			if opts.Version != nil {
+				version = opts.Version()
 			}
-			return s
-		}
-		spec.Pick = func(r ui.Rect, x, y float32) int {
-			memo.Layout(caps, r)
-			for i, t := range memo.Rects {
-				if t.Contains(x, y) {
-					return i
-				}
+			memo.load(strings.Join(at, "/")+"|"+ChartID(node.Children)+fmt.Sprint(version), all, node)
+			sp := marketHeatSpec(memo, at, words, color, size, drill)
+			sp.Input = func(plot ui.Element) {
+				plot.OnShortcut(0, ui.KeyBackspace, func() {
+					if at := path.Peek(); len(at) > 0 {
+						drill(slices.Clone(at[:len(at)-1]))
+					}
+				})
 			}
-			return -1
-		}
-		spec.Activate = func(i int) {
-			if tiles[i].branch {
-				*path = append(slices.Clone(*path), tiles[i].Name)
-				res.value = true
-				slog.Debug("mujica: market_heatmap drill", "path", strings.Join(*path, "/"))
-			}
-		}
-		spec.Draw = func(p *ui.Painter, r ui.Rect, active int) {
-			memo.Layout(caps, r)
-			for _, cell := range memo.Small {
-				p.Fill(ui.Rect{X: r.X + cell.x, Y: r.Y + cell.y, W: 4, H: 4}, color(cell.change), 0)
-			}
-			for _, i := range memo.Visible {
-				t := memo.Rects[i]
-				t.X, t.Y = t.X+r.X, t.Y+r.Y
-				bg := color(tiles[i].Change)
-				p.Fill(t, bg, 2)
-				p.Stroke(t, k.Surface, 2, 2)
-				ink := ChartInk(k, bg)
-				if i == active {
-					p.Stroke(ui.Rect{X: t.X + 3, Y: t.Y + 3, W: t.W - 6, H: t.H - 6}, ink, 1, 2)
-				}
-				// Signed percents say the direction without color.
-				if t.W >= 40 && t.H >= 34 {
-					ChartText(p, chartFit(p, tiles[i].Name, t.W-12, size), t.X+t.W/2, t.Y+t.H/2-1, size, ink, 0.5, 1)
-					ChartText(p, data.StatisticSigned(tiles[i].Change, 2)+"%", t.X+t.W/2, t.Y+t.H/2+1, size, ink, 0.5, 0)
-				}
-			}
-		}
-		r, plot := ch.Build(spec)
-		if plot.Valid() && !plot.IsDisabled() && plot.Shortcut(0, ui.KeyBackspace) && len(*path) > 0 {
-			*path, res.value = (*path)[:len(*path)-1], true
-		}
-		res.Element, res.Point, res.changed, res.retry = r.Element, r.Point, r.changed, r.retry
-		marketHeatLegend(c, scale, color)
+			return sp
+		})
+		marketHeatLegend(scale, color)
 	})
-	res.Element = wrap
-	return res
 }
 
-func marketHeatLegend(c *ui.Context, scale float64, color func(float64) ui.Color) {
-	k := core.Tokens(c)
-	size := core.FontSize(c, theme.CaptionSize)
-	steps := []float64{-scale, -scale / 2, 0, scale / 2, scale}
-	ui.Row(c).Gap(2).Children(func() {
-		for _, s := range steps {
-			ui.Column(c).Gap(2).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Size(44, 10).Background(color(s)).Radius(1)
-				ui.Text(c, data.StatisticSigned(s, 1)+"%").FontSize(size).TextColor(k.TextMuted).FontFeatures("tnum")
+// heatWords is the heatmap's copy, read in the component's body.
+type heatWords struct {
+	opens string
+	trend [3]string
+}
+
+// load rebuilds the tiles when id changes.
+func (m *MarketHeatMemo) load(id string, root, node HeatNode) {
+	if id == m.id {
+		return
+	}
+	marketHeatCheck(root)
+	m.id, m.Tiles, m.Caps, m.Rects = id, nil, nil, nil
+	for _, ch := range node.Children {
+		t := MarketHeatTile{ch.Name, ch.total(), ch.change(), len(ch.Children) > 0}
+		if t.Cap > 0 {
+			m.Tiles = append(m.Tiles, t)
+		}
+	}
+	slices.SortStableFunc(m.Tiles, func(a, b MarketHeatTile) int { return cmp.Compare(b.Cap, a.Cap) })
+	for _, t := range m.Tiles {
+		m.Caps = append(m.Caps, t.Cap)
+	}
+}
+
+func marketHeatSpec(memo *MarketHeatMemo, at []string, words heatWords, color func(float64) s.Color, size float32, drill func([]string)) ChartSpec {
+	tiles, caps := memo.Tiles, memo.Caps
+	spec := ChartSpec{Marks: len(tiles)}
+	spec.Readout = func(i int) string {
+		t := tiles[i]
+		text := fmt.Sprintf("%s · %s %s%% · %s", t.Name, words.trend[core.TrendSign(t.Change)+1], data.StatisticSigned(t.Change, 2), data.StatisticFormat(t.Cap, 0))
+		if t.branch {
+			text += " · " + words.opens
+		}
+		return text
+	}
+	spec.Pick = func(r ui.Rect, x, y float32) int {
+		memo.Layout(caps, r)
+		for i, t := range memo.Rects {
+			if t.Contains(ui.Point{X: x, Y: y}) {
+				return i
+			}
+		}
+		return -1
+	}
+	spec.Activate = func(i int) {
+		if tiles[i].branch {
+			to := append(slices.Clone(at), tiles[i].Name)
+			slog.Debug("mujica: market_heatmap drill", "path", strings.Join(to, "/"))
+			drill(to)
+		}
+	}
+	spec.Draw = func(p *ui.Painter, r ui.Rect, active int) {
+		k := core.Resolved()
+		memo.Layout(caps, r)
+		for _, cell := range memo.Small {
+			p.Fill(ui.Rect{X: r.X + cell.x, Y: r.Y + cell.y, W: 4, H: 4}, color(cell.change), 0)
+		}
+		for _, i := range memo.Visible {
+			t := memo.Rects[i]
+			t.X, t.Y = t.X+r.X, t.Y+r.Y
+			bg := color(tiles[i].Change)
+			p.Fill(t, bg, 2)
+			p.Border(t, k.Surface, 2, 2)
+			ink := ChartInk(k, bg)
+			if i == active {
+				p.Border(ui.Rect{X: t.X + 3, Y: t.Y + 3, W: t.W - 6, H: t.H - 6}, ink, 2, 1)
+			}
+			// Signed percents say the direction without color.
+			if t.W >= 40 && t.H >= 34 {
+				ChartText(p, chartFit(p, tiles[i].Name, t.W-12, size), t.X+t.W/2, t.Y+t.H/2-1, size, ink, 0.5, 1)
+				ChartText(p, data.StatisticSigned(tiles[i].Change, 2)+"%", t.X+t.W/2, t.Y+t.H/2+1, size, ink, 0.5, 0)
+			}
+		}
+	}
+	return spec
+}
+
+func marketHeatLegend(scale float64, color func(float64) s.Color) {
+	k := core.Tokens()
+	size := core.FontSize(theme.CaptionSize)
+	ui.Row().Style(s.Gap(2)).Children(func() {
+		for _, step := range []float64{-scale, -scale / 2, 0, scale / 2, scale} {
+			ui.Column().Style(s.Gap(2), s.Align(s.Center)).Children(func() {
+				ui.Box().Style(s.Size(44, 10), s.Background(func() s.Color { return color(step) }), s.Radius(1))
+				ui.Text(data.StatisticSigned(step, 1)+"%").Style(s.FontSize(size), s.TextColor(k.TextMuted), s.FontFeatures("tnum"))
 			})
 		}
 	})

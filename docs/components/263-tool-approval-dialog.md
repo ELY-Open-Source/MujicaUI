@@ -7,17 +7,18 @@
 ## 最小示例
 
 ```go
-open := true
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := agent.ToolApprovalDialog(c, &open, agent.ToolApprovalOptions{
+open := ui.NewSignal(true)
+view := func() {
+	agent.ToolApprovalDialog(open, agent.ToolApprovalOptions{
 		Tool: "delete_files", Args: "{\"glob\":\"*.tmp\"}", Reason: "Clean the build folder.",
+		OnAction: func(id string) {
+			if id == agent.ToolAllow {
+				fmt.Println("run the tool")
+			}
+		},
 	})
-	if r.Allowed {
-		fmt.Println("run the tool")
-	}
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 签名：`func ToolApprovalDialog(c *ui.Context, open *bool, opts ToolApprovalOptions) ToolApprovalResult`。`Tool` 为空时 panic。

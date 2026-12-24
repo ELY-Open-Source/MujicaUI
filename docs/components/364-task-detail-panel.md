@@ -8,16 +8,16 @@
 
 ```go
 statuses := []project.WorkflowStatus{{ID: "todo", Name: "To do", Group: project.StatusUnstarted}, {ID: "done", Name: "Done", Group: project.StatusCompleted}}
-task := project.Task{ID: "ENG-1", Title: "Plan the release", Status: "todo", Priority: project.PriorityHigh}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := project.TaskDetailPanel(c, &task, project.TaskDetailPanelOptions{Statuses: statuses, Activity: func() { ui.Text(c, "Release planned") }})
-	if r.Changed() {
-		log.Println("task edited", task.ID)
-	}
-	if r.Closed() {
-		log.Println("close", task.ID)
-	}
+task := ui.NewSignalFunc(project.Task{ID: "ENG-1", Title: "Plan the release", Status: "todo", Priority: project.PriorityHigh}, nil)
+view := func() {
+	core.Use(nil, func() {
+		panel := project.TaskDetailPanel(task, project.TaskDetailPanelOptions{
+			Statuses: statuses,
+			Activity: func() { ui.Text("Release planned") },
+			OnClose:  func() { log.Println("close", task.Peek().ID) },
+		})
+		panel.OnChange(func() { log.Println("task edited", task.Peek().ID) })
+	})
 }
 ui.Render(view, 1000, 700, 1)
 ```

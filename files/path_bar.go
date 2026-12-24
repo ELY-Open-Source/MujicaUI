@@ -1,16 +1,14 @@
-//go:build mujica_old
-
 package files
 
 import (
 	"log/slog"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/icons"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/overlay"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
@@ -21,14 +19,6 @@ type PathBarOptions struct {
 	Separator string
 	// RootLabel defaults to the absolute path separator.
 	RootLabel string
-	Disabled  bool
-}
-
-// PathBarResult exposes the toolbar and requested path.
-type PathBarResult struct {
-	Element ui.Element
-	// Navigated is the chosen ancestor path, or empty.
-	Navigated string
 }
 
 // pathSegment is a crumb and the path up to it.
@@ -59,76 +49,101 @@ func pathSegments(p, sep, root string) []pathSegment {
 	return out
 }
 
-// PathBar displays clickable segments and collapses overflowing middle segments.
-func PathBar(c *ui.Context, p string, opts PathBarOptions) PathBarResult {
+// pathPart is a place in the bar: a segment, or the button of the folded ones.
+type pathPart struct {
+	seg                  pathSegment
+	more, current, arrow bool
+}
+
+// PathBar displays the path, which follows, as clickable segments and collapses overflowing middle ones; onNavigate gets the chosen ancestor path.
+func PathBar[P ui.StringValue](p P, onNavigate func(path string), opts PathBarOptions) ui.Element {
+	if core.IsNil(p) {
+		panic("mujica: PathBar requires non-nil path")
+	}
+	if onNavigate == nil {
+		panic("mujica: PathBar requires non-nil onNavigate")
+	}
 	sep := opts.Separator
 	if sep == "" {
 		sep = "/"
 	}
-	segs := pathSegments(p, sep, opts.RootLabel)
-	if len(segs) == 0 {
-		panic("mujica: PathBar needs a path")
-	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	var res PathBarResult
-	e := ui.Row(c).Grow(1).MinWidth(0).Gap(u).AlignItems(ui.Center).Role(ui.RoleToolbar).Label(core.Msg(c, "path_bar.label")).
-		FocusGroup(ui.Horizontal).Disabled(opts.Disabled)
-	res.Element = e
-	was := e.Bounds()
-	internal.Remeasure(c, e, was.W, was.H)
-	hidden := pathBarFold(c, segs, was.W)
-	disabled := e.IsDisabled()
-	open := ui.Local(e, "path_bar.open", func() bool { return false })
-	*open = *open && hidden > 0 && !disabled
-	goTo := func(s pathSegment) {
-		if !disabled {
-			res.Navigated, *open = s.path, false
-			slog.Debug("mujica: path_bar navigate", "depth", strings.Count(s.path, sep))
+	read := core.Str(p)
+	segs := ui.NewMemoFunc(func() []pathSegment {
+		out := pathSegments(read(), sep, opts.RootLabel)
+		if len(out) == 0 {
+			panic("mujica: PathBar needs a path")
 		}
-	}
-	e.Children(func() {
-		for i, s := range segs {
-			if i > 0 && (i <= 1 || i > hidden) {
-				ui.Icon(c, icons.Must("chevron-right")).Size(12, 12).Shrink(0).TextColor(k.TextMuted)
-			}
-			if i >= 1 && i <= hidden {
-				if i == 1 {
-					more := pathBarCrumb(c, "…", false).Label(core.Msg(c, "path_bar.more"))
-					if more.Clicked() && !disabled {
-						*open = !*open
-					}
-					overlay.Popover(c, more, open, overlay.PopoverOptions{Label: core.Msg(c, "path_bar.more")}, func() {
-						for _, h := range segs[1 : hidden+1] {
-							if pathBarCrumb(c, h.label, false).Key(h.path).Clicked() {
-								goTo(h)
-							}
-						}
-					})
-				}
-				continue
-			}
-			if pathBarCrumb(c, s.label, i == len(segs)-1).Key(s.path).Clicked() {
-				goTo(s)
-			}
+		return out
+	}, nil)
+	ui.Effect(func() { segs.Get() })
+	u := core.Density().Unit()
+	root := ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Gap(u), s.Align(s.Center)).Role(ui.RoleToolbar).Label(core.Msg("path_bar.label")).
+		FocusGroup(ui.Horizontal)
+	size := root.Size()
+	hidden := ui.NewMemo(func() int { return pathBarFold(segs.Get(), size.Get().Width) })
+	open := ui.NewSignal(false)
+	ui.Watch(func() bool { return hidden.Get() == 0 }, func(none, _ bool) {
+		if none {
+			open.Set(false)
 		}
 	})
-	return res
+	goTo := func(path string) {
+		open.Set(false)
+		slog.Debug("mujica: path_bar navigate", "depth", strings.Count(path, sep))
+		onNavigate(path)
+	}
+	parts := func() []pathPart {
+		all, n := segs.Get(), hidden.Get()
+		var out []pathPart
+		for i, seg := range all {
+			arrow := i > 0 && (i <= 1 || i > n)
+			switch {
+			case i == 1 && n > 0:
+				out = append(out, pathPart{more: true, arrow: arrow})
+			case i > 1 && i <= n:
+			default:
+				out = append(out, pathPart{seg: seg, current: i == len(all)-1, arrow: arrow})
+			}
+		}
+		return out
+	}
+	return root.Children(func() {
+		ui.For(parts, func(p pathPart) pathPart { return p }, func(part pathPart) {
+			if part.arrow {
+				ui.Icon(icons.Must("chevron-right")).Style(s.Size(12, 12), s.NoShrink(true), s.TextColor(core.Tokens().TextMuted))
+			}
+			if !part.more {
+				pathBarCrumb(part.seg.label, part.current).OnClick(func() { goTo(part.seg.path) })
+				return
+			}
+			more := pathBarCrumb("…", false).Label(core.Msg("path_bar.more")).OnClick(func() { open.Set(!open.Peek()) })
+			core.CloseBlocked(more, open, nil, func() {
+				overlay.Popover(more, open, overlay.PopoverOptions{Label: core.Msg("path_bar.more")}, func() {
+					ui.For(func() []pathSegment {
+						all := segs.Get()
+						return all[min(1, len(all)):min(hidden.Get()+1, len(all))]
+					}, func(h pathSegment) string { return h.path }, func(h pathSegment) {
+						pathBarCrumb(h.label, false).OnClick(func() { goTo(h.path) })
+					})
+				})
+			})
+		})
+	})
 }
 
 // pathBarFold counts middle segments to collapse into the available width.
-func pathBarFold(c *ui.Context, segs []pathSegment, room float32) int {
+func pathBarFold(segs []pathSegment, room float32) int {
 	if room <= 0 {
 		return 0
 	}
-	u := core.Density(c).Unit()
-	width := func(s string) float32 {
-		w, _ := c.MeasureText(0, ui.Span{Text: s, Size: core.FontSize(c, theme.BodySize)})
-		return max(w+4*u, theme.MinHitSize) + 12 + 2*u
+	u := core.Density().Unit()
+	look := s.FontSize(core.FontSize(theme.BodySize))
+	width := func(text string) float32 {
+		return max(ui.ShapeText(text, look, 0).Width+4*u, theme.MinHitSize) + 12 + 2*u
 	}
 	total := float32(0)
-	for _, s := range segs {
-		total += width(s.label)
+	for _, seg := range segs {
+		total += width(seg.label)
 	}
 	hidden := 0
 	for total > room && hidden < len(segs)-2 {
@@ -142,20 +157,13 @@ func pathBarFold(c *ui.Context, segs []pathSegment, room float32) int {
 }
 
 // pathBarCrumb builds a button, emphasizing the current segment.
-func pathBarCrumb(c *ui.Context, label string, current bool) ui.Element {
-	k := core.Tokens(c)
-	d := core.Density(c)
-	b := ui.ButtonBase(c).MinHeight(theme.MinHitSize).MinWidth(theme.MinHitSize).Padding(0, d.Unit()*2).
-		Radius(theme.ControlRadius).Shrink(0).TextColor(k.TextMuted)
-	internal.Ring(b, k.Focus, theme.ControlRadius)
-	switch {
-	case b.Pressed():
-		b.Background(k.Selection).TextColor(k.Text)
-	case b.Hovered():
-		b.Background(k.SurfaceHover).TextColor(k.Text)
-	}
+func pathBarCrumb(label string, current bool) ui.Element {
+	k := core.Tokens()
+	b := ui.ButtonBase().Style(s.MinHeight(theme.MinHitSize), s.MinWidth(theme.MinHitSize), s.Padding(0, core.Density().Unit()*2),
+		s.Radius(theme.ControlRadius), s.NoShrink(true), s.TextColor(k.TextMuted),
+		s.Hover(s.Background(k.SurfaceHover), s.TextColor(k.Text)), s.Pressed(s.Background(k.Selection), s.TextColor(k.Text)))
 	if current {
-		b.TextColor(k.Text).FontWeight(600).Description(core.Msg(c, "path_bar.current"))
+		b.Style(s.TextColor(k.Text), s.FontWeight(600)).Description(core.Msg("path_bar.current"))
 	}
-	return b.Children(func() { ui.Text(c, label).SingleLine() })
+	return b.Children(func() { ui.Text(label).Style(s.SingleLine(true)) })
 }

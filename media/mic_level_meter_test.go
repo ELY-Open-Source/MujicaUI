@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package media
 
 import (
@@ -7,22 +5,26 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
+	"github.com/ELY-Open-Source/MujicaUI/internal/snaptest"
 )
 
 func TestMicLevelMeterPeakHold(t *testing.T) {
-	level := float32(1)
-	var desc string
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		desc = micTestDescription(MicLevelMeter(c, level, MicLevelMeterOptions{Hold: 40 * time.Millisecond}))
-	}, 400, 100)
+	level := ui.NewSignal(1.0)
+	tt := snaptest.Open(t, 400, 100, core.Settings{}, ui.TesterOptions{}, func() {
+		MicLevelMeter(level, MicLevelMeterOptions{Hold: 40 * time.Millisecond})
+	})
+	held := func(want string) bool {
+		n, ok := tt.AccessNamed("Microphone level")
+		return ok && strings.Contains(n.Description, want)
+	}
 	if !tt.HasText("0 dB") {
 		t.Fatalf("texts %v", tt.Texts())
 	}
-	level = 0.1
+	level.Set(0.1)
 	tt.Frame()
 	if !tt.HasText("-20 dB") {
 		t.Fatalf("level readout %v", tt.Texts())
@@ -30,19 +32,13 @@ func TestMicLevelMeterPeakHold(t *testing.T) {
 	if r, ok := tt.Find("Microphone level"); !ok || r.W == 0 {
 		t.Fatal("meter not named")
 	}
-	if !strings.Contains(desc, "peak 0 dB") {
+	if !held("peak 0 dB") {
 		t.Fatal("peak not held")
 	}
 	tt.Advance(60 * time.Millisecond)
-	if !strings.Contains(desc, "peak -20 dB") {
+	if !held("peak -20 dB") {
 		t.Fatal("peak did not fall after the hold")
 	}
-}
-
-// micTestDescription rebuilds the meter's spoken value from its state.
-func micTestDescription(e ui.Element) string {
-	pk := *ui.Local(e, micPeak{}, func() micPeak { return micPeak{} })
-	return "peak " + micDB(pk.level)
 }
 
 func TestMicLevelMeterDB(t *testing.T) {
@@ -51,15 +47,15 @@ func TestMicLevelMeterDB(t *testing.T) {
 			t.Errorf("%v: %s, want %s", v, got, want)
 		}
 	}
-	mediaPanics(t, "over full scale", func(c *ui.Context) { MicLevelMeter(c, 1.2, MicLevelMeterOptions{}) })
+	mediaPanics(t, "over full scale", func() { MicLevelMeter(1.2, MicLevelMeterOptions{}) })
 }
 
 func TestMicLevelMeterSnapshot(t *testing.T) {
-	snapshot(t, "mic_level_meter", 360, 150, func(c *ui.Context) {
-		ui.Column(c).Padding(20).Gap(8).Children(func() {
-			MicLevelMeter(c, 0.35, MicLevelMeterOptions{})
-			MicLevelMeter(c, 0.8, MicLevelMeterOptions{})
-			MicLevelMeter(c, 0.97, MicLevelMeterOptions{})
+	snapshot(t, "mic_level_meter", 360, 150, func() {
+		ui.Column().Style(s.Padding(20), s.Gap(8)).Children(func() {
+			MicLevelMeter(0.35, MicLevelMeterOptions{})
+			MicLevelMeter(0.8, MicLevelMeterOptions{})
+			MicLevelMeter(0.97, MicLevelMeterOptions{})
 		})
 	})
 }

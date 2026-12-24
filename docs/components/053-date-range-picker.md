@@ -7,15 +7,13 @@
 ## 最小示例
 
 ```go
-var stay datetime.DateRange
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := datetime.DateRangePicker(c, &stay, datetime.DateRangePickerOptions{Label: "Stay"})
-	if r.Changed() {
-		fmt.Println("stay", stay.Start, stay.End, stay.Days())
-	}
+stay := ui.NewSignal(datetime.DateRange{})
+view := func() {
+	datetime.DateRangePicker(stay, datetime.DateRangePickerOptions{Label: "Stay"}).OnChange(func() {
+		v := stay.Peek()
+		fmt.Println("stay", v.Start, v.End, v.Days())
+	})
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

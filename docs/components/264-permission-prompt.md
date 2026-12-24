@@ -7,17 +7,18 @@
 ## 最小示例
 
 ```go
-open := true
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := agent.PermissionPrompt(c, &open, agent.PermissionPromptOptions{
+open := ui.NewSignal(true)
+view := func() {
+	agent.PermissionPrompt(open, agent.PermissionPromptOptions{
 		Title: "Write to the ledger?", Scope: "Write access to ~/court/ledger",
+		OnAction: func(id string) {
+			if id == agent.PermissionAllowAlways {
+				fmt.Println("remember the grant")
+			}
+		},
 	})
-	if r.Choice == agent.PermissionAllowAlways {
-		fmt.Println("remember the grant")
-	}
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 签名：`func PermissionPrompt(c *ui.Context, open *bool, opts PermissionPromptOptions) PermissionResult`。`Title` 或 `Scope` 为空时 panic。

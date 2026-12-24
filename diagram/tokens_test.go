@@ -1,11 +1,9 @@
-//go:build mujica_old
-
 package diagram
 
 import (
 	"testing"
 
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
@@ -13,13 +11,13 @@ import (
 func TestTokensFollowTheTheme(t *testing.T) {
 	for name, k := range map[string]theme.Tokens{"light": theme.Light(), "dark": theme.Dark()} {
 		pal := tokens(k)
-		for token, want := range map[string]ui.Color{"--_bg": k.Background, "--_fg": k.Text, "--_m": k.TextMuted, "--_l": k.Text,
+		for token, want := range map[string]s.Color{"--_bg": k.Background, "--_fg": k.Text, "--_m": k.TextMuted, "--_l": k.Text,
 			"--_s": k.Surface, "--_a": k.SurfaceHover, "--_b": k.ControlBorder, "--_c": k.AccentText, "--pele-critical": k.Danger} {
 			if got, ok, err := pal.color("var("+token+")", k.Text); !ok || err != nil || got != want {
 				t.Errorf("%s %s = %v %v %v, want %v", name, token, got, ok, err, want)
 			}
 		}
-		seen := map[ui.Color]bool{}
+		seen := map[s.Color]bool{}
 		for i, c := range pal.series {
 			if seen[c] {
 				t.Errorf("%s series %d repeats %v", name, i+1, c)

@@ -1,54 +1,58 @@
-//go:build mujica_old
-
 package feedback
 
 import (
 	"math"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
+func progressPixel(tt *ui.Tester, x, y float32) s.Color {
+	p := tt.Image().RGBAAt(int(x), int(y))
+	return s.RGB(p.R, p.G, p.B)
+}
+
 func TestProgressReducedMotionJumpsMidTransition(t *testing.T) {
-	v := 0.0
-	var bar ui.Rect
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{Mode: core.Light})
-		ui.Column(c).Width(300).Children(func() {
-			bar = Progress(c, v, ProgressOptions{}).Bounds()
+	v := ui.NewSignal(0.0)
+	var bar ui.Element
+	tt := ui.NewTester(func() {
+		core.Use(func() core.Settings { return core.Settings{Mode: core.Light} }, func() {
+			ui.Column().Style(s.Width(300)).Children(func() { bar = Progress(v, ProgressOptions{}) })
 		})
 	}, 400, 100)
-	v = 1
+	v.Set(1)
 	tt.Frame()
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
-	if got, want := progressPixel(tt, bar.X+bar.W*0.95, bar.Y+bar.H/2), theme.Light().AccentText; got != want {
+	tt.Frame()
+	r := bar.Bounds()
+	if got, want := progressPixel(tt, r.X+r.W*0.95, r.Y+r.H/2), theme.Light().AccentText; got != want {
 		t.Fatalf("fill at 95%% is %v, want %v at once", got, want)
 	}
 }
 
-func progressPixel(tt *ui.Tester, x, y float32) ui.Color {
-	r, g, b, _ := tt.Image().At(int(x), int(y)).RGBA()
-	return ui.RGB(uint8(r>>8), uint8(g>>8), uint8(b>>8))
-}
-
 func TestProgressStaticFillContrast(t *testing.T) {
 	for _, m := range []core.Mode{core.Light, core.Dark} {
-		var bar ui.Rect
-		var k theme.Tokens
-		tt := ui.NewTester(func(c *ui.Context) {
-			core.Use(c, core.Settings{Mode: m})
-			k = core.Tokens(c)
-			ui.Column(c).Width(300).Children(func() {
-				bar = Progress(c, 0, ProgressOptions{Indeterminate: true}).Bounds()
+		k := theme.Light()
+		if m == core.Dark {
+			k = theme.Dark()
+		}
+		var bar ui.Element
+		tt := ui.NewTester(func() {
+			core.Use(func() core.Settings { return core.Settings{Mode: m} }, func() {
+				ui.Column().Style(s.Width(300)).Children(func() {
+					bar = Progress(0, ProgressOptions{Indeterminate: func() bool { return true }})
+				})
 			})
 		}, 400, 100)
 		tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
-		tt.Frame()                                              // Bounds report the previous layout
-		fill := progressPixel(tt, bar.X+bar.W/2, bar.Y+bar.H-3) // the bar is the last row
-		for _, against := range []ui.Color{k.Border, k.Background} {
+		tt.Frame()
+		r := bar.Bounds()
+		fill := progressPixel(tt, r.X+r.W/2, r.Y+r.H-3) // the bar is the last row
+		for _, against := range []s.Color{k.Border, k.Background} {
 			if cr := theme.Contrast(fill, against); cr < 3 {
 				t.Errorf("%v: static fill %v vs %v is %.2f:1", m, fill, against, cr)
 			}
@@ -57,11 +61,10 @@ func TestProgressStaticFillContrast(t *testing.T) {
 }
 
 func TestProgressValueText(t *testing.T) {
-	v := 0.424
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		Progress(c, v, ProgressOptions{Label: "Uploading", ShowValue: true})
-		Progress(c, 1, ProgressOptions{Shape: ProgressRing, Label: "Indexing", ShowValue: true})
+	v := ui.NewSignal(0.424)
+	tt := motionFrames(t, func() {
+		Progress(v, ProgressOptions{Label: "Uploading", ShowValue: true})
+		Progress(1, ProgressOptions{Shape: ProgressRing, Label: "Indexing", ShowValue: true})
 	}, 400, 300)
 	if !tt.HasText("42%") || !tt.HasText("100%") {
 		t.Fatalf("texts %q", tt.Texts())
@@ -69,7 +72,7 @@ func TestProgressValueText(t *testing.T) {
 	if r, ok := tt.Find("Indexing"); !ok || r.H < 48 {
 		t.Fatalf("ring %v %v", r, ok)
 	}
-	v = 0
+	v.Set(0)
 	tt.Frame()
 	if !tt.HasText("0%") {
 		t.Fatalf("texts %q", tt.Texts())
@@ -77,14 +80,14 @@ func TestProgressValueText(t *testing.T) {
 }
 
 func TestProgressIndeterminateReducedMotion(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		Progress(c, math.NaN(), ProgressOptions{Indeterminate: true, Label: "Connecting"})
+	tt := motionFrames(t, func() {
+		Progress(math.NaN(), ProgressOptions{Indeterminate: func() bool { return true }, Label: "Connecting"})
 	}, 400, 300)
 	if tt.HasText("In progress") {
 		t.Fatal("static note shown while moving")
 	}
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
+	tt.Frame()
 	if !tt.HasText("In progress") {
 		t.Fatal("no static note under reduced motion")
 	}
@@ -96,15 +99,14 @@ func TestProgressIndeterminateReducedMotion(t *testing.T) {
 }
 
 func TestProgressRingSize(t *testing.T) {
-	var w float32
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Row(c).Children(func() {
-			w = Progress(c, 0.5, ProgressOptions{Shape: ProgressRing, Size: 24}).Bounds().W
+	var ring ui.Element
+	tt := motionFrames(t, func() {
+		ui.Row().Children(func() {
+			ring = Progress(0.5, ProgressOptions{Shape: ProgressRing, Size: 24})
 		})
 	}, 400, 300)
 	tt.Frame()
-	if w != 24 {
+	if w := ring.Bounds().W; w != 24 {
 		t.Fatalf("ring width %v", w)
 	}
 }
@@ -127,10 +129,12 @@ func TestMeterLevels(t *testing.T) {
 }
 
 func TestMeterWords(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{Locale: core.ZhCN})
-		Meter(c, 90, MeterOptions{Max: 100, Levels: &ui.MeterLevels{Warning: 80, Critical: 95}, Label: "磁盘", ShowValue: true})
-		Meter(c, 15, MeterOptions{Max: 100, Levels: &ui.MeterLevels{Warning: 20, Critical: 10}, Label: "电量"})
+	v := ui.NewSignal(90.0)
+	tt := ui.NewTester(func() {
+		core.Use(func() core.Settings { return core.Settings{Locale: core.ZhCN} }, func() {
+			Meter(v, MeterOptions{Max: 100, Levels: &ui.MeterLevels{Warning: 80, Critical: 95}, Label: "磁盘", ShowValue: true})
+			Meter(15, MeterOptions{Max: 100, Levels: &ui.MeterLevels{Warning: 20, Critical: 10}, Label: "电量"})
+		})
 	}, 400, 300)
 	if !tt.HasText("90 / 100 · 偏高") || !tt.HasText("偏低") {
 		t.Fatalf("texts %q", tt.Texts())
@@ -138,41 +142,40 @@ func TestMeterWords(t *testing.T) {
 	if _, ok := tt.Find("磁盘 (偏高)"); !ok {
 		t.Fatal("meter name lacks its level")
 	}
+	v.Set(96)
+	tt.Frame()
+	if tt.HasText("90 / 100 · 偏高") {
+		t.Fatalf("app's set not shown: %q", tt.Texts())
+	}
 }
 
 func TestProgressAndMeterPanics(t *testing.T) {
-	for name, f := range map[string]func(c *ui.Context){
-		"progress above 1":  func(c *ui.Context) { Progress(c, 1.2, ProgressOptions{}) },
-		"progress NaN":      func(c *ui.Context) { Progress(c, math.NaN(), ProgressOptions{}) },
-		"meter empty range": func(c *ui.Context) { Meter(c, 5, MeterOptions{Min: 10, Max: 10}) },
-		"meter outside":     func(c *ui.Context) { Meter(c, 2, MeterOptions{}) },
-		"meter levels": func(c *ui.Context) {
-			Meter(c, 5, MeterOptions{Max: 10, Levels: &ui.MeterLevels{Warning: 8, Critical: 12}})
+	for name, f := range map[string]func(){
+		"progress above 1":  func() { Progress(1.2, ProgressOptions{}) },
+		"progress NaN":      func() { Progress(math.NaN(), ProgressOptions{}) },
+		"meter empty range": func() { Meter(5, MeterOptions{Min: 10, Max: 10}) },
+		"meter outside":     func() { Meter(2, MeterOptions{}) },
+		"meter levels": func() {
+			Meter(5, MeterOptions{Max: 10, Levels: &ui.MeterLevels{Warning: 8, Critical: 12}})
 		},
 	} {
-		func() {
-			defer func() {
-				if recover() == nil {
-					t.Errorf("%s: no panic", name)
-				}
-			}()
-			ui.NewTester(func(c *ui.Context) { core.Use(c, core.Settings{}); f(c) }, 300, 200)
-		}()
+		mustPanic(t, name, f)
 	}
 }
 
 func TestProgressSnapshot(t *testing.T) {
-	snapshot(t, "progress", 520, 300, func(c *ui.Context) {
-		ui.Column(c).Padding(20).Gap(16).Children(func() {
-			Progress(c, 0.62, ProgressOptions{Label: "Uploading 3 files", ShowValue: true})
-			Progress(c, 0, ProgressOptions{Indeterminate: true, Label: "Connecting"})
-			ui.Row(c).Gap(24).AlignItems(ui.Center).Children(func() {
-				Progress(c, 0.35, ProgressOptions{Shape: ProgressRing, ShowValue: true})
-				Progress(c, 0.8, ProgressOptions{Shape: ProgressRing, Size: 24, Label: "Indexing", ShowValue: true})
-				Progress(c, 0, ProgressOptions{Shape: ProgressRing, Indeterminate: true, Label: "Waiting"})
+	yes := func() bool { return true }
+	snapshot(t, "progress", 520, 300, func() {
+		ui.Column().Style(s.Padding(20), s.Gap(16)).Children(func() {
+			Progress(0.62, ProgressOptions{Label: "Uploading 3 files", ShowValue: true})
+			Progress(0, ProgressOptions{Indeterminate: yes, Label: "Connecting"})
+			ui.Row().Style(s.Gap(24), s.Align(s.Center)).Children(func() {
+				Progress(0.35, ProgressOptions{Shape: ProgressRing, ShowValue: true})
+				Progress(0.8, ProgressOptions{Shape: ProgressRing, Size: 24, Label: "Indexing", ShowValue: true})
+				Progress(0, ProgressOptions{Shape: ProgressRing, Indeterminate: yes, Label: "Waiting"})
 			})
-			Meter(c, 42, MeterOptions{Max: 100, Label: "Memory", ShowValue: true, Levels: &ui.MeterLevels{Warning: 70, Critical: 90}})
-			Meter(c, 93, MeterOptions{Max: 100, Label: "Disk", ShowValue: true, Levels: &ui.MeterLevels{Warning: 70, Critical: 90}})
+			Meter(42, MeterOptions{Max: 100, Label: "Memory", ShowValue: true, Levels: &ui.MeterLevels{Warning: 70, Critical: 90}})
+			Meter(93, MeterOptions{Max: 100, Label: "Disk", ShowValue: true, Levels: &ui.MeterLevels{Warning: 70, Critical: 90}})
 		})
 	})
 }

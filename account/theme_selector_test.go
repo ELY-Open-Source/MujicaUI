@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package account
 
 import (
@@ -11,28 +9,35 @@ import (
 )
 
 func TestThemeSelectorPicksByPointerAndKeys(t *testing.T) {
-	mode, n := core.System, 0
-	disabled := false
-	tt := accountTester(600, 220, func(c *ui.Context) {
-		if ThemeSelector(c, &mode, ThemeSelectorOptions{Disabled: disabled}).Changed() {
-			n++
-		}
+	mode, n := ui.NewSignal(core.System), 0
+	disabled := ui.NewSignal(false)
+	tt := accountTester(t, 600, 220, func() {
+		ThemeSelector(mode).Disabled(disabled.Get).OnChange(func() { n++ })
 	})
 	if err := tt.Click("Dark"); err != nil {
 		t.Fatal(err)
 	}
-	if mode != core.Dark || n != 1 {
-		t.Fatalf("click: %v %d", mode, n)
+	if mode.Peek() != core.Dark || n != 1 {
+		t.Fatalf("click: %v %d", mode.Peek(), n)
 	}
 	tt.Key(0, ui.KeyLeft)
 	tt.Key(0, ui.KeySpace)
-	if mode != core.Light || n != 2 {
-		t.Fatalf("keys: %v %d", mode, n)
+	if mode.Peek() != core.Light || n != 2 {
+		t.Fatalf("keys: %v %d", mode.Peek(), n)
 	}
-	disabled = true
+	mode.Set(core.Dark)
+	tt.Frame()
+	if err := tt.Click("Dark"); err != nil {
+		t.Fatal(err)
+	}
+	if n != 2 {
+		t.Fatal("outside set not shown as chosen")
+	}
+	mode.Set(core.Light)
+	disabled.Set(true)
 	tt.Frame()
 	_ = tt.Click("System")
-	if mode != core.Light {
+	if mode.Peek() != core.Light {
 		t.Fatal("disabled selector changed")
 	}
 	defer func() {
@@ -40,13 +45,13 @@ func TestThemeSelectorPicksByPointerAndKeys(t *testing.T) {
 			t.Fatal("unknown mode accepted")
 		}
 	}()
-	bad := core.Mode(9)
-	accountTester(100, 100, func(c *ui.Context) { ThemeSelector(c, &bad, ThemeSelectorOptions{}) })
+	bad := ui.NewSignal(core.Mode(9))
+	accountTester(t, 100, 100, func() { ThemeSelector(bad) })
 }
 
 func TestThemeSelectorSnapshot(t *testing.T) {
-	snapshot(t, "theme_selector", 520, 170, func(c *ui.Context) {
-		m := ui.Local(c.Root(), "m", func() core.Mode { return core.Dark })
-		ui.Column(c).Padding(16).Children(func() { ThemeSelector(c, m, ThemeSelectorOptions{}) })
+	snapshot(t, "theme_selector", 520, 170, func() {
+		m := ui.NewSignal(core.Dark)
+		padded(func() { ThemeSelector(m) })
 	})
 }

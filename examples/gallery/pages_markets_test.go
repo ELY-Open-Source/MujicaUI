@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package main
 
 import (
@@ -7,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -19,9 +18,12 @@ func marketsDemo(t *testing.T, id string) (*ui.Tester, *[]string) {
 		t.Fatalf("missing page %s", id)
 	}
 	events := &[]string{}
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Scroll(c).Fill().Padding(24).Children(func() { marketsPages[i].Demo(c, func(s string) { *events = append(*events, s) }) })
+	tt := ui.NewTester(func() {
+		core.Use(nil, func() {
+			ui.ScrollView().Style(s.Grow(1), s.Padding(24)).Children(func() {
+				marketsPages[i].Demo(func(e string) { *events = append(*events, e) })
+			})
+		})
 	}, 1000, 800)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
 	tt.Frame()

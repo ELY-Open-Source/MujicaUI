@@ -9,9 +9,10 @@
 ```go
 names := []string{"Nave", "Choir", "Crypt"}
 matrix := [][]float64{{0, 5, 2}, {4, 0, 1}, {1, 2, 0}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	chart.ChordDiagram(c, names, matrix, chart.ChordDiagramOptions{Frame: chart.ChartFrame{Label: "Paths"}})
+view := func() {
+	core.Use(nil, func() {
+		chart.ChordDiagram(names, matrix, chart.ChordDiagramOptions{Frame: chart.ChartFrame{Label: "Paths"}})
+	})
 }
 ui.Render(view, 400, 300, 1)
 ```

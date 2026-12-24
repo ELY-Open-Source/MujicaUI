@@ -8,12 +8,13 @@
 
 ```go
 statuses := []project.WorkflowStatus{{ID: "todo", Name: "To do", Group: project.StatusUnstarted}, {ID: "done", Name: "Done", Group: project.StatusCompleted}}
-value := "todo"
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if project.StatusSelect(c, &value, statuses, project.StatusSelectOptions{}).Changed() {
-		log.Println("status", value)
-	}
+value := ui.NewSignal("todo")
+view := func() {
+	core.Use(nil, func() {
+		project.StatusSelect(value, statuses, project.StatusSelectOptions{}).OnChange(func() {
+			log.Println("status", value.Peek())
+		})
+	})
 }
 ui.Render(view, 1000, 700, 1)
 ```

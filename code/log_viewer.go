@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package code
 
 import (
@@ -7,6 +5,7 @@ import (
 	"log/slog"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -26,109 +25,86 @@ const (
 
 // LogLine is one entry of a LogViewer.
 type LogLine struct {
+	ID    string
 	Time  time.Time
 	Level LogLevel
 	Text  string
 }
 
-// LogViewerState is a LogViewer's filters, highlight and place.
-type LogViewerState struct {
-	// Hidden levels are filtered out.
-	Hidden [4]bool
-	// Query is highlighted in the shown lines.
-	Query string
-	// Follow keeps the newest line in view; it starts on.
-	Follow  bool
-	rows    ui.ListState
-	shown   []int
-	scanned int
-	hidden  [4]bool
-	started bool
-}
-
-// LogViewerOptions configure a LogViewer.
-type LogViewerOptions struct {
-	Disabled bool
-}
-
-// LogViewer shows filtered, highlighted log lines, virtualized.
-func LogViewer(c *ui.Context, lines []LogLine, s *LogViewerState, opts LogViewerOptions) core.ChoiceResult {
-	if s == nil {
+// LogViewer shows log lines without the hidden levels, with query highlighted, virtualized.
+func LogViewer[V ui.ListValue[LogLine]](lines V, hidden *ui.Signal[[4]bool], query *ui.Signal[string], follow *ui.Signal[bool]) ui.Element {
+	read := core.List[LogLine](lines)
+	if read == nil {
+		panic("mujica: LogViewer requires non-nil lines")
+	}
+	if hidden == nil || query == nil || follow == nil {
 		panic("mujica: LogViewer needs a state")
 	}
-	if !s.started {
-		s.started, s.Follow = true, true
-	}
-	var res core.ChoiceResult
-	res.Element = CodePanel(c).Disabled(opts.Disabled)
-	res.Element.Children(func() {
-		CodeHeader(c, func() {
+	id := func(l LogLine) string { return l.ID }
+	shown := ui.NewMemoFunc(func() []LogLine {
+		all, off := read(), hidden.Get()
+		core.Unique(all, id, "mujica: LogViewer")
+		out := make([]LogLine, 0, len(all))
+		for _, l := range all {
+			if l.Level < LogDebug || l.Level > LogError {
+				panic("mujica: LogLine level out of range")
+			}
+			if !off[l.Level] {
+				out = append(out, l)
+			}
+		}
+		return out
+	}, nil)
+	ui.Effect(func() { shown.Get() })
+	d := core.Density()
+	root := CodePanel()
+	return root.Children(func() {
+		CodeHeader(func() {
 			for lv := LogDebug; lv <= LogError; lv++ {
-				on := !s.Hidden[lv]
-				if input.Toggle(c, &on, LogViewerName(c, lv), input.ToggleOptions{Disabled: opts.Disabled}).Changed() {
-					s.Hidden[lv] = !on
-					res = core.NewChoiceResult(res.Element, true)
-					slog.Debug("mujica: log_viewer level", "level", lv, "shown", on)
-				}
+				on := ui.NewSignal(!hidden.Peek()[lv])
+				ui.Watch(func() bool { return !hidden.Get()[lv] }, func(now, _ bool) { on.Set(now) })
+				input.Toggle(on, LogViewerName(lv), input.ToggleOptions{}).OnChange(func() {
+					off := hidden.Peek()
+					off[lv] = !on.Peek()
+					hidden.Set(off)
+					root.SetChanged()
+					slog.Debug("mujica: log_viewer level", "level", lv, "shown", on.Peek())
+				})
 			}
-			input.SearchInput(c, &s.Query, input.SearchInputOptions{Disabled: opts.Disabled, Placeholder: core.Msg(c, "log_viewer.highlight")}).Element.Grow(1).MinWidth(0)
-			was := s.Follow
-			if input.Toggle(c, &s.Follow, core.Msg(c, "log_viewer.follow"), input.ToggleOptions{Disabled: opts.Disabled}).Changed() {
-				res = core.NewChoiceResult(res.Element, true)
-				slog.Debug("mujica: log_viewer follow", "on", s.Follow)
-				if s.Follow && !was {
-					s.rows.ScrollToEnd()
-				}
-			}
+			search, _ := input.SearchInput(query, input.SearchInputOptions{Placeholder: core.Msg("log_viewer.highlight")})
+			search.Style(s.Grow(1), s.MinWidth(0)).OnChange(func() { root.SetChanged() })
+			input.Toggle(follow, core.Msg("log_viewer.follow"), input.ToggleOptions{}).OnChange(func() {
+				root.SetChanged()
+				slog.Debug("mujica: log_viewer follow", "on", follow.Peek())
+			})
 		})
-		logViewerFilter(lines, s)
-		if len(s.shown) == 0 {
-			CodeCaption(c, core.Msg(c, "log_viewer.empty")).Padding(core.Density(c).Unit() * 4)
-			return
-		}
-		s.rows.FollowEnd = s.Follow
-		s.rows.Key = func(i int) any { return s.shown[i] }
-		s.rows.Label = func(i int) string { return lines[s.shown[i]].Text }
-		d := core.Density(c)
-		ui.List(c, &s.rows, len(s.shown), func(i int) {
-			logViewerRow(c, lines[s.shown[i]], s.Query)
-		}).Grow(1).MinHeight(d.ControlHeight()*3).Padding(d.Unit(), 0)
+		ui.Show(func() bool { return len(shown.Get()) == 0 }, func() {
+			CodeCaption(core.Msg("log_viewer.empty")).Style(s.Padding(d.Unit() * 4))
+		}, func() {
+			list := ui.List(shown, id, func(l LogLine, _ ui.ListRow) { logViewerRow(l, query) })
+			list.RowLabel(func(l LogLine) string { return l.Text }).Style(s.Grow(1), s.MinHeight(d.ControlHeight()*3), s.Padding(d.Unit(), 0))
+			codeFollow(list, follow, func() int { return len(shown.Get()) })
+		})
 	})
-	return res
 }
 
-// logViewerFilter extends or redoes the shown lines.
-func logViewerFilter(lines []LogLine, s *LogViewerState) {
-	if s.hidden != s.Hidden || s.scanned > len(lines) {
-		s.hidden, s.scanned, s.shown = s.Hidden, 0, s.shown[:0]
-	}
-	for i := s.scanned; i < len(lines); i++ {
-		lv := lines[i].Level
-		if lv < LogDebug || lv > LogError {
-			panic("mujica: LogLine level out of range")
-		}
-		if !s.Hidden[lv] {
-			s.shown = append(s.shown, i)
-		}
-	}
-	s.scanned = len(lines)
+// LogViewerName is the shown name of a level.
+func LogViewerName(lv LogLevel) string {
+	return core.Msg([...]string{"log_viewer.debug", "log_viewer.info", "log_viewer.warn", "log_viewer.error"}[lv])
 }
 
-func LogViewerName(c *ui.Context, lv LogLevel) string {
-	return core.Msg(c, [...]string{"log_viewer.debug", "log_viewer.info", "log_viewer.warn", "log_viewer.error"}[lv])
-}
-
-func logViewerRow(c *ui.Context, l LogLine, query string) {
-	k := core.Tokens(c)
-	d := core.Density(c)
-	col := [...]ui.Color{k.TextMuted, k.Info, k.Warning, k.Danger}[l.Level]
-	ui.Row(c).MinHeight(d.ControlHeight()).Padding(0, d.Unit()*3).Gap(d.Unit() * 3).AlignItems(ui.Center).Children(func() {
+func logViewerRow(l LogLine, query *ui.Signal[string]) {
+	k := core.Tokens()
+	d := core.Density()
+	col := [...]s.Color{k.TextMuted, k.Info, k.Warning, k.Danger}[l.Level]
+	ui.Row().Style(s.MinHeight(d.ControlHeight()), s.Padding(0, d.Unit()*3), s.Gap(d.Unit()*3), s.Align(s.Center)).Children(func() {
 		if !l.Time.IsZero() {
-			CodeMono(c, l.Time.Format("15:04:05.000")).TextColor(k.TextMuted).Shrink(0)
+			CodeMono(l.Time.Format("15:04:05.000")).Style(s.TextColor(k.TextMuted), s.NoShrink(true))
 		}
-		ui.Text(c, fmt.Sprintf("%-5s", LogViewerName(c, l.Level))).Font(theme.MonoFont).FontSize(core.FontSize(c, CodeSize)).
-			FontWeight(700).TextColor(col).SingleLine().Shrink(0)
-		ui.RichText(c, CodeMatchSpans(c, l.Text, query)...).Font(theme.MonoFont).FontSize(core.FontSize(c, CodeSize)).
-			SingleLine().Grow(1).MinWidth(0)
+		ui.Text(fmt.Sprintf("%-5s", LogViewerName(l.Level))).Style(s.Font(theme.MonoFont), s.FontSize(core.FontSize(CodeSize)),
+			s.FontWeight(700), s.TextColor(col), s.SingleLine(true), s.NoShrink(true))
+		ui.RichText(func() {
+			ui.Spans(func() []ui.Span { return CodeMatchSpans(l.Text, query.Get()) })
+		}).Style(s.Font(theme.MonoFont), s.FontSize(core.FontSize(CodeSize)), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 	})
 }

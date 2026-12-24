@@ -7,14 +7,15 @@
 ## 最小示例
 
 ```go
-var state finance.EconomicCalendarState
+countries := ui.NewSignalFunc([]string(nil), nil)
+minImportance, selected := ui.NewSignal(0), ui.NewSignal("")
 rows := []finance.EconomicEvent{{ID: "jobs", Country: "US", Title: "Payrolls", Time: time.Date(2026, 10, 5, 14, 30, 0, 0, time.UTC), Importance: 3, Forecast: "150K", Previous: "142K", Actual: "254K"}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := finance.EconomicCalendar(c, &state, rows, finance.EconomicCalendarOptions{})
-	if r.Changed() || r.Submitted() || r.SortChanged() || r.Retried() {
-		fmt.Println(state.Table.Selected())
-	}
+view := func() {
+	core.Use(nil, func() {
+		finance.EconomicCalendar(countries, minImportance, selected, rows, finance.EconomicCalendarOptions{}).OnChange(func() {
+			fmt.Println(selected.Peek())
+		})
+	})
 }
 ui.Render(view, 960, 440, 1)
 ```

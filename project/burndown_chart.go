@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package project
 
 import (
@@ -9,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/chart"
@@ -26,35 +25,36 @@ type BurndownChartOptions struct {
 	Total float64
 	// Format writes amounts; nil uses up to two decimals.
 	Format func(v float64) string
-	// Version changes when remaining work changes in place.
-	Version int
+}
+
+type burndownData struct {
+	values []float64
+	top    float64
 }
 
 // BurndownChart compares remaining work with the ideal line.
-func BurndownChart(c *ui.Context, remaining []float64, opts BurndownChartOptions) chart.ChartResult {
+func BurndownChart[V ui.ListValue[float64]](remaining V, opts BurndownChartOptions) ui.Element {
 	core.DatetimeCheckDate("BurndownChart Start", opts.Start)
 	core.DatetimeCheckDate("BurndownChart End", opts.End)
 	if opts.Start.IsZero() || opts.End.Compare(opts.Start) <= 0 || !(opts.Total > 0) || math.IsInf(opts.Total, 0) {
 		panic(fmt.Sprintf("mujica: BurndownChart needs Start < End and a positive Total, got %v..%v %v", opts.Start, opts.End, opts.Total))
 	}
+	read := core.List[float64](remaining)
+	projectRequire("BurndownChart", opts.Frame.Label, "remaining", read)
 	days := int((opts.End.Civil().Unix()-opts.Start.Civil().Unix())/86400) + 1
-	if len(remaining) > days {
-		panic(fmt.Sprintf("mujica: BurndownChart has %d values for %d days", len(remaining), days))
-	}
 	format := opts.Format
 	if format == nil {
 		format = func(v float64) string {
 			return strings.TrimRight(strings.TrimRight(strconv.FormatFloat(v, 'f', 2, 64), "0"), ".")
 		}
 	}
-	ch := chart.NewChart(c, opts.Frame)
-	summary := chart.ChartMemo(ch, "burndown-domain", struct {
-		data    string
-		total   float64
-		version int
-	}{chart.ChartID(remaining), opts.Total, opts.Version}, func() float64 {
+	data := ui.NewMemoFunc(func() burndownData {
+		values := read()
+		if len(values) > days {
+			panic(fmt.Sprintf("mujica: BurndownChart has %d values for %d days", len(values), days))
+		}
 		hi := opts.Total
-		for _, v := range remaining {
+		for _, v := range values {
 			if v < 0 || math.IsInf(v, 0) {
 				panic("mujica: BurndownChart amounts must be non-negative and finite or NaN")
 			}
@@ -62,118 +62,121 @@ func BurndownChart(c *ui.Context, remaining []float64, opts BurndownChartOptions
 				hi = max(hi, v)
 			}
 		}
-		return hi
-	})
-	cache := ui.Local(ch.Res.Element, "burndown-samples", func() burndownCache { return burndownCache{} })
-	k := core.Tokens(c)
-	pal := internal.Palette(k)
-	size := core.FontSize(c, theme.CaptionSize)
+		return burndownData{values: values, top: hi}
+	}, nil)
+	ui.Effect(func() { data.Get() })
+	ch := chart.NewChart(opts.Frame)
+	size := core.FontSize(theme.CaptionSize)
 	ideal := func(i int) float64 { return opts.Total * (1 - float64(i)/float64(days-1)) }
-	actual := func(i int) float64 {
-		if i < len(remaining) {
-			return remaining[i]
-		}
-		return math.NaN()
-	}
-	lo, top, step := internal.Nice(0, summary, 4)
-	ticks := internal.Ticks(lo, top, step)
-	keys := []chart.ChartLegendItem{{Name: core.Msg(c, "burndown_chart.actual"), Color: pal[0], Shape: 0}, {Name: core.Msg(c, "burndown_chart.ideal"), Color: pal[5], Shape: 1}}
-	geom := func(r ui.Rect) (ui.Rect, internal.Linear, internal.Linear) {
-		plot := chart.ChartInset(r, 48, 26)
-		return plot, internal.Linear{D0: 0, D1: float64(days - 1), R0: float64(plot.X), R1: float64(plot.X + plot.W)},
-			internal.Linear{D0: lo, D1: top, R0: float64(plot.Y + plot.H), R1: float64(plot.Y)}
-	}
-	n := days
-	if len(remaining) == 0 {
-		n = 0
-	}
-	spec := chart.ChartSpec{Marks: n, Legend: keys, Hidden: ch.Toggles(true)}
-	spec.Pick = func(r ui.Rect, x, y float32) int {
-		plot, xs, _ := geom(r)
-		if x < plot.X-8 || x > plot.X+plot.W+8 {
-			return -1
-		}
-		return max(0, min(days-1, int(math.Round(xs.Invert(x)))))
-	}
-	spec.Readout = func(i int) string {
-		day := opts.Start.AddDays(i)
-		parts := core.DatetimeMonthName(c, day.Month) + " " + strconv.Itoa(day.Day)
-		if v := actual(i); !math.IsNaN(v) && !ch.Hidden(keys[0].Name) {
-			parts += " · " + keys[0].Name + " " + format(v)
-		}
-		if !ch.Hidden(keys[1].Name) {
-			parts += " · " + keys[1].Name + " " + format(math.Round(ideal(i)*100)/100)
-		}
-		return parts
-	}
-	spec.Draw = func(p *ui.Painter, r ui.Rect, active int) {
-		plot, xs, ys := geom(r)
-		internal.AxisY(p, plot, ys, ticks, func(v float64) string { return internal.FormatTick(v, step) }, size, k)
-		var tx []float32
-		var tl []string
-		stride := max(1, int(math.Ceil(float64(days)/max(float64(plot.W)/70, 1))))
-		for i := 0; i < days; i += stride {
-			tx = append(tx, xs.Map(float64(i)))
-			tl = append(tl, strconv.Itoa(opts.Start.AddDays(i).Day))
-		}
-		internal.AxisX(p, plot, tx, tl, size, k)
-		pt := func(i int, v float64) (float32, float32) {
-			return internal.Snap(p, xs.Map(float64(i))), internal.Snap(p, ys.Map(v))
-		}
-		if !ch.Hidden(keys[1].Name) {
-			x0, y0 := pt(0, ideal(0))
-			x1, y1 := pt(days-1, 0)
-			burndownDashed(p, x0, y0, x1, y1, keys[1].Color)
-		}
-		if !ch.Hidden(keys[0].Name) {
-			var line ui.Path
-			open := false
-			width := max(1, int(plot.W*p.Scale()))
-			data := chart.ChartID(remaining)
-			if cache.data != data || cache.version != opts.Version || cache.days != days || cache.width != width {
-				cache.data, cache.version, cache.days, cache.width = data, opts.Version, days, width
-				cache.points = burndownSamples(remaining, days, width)
+	var cache burndownCache
+	return ch.Build(func() chart.ChartSpec {
+		pal := internal.Palette(core.Resolved())
+		keys := []chart.ChartLegendItem{{Name: core.Msg("burndown_chart.actual"), Color: pal[0], Shape: 0}, {Name: core.Msg("burndown_chart.ideal"), Color: pal[5], Shape: 1}}
+		v := data.Get()
+		remaining := v.values
+		actual := func(i int) float64 {
+			if i < len(remaining) {
+				return remaining[i]
 			}
-			lastRun := -1
-			for _, point := range cache.points {
-				x, y := pt(point.index, remaining[point.index])
-				if open && lastRun == point.run {
-					line.LineTo(x, y)
-				} else {
-					line.MoveTo(x, y)
-					open = true
+			return math.NaN()
+		}
+		lo, top, step := internal.Nice(0, v.top, 4)
+		ticks := internal.Ticks(lo, top, step)
+		geom := func(r ui.Rect) (ui.Rect, internal.Linear, internal.Linear) {
+			plot := chart.ChartInset(r, 48, 26)
+			return plot, internal.Linear{D0: 0, D1: float64(days - 1), R0: float64(plot.X), R1: float64(plot.X + plot.W)},
+				internal.Linear{D0: lo, D1: top, R0: float64(plot.Y + plot.H), R1: float64(plot.Y)}
+		}
+		n := days
+		if len(remaining) == 0 {
+			n = 0
+		}
+		spec := chart.ChartSpec{Marks: n, Legend: keys, Hidden: ch.Toggles(true)}
+		spec.Pick = func(r ui.Rect, x, y float32) int {
+			plot, xs, _ := geom(r)
+			if x < plot.X-8 || x > plot.X+plot.W+8 {
+				return -1
+			}
+			return max(0, min(days-1, int(math.Round(xs.Invert(x)))))
+		}
+		spec.Readout = func(i int) string {
+			day := opts.Start.AddDays(i)
+			parts := core.DatetimeMonthName(day.Month) + " " + strconv.Itoa(day.Day)
+			if v := actual(i); !math.IsNaN(v) && !ch.Hidden(keys[0].Name) {
+				parts += " · " + keys[0].Name + " " + format(v)
+			}
+			if !ch.Hidden(keys[1].Name) {
+				parts += " · " + keys[1].Name + " " + format(math.Round(ideal(i)*100)/100)
+			}
+			return parts
+		}
+		spec.Draw = func(p *ui.Painter, r ui.Rect, active int) {
+			k := core.Resolved()
+			plot, xs, ys := geom(r)
+			internal.AxisY(p, plot, ys, ticks, func(v float64) string { return internal.FormatTick(v, step) }, size, k)
+			var tx []float32
+			var tl []string
+			stride := max(1, int(math.Ceil(float64(days)/max(float64(plot.W)/70, 1))))
+			for i := 0; i < days; i += stride {
+				tx = append(tx, xs.Map(float64(i)))
+				tl = append(tl, strconv.Itoa(opts.Start.AddDays(i).Day))
+			}
+			internal.AxisX(p, plot, tx, tl, size, k)
+			pt := func(i int, v float64) (float32, float32) {
+				return projectSnap(p, xs.Map(float64(i))), projectSnap(p, ys.Map(v))
+			}
+			if !ch.Hidden(keys[1].Name) {
+				x0, y0 := pt(0, ideal(0))
+				x1, y1 := pt(days-1, 0)
+				burndownDashed(p, x0, y0, x1, y1, keys[1].Color)
+			}
+			if !ch.Hidden(keys[0].Name) {
+				var line ui.Path
+				open := false
+				width := max(1, int(plot.W*p.Scale()))
+				if id := chart.ChartID(remaining); cache.data != id || cache.width != width {
+					cache = burndownCache{data: id, width: width, points: burndownSamples(remaining, days, width)}
 				}
-				lastRun = point.run
-				internal.Marker(p, 0, x, y, 7, keys[0].Color)
+				lastRun := -1
+				for _, point := range cache.points {
+					x, y := pt(point.index, remaining[point.index])
+					if open && lastRun == point.run {
+						line.LineTo(x, y)
+					} else {
+						line.MoveTo(x, y)
+						open = true
+					}
+					lastRun = point.run
+					internal.Marker(p, 0, x, y, 7, keys[0].Color)
+				}
+				p.StrokePath(&line, 2, keys[0].Color)
 			}
-			p.StrokePath(&line, 2, keys[0].Color)
+			if active >= 0 {
+				ax, _ := pt(active, 0)
+				p.Line(ax, plot.Y, ax, plot.Y+plot.H, 1, k.TextMuted)
+			}
 		}
-		if active >= 0 {
-			ax, _ := pt(active, 0)
-			p.Line(ax, plot.Y, ax, plot.Y+plot.H, 1, k.TextMuted)
-		}
-	}
-	res, _ := ch.Build(spec)
-	return res
+		return spec
+	})
 }
 
 // burndownDashed draws the ideal line with a distinct pattern.
-func burndownDashed(p *ui.Painter, x0, y0, x1, y1 float32, col ui.Color) {
+func burndownDashed(p *ui.Painter, x0, y0, x1, y1 float32, col s.Color) {
 	l := float32(math.Hypot(float64(x1-x0), float64(y1-y0)))
 	var path ui.Path
 	for t := float32(0); t < l; t += 10 {
 		e := min(t+6, l)
-		path.MoveTo(internal.Snap(p, x0+(x1-x0)*t/l), internal.Snap(p, y0+(y1-y0)*t/l))
-		path.LineTo(internal.Snap(p, x0+(x1-x0)*e/l), internal.Snap(p, y0+(y1-y0)*e/l))
+		path.MoveTo(projectSnap(p, x0+(x1-x0)*t/l), projectSnap(p, y0+(y1-y0)*t/l))
+		path.LineTo(projectSnap(p, x0+(x1-x0)*e/l), projectSnap(p, y0+(y1-y0)*e/l))
 	}
 	p.StrokePath(&path, 1.5, col)
 }
 
 type burndownPoint struct{ index, run int }
 type burndownCache struct {
-	data                 string
-	version, days, width int
-	points               []burndownPoint
+	data   string
+	width  int
+	points []burndownPoint
 }
 
 // burndownSamples keeps four finite points per device pixel.

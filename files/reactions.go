@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package files
 
 import (
@@ -7,11 +5,11 @@ import (
 	"log/slog"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/icons"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/overlay"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
@@ -29,91 +27,112 @@ type Reaction struct {
 // ReactionsOptions configure Reactions.
 type ReactionsOptions struct {
 	// Choices are the emoji the add picker offers; required.
-	Choices  []string
-	Disabled bool
+	Choices []string
 }
 
-// ReactionsResult exposes reactions and requested changes.
-type ReactionsResult struct {
-	Element ui.Element
-	// Toggled identifies a reaction; Added identifies a picker choice.
-	Toggled, Added string
-}
-
-// Reactions displays counts, toggles and an add picker.
-func Reactions(c *ui.Context, reactions []Reaction, opts ReactionsOptions) ReactionsResult {
+// Reactions displays counts, toggles and an add picker; onToggle gets a reaction's emoji, onAdd a picked one.
+func Reactions[V ui.ListValue[Reaction]](reactions V, onToggle, onAdd func(emoji string), opts ReactionsOptions) ui.Element {
 	if len(opts.Choices) == 0 {
 		panic("mujica: Reactions needs Choices")
 	}
-	u := core.Density(c).Unit()
-	var res ReactionsResult
-	res.Element = ui.Row(c).Wrap().Gap(u * 2).AlignItems(ui.Center).Role(ui.RoleGroup).Label(core.Msg(c, "reactions.label")).Disabled(opts.Disabled)
-	disabled := res.Element.IsDisabled()
-	open := ui.Local(res.Element, "reactions.open", func() bool { return false })
-	*open = *open && !disabled
-	res.Element.Children(func() {
-		for _, r := range reactions {
+	read := core.List[Reaction](reactions)
+	if read == nil {
+		panic("mujica: Reactions requires non-nil reactions")
+	}
+	if onToggle == nil {
+		panic("mujica: Reactions requires non-nil onToggle")
+	}
+	if onAdd == nil {
+		panic("mujica: Reactions requires non-nil onAdd")
+	}
+	shown := ui.NewMemoFunc(func() []Reaction {
+		all := read()
+		for _, r := range all {
 			if r.Count < 1 || r.Emoji == "" {
 				panic("mujica: Reaction needs an Emoji and a positive Count")
 			}
-			if reactionChip(c, r).Clicked() && !disabled {
-				res.Toggled = r.Emoji
+		}
+		core.Unique(all, reactionKey, "mujica: Reactions")
+		return all
+	}, nil)
+	ui.Effect(func() { shown.Get() })
+	u := core.Density().Unit()
+	open := ui.NewSignal(false)
+	root := ui.Row().Style(s.Wrap(true), s.Gap(u*2), s.Align(s.Center)).Role(ui.RoleGroup).Label(core.Msg("reactions.label"))
+	return root.Children(func() {
+		emojis := func() []string {
+			var out []string
+			for _, r := range shown.Get() {
+				out = append(out, r.Emoji)
 			}
+			return out
 		}
-		add := core.IconAction(c, icons.Must("plus"), core.Msg(c, "reactions.add"))
-		if add.Clicked() && !disabled {
-			*open = !*open
-		}
-		overlay.Popover(c, add, open, overlay.PopoverOptions{Label: core.Msg(c, "reactions.pick")}, func() {
-			ui.Grid(c).Columns(min(len(opts.Choices), 6)).Gap(u).FocusGroup(ui.Horizontal).Children(func() {
-				for _, e := range opts.Choices {
-					b := ui.ButtonBase(c.Key(e)).Size(36, 36).Radius(theme.ControlRadius).Label(e)
-					internal.Ring(b, core.Tokens(c).Focus, theme.ControlRadius)
-					if b.Hovered() {
-						b.Background(core.Tokens(c).SurfaceHover)
-					}
-					b.Children(func() { ui.Text(c, e).FontSize(core.FontSize(c, 20)) })
-					if b.Clicked() && !disabled {
-						res.Added, *open = e, false
+		ui.For(emojis, func(e string) string { return e }, func(e string) {
+			var last Reaction
+			reactionChip(e, func() Reaction {
+				// A chip on its way out keeps what it showed.
+				for _, r := range shown.Get() {
+					if r.Emoji == e {
+						last = r
 					}
 				}
+				return last
+			}, func() {
+				slog.Debug("mujica: reactions change", "toggled", true, "added", false)
+				onToggle(e)
+			})
+		})
+		add := core.IconAction(icons.Must("plus"), core.Msg("reactions.add"), func() { open.Set(!open.Peek()) })
+		core.CloseBlocked(add, open, nil, func() {
+			overlay.Popover(add, open, overlay.PopoverOptions{Label: core.Msg("reactions.pick")}, func() {
+				ui.Box().Style(s.Columns(s.Repeat(min(len(opts.Choices), 6), s.Fr(1))), s.Gap(u)).FocusGroup(ui.Horizontal).Children(func() {
+					for _, e := range opts.Choices {
+						k := core.Tokens()
+						b := ui.ButtonBase().Style(s.Size(36, 36), s.Radius(theme.ControlRadius), s.Hover(s.Background(k.SurfaceHover))).Label(e)
+						b.OnClick(func() {
+							open.Set(false)
+							slog.Debug("mujica: reactions change", "toggled", false, "added", true)
+							onAdd(e)
+						}).Children(func() { ui.Text(e).Style(s.FontSize(core.FontSize(20))) })
+					}
+				})
 			})
 		})
 	})
-	if res.Toggled != "" || res.Added != "" {
-		slog.Debug("mujica: reactions change", "toggled", res.Toggled != "", "added", res.Added != "")
-	}
-	return res
 }
 
+func reactionKey(r Reaction) string { return r.Emoji }
+
 // reactionChip frames and marks the current user's reaction.
-func reactionChip(c *ui.Context, r Reaction) ui.Element {
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	label := fmt.Sprintf(core.Msg(c, "reactions.count"), r.Emoji, r.Count)
-	if r.Mine {
-		label += ", " + core.Msg(c, "reactions.mine")
-	}
-	b := ui.ButtonBase(c.Key(r.Emoji)).MinHeight(theme.MinHitSize).MinWidth(theme.MinHitSize).Padding(0, u*2).Gap(u).
-		Radius(theme.MinHitSize / 2).Role(ui.RoleToggleButton).Selected(r.Mine).Label(label).Transition(core.ColorFade)
-	if len(r.People) > 0 {
-		b.Tooltip(strings.Join(r.People, ", "))
-	}
-	internal.Ring(b, k.Focus, theme.MinHitSize/2)
-	bg, border := k.Surface, k.Border
-	if r.Mine {
-		bg, border = k.Selection, k.AccentText
-	}
-	if b.Hovered() && !r.Mine {
-		bg = k.SurfaceHover
-	}
-	b.Background(bg).Border(theme.BorderWidth, border)
-	return b.Children(func() {
-		ui.Text(c, r.Emoji)
-		fg := k.TextMuted
+func reactionChip(emoji string, read func() Reaction, toggle func()) {
+	k := core.Tokens()
+	u := core.Density().Unit()
+	count, mine := core.Msg("reactions.count"), core.Msg("reactions.mine")
+	own := func() bool { return read().Mine }
+	b := ui.ButtonBase().Style(s.MinHeight(theme.MinHitSize), s.MinWidth(theme.MinHitSize), s.Padding(0, u*2), s.Gap(u),
+		s.Radius(theme.MinHitSize/2), s.BorderWidth(theme.BorderWidth), core.ColorFade,
+		s.Dynamic(func() s.Attr {
+			if own() {
+				return s.Of(s.Background(k.Selection), s.BorderColor(k.AccentText), s.Checked(s.Background(k.Selection), s.TextColor(s.Palette.Text)))
+			}
+			return s.Of(s.Background(k.Surface), s.BorderColor(k.Border), s.Hover(s.Background(k.SurfaceHover)))
+		})).
+		Role(ui.RoleToggleButton).Selected(own).OnClick(toggle).Label(func() string {
+		r := read()
+		label := fmt.Sprintf(count, r.Emoji, r.Count)
 		if r.Mine {
-			fg = k.AccentText
+			label += ", " + mine
 		}
-		ui.Text(c, fmt.Sprint(r.Count)).FontFeatures("tnum").FontWeight(600).TextColor(fg)
+		return label
+	})
+	b.Tooltip(func() string { return strings.Join(read().People, ", ") })
+	b.Children(func() {
+		ui.Text(emoji)
+		ui.Text(func() string { return fmt.Sprint(read().Count) }).Style(s.FontFeatures("tnum"), s.FontWeight(600), s.Dynamic(func() s.Attr {
+			if own() {
+				return s.TextColor(k.AccentText)
+			}
+			return s.TextColor(k.TextMuted)
+		}))
 	})
 }

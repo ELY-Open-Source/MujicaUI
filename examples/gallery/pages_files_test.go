@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package main
 
 import (
@@ -7,9 +5,11 @@ import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
+	"github.com/ELY-Open-Source/MujicaUI/internal/snaptest"
 )
 
 func filesDemoTester(t *testing.T, id string, mode core.Mode) (*ui.Tester, *[]string) {
@@ -17,10 +17,14 @@ func filesDemoTester(t *testing.T, id string, mode core.Mode) (*ui.Tester, *[]st
 	for _, p := range filesPages {
 		if p.ID == id {
 			events := &[]string{}
-			tt := ui.NewTester(func(c *ui.Context) {
-				core.Use(c, core.Settings{Mode: mode})
-				ui.Scroll(c).Fill().Padding(24).Gap(12).Children(func() { p.Demo(c, func(s string) { *events = append(*events, s) }) })
+			tt := ui.NewTester(func() {
+				core.Use(func() core.Settings { return core.Settings{Mode: mode} }, func() {
+					ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(24), s.Gap(12)).Children(func() {
+						p.Demo(func(s string) { *events = append(*events, s) })
+					})
+				})
 			}, 900, 800)
+			t.Cleanup(func() { snaptest.Clean(t, tt) })
 			tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
 			tt.Frame()
 			return tt, events
@@ -61,9 +65,11 @@ func TestFilesGalleryActions(t *testing.T) {
 		{"399", "Last sync time", "Last sync time = false"},
 		{"400", "Selection", "Selection = false"},
 	}
+	ran := 0
 	for _, tc := range cases {
 		for _, mode := range []core.Mode{core.Light, core.Dark} {
 			t.Run(fmt.Sprintf("%s-%s", tc.id, mode), func(t *testing.T) {
+				ran++
 				tt, events := filesDemoTester(t, tc.id, mode)
 				if err := tt.Click(tc.action); err != nil {
 					t.Fatal(err)
@@ -88,6 +94,9 @@ func TestFilesGalleryActions(t *testing.T) {
 			})
 		}
 	}
+	if ran == 0 {
+		t.Fatal("no case ran")
+	}
 }
 
 func TestFilesGalleryStorageParameter(t *testing.T) {
@@ -109,9 +118,11 @@ func TestFilesGalleryGridRange(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if err := tt.ClickWith(ui.Shift, "crest.png"); err != nil {
+	tt.HoldModifiers(ui.Shift)
+	if err := tt.Click("crest.png"); err != nil {
 		t.Fatal(err)
 	}
+	tt.HoldModifiers(0)
 	last := (*events)[len(*events)-1]
 	if strings.Contains(last, "/court/chronicles") || !strings.Contains(last, "/court/notes.md") || !strings.Contains(last, "/court/decrees/crest.png") {
 		t.Fatalf("range selection event %q", last)

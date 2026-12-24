@@ -7,9 +7,10 @@
 ## 最小示例
 
 ```go
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	files.FileIcon(c, "seal.go", files.FileIconOptions{Size: 32})
+view := func() {
+	core.Use(nil, func() {
+		files.FileIcon("seal.go", files.FileIconOptions{Size: 32})
+	})
 }
 ui.Render(view, 100, 80, 1)
 ```

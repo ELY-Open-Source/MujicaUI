@@ -1,12 +1,12 @@
-//go:build mujica_old
-
 package finance
 
 import (
 	"fmt"
 	"log/slog"
 	"math"
+	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -23,35 +23,23 @@ type DepthLadderOptions struct {
 	// Decimals of prices and sizes; zero means 2 and 0.
 	Decimals, SizeDecimals int
 	// Rows shown; zero means 15.
-	Rows     int
-	Disabled bool
+	Rows int
+	// OnOrder runs with the clicked cell's price and side.
+	OnOrder func(price float64, side OrderSide)
 }
 
-// DepthLadderState is the ladder's scroll from last price, in ticks.
-type DepthLadderState struct {
-	Offset int
-	cache  depthLadderCache
-}
+type depthIndex struct{ bids, asks map[int64]float64 }
 
-type depthLadderCache struct {
-	key        bookKey
-	bids, asks map[int64]float64
-}
-
-// DepthLadderResult is a built DepthLadder and its clicked cell.
-type DepthLadderResult struct {
-	Element ui.Element
-	price   float64
-	side    OrderSide
-}
-
-// Clicked returns the clicked cell's price and side.
-func (r DepthLadderResult) Clicked() (price float64, side OrderSide, ok bool) {
-	return r.price, r.side, r.side != 0
-}
-
-// DepthLadder is a price ladder around last; cell clicks order.
-func DepthLadder(c *ui.Context, s *DepthLadderState, last float64, book OrderBookData, opts DepthLadderOptions) DepthLadderResult {
+// DepthLadder is a price ladder around last; offset is its scroll from last, in ticks.
+func DepthLadder[L ui.FloatValue](offset *ui.Signal[int], last L, book func() OrderBookData, opts DepthLadderOptions) ui.Element {
+	switch {
+	case offset == nil:
+		panic("mujica: DepthLadder requires non-nil offset")
+	case core.IsNil(last):
+		panic("mujica: DepthLadder requires non-nil last")
+	case book == nil:
+		panic("mujica: DepthLadder requires non-nil book")
+	}
 	dec := core.PriceDecimals("DepthLadder", opts.Decimals)
 	if opts.SizeDecimals < 0 || opts.Rows < 0 {
 		panic("mujica: DepthLadder SizeDecimals and Rows cannot be negative")
@@ -65,119 +53,146 @@ func DepthLadder(c *ui.Context, s *DepthLadderState, last float64, book OrderBoo
 	if rows == 0 {
 		rows = 15
 	}
-	depthLadderRefresh(s, book, scale, tick)
-	center := int64(math.Round(last*scale/float64(tick))) * tick
-	k := core.Tokens(c)
-	d := core.Density(c)
-	var r DepthLadderResult
-	r.Element = ui.Column(c).Gap(d.Unit()).Disabled(opts.Disabled).Role(ui.RoleTable).Label(core.Msg(c, "depth_ladder.label"))
-	disabled := r.Element.IsDisabled()
+	// The index is rebuilt only as the book changes.
+	index := ui.NewMemoFunc(func() depthIndex {
+		b := book()
+		by := func(ls []BookLevel) map[int64]float64 {
+			m := make(map[int64]float64, len(ls))
+			for _, l := range ls {
+				m[int64(math.Round(l.Price*scale/float64(tick)))*tick] += l.Size
+			}
+			return m
+		}
+		return depthIndex{by(b.Bids), by(b.Asks)}
+	}, nil)
+	price := core.Num(last)
+	center := ui.NewMemo(func() int64 { return int64(math.Round(price()*scale/float64(tick))) * tick })
+	ticks := ui.NewMemoFunc(func() []int64 {
+		top := center.Get() + int64(offset.Get()+rows/2)*tick
+		out := make([]int64, rows)
+		for i := range out {
+			out[i] = top - int64(i)*tick
+		}
+		return out
+	}, slices.Equal[[]int64])
+	k := core.Tokens()
+	d := core.Density()
+	root := ui.Column().Style(s.Gap(d.Unit())).Role(ui.RoleTable).Label(core.Msg("depth_ladder.label"))
 	move := func(by int) {
-		if !disabled && by != 0 {
-			s.Offset += by
-			slog.Debug("mujica: depth_ladder scrolled", "offset", s.Offset)
+		if by != 0 {
+			offset.Set(offset.Peek() + by)
+			root.SetChanged()
+			slog.Debug("mujica: depth_ladder scrolled", "offset", offset.Peek())
 		}
 	}
-	if r.Element.Shortcut(0, ui.KeyPageUp) {
-		move(rows / 2)
-	}
-	if r.Element.Shortcut(0, ui.KeyPageDown) {
-		move(-rows / 2)
-	}
-	r.Element.Children(func() {
-		ui.Row(c).Gap(d.Unit() * 2).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, core.Msg(c, "depth_ladder.bid")).TextColor(k.TextMuted).FontSize(core.FontSize(c, theme.CaptionSize)).Grow(1).Basis(0).TextAlign(ui.End)
-			ui.Text(c, core.Msg(c, "depth_ladder.price")).TextColor(k.TextMuted).FontSize(core.FontSize(c, theme.CaptionSize)).Grow(1).Basis(0).TextAlign(ui.Center)
-			ui.Text(c, core.Msg(c, "depth_ladder.ask")).TextColor(k.TextMuted).FontSize(core.FontSize(c, theme.CaptionSize)).Grow(1).Basis(0)
+	root.OnKey(func(ev ui.KeyEvent) bool {
+		if ev.Mods != 0 {
+			return false
+		}
+		switch ev.Key {
+		case ui.KeyPageUp:
+			move(rows / 2)
+		case ui.KeyPageDown:
+			move(-rows / 2)
+		default:
+			return false
+		}
+		return true
+	})
+	return root.Children(func() {
+		caption := s.Of(s.TextColor(k.TextMuted), s.FontSize(core.FontSize(theme.CaptionSize)), s.Grow(1), s.Basis(0))
+		ui.Row().Style(s.Gap(d.Unit()*2), s.Align(s.Center)).Children(func() {
+			ui.Text(core.Msg("depth_ladder.bid")).Style(caption, s.TextAlign(s.End))
+			ui.Text(core.Msg("depth_ladder.price")).Style(caption, s.TextAlign(s.Center))
+			ui.Text(core.Msg("depth_ladder.ask")).Style(caption)
 		})
-		grid := ui.Column(c).FocusGroup(ui.Vertical | ui.Horizontal)
-		grid.HandleInput(func(ev ui.InputEvent) bool {
-			if ev.Kind != ui.InputScroll || disabled || ev.DY == 0 {
+		grid := ui.Column().FocusGroup(ui.Vertical | ui.Horizontal)
+		grid.OnScroll(func(ev ui.ScrollEvent) bool {
+			if ev.DY == 0 {
 				return false
 			}
 			move(int(math.Copysign(1, float64(-ev.DY))))
 			return true
 		})
 		grid.Children(func() {
-			top := center + int64(s.Offset+rows/2)*tick
-			for i := range rows {
-				t := top - int64(i)*tick
-				depthLadderRow(c, &r, s, t, t == center, scale, dec, opts.SizeDecimals)
-			}
+			ui.For(ticks, func(t int64) int64 { return t }, func(t int64) {
+				depthLadderRow(t, func() bool { return t == center.Get() }, index, scale, dec, opts)
+			})
 		})
-		if s.Offset != 0 {
-			if input.Button(c, core.Msg(c, "depth_ladder.recenter"), input.ButtonOptions{Variant: input.Ghost, Icon: icons.Must("refresh-cw"), Disabled: disabled}).Clicked() {
-				s.Offset = 0
-			}
-		}
+		ui.Show(func() bool { return offset.Get() != 0 }, func() {
+			input.Button(core.Msg("depth_ladder.recenter"), func() {
+				offset.Set(0)
+				root.SetChanged()
+			}, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Ghost },
+				Icon: func() *ui.SVG { return icons.Must("refresh-cw") }})
+		})
 	})
-	return r
 }
 
 // depthLadderRow is a buy cell, the price, a sell cell.
-func depthLadderRow(c *ui.Context, r *DepthLadderResult, s *DepthLadderState, t int64, current bool, scale float64, dec, sizeDec int) {
-	k := core.Tokens(c)
-	d := core.Density(c)
+func depthLadderRow(t int64, current func() bool, index *ui.Memo[depthIndex], scale float64, dec int, opts DepthLadderOptions) {
+	k := core.Tokens()
+	d := core.Density()
 	price := float64(t) / scale
 	text := data.StatisticFormat(price, dec)
-	ui.Row(c.Key(t)).MinHeight(d.ControlHeight()).AlignItems(ui.Stretch).BorderWidth(0, 0, theme.BorderWidth, 0).BorderColor(k.Border).Children(func() {
-		cell := func(side OrderSide, size float64) {
-			label := fmt.Sprintf(core.Msg(c, fmt.Sprintf("depth_ladder.order%d", side)), text)
-			b := ui.ButtonBase(c).Grow(1).Basis(0).Padding(0, d.Unit()*2).Label(label)
+	ui.Row().Style(s.MinHeight(d.ControlHeight()), s.Align(s.Stretch), s.BorderWidth(0, 0, theme.BorderWidth, 0), s.BorderColor(k.Border)).Children(func() {
+		cell := func(side OrderSide, size func() float64) {
+			label := fmt.Sprintf(core.Msg(fmt.Sprintf("depth_ladder.order%d", side)), text)
+			justify := s.Start
 			if side == SideBuy {
-				b.Justify(ui.End)
-			} else {
-				b.Justify(ui.Start)
+				justify = s.End
 			}
-			internal.Ring(b, k.Focus, 0)
-			if b.Hovered() {
-				b.Background(core.TrendColor(c, side.sign()).Alpha(0.14))
-			}
-			b.Children(func() {
-				if size > 0 {
-					ui.Text(c, data.StatisticFormat(size, sizeDec)).TextColor(core.TrendColor(c, side.sign())).FontFeatures("tnum").FontWeight(600).SingleLine()
+			col := core.TrendColor(side.sign())
+			b := ui.ButtonBase().Style(s.Grow(1), s.Basis(0), s.Padding(0, d.Unit()*2), s.Justify(justify),
+				s.Hover(s.Background(col.Alpha(0.14)))).Label(label).OnClick(func() {
+				slog.Debug("mujica: depth_ladder order", "side", side)
+				if opts.OnOrder != nil {
+					opts.OnOrder(price, side)
 				}
 			})
-			if b.Clicked() && !b.IsDisabled() {
-				r.price, r.side = price, side
-				slog.Debug("mujica: depth_ladder order", "side", side)
-			}
-		}
-		cell(SideBuy, s.cache.bids[t])
-		mid := ui.Row(c).Grow(1).Basis(0).Justify(ui.Center).AlignItems(ui.Center).Gap(d.Unit()).Background(k.Background)
-		if current {
-			mid.Background(k.Selection).Label(core.Msg(c, "depth_ladder.last") + " " + text)
-			mid.DrawOver(func(p *ui.Painter, rect ui.Rect) {
-				internal.Frame(p, rect, 2, 4, k.AccentText)
+			b.Children(func() {
+				ui.Show(func() bool { return size() > 0 }, func() {
+					ui.Text(func() string { return data.StatisticFormat(size(), opts.SizeDecimals) }).
+						Style(s.TextColor(col), s.FontFeatures("tnum"), s.FontWeight(600), s.SingleLine(true))
+				})
 			})
 		}
-		mid.Children(func() {
-			if current {
-				ui.Box(c).Size(8, 8).Draw(func(p *ui.Painter, rect ui.Rect) {
-					p.FillPath(internal.Diamond(rect.X+4, rect.Y+4, 8), k.AccentText)
-				})
+		cell(SideBuy, func() float64 { return index.Get().bids[t] })
+		mid := ui.Row().Style(s.Grow(1), s.Basis(0), s.Justify(s.Center), s.Align(s.Center), s.Gap(d.Unit()),
+			s.Background(func() s.Color {
+				if current() {
+					return k.Selection
+				}
+				return k.Background
+			}))
+		mid.Label(func() string {
+			if current() {
+				return core.Msg("depth_ladder.last") + " " + text
 			}
-			t := ui.Text(c, text).FontFeatures("tnum").SingleLine()
-			if current {
-				t.FontWeight(700)
+			return ""
+		})
+		mid.DrawOver(func(p *ui.Painter, r ui.Rect) {
+			if ui.Untrack(current) {
+				internal.Frame(p, r, 2, 4, k.AccentText)
 			}
 		})
-		cell(SideSell, s.cache.asks[t])
+		ui.Effect(func() {
+			current()
+			mid.Repaint()
+		})
+		mid.Children(func() {
+			ui.Show(current, func() {
+				ui.Box().Style(s.Size(8, 8)).Draw(func(p *ui.Painter, r ui.Rect) {
+					p.FillPath(internal.Diamond(r.X+4, r.Y+4, 8), k.AccentText)
+				})
+			})
+			ui.Text(text).Style(s.FontFeatures("tnum"), s.SingleLine(true), s.FontWeight(func() s.Weight {
+				if current() {
+					return 700
+				}
+				return 400
+			}))
+		})
+		cell(SideSell, func() float64 { return index.Get().asks[t] })
 	})
-}
-
-// depthLadderRefresh indexes sizes by tick when the book changed.
-func depthLadderRefresh(s *DepthLadderState, book OrderBookData, scale float64, tick int64) {
-	key := bookKeyOf(book, float64(tick)/scale)
-	if s.cache.bids != nil && s.cache.key == key {
-		return
-	}
-	index := func(ls []BookLevel) map[int64]float64 {
-		m := make(map[int64]float64, len(ls))
-		for _, l := range ls {
-			m[int64(math.Round(l.Price*scale/float64(tick)))*tick] += l.Size
-		}
-		return m
-	}
-	s.cache = depthLadderCache{key: key, bids: index(book.Bids), asks: index(book.Asks)}
 }

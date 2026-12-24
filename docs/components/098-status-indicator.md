@@ -7,8 +7,10 @@
 ## 最小示例
 
 ```go
-feedback.StatusIndicator(c, feedback.StatusSuccess, feedback.StatusIndicatorOptions{Label: "API online"})
-feedback.StatusIndicator(c, feedback.StatusOffline, feedback.StatusIndicatorOptions{})
+ui.Row().Style(s.Gap(16)).Children(func() {
+	feedback.StatusIndicator(func() feedback.Status { return feedback.StatusSuccess }, feedback.StatusIndicatorOptions{Label: func() string { return "API online" }})
+	feedback.StatusIndicator(func() feedback.Status { return feedback.StatusOffline }, feedback.StatusIndicatorOptions{})
+})
 ```
 
 签名：`func StatusIndicator(c *ui.Context, status Status, opts StatusIndicatorOptions) ui.Element`

@@ -10,14 +10,12 @@
 
 ```go
 var state account.LoginFormState
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	account.LoginForm(c, &state, account.LoginFormOptions{OnSubmit: func(account, password string, remember bool) {
+render(func() {
+	account.LoginForm(&state, func(account, password string, remember bool) {
 		// Submit credentials through the caller-provided auth service.
 		state.EndSubmit("")
-	}})
-}
-ui.Render(view, 400, 300, 1)
+	}, account.LoginFormOptions{})
+})
 ```
 
 ## 参数

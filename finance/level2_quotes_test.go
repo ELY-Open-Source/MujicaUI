@@ -1,14 +1,11 @@
-//go:build mujica_old
-
 package finance
 
 import (
-	"bytes"
 	"testing"
+	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 func level2Sample() Level2Data {
@@ -19,8 +16,8 @@ func level2Sample() Level2Data {
 }
 
 func TestLevel2QuotesLevels(t *testing.T) {
-	tt := tradingTester(core.GreenUp, 600, 300, func(c *ui.Context) {
-		ui.Box(c).Width(560).Children(func() { Level2Quotes(c, level2Sample(), Level2QuotesOptions{Levels: 3}) })
+	tt := chatTester(t, 600, 300, func() {
+		ui.Box().Style(s.Width(560)).Children(func() { Level2Quotes(level2Sample, Level2QuotesOptions{Levels: 3}) })
 	})
 	for _, name := range []string{"B1 100.00 500 12 orders", "S2 100.02 900 21 orders"} {
 		if _, ok := tt.Find(name); !ok {
@@ -32,36 +29,51 @@ func TestLevel2QuotesLevels(t *testing.T) {
 	}
 }
 
-// A changed level marks its size move and flashes.
-func TestLevel2QuotesHighlightsChangedLevel(t *testing.T) {
-	data := level2Sample()
-	var marks *map[string]*level2Mark
-	tt := tradingTester(core.GreenUp, 600, 300, func(c *ui.Context) {
-		e := Level2Quotes(c, data, Level2QuotesOptions{Levels: 2})
-		marks = ui.Local(e, "marks", func() map[string]*level2Mark { return nil })
-	})
-	before := bytes.Clone(tt.Image().Pix)
-	data.Bids = []L2Level{{100.00, 650, 13}, {99.99, 300, 4}}
-	tt.Frame()
-	m := (*marks)["1 0"]
+func TestLevel2MarkMoves(t *testing.T) {
+	now := time.Unix(10, 0)
+	var m, still level2Mark
+	m.see(L2Level{100, 500, 12}, now)
+	still.see(L2Level{99.99, 300, 4}, now)
+	m.see(L2Level{100, 650, 13}, now)
+	still.see(L2Level{99.99, 300, 4}, now)
 	if m.dir != 1 || m.at.IsZero() {
 		t.Fatalf("bid 1 mark %+v", m)
 	}
-	if (*marks)["1 1"].dir != 0 || !(*marks)["1 1"].at.IsZero() {
+	if still.dir != 0 || !still.at.IsZero() {
 		t.Fatal("unchanged level marked")
 	}
-	if bytes.Equal(before, tt.Image().Pix) {
-		t.Fatal("nothing drawn for the change")
-	}
-	data.Bids = []L2Level{{100.01, 650, 13}, {99.99, 300, 4}}
-	tt.Frame()
-	if (*marks)["1 0"].dir != 0 {
+	m.see(L2Level{100.01, 650, 13}, now)
+	if m.dir != 0 {
 		t.Fatal("new price read as a size move")
 	}
 }
 
+// A changed level shows its new size and flashes.
+func TestLevel2QuotesHighlightsChangedLevel(t *testing.T) {
+	data := ui.NewSignalFunc(level2Sample(), nil)
+	tt := chatTester(t, 600, 300, func() { Level2Quotes(data.Get, Level2QuotesOptions{Levels: 2}) })
+	row, _ := tt.Find("B1 100.00 500 12 orders")
+	at := func() [4]uint8 {
+		p := tt.Image().RGBAAt(int(row.X)+2, int(row.Y)+4)
+		return [4]uint8{p.R, p.G, p.B, p.A}
+	}
+	before := at()
+	data.Set(Level2Data{Bids: []L2Level{{100.00, 650, 13}, {99.99, 300, 4}}, Asks: level2Sample().Asks})
+	tt.Frame()
+	if _, ok := tt.Find("B1 100.00 650 13 orders"); !ok {
+		t.Fatalf("new size not shown: %q", tt.Texts())
+	}
+	if at() == before {
+		t.Fatal("nothing drawn for the change")
+	}
+	tt.Advance(time.Second)
+	if at() != before {
+		t.Fatal("flash did not end")
+	}
+}
+
 func TestLevel2QuotesSnapshot(t *testing.T) {
-	snapshot(t, "level2_quotes", 600, 230, func(c *ui.Context) {
-		ui.Column(c).Padding(16).Children(func() { Level2Quotes(c, level2Sample(), Level2QuotesOptions{}) })
+	snapshot(t, "level2_quotes", 600, 230, func() {
+		ui.Column().Style(s.Padding(16)).Children(func() { Level2Quotes(level2Sample, Level2QuotesOptions{}) })
 	})
 }

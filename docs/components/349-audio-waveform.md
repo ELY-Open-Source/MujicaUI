@@ -8,15 +8,14 @@
 
 ```go
 samples := make([]float32, 48000) // from your decoder, -1 to 1
-pos, sel := time.Duration(0), media.MediaRange{}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	media.AudioWaveform(c, samples, media.AudioWaveformOptions{
-		Duration: time.Second, Position: pos, Selection: &sel,
-		OnSeek: func(d time.Duration) { pos = d },
+pos, sel := ui.NewSignal(time.Duration(0)), ui.NewSignal(media.MediaRange{})
+view := func() {
+	media.AudioWaveform(samples, media.AudioWaveformOptions{
+		Duration: func() time.Duration { return time.Second }, Position: pos.Get, Selection: sel,
+		OnSeek: pos.Set,
 	})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

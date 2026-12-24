@@ -7,11 +7,13 @@
 ## 最小示例
 
 ```go
-feedback.Progress(c, 0.62, feedback.ProgressOptions{Label: "Uploading", ShowValue: true})
-feedback.Progress(c, 0, feedback.ProgressOptions{Shape: feedback.ProgressRing, Indeterminate: true, Label: "Connecting"})
-feedback.Meter(c, 93, feedback.MeterOptions{
-	Max: 100, Label: "Disk", ShowValue: true,
-	Levels: &ui.MeterLevels{Warning: 70, Critical: 90},
+ui.Column().Style(s.Padding(16), s.Gap(16)).Children(func() {
+	feedback.Progress(0.62, feedback.ProgressOptions{Label: "Uploading", ShowValue: true})
+	feedback.Progress(0, feedback.ProgressOptions{Shape: feedback.ProgressRing, Indeterminate: func() bool { return true }, Label: "Connecting"})
+	feedback.Meter(93, feedback.MeterOptions{
+		Max: 100, Label: "Disk", ShowValue: true,
+		Levels: &ui.MeterLevels{Warning: 70, Critical: 90},
+	})
 })
 ```
 

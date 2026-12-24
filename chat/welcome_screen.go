@@ -1,8 +1,7 @@
-//go:build mujica_old
-
 package chat
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -16,37 +15,37 @@ type WelcomeScreenOptions struct {
 	Subtitle string
 	Cards    []CapabilityCard
 	// Prompts is the slot for starter prompts, such as SuggestionChips.
-	Prompts  func()
-	Disabled bool
+	Prompts func()
+	// OnExample hears the card example clicked.
+	OnExample func(text string)
 }
 
 // WelcomeScreen greets a new conversation with cards and prompts.
-func WelcomeScreen(c *ui.Context, opts WelcomeScreenOptions) CapabilityCardsView {
+func WelcomeScreen(opts WelcomeScreenOptions) ui.Element {
 	if opts.Greeting == "" {
 		panic("mujica: WelcomeScreen needs a Greeting")
 	}
-	k := core.Tokens(c)
-	d := core.Density(c)
-	var v CapabilityCardsView
-	col := ui.Column(c).FillWidth().MaxWidth(880).AlignSelf(ui.Center).AlignItems(ui.Center).Gap(d.Unit()*4).
-		Padding(d.Unit()*8, d.Unit()*4).Disabled(opts.Disabled)
-	col.Children(func() {
-		ui.Text(c, opts.Greeting).Font(theme.SerifFont).FontSize(core.FontSize(c, theme.H1Size)).TextColor(k.Text).
-			TextAlign(ui.Center).Role(ui.RoleText)
-		ui.Box(c).Width(220).Height(9).Draw(func(p *ui.Painter, r ui.Rect) {
+	k := core.Tokens()
+	d := core.Density()
+	col := ui.Column().Style(s.Width(s.Fill), s.MaxWidth(880), s.AlignSelf(s.Center), s.Align(s.Center), s.Gap(d.Unit()*4), s.Padding(d.Unit()*8, d.Unit()*4))
+	return col.Children(func() {
+		ui.Text(opts.Greeting).Style(s.Font(theme.SerifFont), s.FontSize(core.FontSize(theme.H1Size)), s.TextColor(k.Text), s.TextAlign(s.Center)).Role(ui.RoleText)
+		ui.Box().Style(s.Width(220), s.Height(9)).Draw(func(p *ui.Painter, r ui.Rect) {
 			internal.RuleDiamond(p, r, 8, 6, k.Ornament)
 		})
 		if opts.Subtitle != "" {
-			ui.Text(c, opts.Subtitle).TextColor(k.TextMuted).TextAlign(ui.Center)
+			ui.Text(opts.Subtitle).Style(s.TextColor(k.TextMuted), s.TextAlign(s.Center))
 		}
 		if len(opts.Cards) > 0 {
-			v = CapabilityCards(c, opts.Cards, CapabilityCardsOptions{Columns: min(3, len(opts.Cards)), Disabled: opts.Disabled})
-			v.Element.FillWidth()
+			choose := func(text string) {
+				if opts.OnExample != nil {
+					opts.OnExample(text)
+				}
+			}
+			CapabilityCards(opts.Cards, choose, CapabilityCardsOptions{Columns: min(3, len(opts.Cards))}).Style(s.Width(s.Fill))
 		}
 		if opts.Prompts != nil {
-			ui.Column(c).FillWidth().AlignItems(ui.Center).Children(opts.Prompts)
+			ui.Column().Style(s.Width(s.Fill), s.Align(s.Center)).Children(opts.Prompts)
 		}
 	})
-	v.Element = col
-	return v
 }

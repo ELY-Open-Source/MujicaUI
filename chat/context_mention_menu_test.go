@@ -1,14 +1,11 @@
-//go:build mujica_old
-
 package chat
 
 import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 var mentionSample = []ContextItem{
@@ -18,38 +15,41 @@ var mentionSample = []ContextItem{
 	{ID: "f2", Label: "seating.xlsx", Detail: "~/ball", Kind: ContextFile},
 }
 
-// contextMentionTester supplies filtered results one frame later.
+// contextMentionTester supplies filtered results as each query opens or changes.
 type contextMentionTester struct {
-	text    string
-	items   []ContextItem
-	loading bool
+	text    *ui.Signal[string]
+	items   *ui.Signal[[]ContextItem]
+	loading *ui.Signal[bool]
 	chosen  []string
+	changes int
 	queries []string
 }
 
-func (m *contextMentionTester) view(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	ui.Column(c).Fill().Justify(ui.End).Padding(16).Children(func() {
-		p := PromptComposer(c, &m.text, PromptComposerOptions{Label: "Prompt"})
-		r := ContextMentionMenu(c, p, &m.text, m.items, ContextMentionOptions{Loading: m.loading})
-		if r.QueryChanged() {
-			m.queries = append(m.queries, r.Query())
-			m.items = nil
-			for _, it := range mentionSample {
-				if strings.Contains(strings.ToLower(it.Label), strings.ToLower(r.Query())) {
-					m.items = append(m.items, it)
+func newMentionTester(items []ContextItem) *contextMentionTester {
+	return &contextMentionTester{text: ui.NewSignal(""), items: ui.NewSignalFunc(items, nil), loading: ui.NewSignal(false)}
+}
+
+func (m *contextMentionTester) view() {
+	ui.Column().Style(s.Size(s.Fill, s.Fill), s.Justify(s.End), s.Padding(16)).Children(func() {
+		p, in := PromptComposer(m.text, func() {}, PromptComposerOptions{Label: "Prompt"})
+		p.OnChange(func() { m.changes++ })
+		ContextMentionMenu(p, in, m.text, m.items, func(it ContextItem) { m.chosen = append(m.chosen, it.ID) },
+			ContextMentionOptions{Loading: m.loading.Get, OnQuery: func(q string) {
+				m.queries = append(m.queries, q)
+				var found []ContextItem
+				for _, it := range mentionSample {
+					if strings.Contains(strings.ToLower(it.Label), strings.ToLower(q)) {
+						found = append(found, it)
+					}
 				}
-			}
-		}
-		if it, ok := r.Chosen(); ok {
-			m.chosen = append(m.chosen, it.ID)
-		}
+				m.items.Set(found)
+			}})
 	})
 }
 
 func TestContextMentionMenuGroupsAndChooses(t *testing.T) {
-	m := &contextMentionTester{}
-	tt := ui.NewTester(m.view, 600, 500)
+	m := newMentionTester(nil)
+	tt := open(t, 600, 500, m.view)
 	_ = tt.Click("Prompt")
 	tt.Type("Read @")
 	tt.Frame()
@@ -64,23 +64,28 @@ func TestContextMentionMenuGroupsAndChooses(t *testing.T) {
 	if len(m.queries) < 2 || m.queries[len(m.queries)-1] != "s" {
 		t.Fatalf("queries %q", m.queries)
 	}
+	typed := m.changes
 	tt.Key(0, ui.KeyDown)
 	tt.Key(0, ui.KeyEnter)
-	if len(m.chosen) != 1 || m.text != "Read " {
-		t.Fatalf("chosen %v text %q", m.chosen, m.text)
+	if m.changes != typed+1 {
+		t.Fatalf("choosing ran OnChange %d times", m.changes-typed)
+	}
+	if len(m.chosen) != 1 || m.text.Peek() != "Read " {
+		t.Fatalf("chosen %v text %q", m.chosen, m.text.Peek())
 	}
 }
 
 func TestContextMentionMenuOnlyAfterSpaceAndLoading(t *testing.T) {
-	m := &contextMentionTester{loading: true}
-	tt := ui.NewTester(m.view, 600, 500)
+	m := newMentionTester(nil)
+	m.loading.Set(true)
+	tt := open(t, 600, 500, m.view)
 	_ = tt.Click("Prompt")
 	tt.Type("mail@host")
 	if tt.HasText("Files") || len(m.queries) != 0 {
 		t.Fatal("an @ inside a word opened the menu")
 	}
 	tt.Type(" @x")
-	m.items = nil
+	m.items.Set(nil)
 	tt.Frame()
 	if !tt.HasText("Searching…") {
 		t.Fatalf("loading state missing: %q", tt.Texts())
@@ -92,19 +97,15 @@ func TestContextMentionMenuOnlyAfterSpaceAndLoading(t *testing.T) {
 }
 
 func TestContextMentionMenuBadItem(t *testing.T) {
-	defer func() {
-		if recover() == nil {
-			t.Fatal("no panic for an item without ID")
-		}
-	}()
-	m := &contextMentionTester{items: []ContextItem{{Label: "x"}}}
-	ui.NewTester(m.view, 300, 300)
+	m := newMentionTester([]ContextItem{{Label: "x"}})
+	mustPanic(t, "mujica: ContextItem needs ID and Label", func() { render(m.view) })
 }
 
 func TestContextMentionMenuSnapshot(t *testing.T) {
-	snapshotAfter(t, "context_mention_menu", 560, 420, func(c *ui.Context) {
-		(*ui.Local(c.Root(), "m", func() *contextMentionTester { return &contextMentionTester{items: mentionSample} })).view(c)
-	}, func(tt *ui.Tester) {
+	m := newMentionTester(mentionSample)
+	snapshotAfter(t, "context_mention_menu", 560, 420, m.view, func(tt *ui.Tester) {
+		m.text.Set("")
+		tt.Frame()
 		_ = tt.Click("Prompt")
 		tt.Type("Compare @")
 		tt.Frame()
@@ -112,28 +113,24 @@ func TestContextMentionMenuSnapshot(t *testing.T) {
 }
 
 func TestContextMentionMenuAsyncFirstChoiceAndDisabledQuery(t *testing.T) {
-	text, off := "@", false
-	var items []ContextItem
+	text, off := ui.NewSignal("@"), ui.NewSignal(false)
+	items := ui.NewSignalFunc([]ContextItem(nil), nil)
 	picked, queries := "", 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		p := PromptComposer(c, &text, PromptComposerOptions{Label: "Prompt", Disabled: off})
-		r := ContextMentionMenu(c, p, &text, items, ContextMentionOptions{Loading: items == nil})
-		if r.QueryChanged() {
-			queries++
-		}
-		if it, ok := r.Chosen(); ok {
-			picked = it.ID
-		}
-	}, 400, 300)
+	tt := open(t, 400, 300, func() {
+		p, in := PromptComposer(text, func() {}, PromptComposerOptions{Label: "Prompt"})
+		p.Disabled(off.Get)
+		ContextMentionMenu(p, in, text, items, func(it ContextItem) { picked = it.ID },
+			ContextMentionOptions{Loading: func() bool { return len(items.Get()) == 0 }, OnQuery: func(string) { queries++ }})
+	})
 	_ = tt.Click("Prompt")
-	items = []ContextItem{{ID: "first", Label: "First", Kind: ContextDoc}}
+	items.Set([]ContextItem{{ID: "first", Label: "First", Kind: ContextDoc}})
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
-	if picked != "first" || text != "" {
-		t.Errorf("async first choice: %q text %q", picked, text)
+	if picked != "first" || text.Peek() != "" {
+		t.Errorf("async first choice: %q text %q", picked, text.Peek())
 	}
-	off, text = true, "@other"
+	off.Set(true)
+	text.Set("@other")
 	before := queries
 	tt.Frame()
 	if queries != before {

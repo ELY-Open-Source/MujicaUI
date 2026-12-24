@@ -7,14 +7,14 @@
 ## 最小示例
 
 ```go
-branch := "main"
+branch := ui.NewSignal("main")
 branches := []git.Branch{{Name: "main", Current: true}, {Name: "origin/main", Remote: true}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := git.BranchSelector(c, &branch, branches, git.BranchSelectorOptions{AllowCreate: true})
-	if name, ok := r.Created(); ok {
-		_ = name // run git switch -c name
-	}
+view := func() {
+	core.Use(nil, func() {
+		git.BranchSelector(branch, branches, git.BranchSelectorOptions{AllowCreate: true, OnCreate: func(name string) {
+			_ = name // run git switch -c name
+		}})
+	})
 }
 ui.Render(view, 400, 300, 1)
 ```

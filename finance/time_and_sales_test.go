@@ -1,15 +1,15 @@
-//go:build mujica_old
-
 package finance
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/ELY-Open-Source/MujicaUI/core"
+	"github.com/ELY-Open-Source/MujicaUI/data"
 )
 
 func timeAndSalesTrades(n int) []TradePrint {
@@ -26,11 +26,10 @@ func timeAndSalesTrades(n int) []TradePrint {
 }
 
 func TestTimeAndSalesNewestFirstAndLargeMark(t *testing.T) {
-	var s TimeAndSalesState
 	trades := timeAndSalesTrades(3)
 	trades[1].Size = 5000
-	tt := tradingTester(core.GreenUp, 500, 400, func(c *ui.Context) {
-		TimeAndSales(c, &s, trades, TimeAndSalesOptions{LargeSize: 1000})
+	tt := finOpen(t, 500, 400, func() {
+		TimeAndSales(ui.NewSignal(false), trades, TimeAndSalesOptions{LargeSize: 1000}).Style(s.Width(440))
 	})
 	newest, _ := tt.Find("09:30:02")
 	oldest, _ := tt.Find("09:30:00")
@@ -46,33 +45,117 @@ func TestTimeAndSalesNewestFirstAndLargeMark(t *testing.T) {
 }
 
 func TestTimeAndSalesPauseHoldsView(t *testing.T) {
-	var s TimeAndSalesState
-	trades := timeAndSalesTrades(2)
+	paused := ui.NewSignal(false)
+	trades := ui.NewSignalFunc(timeAndSalesTrades(2), slices.Equal[[]TradePrint])
 	n := 0
-	tt := tradingTester(core.GreenUp, 500, 400, func(c *ui.Context) {
-		if TimeAndSales(c, &s, trades, TimeAndSalesOptions{}).Changed() {
-			n++
-		}
+	tt := finOpen(t, 500, 400, func() {
+		TimeAndSales(paused, trades, TimeAndSalesOptions{}).OnChange(func() { n++ }).Style(s.Width(440))
 	})
 	if err := tt.Click("Pause"); err != nil {
 		t.Fatal(err)
 	}
-	trades = timeAndSalesTrades(5)
+	trades.Set(timeAndSalesTrades(5))
 	tt.Frame()
-	if tt.HasText("09:30:04") || !tt.HasText("Resume (3 new)") || !s.Paused || n != 1 {
+	if tt.HasText("09:30:04") || !tt.HasText("Resume (3 new)") || !paused.Peek() || n != 1 {
 		t.Fatalf("paused view moved: %q", tt.Texts())
 	}
 	tt.Key(0, ui.KeyEnter)
-	if !tt.HasText("09:30:04") || s.Paused || n != 2 {
+	if !tt.HasText("09:30:04") || paused.Peek() || n != 2 {
 		t.Fatalf("resume: %q", tt.Texts())
+	}
+	paused.Set(true)
+	tt.Frame()
+	if !tt.HasText("Resume") || n != 2 {
+		t.Fatalf("outside pause: %q", tt.Texts())
 	}
 }
 
+// A new trade shows on top of a view left at the top.
+func TestTimeAndSalesNewTradeShowsOnTop(t *testing.T) {
+	trades := ui.NewSignalFunc(timeAndSalesTrades(100), slices.Equal[[]TradePrint])
+	tt := finOpen(t, 500, 400, func() {
+		TimeAndSales(ui.NewSignal(false), trades, TimeAndSalesOptions{}).Style(s.Width(440))
+	})
+	trades.Set(timeAndSalesTrades(101))
+	tt.Frame()
+	if !tt.HasText("09:31:40") {
+		t.Fatalf("newest hidden: %q", tt.Texts())
+	}
+}
+
+// New trades bring the view back to the top, also from scrolled away; a paused one stays.
+func TestTimeAndSalesReturnsToTop(t *testing.T) {
+	paused := ui.NewSignal(false)
+	trades := ui.NewSignalFunc(timeAndSalesTrades(100), slices.Equal[[]TradePrint])
+	tt := finOpen(t, 500, 400, func() {
+		TimeAndSales(paused, trades, TimeAndSalesOptions{}).Style(s.Width(440))
+	})
+	first, _ := tt.Find("09:31:39")
+	top := func(want string) {
+		t.Helper()
+		if r, ok := tt.Find(want); !ok || r.Y != first.Y {
+			t.Fatalf("%s not on top: %v %v", want, r, ok)
+		}
+	}
+	trades.Set(timeAndSalesTrades(130))
+	tt.Frame()
+	top("09:32:09")
+	scroll := func() {
+		tt.Scroll(ui.Point{X: 200, Y: 200}, 0, 600)
+		tt.Frame()
+		if r, ok := tt.Find("09:32:09"); ok && r.Y == first.Y {
+			t.Fatal("did not scroll")
+		}
+	}
+	scroll()
+	trades.Set(timeAndSalesTrades(131))
+	tt.Frame()
+	top("09:32:10")
+	scroll()
+	paused.Set(true)
+	tt.Frame()
+	held := tt.Texts()
+	trades.Set(timeAndSalesTrades(140))
+	tt.Frame()
+	if tt.HasText("09:32:19") || len(tt.Texts()) != len(held) {
+		t.Fatalf("paused view moved: %q", tt.Texts())
+	}
+	if err := tt.Click("Resume (9 new)"); err != nil {
+		t.Fatal(err)
+	}
+	top("09:32:19")
+}
+
+// The list keeps its empty, appending and failed states, and refuses twin IDs.
+func TestTimeAndSalesListStates(t *testing.T) {
+	status := ui.NewSignal(data.DataReady)
+	trades := ui.NewSignalFunc([]TradePrint(nil), slices.Equal[[]TradePrint])
+	tt := finOpen(t, 500, 400, func() {
+		TimeAndSales(ui.NewSignal(false), trades, TimeAndSalesOptions{Status: status.Get, Error: func() string { return "Feed down" }}).Style(s.Width(440))
+	})
+	if !tt.HasText("No trades yet") {
+		t.Fatalf("empty: %q", tt.Texts())
+	}
+	trades.Set(timeAndSalesTrades(3))
+	status.Set(data.DataLoadingMore)
+	tt.Frame()
+	if !tt.HasText("09:30:02") || !tt.HasText("Loading more") {
+		t.Fatalf("appending: %q", tt.Texts())
+	}
+	status.Set(data.DataFailed)
+	tt.Frame()
+	if !tt.HasText("09:30:02") || !tt.HasText("Feed down") || !tt.HasText("Retry") {
+		t.Fatalf("failed: %q", tt.Texts())
+	}
+	marketsPanic(t, func() {
+		TimeAndSales(ui.NewSignal(false), []TradePrint{{ID: "a", Side: SideBuy}, {ID: "a", Side: SideBuy}}, TimeAndSalesOptions{})
+	})
+}
+
 func TestTimeAndSalesBuildsOnlyVisibleRows(t *testing.T) {
-	var s TimeAndSalesState
 	trades := timeAndSalesTrades(100_000)
-	tt := tradingTester(core.GreenUp, 500, 400, func(c *ui.Context) {
-		TimeAndSales(c, &s, trades, TimeAndSalesOptions{})
+	tt := finOpen(t, 500, 400, func() {
+		TimeAndSales(ui.NewSignal(false), trades, TimeAndSalesOptions{}).Style(s.Width(440))
 	})
 	if !tt.HasText("13:16:39") {
 		t.Fatalf("newest trade not on top: %q", tt.Texts()[:8])
@@ -85,10 +168,10 @@ func TestTimeAndSalesBuildsOnlyVisibleRows(t *testing.T) {
 func TestTimeAndSalesSnapshot(t *testing.T) {
 	trades := timeAndSalesTrades(8)
 	trades[5].Size = 4000
-	snapshot(t, "time_and_sales", 420, 360, func(c *ui.Context) {
-		ui.Column(c).Padding(16).Children(func() {
-			s := ui.Local(c.Root(), "snap", func() TimeAndSalesState { return TimeAndSalesState{} })
-			TimeAndSales(c, s, trades, TimeAndSalesOptions{LargeSize: 1000, Height: 320})
+	paused := ui.NewSignal(false)
+	snapshot(t, "time_and_sales", 420, 360, func() {
+		ui.Column().Style(s.Padding(16)).Children(func() {
+			TimeAndSales(paused, trades, TimeAndSalesOptions{LargeSize: 1000, Height: 320})
 		})
 	})
 }

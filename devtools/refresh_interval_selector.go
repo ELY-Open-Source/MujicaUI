@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package devtools
 
 import (
@@ -7,6 +5,7 @@ import (
 	"log/slog"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -18,79 +17,99 @@ import (
 type RefreshIntervalSelectorOptions struct {
 	// Intervals defaults to 5s, 10s, 30s, 1m and 5m.
 	Intervals []time.Duration
-	// Refreshing shows the refresh in progress and holds the timer.
-	Refreshing bool
-	Disabled   bool
+	// Refreshing follows: it shows the refresh in progress and holds the timer.
+	Refreshing func() bool
 }
-
-// RefreshResult reports this frame's events.
-type RefreshResult struct {
-	Element ui.Element
-	// Refresh requests caller loading, manually or after the interval.
-	Refresh bool
-	// Changed reports a new interval.
-	Changed bool
-}
-
-type refreshState struct{ last time.Time }
 
 var refreshDefaults = []time.Duration{5 * time.Second, 10 * time.Second, 30 * time.Second, time.Minute, 5 * time.Minute}
 
-// RefreshIntervalSelector selects timed refresh intervals and reports manual requests.
-func RefreshIntervalSelector(c *ui.Context, interval *time.Duration, opts RefreshIntervalSelectorOptions) RefreshResult {
+// RefreshIntervalSelector selects timed refresh intervals; onRefresh runs on a manual request and after each interval.
+func RefreshIntervalSelector(interval *ui.Signal[time.Duration], onRefresh func(), opts RefreshIntervalSelectorOptions) ui.Element {
 	if interval == nil {
 		panic("mujica: RefreshIntervalSelector needs an interval")
+	}
+	if onRefresh == nil {
+		panic("mujica: RefreshIntervalSelector requires non-nil onRefresh")
 	}
 	choices := opts.Intervals
 	if choices == nil {
 		choices = refreshDefaults
 	}
-	options := []input.SelectOption[time.Duration]{{Value: 0, Label: core.Msg(c, "refresh_interval_selector.off")}}
-	known := *interval == 0
+	options := []input.SelectOption[time.Duration]{{Value: 0, Label: core.Msg("refresh_interval_selector.off")}}
 	seen := map[time.Duration]bool{}
 	for _, d := range choices {
 		if d < time.Second || d%time.Second != 0 || seen[d] {
 			panic("mujica: RefreshIntervalSelector intervals must be whole seconds")
 		}
 		seen[d] = true
-		known = known || d == *interval
-		label := fmt.Sprintf(core.Msg(c, "refresh_interval_selector.seconds"), int(d/time.Second))
+		label := fmt.Sprintf(core.Msg("refresh_interval_selector.seconds"), int(d/time.Second))
 		if d%time.Minute == 0 {
-			label = fmt.Sprintf(core.Msg(c, "refresh_interval_selector.minutes"), int(d/time.Minute))
+			label = fmt.Sprintf(core.Msg("refresh_interval_selector.minutes"), int(d/time.Minute))
 		}
 		options = append(options, input.SelectOption[time.Duration]{Value: d, Label: label})
 	}
-	if !known {
-		panic("mujica: RefreshIntervalSelector interval is not offered")
-	}
-	u := core.Density(c).Unit()
-	var r RefreshResult
-	r.Element = ui.Row(c).Shrink(0).Gap(u * 2).AlignItems(ui.Center).Disabled(opts.Disabled)
-	st := ui.Local(r.Element, "mujica.refresh", func() refreshState { return refreshState{last: c.Now()} })
-	locked := r.Element.IsDisabled()
-	r.Element.Children(func() {
-		label := core.Msg(c, "refresh_interval_selector.refresh")
-		if opts.Refreshing {
-			core.Spinner(c, core.SpinnerOptions{Size: 14, Label: core.Msg(c, "refresh_interval_selector.refreshing")})
+	ui.Effect(func() {
+		if d := interval.Get(); d != 0 && !seen[d] {
+			panic("mujica: RefreshIntervalSelector interval is not offered")
 		}
-		if input.Button(c, label, input.ButtonOptions{Variant: input.Secondary, Icon: icons.Must("refresh-cw"), Disabled: locked || opts.Refreshing}).Clicked() && !locked {
-			r.Refresh = true
-		}
-		r.Changed = input.Select(c, interval, options, input.SelectOptions{Label: core.Msg(c, "refresh_interval_selector.label"), Disabled: locked}).Changed()
 	})
-	if r.Changed || opts.Refreshing {
-		st.last = c.Now()
+	c := ui.Current()
+	u := core.Density().Unit()
+	busy := func() bool { return opts.Refreshing != nil && opts.Refreshing() }
+	root := ui.Row().Style(s.NoShrink(true), s.Gap(u*2), s.Align(s.Center)).Busy(busy)
+	// No signal tells that the selector turned off, so each frame looks.
+	off, probe := ui.NewSignal(false), core.Disabled(root)
+	ui.AfterFrame(func() { off.Set(probe()) })
+	last := c.Now()
+	stop := func() {}
+	ui.OnCleanup(func() { stop() })
+	refresh := func() {
+		last = c.Now()
+		slog.Debug("mujica: refresh_interval_selector refresh", "interval", interval.Peek())
+		onRefresh()
 	}
-	if *interval > 0 && !locked && !opts.Refreshing && !r.Refresh {
-		if wait := *interval - c.Now().Sub(st.last); wait > 0 {
-			c.After(wait)
-		} else {
-			r.Refresh = true
+	var arm func()
+	arm = func() {
+		stop()
+		stop = func() {}
+		every := interval.Peek()
+		if every <= 0 || probe() || busy() {
+			return
 		}
+		wait := every - c.Now().Sub(last)
+		if wait <= 0 {
+			refresh()
+			wait = every
+		}
+		stop = c.After(wait, arm)
 	}
-	if r.Refresh {
-		st.last = c.Now()
-		slog.Debug("mujica: refresh_interval_selector refresh", "interval", *interval)
+	ui.Watch(interval.Get, func(time.Duration, time.Duration) { arm() })
+	ui.Watch(off.Get, func(bool, bool) { arm() })
+	if opts.Refreshing != nil {
+		ui.Watch(busy, func(bool, bool) {
+			last = c.Now()
+			arm()
+		})
 	}
-	return r
+	c.Post(arm)
+	return root.Children(func() {
+		ui.Show(busy, func() {
+			core.Spinner(core.SpinnerOptions{Size: 14, Label: func() string { return core.Msg("refresh_interval_selector.refreshing") }})
+		})
+		input.Button(core.Msg("refresh_interval_selector.refresh"), func() {
+			if !busy() {
+				refresh()
+				arm()
+			}
+		}, input.ButtonOptions{
+			Variant: func() input.ButtonVariant { return input.Secondary },
+			Icon:    func() *ui.SVG { return icons.Must("refresh-cw") },
+		})
+		sel := input.Select(interval, options, input.SelectOptions{Label: core.Msg("refresh_interval_selector.label")})
+		sel.OnChange(func() {
+			last = c.Now()
+			root.SetChanged()
+			arm()
+		})
+	})
 }

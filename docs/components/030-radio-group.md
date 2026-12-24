@@ -7,9 +7,14 @@
 ## 最小示例
 
 ```go
+size := ui.NewSignal("m")
 items := []input.RadioItem[string]{{Value: "s", Label: "Small"}, {Value: "m", Label: "Medium"}, {Value: "l", Label: "Large"}}
-if input.RadioGroup(c, &size, items, input.RadioGroupOptions{Label: "Size"}).Changed() {
-	fmt.Println("size", size)
+view := func() {
+	core.Use(nil, func() {
+		input.RadioGroup(size, items, input.RadioGroupOptions{Label: "Size"}).OnChange(func() {
+			fmt.Println("size", size.Peek())
+		})
+	})
 }
 ```
 

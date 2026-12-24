@@ -7,15 +7,15 @@
 ## 最小示例
 
 ```go
-cues := []media.SubtitleCue{{Start: 0, End: 2 * time.Second, Text: "The curtain rises."}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	media.SubtitleEditor(c, &cues, media.SubtitleEditorOptions{})
-	if len(media.CheckSubtitles(cues)) > 0 {
-		_ = cues // block saving until the issues are fixed
-	}
+cues := ui.NewSignalFunc([]media.SubtitleCue{{ID: "1", Start: 0, End: 2 * time.Second, Text: "The curtain rises."}}, nil)
+view := func() {
+	media.SubtitleEditor(cues, media.SubtitleEditorOptions{}).OnChange(func() {
+		if len(media.CheckSubtitles(cues.Peek())) > 0 {
+			_ = cues // block saving until the issues are fixed
+		}
+	})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

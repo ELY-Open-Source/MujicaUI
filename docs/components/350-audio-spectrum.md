@@ -7,12 +7,11 @@
 ## 最小示例
 
 ```go
-bands := []float32{0.2, 0.6, 0.9, 0.4, 0.1} // set by your analyser, then c.Invalidate()
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	media.AudioSpectrum(c, bands, media.AudioSpectrumOptions{})
+bands := ui.NewSignalFunc([]float32{0.2, 0.6, 0.9, 0.4, 0.1}, nil) // set by your analyser
+view := func() {
+	media.AudioSpectrum(bands, media.AudioSpectrumOptions{})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

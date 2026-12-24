@@ -1,14 +1,12 @@
-//go:build mujica_old
-
 package account
 
 import (
 	"fmt"
 	"log/slog"
-	"slices"
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -27,184 +25,225 @@ type APIKey struct {
 
 // ApiKeyManagerState holds creation, confirmation and one-time reveal state.
 type ApiKeyManagerState struct {
-	creating, pending bool
-	name, secret      string
-	err               string
-	revoking          string
-	keys              []APIKey
-	index             map[string]APIKey
+	creating, pending           ui.Signal[bool]
+	name, secret, err, revoking ui.Signal[string]
 }
 
 // Reveal presents the generated secret until dismissal.
-func (s *ApiKeyManagerState) Reveal(secret string) {
-	if !s.pending || secret == "" {
+func (st *ApiKeyManagerState) Reveal(secret string) {
+	if !st.pending.Peek() || secret == "" {
 		panic("mujica: ApiKeyManagerState.Reveal needs a create in progress and a secret")
 	}
-	s.pending, s.secret, s.err = false, secret, ""
+	st.pending.Set(false)
+	st.secret.Set(secret)
+	st.err.Set("")
 	slog.Debug("mujica: api_key_manager revealed")
 }
 
 // Fail displays a caller-provided creation error.
-func (s *ApiKeyManagerState) Fail(err string) {
-	if !s.pending {
+func (st *ApiKeyManagerState) Fail(err string) {
+	if !st.pending.Peek() {
 		panic("mujica: ApiKeyManagerState.Fail needs a create in progress")
 	}
-	s.creating, s.pending, s.err = true, false, err
+	st.creating.Set(true)
+	st.pending.Set(false)
+	st.err.Set(err)
 }
 
-// ApiKeyManagerOptions configure an ApiKeyManager.
-type ApiKeyManagerOptions struct {
-	Disabled bool
-}
-
-// ApiKeyManagerResult reports creation and revocation requests.
-type ApiKeyManagerResult struct {
-	Element        ui.Element
-	create, revoke string
-}
-
-// Create returns the requested name; finish with Reveal or Fail.
-func (r ApiKeyManagerResult) Create() (string, bool) { return r.create, r.create != "" }
-
-// Revoked returns the confirmed key ID.
-func (r ApiKeyManagerResult) Revoked() (string, bool) { return r.revoke, r.revoke != "" }
-
-// ApiKeyManager masks stored keys and confirms revocation.
-func ApiKeyManager(c *ui.Context, s *ApiKeyManagerState, keys []APIKey, opts ApiKeyManagerOptions) ApiKeyManagerResult {
-	k := core.Tokens(c)
-	d := core.Density(c)
-	var r ApiKeyManagerResult
-	r.Element = ui.Column(c).Gap(d.Unit() * 3).MinWidth(460).Disabled(opts.Disabled)
-	disabled := r.Element.IsDisabled()
-	if disabled {
-		s.creating = s.creating && (s.pending || s.err != "")
-		s.revoking, s.secret = "", ""
+// dismiss wipes the one-time secret and the draft, unless a create is in progress.
+func (st *ApiKeyManagerState) dismiss() {
+	if st.pending.Peek() {
+		return
 	}
-	if s.index == nil || !slices.Equal(s.keys, keys) {
-		s.keys, s.index = slices.Clone(keys), map[string]APIKey{}
-		for _, key := range keys {
+	st.creating.Set(false)
+	st.secret.Set("")
+	st.name.Set("")
+}
+
+// ApiKeyManager masks stored keys and confirms revocation; finish onCreate with Reveal or Fail.
+func ApiKeyManager[V ui.ListValue[APIKey]](st *ApiKeyManagerState, keys V, onCreate func(name string), onRevoke func(id string)) ui.Element {
+	if st == nil {
+		panic(fmt.Sprintf("mujica: %s requires non-nil %s", "ApiKeyManager", "state"))
+	}
+	if onCreate == nil {
+		panic(fmt.Sprintf("mujica: %s requires non-nil %s", "ApiKeyManager", "onCreate"))
+	}
+	if onRevoke == nil {
+		panic(fmt.Sprintf("mujica: %s requires non-nil %s", "ApiKeyManager", "onRevoke"))
+	}
+	var read func() []APIKey
+	if !core.IsNil(keys) {
+		read = core.List[APIKey](keys)
+	}
+	items := ui.NewMemoFunc(func() []APIKey {
+		if read == nil {
+			return nil
+		}
+		all, seen := read(), map[string]bool{}
+		for _, key := range all {
 			if key.ID == "" || key.Name == "" || key.Prefix == "" {
 				panic("mujica: APIKey needs an ID, a Name and a Prefix")
 			}
-			if _, ok := s.index[key.ID]; ok {
+			if seen[key.ID] {
 				panic("mujica: APIKey IDs must be unique")
 			}
-			s.index[key.ID] = key
+			seen[key.ID] = true
 		}
-	}
-	byID := s.index
-	r.Element.Children(func() {
-		ui.Row(c).Children(func() {
-			if input.Button(c, core.Msg(c, "api_key_manager.create"), input.ButtonOptions{Icon: icons.Must("plus"), Disabled: disabled}).Clicked() && !disabled {
-				s.creating, s.name, s.err = true, "", ""
-			}
+		return all
+	}, nil)
+	k, d := core.Tokens(), core.Density()
+	root := ui.Column().Style(s.Gap(d.Unit()*3), s.MinWidth(460), s.Align(s.Stretch))
+	// No signal tells that the manager turned off, so each frame looks.
+	off, probe := ui.NewSignal(false), core.Disabled(root)
+	ui.AfterFrame(func() {
+		now := probe()
+		if now != off.Peek() {
+			off.Set(now)
+		}
+		// A disabled manager keeps only a request in progress or its failure.
+		if now && (st.secret.Peek() != "" || st.revoking.Peek() != "" || st.creating.Peek()) {
+			st.creating.Set(st.creating.Peek() && (st.pending.Peek() || st.err.Peek() != ""))
+			st.revoking.Set("")
+			st.secret.Set("")
+		}
+	})
+	root.Children(func() {
+		ui.Row().Children(func() {
+			input.Button(core.Msg("api_key_manager.create"), func() {
+				st.name.Set("")
+				st.err.Set("")
+				st.creating.Set(true)
+			}, input.ButtonOptions{Icon: func() *ui.SVG { return icons.Must("plus") }})
 		})
-		if len(keys) == 0 {
-			feedback.EmptyState(c, feedback.EmptyStateOptions{Title: core.Msg(c, "api_key_manager.empty")})
-		}
-		accountRows(c, len(keys), func(i int) any { return keys[i].ID }, func(i int) {
-			key := keys[i]
-			ui.Row(c.Key(key.ID)).MinHeight(d.ControlHeight()+d.Unit()*4).Gap(d.Unit()*3).AlignItems(ui.Center).
-				BorderWidth(0, 0, theme.BorderWidth, 0).BorderColor(k.Border).Children(func() {
-				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Text(c, key.Name).FontWeight(600).SingleLine()
-					ui.Text(c, apiKeyMasked(key.Prefix)).Font(theme.MonoFont).TextColor(k.TextMuted).SingleLine()
-					ui.Text(c, apiKeyDates(c, key)).TextColor(k.TextMuted).FontSize(core.FontSize(c, theme.CaptionSize))
+		ui.Show(func() bool { return len(items.Get()) == 0 }, func() {
+			feedback.EmptyState(feedback.EmptyStateOptions{Title: core.Msg("api_key_manager.empty")})
+		})
+		accountRows(items.Get, func(key APIKey) string { return key.ID }, func(key APIKey) {
+			ui.Row().Style(s.MinHeight(d.ControlHeight()+d.Unit()*4), s.Gap(d.Unit()*3), s.Align(s.Center),
+				s.BorderWidth(0, 0, theme.BorderWidth, 0), s.BorderColor(k.Border)).Children(func() {
+				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+					ui.Text(key.Name).Style(s.FontWeight(600), s.SingleLine(true))
+					ui.Text(apiKeyMasked(key.Prefix)).Style(s.Font(theme.MonoFont), s.TextColor(k.TextMuted), s.SingleLine(true))
+					ui.Text(apiKeyDates(key)).Style(s.TextColor(k.TextMuted), s.FontSize(core.FontSize(theme.CaptionSize)))
 				})
-				b := input.Button(c, core.Msg(c, "api_key_manager.revoke"), input.ButtonOptions{Variant: input.Secondary, Disabled: disabled}).
-					Label(fmt.Sprintf(core.Msg(c, "api_key_manager.revoke_named"), key.Name))
-				if b.Clicked() && !disabled {
-					s.revoking = key.ID
-				}
+				input.Button(core.Msg("api_key_manager.revoke"), func() { st.revoking.Set(key.ID) }, input.ButtonOptions{
+					Variant: func() input.ButtonVariant { return input.Secondary }, Label: fmt.Sprintf(core.Msg("api_key_manager.revoke_named"), key.Name)})
 			})
 		})
+		apiKeyCreateDialog(st, off.Get, onCreate)
+		apiKeyRevokeDialog(st, off.Get, items.Get, onRevoke)
 	})
-	if name, ok := apiKeyCreateDialog(c, s, disabled); ok && !disabled {
-		r.create = name
-		slog.Debug("mujica: api_key_manager create")
-	}
-	victim, exists := byID[s.revoking]
-	open := s.revoking != "" && exists
-	res := overlay.AlertDialog(c, &open, overlay.AlertDialogOptions{Title: fmt.Sprintf(core.Msg(c, "api_key_manager.revoke_title"), victim.Name),
-		Description: core.Msg(c, "api_key_manager.revoke_text"), ConfirmLabel: core.Msg(c, "api_key_manager.revoke")})
-	if res.Confirmed && !disabled {
-		r.revoke = victim.ID
-		slog.Debug("mujica: api_key_manager revoke")
-	}
-	if !open {
-		s.revoking = ""
-	}
-	return r
+	return root
 }
 
 // apiKeyMasked shows the prefix and hides the rest.
 func apiKeyMasked(prefix string) string { return prefix + strings.Repeat("•", 12) }
 
 // apiKeyDates says when a key was made and last used.
-func apiKeyDates(c *ui.Context, key APIKey) string {
-	used := core.Msg(c, "api_key_manager.never")
+func apiKeyDates(key APIKey) string {
+	used := core.Msg("api_key_manager.never")
 	if !key.LastUsed.IsZero() {
 		used = key.LastUsed.Format("2006-01-02")
 	}
-	return fmt.Sprintf(core.Msg(c, "api_key_manager.dates"), key.Created.Format("2006-01-02"), used)
+	return fmt.Sprintf(core.Msg("api_key_manager.dates"), key.Created.Format("2006-01-02"), used)
+}
+
+func apiKeyRevokeDialog(st *ApiKeyManagerState, off func() bool, items func() []APIKey, onRevoke func(id string)) {
+	var victim APIKey
+	name, open := ui.NewSignal(""), ui.NewSignal(false)
+	find := func() (APIKey, bool) {
+		id := st.revoking.Get()
+		for _, key := range items() {
+			if id != "" && key.ID == id {
+				return key, true
+			}
+		}
+		return APIKey{}, false
+	}
+	ui.Watch(func() bool { _, ok := find(); return ok && !off() }, func(ok, _ bool) {
+		if ok {
+			victim, _ = find()
+			name.Set(victim.Name)
+		} else {
+			st.revoking.Set("")
+		}
+		open.Set(ok)
+	})
+	title, confirm := core.Msg("api_key_manager.revoke_title"), core.Msg("api_key_manager.revoke")
+	text := core.Msg("api_key_manager.revoke_text")
+	overlay.AlertDialog(open, overlay.AlertDialogOptions{
+		Title:        func() string { return fmt.Sprintf(title, name.Get()) },
+		Description:  func() string { return text },
+		ConfirmLabel: func() string { return confirm },
+		OnAction: func(string) {
+			st.revoking.Set("")
+			slog.Debug("mujica: api_key_manager revoke")
+			onRevoke(victim.ID)
+		},
+		OnClose: func() { st.revoking.Set("") },
+	})
 }
 
 // apiKeyCreateDialog collects a name and reveals the generated secret.
-func apiKeyCreateDialog(c *ui.Context, s *ApiKeyManagerState, disabled bool) (string, bool) {
-	k := core.Tokens(c)
-	d := core.Density(c)
-	open := !disabled && (s.creating || s.pending || s.secret != "")
-	was := open
-	asked := false
-	title := core.Msg(c, "api_key_manager.create_title")
-	if s.secret != "" {
-		title = core.Msg(c, "api_key_manager.secret_title")
-	}
-	overlay.Dialog(c, &open, overlay.DialogOptions{Title: title, KeepOnBackdrop: true, KeepOnEscape: s.pending, HideClose: s.pending, Actions: func() {
-		switch {
-		case s.secret != "":
-			if input.Button(c, core.Msg(c, "api_key_manager.done"), input.ButtonOptions{}).Clicked() {
-				open = false
-			}
-		default:
-			if input.Button(c, core.Msg(c, "api_key_manager.cancel"), input.ButtonOptions{Variant: input.Secondary, Disabled: s.pending}).Clicked() {
-				open = false
-			}
-			ok := strings.TrimSpace(s.name) != ""
-			if input.Button(c, core.Msg(c, "api_key_manager.create"), input.ButtonOptions{Loading: s.pending, Disabled: !ok}).Clicked() && ok && !s.pending {
-				asked = true
-			}
-		}
-	}}, func() {
-		if s.secret != "" {
-			ui.Row(c).Gap(d.Unit() * 2).AlignItems(ui.Start).Padding(d.Unit() * 3).Radius(theme.ControlRadius).Background(k.Warning.Alpha(0.12)).Children(func() {
-				ui.Icon(c, icons.Must("triangle-alert")).Size(16, 16).TextColor(k.Warning).Shrink(0)
-				ui.Text(c, core.Msg(c, "api_key_manager.once")).Grow(1)
-			})
-			ui.Row(c).Gap(d.Unit()*2).AlignItems(ui.Center).Padding(d.Unit()*2, d.Unit()*3).Radius(theme.ControlRadius).
-				Background(k.Background).Border(theme.BorderWidth, k.Border).Children(func() {
-				ui.Text(c, s.secret).Font(theme.MonoFont).Selectable().Label(core.Msg(c, "api_key_manager.secret_title")).Grow(1).MinWidth(0)
-				if core.IconAction(c, icons.Must("copy"), core.Msg(c, "api_key_manager.copy")).Clicked() {
-					c.WriteClipboard(s.secret)
-					c.Announce(core.Msg(c, "api_key_manager.copied"))
-				}
-			})
+func apiKeyCreateDialog(st *ApiKeyManagerState, off func() bool, onCreate func(name string)) {
+	want := func() bool { return !off() && (st.creating.Get() || st.pending.Get() || st.secret.Get() != "") }
+	open := ui.NewSignal(ui.Untrack(want))
+	ui.Watch(want, func(on, _ bool) { open.Set(on) })
+	named := func() bool { return strings.TrimSpace(st.name.Get()) != "" }
+	ask := func() {
+		if !named() || st.pending.Peek() {
 			return
 		}
-		res := input.TextInput(c, &s.name, input.TextInputOptions{Label: core.Msg(c, "api_key_manager.name"), Placeholder: core.Msg(c, "api_key_manager.name"),
-			Disabled: s.pending, Error: s.err})
-		core.AutoFocus(c, res.Input)
-		if res.Submitted() && strings.TrimSpace(s.name) != "" && !s.pending {
-			asked = true
-		}
+		st.creating.Set(true)
+		st.pending.Set(true)
+		st.err.Set("")
+		slog.Debug("mujica: api_key_manager create")
+		onCreate(strings.TrimSpace(st.name.Peek()))
+	}
+	revealed := func() bool { return st.secret.Get() != "" }
+	create, secretTitle := core.Msg("api_key_manager.create_title"), core.Msg("api_key_manager.secret_title")
+	secondary := func() input.ButtonVariant { return input.Secondary }
+	overlay.Dialog(open, overlay.DialogOptions{
+		Title: func() string {
+			if revealed() {
+				return secretTitle
+			}
+			return create
+		},
+		KeepOnBackdrop: func() bool { return true }, KeepOnEscape: st.pending.Get, HideClose: st.pending.Get, OnClose: st.dismiss,
+		Actions: func() {
+			ui.Show(revealed, func() {
+				input.Button(core.Msg("api_key_manager.done"), st.dismiss, input.ButtonOptions{})
+			}, func() {
+				input.Button(core.Msg("api_key_manager.cancel"), st.dismiss, input.ButtonOptions{Variant: secondary}).AccessDisabled(st.pending.Get)
+				input.Button(core.Msg("api_key_manager.create"), ask, input.ButtonOptions{Loading: st.pending.Get}).
+					Disabled(func() bool { return !named() })
+			})
+		},
+	}, func() {
+		ui.Show(revealed, func() { apiKeySecret(st) }, func() {
+			label := core.Msg("api_key_manager.name")
+			_, in := input.TextInput(&st.name, input.TextInputOptions{Label: label, Placeholder: label, ReadOnly: st.pending.Get,
+				Error: st.err.Get, OnSubmit: ask})
+			in.AutoFocus()
+		})
 	})
-	if was && !open && !s.pending {
-		// Dismissing wipes the one-time secret.
-		s.creating, s.secret, s.name = false, "", ""
-	}
-	if asked {
-		s.pending, s.err = true, ""
-		return strings.TrimSpace(s.name), true
-	}
-	return "", false
+}
+
+func apiKeySecret(st *ApiKeyManagerState) {
+	k, d, c := core.Tokens(), core.Density(), ui.Current()
+	ui.Row().Style(s.Gap(d.Unit()*2), s.Align(s.Start), s.Padding(d.Unit()*3), s.Radius(theme.ControlRadius),
+		s.Background(k.Warning.Alpha(0.12))).Children(func() {
+		ui.Icon(icons.Must("triangle-alert")).Style(s.Size(16, 16), s.TextColor(k.Warning), s.NoShrink(true), s.AlignSelf(s.Start))
+		ui.Text(core.Msg("api_key_manager.once")).Style(s.Grow(1), s.Shrink(1))
+	})
+	ui.Row().Style(s.Gap(d.Unit()*2), s.Align(s.Center), s.Padding(d.Unit()*2, d.Unit()*3), s.Radius(theme.ControlRadius),
+		s.Background(k.Background), s.BorderWidth(theme.BorderWidth), s.BorderColor(k.Border)).Children(func() {
+		ui.Text(st.secret.Get).Selectable().Label(core.Msg("api_key_manager.secret_title")).Style(s.Font(theme.MonoFont), s.Grow(1), s.MinWidth(0))
+		copied := core.Msg("api_key_manager.copied")
+		core.IconAction(icons.Must("copy"), core.Msg("api_key_manager.copy"), func() {
+			c.WriteClipboard(st.secret.Peek())
+			c.Announce(copied)
+		})
+	})
 }

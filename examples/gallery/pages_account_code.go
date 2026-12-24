@@ -1,177 +1,143 @@
-//go:build mujica_old
-
 package main
 
 // accountCode contains the compiled Example bodies.
 var accountCode = map[string]string{
-	"SettingsLayout": `page := ""
-sound := true
+	"SettingsLayout": `page, sound := ui.NewSignal(""), ui.NewSignal(true)
 pages := []account.SettingsPage{{ID: "general", Label: "General"}, {ID: "privacy", Label: "Privacy"}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	account.SettingsLayout(c, &page, pages, account.SettingsLayoutOptions{}, func(id string) {
-		account.SettingsSection(c, "Notifications", func() {
-			account.SettingsRow(c, "Sound", account.SettingsRowOptions{ID: "sound"}, func() *ui.Element {
-				return input.Switch(c, &sound, "", input.SwitchOptions{})
+view := func() {
+	account.SettingsLayout(page, pages, account.SettingsLayoutOptions{}, func(id string) {
+		account.SettingsSection("Notifications", func() {
+			account.SettingsRow("Sound", account.SettingsRowOptions{ID: "sound"}, func() ui.Element {
+				return input.Switch(sound, "", input.SwitchOptions{})
 			})
 		})
 	})
 }
-ui.Render(view, 400, 300, 1)`,
-	"SettingsSearch": `query, page := "", "general"
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)`,
+	"SettingsSearch": `query, page := ui.NewSignal(""), ui.NewSignal("general")
 entries := []account.SettingEntry{{ID: "sound", Page: "general", Label: "Sound", Keywords: []string{"audio"}}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if e, ok := account.SettingsSearch(c, &query, entries, account.SettingsSearchOptions{}).Chosen(); ok {
-		page = e.Page
-	}
-	fmt.Println("page", page)
+view := func() {
+	account.SettingsSearch(query, entries, account.SettingsSearchOptions{OnChoose: func(e account.SettingEntry) {
+		page.Set(e.Page)
+	}})
+	fmt.Println("page", page.Peek())
 }
-ui.Render(view, 400, 300, 1)`,
-	"ThemeSelector": `mode := core.System
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{Mode: mode})
-	account.ThemeSelector(c, &mode, account.ThemeSelectorOptions{})
-}
-ui.Render(view, 400, 300, 1)`,
-	"AccentColorPicker": `accent := ui.Hex("#7D2034")
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	account.AccentColorPicker(c, &accent, account.AccentColorPickerOptions{})
-}
-ui.Render(view, 400, 300, 1)`,
-	"ShortcutRecorder": `palette := account.Shortcut{Mods: ui.Cmd | ui.Shift, Key: ui.KeyP}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	account.ShortcutRecorder(c, &palette, account.ShortcutRecorderOptions{
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)`,
+	"ThemeSelector": `mode := ui.NewSignal(core.System)
+ui.Render(func() {
+	core.Use(func() core.Settings { return core.Settings{Mode: mode.Get()} }, func() {
+		account.ThemeSelector(mode)
+	})
+}, 400, 300, 1)`,
+	"AccentColorPicker": `accent := ui.NewSignal(s.Hex("#7D2034"))
+render(func() { account.AccentColorPicker(accent, account.AccentColorPickerOptions{}) })`,
+	"ShortcutRecorder": `palette := ui.NewSignal(account.Shortcut{Mods: ui.Cmd | ui.Shift, Key: ui.KeyP})
+taken := []account.ShortcutBinding{{ID: "save", Action: "Save", Shortcut: account.Shortcut{Mods: ui.Cmd, Key: ui.KeyS}}}
+view := func() {
+	account.ShortcutRecorder(palette, account.ShortcutRecorderOptions{
 		Label: "Command palette",
-		Taken: []account.ShortcutBinding{{Action: "Save", Shortcut: account.Shortcut{Mods: ui.Cmd, Key: ui.KeyS}}},
+		Taken: func() []account.ShortcutBinding { return taken },
 	})
 }
-ui.Render(view, 400, 300, 1)`,
-	"KeyboardShortcutsList": `query := ""
-groups := []account.ShortcutGroup{{Title: "General", Bindings: []account.ShortcutBinding{
-	{Action: "Command palette", Shortcut: account.Shortcut{Mods: ui.Cmd | ui.Shift, Key: ui.KeyP}},
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)`,
+	"KeyboardShortcutsList": `query := ui.NewSignal("")
+groups := []account.ShortcutGroup{{ID: "general", Title: "General", Bindings: []account.ShortcutBinding{
+	{ID: "palette", Action: "Command palette", Shortcut: account.Shortcut{Mods: ui.Cmd | ui.Shift, Key: ui.KeyP}},
 }}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	account.KeyboardShortcutsList(c, &query, groups, account.KeyboardShortcutsListOptions{})
-}
-ui.Render(view, 400, 300, 1)`,
+render(func() { account.KeyboardShortcutsList(query, groups, account.KeyboardShortcutsListOptions{}) })`,
 	"LoginForm": `var state account.LoginFormState
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	account.LoginForm(c, &state, account.LoginFormOptions{OnSubmit: func(account, password string, remember bool) {
+view := func() {
+	account.LoginForm(&state, func(account, password string, remember bool) {
 		// Submit credentials through the caller-provided auth service.
 		state.EndSubmit("")
-	}})
+	}, account.LoginFormOptions{})
 }
-ui.Render(view, 400, 300, 1)`,
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)`,
 	"OAuthButtons": `providers := []account.OAuthProvider{{ID: "sso", Name: "Company SSO"}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if id, ok := account.OAuthButtons(c, providers, account.OAuthButtonsOptions{}).Chosen(); ok {
-		fmt.Println("start sign-in with", id)
-	}
+view := func() {
+	account.OAuthButtons(providers, func(id string) { fmt.Println("start sign-in with", id) }, account.OAuthButtonsOptions{})
 }
-ui.Render(view, 400, 300, 1)`,
-	"TwoFactorInput": `code := ""
-resendAt := time.Now().Add(30 * time.Second)
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := account.TwoFactorInput(c, &code, account.TwoFactorInputOptions{ResendAt: resendAt})
-	if r.Completed() {
-		fmt.Println("verify the code")
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)`,
+	"TwoFactorInput": `code := ui.NewSignal("")
+var resendAt time.Time
+view := func() {
+	if resendAt.IsZero() {
+		resendAt = ui.Current().Now().Add(30 * time.Second)
 	}
+	account.TwoFactorInput(code, account.TwoFactorInputOptions{
+		ResendAt:   func() time.Time { return resendAt },
+		OnComplete: func() { fmt.Println("verify the code") },
+	})
 }
-ui.Render(view, 400, 300, 1)`,
-	"ProfileEditor": `saved := account.Profile{Name: "Sakiko", Bio: "Keyboard."}
-profile := saved
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if account.ProfileEditor(c, &profile, account.ProfileEditorOptions{Saved: saved}).Save() {
-		saved = profile
-	}
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)`,
+	"ProfileEditor": `saved := ui.NewSignal(account.Profile{Name: "Sakiko", Bio: "Keyboard."})
+profile := ui.NewSignal(saved.Peek())
+view := func() {
+	account.ProfileEditor(profile, account.ProfileEditorOptions{Saved: saved.Get, OnSave: func() { saved.Set(profile.Peek()) }})
 }
-ui.Render(view, 400, 300, 1)`,
-	"AccountSwitcher": `current := "a"
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)`,
+	"AccountSwitcher": `current := ui.NewSignal("a")
 accounts := []account.Account{{ID: "a", Name: "Sakiko Togawa", Email: "sakiko@court"}, {ID: "b", Name: "Oblivionis"}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if account.AccountSwitcher(c, &current, accounts, account.AccountSwitcherOptions{}).Add() {
-		fmt.Println("sign in another account")
-	}
+view := func() {
+	account.AccountSwitcher(current, accounts, account.AccountSwitcherOptions{OnAdd: func() { fmt.Println("sign in another account") }})
 }
-ui.Render(view, 400, 300, 1)`,
-	"WorkspaceSwitcher": `current := "ave"
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)`,
+	"WorkspaceSwitcher": `current := ui.NewSignal("ave")
 spaces := []account.Workspace{{ID: "ave", Name: "Ave Mujica"}, {ID: "mygo", Name: "MyGO!!!!!"}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	account.WorkspaceSwitcher(c, &current, spaces, account.WorkspaceSwitcherOptions{})
+render(func() { account.WorkspaceSwitcher(current, spaces) })`,
+	"UserMenu": `status := ui.NewSignal(account.UserStatusOnline)
+view := func() {
+	account.UserMenu(status, account.UserMenuOptions{Name: "Sakiko Togawa", OnSignOut: func() { fmt.Println("sign out") }})
 }
-ui.Render(view, 400, 300, 1)`,
-	"UserMenu": `status := account.UserStatusOnline
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if account.UserMenu(c, &status, account.UserMenuOptions{Name: "Sakiko Togawa"}).SignOut() {
-		fmt.Println("sign out")
-	}
-}
-ui.Render(view, 400, 300, 1)`,
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)`,
 	"SessionList": `sessions := []account.Session{{ID: "s1", Device: "MacBook Pro", Current: true}, {ID: "s2", Device: "iPhone", Location: "Osaka"}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if id, ok := account.SessionList(c, sessions, account.SessionListOptions{}).Revoked(); ok {
-		fmt.Println("sign out", id)
-	}
+view := func() {
+	account.SessionList(sessions, func(id string) { fmt.Println("sign out", id) }, func() { fmt.Println("sign out others") })
 }
-ui.Render(view, 400, 300, 1)`,
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)`,
 	"ApiKeyManager": `var state account.ApiKeyManagerState
 keys := []account.APIKey{{ID: "k1", Name: "Deploy bot", Prefix: "mk_live_9f2c"}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if name, ok := account.ApiKeyManager(c, &state, keys, account.ApiKeyManagerOptions{}).Create(); ok {
+view := func() {
+	account.ApiKeyManager(&state, keys, func(name string) {
 		fmt.Println("create", name)
 		state.Reveal("secret from your key service")
+	}, func(id string) { fmt.Println("revoke", id) })
+}
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)`,
+	"UsageQuota": `items := []account.QuotaItem{{ID: "api", Label: "API calls", Used: 4200, Limit: 10000}, {ID: "disk", Label: "Storage", Used: 9, Limit: 10, Unit: "GB"}}
+var reset time.Time
+view := func() {
+	if reset.IsZero() {
+		reset = ui.Current().Now().Add(72 * time.Hour)
 	}
+	account.UsageQuota(items, account.UsageQuotaOptions{ResetAt: func() time.Time { return reset }})
 }
-ui.Render(view, 400, 300, 1)`,
-	"UsageQuota": `items := []account.QuotaItem{{Label: "API calls", Used: 4200, Limit: 10000}, {Label: "Storage", Used: 9, Limit: 10, Unit: "GB"}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	account.UsageQuota(c, items, account.UsageQuotaOptions{ResetAt: time.Now().Add(72 * time.Hour)})
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)`,
+	"OnboardingWizard": `step := ui.NewSignal(0)
+steps := []account.WizardStep{{ID: "welcome", Title: "Welcome"}, {ID: "theme", Title: "Pick a theme"}, {ID: "done", Title: "Done"}}
+view := func() {
+	account.OnboardingWizard(step, steps, account.OnboardingWizardOptions{OnFinish: func() { fmt.Println("onboarded") }})
 }
-ui.Render(view, 400, 300, 1)`,
-	"OnboardingWizard": `step := 0
-steps := []account.WizardStep{{Title: "Welcome"}, {Title: "Pick a theme"}, {Title: "Done"}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if account.OnboardingWizard(c, &step, steps, account.OnboardingWizardOptions{}).Finished() {
-		fmt.Println("onboarded")
-	}
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)`,
+	"Coachmark": `open, step := ui.NewSignal(true), ui.NewSignal(0)
+view := func() {
+	compose := input.Button("Compose", func() {}, input.ButtonOptions{})
+	account.Coachmark(open, step, []account.CoachmarkStep{{Anchor: compose, Title: "Write here", Body: "Start a new letter."}},
+		account.CoachmarkOptions{})
 }
-ui.Render(view, 400, 300, 1)`,
-	"Coachmark": `open, step := true, 0
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	compose := input.Button(c, "Compose", input.ButtonOptions{})
-	account.Coachmark(c, &open, &step, []account.CoachmarkStep{{Anchor: compose, Title: "Write here", Body: "Start a new letter."}})
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)`,
+	"WhatsNewDialog": `open, hide := ui.NewSignal(true), ui.NewSignal(false)
+releases := []account.Release{{ID: "1.1", Version: "1.1", Changes: []account.ReleaseChange{{ID: "c", Kind: account.ChangeNew, Text: "500 components."}}}}
+view := func() {
+	account.WhatsNewDialog(open, hide, releases, account.WhatsNewDialogOptions{})
 }
-ui.Render(view, 400, 300, 1)`,
-	"WhatsNewDialog": `open, hide := true, false
-releases := []account.Release{{Version: "1.1", Changes: []account.ReleaseChange{{Kind: account.ChangeNew, Text: "500 components."}}}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	account.WhatsNewDialog(c, &open, &hide, releases, account.WhatsNewDialogOptions{})
-}
-ui.Render(view, 400, 300, 1)`,
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)`,
 	"FeedbackWidget": `var state account.FeedbackWidgetState
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if f, ok := account.FeedbackWidget(c, &state, account.FeedbackWidgetOptions{}).Submitted(); ok {
+view := func() {
+	account.FeedbackWidget(&state, func(f account.Feedback) {
 		fmt.Println("send", f.Kind)
 		state.EndSubmit("")
-	}
+	}, account.FeedbackWidgetOptions{})
 }
-ui.Render(view, 400, 300, 1)`,
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)`,
 }

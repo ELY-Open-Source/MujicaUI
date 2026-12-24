@@ -7,17 +7,14 @@
 ## 最小示例
 
 ```go
-var state data.DataTableState[string]
+selected := ui.NewSignal("")
 cases := []feedback.EvalCase{{ID: "c1", Name: "Greets by title", Score: 0.98, Passed: true}, {ID: "c2", Name: "Refuses forgery", Score: 0.41}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := feedback.EvalResultTable(c, &state, cases, feedback.EvalResultTableOptions{})
-	r.Table.Element.Height(260)
-	if id, ok := r.Diff(); ok {
-		_ = id // open expected and actual output side by side
-	}
+view := func() {
+	feedback.EvalResultTable(selected, cases, feedback.EvalResultTableOptions{OnDiff: func(id string) {
+		// open expected and actual output side by side
+	}}).Style(s.Height(260))
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 签名：`func EvalResultTable(c *ui.Context, s *DataTableState[string], cases []EvalCase, opts EvalResultTableOptions) EvalResultTableResult`

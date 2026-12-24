@@ -1,10 +1,10 @@
-//go:build mujica_old
-
 package finance
 
 import (
+	"fmt"
 	"log/slog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -21,73 +21,104 @@ type OrderSummaryLine struct {
 
 // OrderConfirmDialogOptions configure an OrderConfirmDialog. Lines are required.
 type OrderConfirmDialogOptions struct {
-	// Title is "Confirm order" when empty.
-	Title string
-	Lines []OrderSummaryLine
-	// Risk is a warning shown above the actions.
-	Risk string
-	// Acknowledge, when set, must be ticked before confirming.
-	Acknowledge string
-	// ConfirmLabel is "Place order" when empty.
-	ConfirmLabel string
+	// Title follows and is "Confirm order" when empty.
+	Title func() string
+	Lines func() []OrderSummaryLine
+	// Risk follows: a warning shown above the actions.
+	Risk func() string
+	// Acknowledge follows; when set, it must be ticked before confirming.
+	Acknowledge func() string
+	// ConfirmLabel follows and is "Place order" when empty.
+	ConfirmLabel func() string
+	// OnAction runs with overlay.ActionConfirm as the user confirms, which closes the dialog.
+	OnAction func(id string)
+	// OnClose runs as the user cancels, by the button or Escape.
+	OnClose func()
 }
 
-type orderConfirmState struct{ ack bool }
-
 // OrderConfirmDialog summarizes an order; Cancel has the focus.
-func OrderConfirmDialog(c *ui.Context, open *bool, opts OrderConfirmDialogOptions) overlay.AlertDialogResult {
-	if len(opts.Lines) == 0 {
+func OrderConfirmDialog(open *ui.Signal[bool], opts OrderConfirmDialogOptions) {
+	if open == nil {
+		panic("mujica: OrderConfirmDialog requires non-nil open")
+	}
+	if opts.Lines == nil || ui.Untrack(func() int { return len(opts.Lines()) }) == 0 {
 		panic("mujica: OrderConfirmDialog needs summary Lines")
 	}
-	var res overlay.AlertDialogResult
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	title, confirm := opts.Title, opts.ConfirmLabel
-	if title == "" {
-		title = core.Msg(c, "order_confirm_dialog.title")
-	}
-	if confirm == "" {
-		confirm = core.Msg(c, "order_confirm_dialog.confirm")
-	}
-	was := *open
-	var st *orderConfirmState
-	overlay.Dialog(c, open, overlay.DialogOptions{Title: title, KeepOnBackdrop: true, HideClose: true, Actions: func() {
-		if core.AutoFocus(c, input.Button(c, core.Msg(c, "order_confirm_dialog.cancel"), input.ButtonOptions{Variant: input.Secondary})).Clicked() {
-			res.Canceled = true
-		}
-		locked := opts.Acknowledge != "" && !st.ack
-		if input.Button(c, confirm, input.ButtonOptions{Disabled: locked}).Clicked() && !locked {
-			res.Confirmed = true
-		}
-	}}, func() {
-		list := ui.Column(c)
-		// The tick lives with the open dialog only.
-		st = ui.Local(list, "ack", func() orderConfirmState { return orderConfirmState{} })
-		list.Children(func() {
-			for _, l := range opts.Lines {
-				ui.Row(c).Gap(u*4).MinHeight(core.Density(c).ControlHeight()).AlignItems(ui.Center).
-					BorderWidth(0, 0, theme.BorderWidth, 0).BorderColor(k.Border).Children(func() {
-					ui.Text(c, l.Label).TextColor(k.TextMuted).Grow(1)
-					ui.Text(c, l.Value).FontFeatures("tnum").FontWeight(600)
-				})
+	k := core.Tokens()
+	u := core.Density().Unit()
+	fallback := func(f func() string, def string) func() string {
+		return func() string {
+			if f != nil {
+				if v := f(); v != "" {
+					return v
+				}
 			}
-		})
-		if opts.Risk != "" {
-			ui.Row(c).Gap(u * 2).AlignItems(ui.Start).Padding(u * 3).Radius(theme.ControlRadius).Background(k.Warning.Alpha(0.12)).Children(func() {
-				ui.Icon(c, icons.Must("triangle-alert")).Size(16, 16).TextColor(k.Warning).Shrink(0)
-				ui.Text(c, opts.Risk).Grow(1)
-			})
+			return def
 		}
-		if opts.Acknowledge != "" {
-			input.Checkbox(c, &st.ack, opts.Acknowledge, input.CheckboxOptions{})
+	}
+	title := fallback(opts.Title, core.Msg("order_confirm_dialog.title"))
+	confirm := fallback(opts.ConfirmLabel, core.Msg("order_confirm_dialog.confirm"))
+	risk, acknowledge := fallback(opts.Risk, ""), fallback(opts.Acknowledge, "")
+	cancel := core.Msg("order_confirm_dialog.cancel")
+	height := core.Density().ControlHeight()
+	closed := func(confirmed bool) {
+		slog.Debug("mujica: order_confirm_dialog close", "confirmed", confirmed)
+	}
+	canceled := func() {
+		closed(false)
+		if opts.OnClose != nil {
+			opts.OnClose()
+		}
+	}
+	// The tick lives with the open dialog only.
+	ack := ui.NewSignal(false)
+	ui.Watch(open.Get, func(shown, _ bool) {
+		if !shown {
+			ack.Set(false)
 		}
 	})
-	if was && !*open && !res.Confirmed {
-		res.Canceled = true
-	}
-	if res.Confirmed || res.Canceled {
-		*open = false
-		slog.Debug("mujica: order_confirm_dialog close", "confirmed", res.Confirmed)
-	}
-	return res
+	locked := func() bool { return acknowledge() != "" && !ack.Get() }
+	overlay.Dialog(open, overlay.DialogOptions{Title: title, KeepOnBackdrop: func() bool { return true }, HideClose: func() bool { return true },
+		OnClose: canceled, Actions: func() {
+			input.Button(cancel, func() {
+				open.Set(false)
+				canceled()
+			}, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Secondary }}).AutoFocus()
+			input.Button(confirm, func() {
+				if locked() || !open.Peek() {
+					return
+				}
+				open.Set(false)
+				closed(true)
+				if opts.OnAction != nil {
+					opts.OnAction(overlay.ActionConfirm)
+				}
+			}, input.ButtonOptions{}).Disabled(locked)
+		}}, func() {
+		ui.DynamicOn(func() string {
+			lines := opts.Lines()
+			if len(lines) == 0 {
+				panic("mujica: OrderConfirmDialog needs summary Lines")
+			}
+			return fmt.Sprint(lines)
+		}, func(string) {
+			ui.Column().Children(func() {
+				for _, l := range opts.Lines() {
+					ui.Row().Style(s.Gap(u*4), s.MinHeight(height), s.Align(s.Center), s.BorderWidth(0, 0, theme.BorderWidth, 0), s.BorderColor(k.Border)).Children(func() {
+						ui.Text(l.Label).Style(s.TextColor(k.TextMuted), s.Grow(1))
+						ui.Text(l.Value).Style(s.FontFeatures("tnum"), s.FontWeight(600))
+					})
+				}
+			})
+		})
+		ui.Show(func() bool { return risk() != "" }, func() {
+			ui.Row().Style(s.Gap(u*2), s.Align(s.Start), s.Padding(u*3), s.Radius(theme.ControlRadius), s.Background(k.Warning.Alpha(0.12))).Children(func() {
+				ui.Icon(icons.Must("triangle-alert")).Style(s.Size(s.Length(16), s.Length(16)), s.TextColor(k.Warning), s.NoShrink(true))
+				ui.Text(risk).Style(s.Grow(1))
+			})
+		})
+		ui.Show(func() bool { return acknowledge() != "" }, func() {
+			input.Checkbox(ack, acknowledge, input.CheckboxOptions{})
+		})
+	})
 }

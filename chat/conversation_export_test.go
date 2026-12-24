@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package chat
 
 import (
@@ -7,9 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 func TestExportConversationFormats(t *testing.T) {
@@ -40,60 +37,60 @@ func TestExportConversationFormats(t *testing.T) {
 }
 
 func TestConversationExportRangeAndExport(t *testing.T) {
-	var s ConversationExportState
-	var last ConversationExportView
-	selected := []int{2}
-	tt := chatTester(560, 600, func(c *ui.Context) {
-		if v := ConversationExport(c, &s, chatMessages(), ConversationExportOptions{Title: "Banquet", Selected: selected}); v.Exported {
-			last = v
-		}
+	var st ConversationExportState
+	var content string
+	var format ExportFormat
+	exports, changes := 0, 0
+	tt := chatTester(560, 600, func() {
+		ConversationExport(&st, chatMessages(), func(c string, f ExportFormat) { content, format, exports = c, f, exports+1 },
+			ConversationExportOptions{Title: "Banquet", Selected: []int{2}}).OnChange(func() { changes++ })
 	})
 	_ = tt.Click("JSON")
 	_ = tt.Click("Selected (1)")
 	_ = tt.Click("Export")
-	if !last.Exported || last.Format != ExportJSON || !strings.Contains(last.Content, "And the musicians?") ||
-		strings.Contains(last.Content, "banquet?") {
-		t.Fatalf("export %+v", last)
+	if exports != 1 || changes != 2 || format != ExportJSON || !strings.Contains(content, "And the musicians?") ||
+		strings.Contains(content, "banquet?") {
+		t.Fatalf("export %d changes %d %q", exports, changes, content)
 	}
 	_ = tt.Click("Plain text")
 	_ = tt.Click("Last")
-	s.Last = 2
+	st.Last.Set(2)
 	tt.Frame()
 	_ = tt.Click("Export")
-	if last.Format != ExportText || strings.Contains(last.Content, "banquet?") || !strings.Contains(last.Content, "Seat by rank") {
-		t.Fatalf("last-2 export %q", last.Content)
+	if format != ExportText || strings.Contains(content, "banquet?") || !strings.Contains(content, "Seat by rank") {
+		t.Fatalf("last-2 export %q", content)
+	}
+	st.Format.Set(ExportMarkdown)
+	tt.Frame()
+	if !strings.Contains(strings.Join(tt.Texts(), "\n"), "# Banquet") {
+		t.Fatalf("set from outside: %q", tt.Texts())
 	}
 }
 
 func TestConversationExportDisabledAndChecks(t *testing.T) {
-	var s ConversationExportState
+	var st ConversationExportState
 	exported := false
-	tt := chatTester(560, 600, func(c *ui.Context) {
-		if ConversationExport(c, &s, chatMessages(), ConversationExportOptions{Title: "T", Disabled: true}).Exported {
-			exported = true
-		}
+	tt := chatTester(560, 600, func() {
+		ConversationExport(&st, chatMessages(), func(string, ExportFormat) { exported = true }, ConversationExportOptions{Title: "T"}).
+			Disabled(func() bool { return true })
 	})
 	_ = tt.Click("JSON")
 	_ = tt.Click("Export")
-	if exported || s.Format != ExportMarkdown {
-		t.Fatalf("disabled export acted: %v %v", exported, s.Format)
+	if exported || st.Format.Peek() != ExportMarkdown {
+		t.Fatalf("disabled export acted: %v %v", exported, st.Format.Peek())
 	}
-	defer func() {
-		if recover() == nil {
-			t.Fatal("no panic for a bad selection")
-		}
-	}()
-	ui.Render(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ConversationExport(c, &s, chatMessages(), ConversationExportOptions{Title: "T", Selected: []int{9}})
-	}, 100, 100, 1)
+	mustPanic(t, "mujica: ConversationExport Selected index out of range", func() {
+		render(func() {
+			ConversationExport(&ConversationExportState{}, chatMessages(), func(string, ExportFormat) {}, ConversationExportOptions{Title: "T", Selected: []int{9}})
+		})
+	})
 }
 
 func TestConversationExportSnapshot(t *testing.T) {
-	snapshot(t, "conversation_export", 560, 470, func(c *ui.Context) {
-		s := &ConversationExportState{}
-		ui.Column(c).Padding(16).Children(func() {
-			ConversationExport(c, s, chatMessages(), ConversationExportOptions{Title: "Banquet seating", Selected: []int{0, 2}})
+	snapshot(t, "conversation_export", 560, 470, func() {
+		ui.Column().Style(s.Padding(16)).Children(func() {
+			ConversationExport(&ConversationExportState{}, chatMessages(), func(string, ExportFormat) {},
+				ConversationExportOptions{Title: "Banquet seating", Selected: []int{0, 2}})
 		})
 	})
 }

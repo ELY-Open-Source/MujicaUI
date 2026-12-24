@@ -7,18 +7,14 @@
 ## 最小示例
 
 ```go
-open := true
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	b := input.Button(c, "Guests", input.ButtonOptions{Variant: input.Secondary})
-	if b.Clicked() {
-		open = !open
-	}
-	overlay.Popover(c, b, &open, overlay.PopoverOptions{Title: "Guest list"}, func() {
-		ui.Text(c, "Twelve guests confirmed.")
+open := ui.NewSignal(true)
+view := func() {
+	b := input.Button("Guests", func() { open.Set(!open.Peek()) }, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Secondary }})
+	overlay.Popover(b, open, overlay.PopoverOptions{Title: func() string { return "Guest list" }}, func() {
+		ui.Text("Twelve guests confirmed.")
 	})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 签名：`func Popover(c *ui.Context, anchor ui.Element, open *bool, opts PopoverOptions, content func()) ui.Element`。`anchor` 必须是本帧已构建的元素，nil 时 panic。

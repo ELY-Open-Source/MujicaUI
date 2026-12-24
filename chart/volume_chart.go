@@ -1,9 +1,7 @@
-//go:build mujica_old
-
 package chart
 
 import (
-	"math"
+	"fmt"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -23,127 +21,146 @@ type VolumeChartOptions struct {
 }
 
 // VolumeChart paints visible volume bars using the shared MarketView.
-func VolumeChart(c *ui.Context, candles []Candle, view *MarketView, opts VolumeChartOptions) ChartResult {
+func VolumeChart[V ui.ListValue[Candle]](candles V, view *ui.Signal[MarketView], opts VolumeChartOptions) ui.Element {
 	if view == nil {
 		panic("mujica: VolumeChart needs a view")
 	}
+	_, root := volumeChart(core.List[Candle](candles), view, opts)
+	return root
+}
+
+func volumeChart(list func() []Candle, view *ui.Signal[MarketView], opts VolumeChartOptions) (*mktCore, ui.Element) {
 	if opts.Sync != nil && opts.SyncID == "" {
 		panic("mujica: VolumeChart Sync needs a SyncID")
 	}
 	if opts.Frame.Height == 0 {
 		opts.Frame.Height = 120
 	}
-	ch := NewChart(c, opts.Frame)
-	ChartMemo(ch, "check", ChartID(candles), func() bool { marketCheckCandles(candles); return true })
-	if ch.Res.Element.IsDisabled() {
-		copy := *view
-		view = &copy
-		opts.Sync = nil
-	}
-	m := &mktCore{c: c, k: core.Tokens(c), ch: ch, candles: candles, view: view}
-	if s := opts.Sync; s != nil {
-		s.load(opts.SyncID, candles, view)
-	}
-	m.window()
-	hi := ChartMemo(ch, "vmax", [3]any{ChartID(candles), m.from, m.to}, func() float64 {
-		v := 0.0
-		for i := m.from; i < m.to; i++ {
-			v = max(v, candles[i].Volume)
-		}
-		return v
-	})
+	ch := NewChart(opts.Frame)
+	m := newMktCore(ch, view)
 	k := m.k
-	size := core.FontSize(c, theme.CaptionSize)
+	size := core.FontSize(theme.CaptionSize)
+	shown := func() []Candle {
+		candles := list()
+		ChartMemo(ch, "check", ChartID(candles), func() bool { marketCheckCandles(candles); return true })
+		return candles
+	}
+	var off func() bool
+	var rev *ui.Signal[int]
+	point := -1
+	store := func() {
+		if off == nil || off() {
+			return
+		}
+		v := view.Peek()
+		candles := ui.Untrack(shown)
+		opts.Sync.store(opts.SyncID, candles, &v, min(point, len(candles)-1))
+	}
+	if opts.Sync != nil {
+		rev = opts.Sync.changes()
+		on := ch.frame.OnPoint
+		ch.frame.OnPoint = func(i int) {
+			point = i
+			store()
+			if on != nil {
+				on(i)
+			}
+		}
+	}
+	var hi float64
 	geom := func(r ui.Rect) (ui.Rect, internal.Band, internal.Linear, []float64, float64) {
 		plot := ChartInset(r, 60, 4)
 		lo, top, step := internal.Nice(0, max(hi, 1), 2)
 		return plot, internal.Band{N: m.to - m.from, R0: plot.X, R1: plot.X + plot.W, Pad: 0.3},
 			internal.Linear{D0: lo, D1: top, R0: float64(plot.Y + plot.H), R1: float64(plot.Y)}, internal.Ticks(lo, top, step), step
 	}
-	spec := ChartSpec{Marks: len(candles)}
-	if m.to <= m.from {
-		spec.Marks = 0
-	}
-	spec.Pick = func(r ui.Rect, x, y float32) int {
-		plot, band, _, _, _ := geom(r)
-		if !plot.Contains(x, y) {
-			return -1
-		}
-		return max(m.from, min(m.to-1, m.from+int((x-band.R0)/band.Step())))
-	}
-	spec.Readout = func(i int) string {
-		cd := candles[i]
-		return strings.Join([]string{cd.Time.Format("2006-01-02 15:04"), core.Msg(c, "candlestick_chart.volume") + " " + data.StatisticFormat(cd.Volume, 0),
-			core.TrendWord(c, core.TrendSign(cd.Close-cd.Open))}, " · ")
-	}
-	st := m.st0() // painting runs after the build, when Local is gone
-	spec.Draw = func(p *ui.Painter, r ui.Rect, active int) {
+	draw := func(p *ui.Painter, r ui.Rect, active int) {
 		plot, band, ys, ticks, step := geom(r)
 		internal.AxisY(p, plot, ys, ticks, func(v float64) string { return volumeShort(v, step) }, size, k)
 		w := max(1, band.Width())
 		at := active
 		if at < 0 && opts.Sync != nil {
-			at = opts.Sync.cursorIndex(opts.SyncID, candles)
+			at = opts.Sync.cursorIndex(opts.SyncID, m.candles)
 		}
 		for i := m.from; i < m.to; i++ {
-			cd := candles[i]
-			x := internal.Snap(p, band.Center(i-m.from))
+			cd := m.candles[i]
+			x := chartSnap(p, band.Center(i-m.from))
 			y := ys.Map(cd.Volume)
 			bar := ui.Rect{X: x - w/2, Y: y, W: w, H: plot.Y + plot.H - y}
 			up := cd.Close >= cd.Open
-			col := core.TrendColor(c, 1)
+			col := m.words.up
 			if !up {
-				col = core.TrendColor(c, -1)
+				col = m.words.down
 			}
 			if up && w >= 3 {
 				p.Fill(bar, k.Surface, 0)
-				p.Stroke(bar, col, 0, 1)
+				p.Border(bar, col, 1, 0)
 			} else {
 				p.Fill(bar, col, 0)
 			}
 		}
-		st.drawn = m.to - m.from
+		m.st.drawn = m.to - m.from
 		if at >= m.from && at < m.to {
-			x := internal.Snap(p, band.Center(at-m.from))
+			x := chartSnap(p, band.Center(at-m.from))
 			p.Line(x, plot.Y, x, plot.Y+plot.H, 1, k.TextMuted)
 		}
 	}
-	res, plot := ch.Build(spec)
-	if plot.Valid() && !plot.IsDisabled() {
-		room := m.room()
-		switch {
-		case plot.Shortcut(ui.Shift, ui.KeyLeft):
-			marketPan(view, len(candles), room, -max(1, (m.to-m.from)/10))
-		case plot.Shortcut(ui.Shift, ui.KeyRight):
-			marketPan(view, len(candles), room, max(1, (m.to-m.from)/10))
+	// keys pans with Shift and an arrow and keeps the keyboard mark inside the window.
+	keys := func(plot ui.Element) {
+		pan := func(sign int) func() {
+			return func() {
+				m.move(func(v *MarketView) { marketPan(v, len(m.candles), m.room(), sign*max(1, (m.to-m.from)/10)) })
+			}
 		}
-		if f := ch.st.focus; f >= 0 && (f < m.from || f >= m.to) {
-			ch.st.focus = max(m.from, min(m.to-1, f))
+		plot.OnShortcut(ui.Shift, ui.KeyLeft, pan(-1)).OnShortcut(ui.Shift, ui.KeyRight, pan(1))
+		ui.Watch(ch.focus.Get, func(f, _ int) {
+			if f >= 0 && m.to > m.from && (f < m.from || f >= m.to) {
+				ch.focus.Set(max(m.from, min(m.to-1, f)))
+			}
+		})
+	}
+	root := ch.Build(func() ChartSpec {
+		if rev != nil {
+			rev.Get()
 		}
-	}
-	if s := opts.Sync; s != nil {
-		s.store(opts.SyncID, candles, view, res.Point)
-	}
-	return res
-}
-
-// st0 is the chart's market state, made on first use.
-func (m *mktCore) st0() *mktState {
-	if m.st == nil {
-		m.st = *ui.Local(m.ch.Res.Element, "mujica.mkt", func() *mktState { return &mktState{grab: -1, focus: -1} })
-	}
-	return m.st
-}
-
-// volumeShort writes a volume tick as 1.2K, 3M or 4B.
-func volumeShort(v, step float64) string {
-	for _, u := range []struct {
-		div  float64
-		unit string
-	}{{1e9, "B"}, {1e6, "M"}, {1e3, "K"}} {
-		if math.Abs(v) >= u.div {
-			return internal.FormatTick(v/u.div, step/u.div) + u.unit
+		m.candles = shown()
+		m.window()
+		hi = ChartMemo(ch, "vmax", [3]any{ChartID(m.candles), m.from, m.to}, func() float64 {
+			v := 0.0
+			for i := m.from; i < m.to; i++ {
+				v = max(v, m.candles[i].Volume)
+			}
+			return v
+		})
+		spec := ChartSpec{Marks: len(m.candles), Draw: draw, Input: keys}
+		if m.to <= m.from {
+			spec.Marks = 0
 		}
+		spec.Pick = func(r ui.Rect, x, y float32) int {
+			plot, band, _, _, _ := geom(r)
+			if !plot.Contains(ui.Point{X: x, Y: y}) {
+				return -1
+			}
+			return max(m.from, min(m.to-1, m.from+int((x-band.R0)/band.Step())))
+		}
+		spec.Readout = func(i int) string {
+			cd := m.candles[i]
+			return strings.Join([]string{cd.Time.Format("2006-01-02 15:04"), m.words.volume + " " + data.StatisticFormat(cd.Volume, 0),
+				core.TrendWord(core.TrendSign(cd.Close - cd.Open))}, " · ")
+		}
+		return spec
+	})
+	off = core.Disabled(root)
+	if opts.Sync != nil {
+		ui.Watch(func() string { return fmt.Sprint(rev.Get(), ChartID(shown())) }, func(string, string) {
+			if off() {
+				return
+			}
+			v := view.Peek()
+			opts.Sync.load(opts.SyncID, ui.Untrack(shown), &v)
+			view.Set(v)
+		})
+		ui.Watch(view.Get, func(MarketView, MarketView) { store() })
 	}
-	return internal.FormatTick(v, step)
+	return m, root
 }

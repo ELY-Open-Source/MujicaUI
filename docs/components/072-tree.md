@@ -8,16 +8,14 @@
 
 ```go
 kids := map[string][]string{"Nave": {"Pulpit", "Pews"}}
-var state data.TreeState[string]
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	data.Tree(c, &state, data.TreeOptions[string]{
-		Roots:    []string{"Nave", "Sacristy"},
+selected := ui.NewSignal("")
+view := func() {
+	data.Tree(selected, data.TreeOptions[string]{
+		Roots:    func() []string { return []string{"Nave", "Sacristy"} },
 		Children: func(n string) []string { return kids[n] },
 		Label:    func(n string) string { return n },
-	}).Element.Size(280, 240)
+	}).Style(s.Size(280, 240))
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

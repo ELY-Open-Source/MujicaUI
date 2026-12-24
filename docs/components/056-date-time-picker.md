@@ -11,15 +11,11 @@ tokyo, err := time.LoadLocation("Asia/Tokyo")
 if err != nil {
 	panic(err)
 }
-var meeting time.Time
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
+meeting := ui.NewSignal(time.Time{})
+view := func() {
 	opts := datetime.DateTimePickerOptions{Label: "Meeting", Location: tokyo, MinuteStep: 15}
-	if datetime.DateTimePicker(c, &meeting, opts).Changed() {
-		fmt.Println("meeting", meeting)
-	}
+	datetime.DateTimePicker(meeting, opts).OnChange(func() { fmt.Println("meeting", meeting.Peek()) })
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

@@ -7,11 +7,12 @@
 ## 最小示例
 
 ```go
-ui.Box(c).Fill().Children(func() {
-	if chat.ScrollToBottomButton(c, !list.AtEnd(), 3).Clicked() {
-		list.ScrollToEnd()
-	}
-})
+var list chat.MessageListState
+view := func() {
+	ui.Box().Style(s.Size(s.Fill, s.Fill)).Children(func() {
+		chat.ScrollToBottomButton(func() bool { return !list.AtEnd() }, func() int { return 3 }, list.ScrollToEnd)
+	})
+}
 ```
 
 签名：`func ScrollToBottomButton(c *ui.Context, away bool, unread int) ui.Element`

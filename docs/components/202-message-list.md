@@ -7,10 +7,13 @@
 ## 最小示例
 
 ```go
-r := chat.MessageList(c, &list, len(ids), chat.MessageListOptions{
-	ID: func(i int) string { return ids[i] },
-}, func(i int) { ui.Text(c, "Message "+ids[i]) })
-fmt.Println("unread", r.Unread())
+var list chat.MessageListState
+ids := []string{"m1", "m2", "m3"}
+view := func() {
+	chat.MessageList(&list, ids, func(id string) string { return id }, chat.MessageListOptions[string]{},
+		func(id string) { ui.Text("Message " + id) })
+	ui.Text(func() string { return fmt.Sprint("unread ", list.Unread()) })
+}
 ```
 
 签名：`func MessageList(c *ui.Context, s *MessageListState, n int, opts MessageListOptions, row func(i int)) MessageListResult`

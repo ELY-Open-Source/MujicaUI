@@ -1,12 +1,12 @@
-//go:build mujica_old
-
 package feedback
 
 import (
 	"cmp"
 	"fmt"
 	"log/slog"
+	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -29,167 +29,231 @@ type Notification struct {
 	Action string
 }
 
-// NotificationCenterOptions configure a NotificationCenter.
+// NotificationCenterOptions configure a NotificationCenter. Its funcs run after the list changed; OnChange hears every edit.
 type NotificationCenterOptions struct {
 	// Title uses the built-in "Notifications" when empty.
 	Title string
+	// OnAction runs as a notification's action button is clicked.
+	OnAction func(id string)
+	// OnToggle runs as a Read state is switched; OnOpen as an unread one is clicked, now read.
+	OnToggle func(id string)
+	OnOpen   func(id string)
+	OnRemove func(id string)
+	// OnMarkAllRead and OnClearAll report the header buttons.
+	OnMarkAllRead func()
+	OnClearAll    func()
 }
 
-// NotificationCenterResult reports the frame's events by notification ID.
-type NotificationCenterResult struct {
-	Element ui.Element
-	Action  string
-	// Toggled changed its Read state; Opened was clicked and is now read.
-	Toggled string
-	Opened  string
-	Removed string
-	// MarkedAllRead and ClearedAll report the header buttons.
-	MarkedAllRead bool
-	ClearedAll    bool
-}
-
-// NotificationCenter lists *items and edits them in place: read, unread, remove, clear.
-func NotificationCenter(c *ui.Context, items *[]Notification, opts NotificationCenterOptions) NotificationCenterResult {
+// NotificationCenter lists items and edits them: read, unread, remove, clear.
+func NotificationCenter(items *ui.Signal[[]Notification], opts NotificationCenterOptions) ui.Element {
 	if items == nil {
 		panic("mujica: NotificationCenter needs items")
 	}
-	seen := map[string]bool{}
-	unread := 0
-	for _, n := range *items {
-		if n.ID == "" || seen[n.ID] {
-			panic(fmt.Sprintf("mujica: notification ID %q empty or repeated", n.ID))
+	list := ui.NewMemoFunc(func() []Notification {
+		all := items.Get()
+		seen := map[string]bool{}
+		for _, n := range all {
+			if n.ID == "" || seen[n.ID] {
+				panic(fmt.Sprintf("mujica: notification ID %q empty or repeated", n.ID))
+			}
+			seen[n.ID] = true
 		}
-		seen[n.ID] = true
-		if !n.Read {
-			unread++
+		return all
+	}, nil)
+	unread := ui.NewMemo(func() int {
+		count := 0
+		for _, n := range list.Get() {
+			if !n.Read {
+				count++
+			}
+		}
+		return count
+	})
+	k := core.Tokens()
+	u := core.Density().Unit()
+	title := cmp.Or(opts.Title, core.Msg("notification_center.title"))
+	unreadText := core.Msg("notification_center.unread")
+	empty, hint := core.Msg("notification_center.empty"), core.Msg("notification_center.empty_hint")
+	panel := ui.Column().Style(s.Width(s.Fill), s.Shrink(1), s.MinHeight(0), s.Radius(theme.CardRadius), s.Background(k.Surface),
+		s.BorderWidth(theme.BorderWidth), s.BorderColor(k.Border), s.Overflow(s.Clip)).Role(ui.RoleGroup).Label(title)
+	edit := func(next []Notification) {
+		items.Set(next)
+		panel.SetChanged()
+	}
+	// change edits the notification with id and reports whether it was there.
+	change := func(id string, fn func(n *Notification)) {
+		next := slices.Clone(items.Peek())
+		if i := slices.IndexFunc(next, func(n Notification) bool { return n.ID == id }); i >= 0 {
+			fn(&next[i])
+			edit(next)
 		}
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	title := cmp.Or(opts.Title, core.Msg(c, "notification_center.title"))
-	var res NotificationCenterResult
-	panel := ui.Column(c).FillWidth().Shrink(1).MinHeight(0).Radius(theme.CardRadius).Background(k.Surface).Border(theme.BorderWidth, k.Border).
-		Role(ui.RoleGroup).Label(title).Clip()
-	panel.Children(func() {
+	report := func(fn func(string), id string) {
+		if fn != nil {
+			fn(id)
+		}
+	}
+	remove := func(id string) {
+		next := slices.DeleteFunc(slices.Clone(items.Peek()), func(n Notification) bool { return n.ID == id })
+		slog.Debug("mujica: notification_center removed", "id", id)
+		edit(next)
+		report(opts.OnRemove, id)
+	}
+	header := func(text string, off func() bool, click func()) {
+		input.Button(text, click, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Ghost }}).Disabled(off)
+	}
+	return panel.Children(func() {
 		// Wraps so title and actions stay whole when text is enlarged.
-		ui.Row(c).Wrap().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(u*2).Padding(u*3, u*3, u*3, u*4).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(u * 2).Children(func() {
-				ui.Text(c, title).Font(theme.SerifFont).FontSize(core.FontSize(c, theme.H3Size)).TextColor(k.Text).SingleLine()
-				if unread > 0 {
-					ui.Text(c, fmt.Sprintf(core.Msg(c, "notification_center.unread"), unread)).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.AccentText).SingleLine()
-				}
+		ui.Row().Style(s.Wrap(true), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(u*2), s.Padding(u*3, u*3, u*3, u*4)).Children(func() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(u*2)).Children(func() {
+				ui.Text(title).Style(s.Font(theme.SerifFont), s.FontSize(core.FontSize(theme.H3Size)), s.TextColor(k.Text), s.SingleLine(true))
+				ui.Show(func() bool { return unread.Get() > 0 }, func() {
+					ui.Text(func() string { return fmt.Sprintf(unreadText, unread.Get()) }).
+						Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(k.AccentText), s.SingleLine(true))
+				})
 			})
-			ui.Row(c).AlignItems(ui.Center).Gap(u * 2).Children(func() {
-				if input.Button(c, core.Msg(c, "notification_center.mark_all_read"), input.ButtonOptions{Variant: input.Ghost, Disabled: unread == 0}).Clicked() {
-					for i := range *items {
-						(*items)[i].Read = true
+			ui.Row().Style(s.Align(s.Center), s.Gap(u*2)).Children(func() {
+				header(core.Msg("notification_center.mark_all_read"), func() bool { return unread.Get() == 0 }, func() {
+					count := unread.Peek()
+					next := slices.Clone(items.Peek())
+					for i := range next {
+						next[i].Read = true
 					}
-					res.MarkedAllRead = true
-					slog.Debug("mujica: notification_center mark all read", "count", unread)
-				}
-				if input.Button(c, core.Msg(c, "notification_center.clear_all"), input.ButtonOptions{Variant: input.Ghost, Disabled: len(*items) == 0}).Clicked() {
-					slog.Debug("mujica: notification_center clear all", "count", len(*items))
-					*items = (*items)[:0]
-					res.ClearedAll = true
-				}
+					slog.Debug("mujica: notification_center mark all read", "count", count)
+					edit(next)
+					if opts.OnMarkAllRead != nil {
+						opts.OnMarkAllRead()
+					}
+				})
+				header(core.Msg("notification_center.clear_all"), func() bool { return len(list.Get()) == 0 }, func() {
+					slog.Debug("mujica: notification_center clear all", "count", len(items.Peek()))
+					edit([]Notification{})
+					if opts.OnClearAll != nil {
+						opts.OnClearAll()
+					}
+				})
 			})
 		})
 		// Ornament hairline under the panel title.
-		ui.Box(c).FillWidth().Height(1).Background(k.Ornament).Role(ui.RoleNone)
-		if len(*items) == 0 && !res.ClearedAll {
-			EmptyState(c, EmptyStateOptions{
-				Title:       core.Msg(c, "notification_center.empty"),
-				Description: core.Msg(c, "notification_center.empty_hint"),
-				Icon:        icons.Must("bell"),
+		ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(k.Ornament)).Role(ui.RoleNone)
+		ui.Show(func() bool { return len(list.Get()) == 0 }, func() {
+			EmptyState(EmptyStateOptions{Title: empty, Description: hint, Icon: icons.Must("bell")})
+		}, func() {
+			scroll := ui.ScrollView().Style(s.Shrink(1), s.Width(s.Fill)).Role(ui.RoleList).FocusGroup(ui.Vertical | ui.Horizontal)
+			scroll.Dividers(s.Rule{Width: theme.BorderWidth, Color: k.Border})
+			scroll.Children(func() {
+				// Rows go by ID, so an edit keeps the row and its focus.
+				ids := ui.NewMemoFunc(func() []string {
+					all := list.Get()
+					out := make([]string, len(all))
+					for i, n := range all {
+						out[i] = n.ID
+					}
+					return out
+				}, slices.Equal)
+				ui.For(ids.Get, func(id string) string { return id }, func(id string) {
+					var last Notification
+					now := ui.NewMemo(func() Notification {
+						all := list.Get()
+						if i := slices.IndexFunc(all, func(n Notification) bool { return n.ID == id }); i >= 0 {
+							last = all[i]
+						}
+						return last
+					})
+					notificationRow(now, notificationActs{
+						open: func() {
+							if !now.Peek().Read {
+								slog.Debug("mujica: notification_center opened", "id", id)
+								change(id, func(n *Notification) { n.Read = true })
+								report(opts.OnOpen, id)
+							}
+						},
+						action: func() {
+							slog.Debug("mujica: notification_center action", "id", id)
+							report(opts.OnAction, id)
+						},
+						toggle: func() {
+							slog.Debug("mujica: notification_center toggled", "id", id, "read", !now.Peek().Read)
+							change(id, func(n *Notification) { n.Read = !n.Read })
+							report(opts.OnToggle, id)
+						},
+						remove: func() { remove(id) },
+					})
+				})
 			})
-			return
-		}
-		list := ui.Scroll(c).Shrink(1).FillWidth().Role(ui.RoleList).FocusGroup(ui.Vertical | ui.Horizontal)
-		list.Dividers(theme.BorderWidth, k.Border)
-		list.Children(func() {
-			for i := range *items {
-				notificationRow(c, k, u, &(*items)[i], &res)
-			}
 		})
 	})
-	if res.Removed != "" {
-		for i, n := range *items {
-			if n.ID == res.Removed {
-				*items = append((*items)[:i], (*items)[i+1:]...)
-				break
-			}
-		}
-	}
-	res.Element = panel
-	return res
 }
 
-func notificationRow(c *ui.Context, k theme.Tokens, u float32, n *Notification, res *NotificationCenterResult) {
-	name := n.Title
-	if !n.Read {
-		name = core.Msg(c, "notification_center.unread_mark") + ": " + n.Title
-	}
-	row := ui.Row(c.Key(n.ID)).FillWidth().AlignItems(ui.Start).Gap(u*2).Padding(u*3, u*3, u*3, u*2).
+// notificationActs are what a row's controls do.
+type notificationActs struct{ open, action, toggle, remove func() }
+
+func notificationRow(n *ui.Memo[Notification], acts notificationActs) {
+	k, u := core.Tokens(), core.Density().Unit()
+	read := ui.NewMemo(func() bool { return n.Get().Read })
+	mark, unmarkText, markText := core.Msg("notification_center.unread_mark"), core.Msg("notification_center.mark_unread"), core.Msg("notification_center.mark_read")
+	row := ui.Row().Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(u*2), s.Padding(u*3, u*3, u*3, u*2), s.Hover(s.Background(k.SurfaceHover))).
 		Role(ui.RoleListItem)
-	if row.Hovered() {
-		row.Background(k.SurfaceHover)
-	}
+	row.OnShortcut(0, ui.KeyDelete, acts.remove)
+	row.OnShortcut(0, ui.KeyBackspace, acts.remove)
 	row.Children(func() {
 		// Unread mark: a diamond and bold title, not color alone.
-		ui.Box(c).Size(12, 20).Shrink(0).Role(ui.RoleNone).Draw(func(p *ui.Painter, r ui.Rect) {
-			if !n.Read {
+		diamond := ui.Box().Style(s.Size(12, 20), s.Shrink(0)).Role(ui.RoleNone)
+		diamond.Draw(func(p *ui.Painter, r ui.Rect) {
+			if !read.Peek() {
 				p.FillPath(internal.Diamond(r.X+r.W/2, r.Y+r.H/2, 8), k.AccentText)
 			}
 		})
-		open := ui.ButtonBase(c).MinHeight(theme.MinHitSize).Grow(1).Shrink(1).Column().AlignItems(ui.Start).Justify(ui.Start).Gap(u).
-			Radius(theme.ControlRadius).Label(name)
-		internal.Ring(open, k.Focus, theme.ControlRadius)
+		ui.Effect(func() {
+			read.Get()
+			diamond.Repaint()
+		})
+		open := ui.ButtonBase().Style(s.MinHeight(theme.MinHitSize), s.Grow(1), s.Shrink(1), s.Direction(s.Vertical), s.Align(s.Start), s.Justify(s.Start),
+			s.Gap(u), s.Radius(theme.ControlRadius)).OnClick(acts.open)
+		open.Label(func() string {
+			if read.Get() {
+				return n.Get().Title
+			}
+			return mark + ": " + n.Get().Title
+		})
 		open.Children(func() {
-			ui.Row(c).FillWidth().Gap(u * 2).Children(func() {
-				t := ui.Text(c, n.Title).TextColor(k.Text).Grow(1).Shrink(1)
-				if !n.Read {
-					t.Bold()
-				}
-				if n.Time != "" {
-					ui.Text(c, n.Time).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted).SingleLine()
+			ui.Row().Style(s.Width(s.Fill), s.Gap(u*2)).Children(func() {
+				ui.Text(func() string { return n.Get().Title }).Style(s.TextColor(k.Text), s.Grow(1), s.Shrink(1), s.FontWeight(func() s.Weight {
+					if read.Get() {
+						return s.Regular
+					}
+					return s.Bold
+				}))
+				ui.Show(func() bool { return n.Get().Time != "" }, func() {
+					ui.Text(func() string { return n.Get().Time }).Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(k.TextMuted), s.SingleLine(true))
+				})
+			})
+			ui.Show(func() bool { return n.Get().Body != "" }, func() {
+				ui.Text(func() string { return n.Get().Body }).Style(s.TextColor(k.TextMuted), s.LineHeight(theme.LineHeight))
+			})
+		})
+		ui.Row().Style(s.Gap(u), s.Align(s.Center)).Children(func() {
+			ui.DynamicOn(func() string { return n.Get().Action }, func(label string) {
+				if label != "" {
+					input.Button(label, acts.action, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Outline }})
 				}
 			})
-			if n.Body != "" {
-				ui.Text(c, n.Body).TextColor(k.TextMuted).LineHeight(theme.LineHeight)
+			toggle := func() string {
+				if read.Get() {
+					return unmarkText
+				}
+				return markText
 			}
-		})
-		if open.Clicked() && !n.Read {
-			n.Read, res.Opened = true, n.ID
-			slog.Debug("mujica: notification_center opened", "id", n.ID)
-		}
-		ui.Row(c).Gap(u).AlignItems(ui.Center).Children(func() {
-			if n.Action != "" && input.Button(c, n.Action, input.ButtonOptions{Variant: input.Outline}).Clicked() {
-				res.Action = n.ID
-				slog.Debug("mujica: notification_center action", "id", n.ID)
+			icon := func() *ui.SVG {
+				if read.Get() {
+					return icons.Must("circle")
+				}
+				return icons.Must("check")
 			}
-			toggle, icon := "notification_center.mark_read", icons.Must("check")
-			if n.Read {
-				toggle, icon = "notification_center.mark_unread", icons.Must("circle")
-			}
-			if notificationIconButton(c, k, u, icon, core.Msg(c, toggle)).Clicked() {
-				n.Read, res.Toggled = !n.Read, n.ID
-				slog.Debug("mujica: notification_center toggled", "id", n.ID, "read", n.Read)
-			}
-			if notificationIconButton(c, k, u, icons.Must("x"), core.Msg(c, "notification_center.clear")).Clicked() {
-				res.Removed = n.ID
-			}
+			tall := s.MinHeight(core.Density().ControlHeight())
+			core.IconAction(icon, toggle, acts.toggle).Style(tall).Tooltip(toggle)
+			clearText := core.Msg("notification_center.clear")
+			core.IconAction(icons.Must("x"), clearText, acts.remove).Style(tall).Tooltip(clearText)
 		})
 	})
-	if row.Shortcut(0, ui.KeyDelete) || row.Shortcut(0, ui.KeyBackspace) {
-		res.Removed = n.ID
-	}
-	if res.Removed == n.ID {
-		slog.Debug("mujica: notification_center removed", "id", n.ID)
-	}
-}
-
-func notificationIconButton(c *ui.Context, k theme.Tokens, u float32, icon *ui.SVG, label string) ui.Element {
-	b := input.Button(c, "", input.ButtonOptions{Variant: input.Ghost, Icon: icon, Label: label})
-	b.TextColor(k.TextMuted).Padding(0, u).Tooltip(label)
-	return b
 }

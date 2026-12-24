@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package feedback
 
 import (
@@ -9,6 +7,7 @@ import (
 	"math"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -21,120 +20,131 @@ import (
 type UndoToastOptions struct {
 	// OnUndo is required; it runs when the user undoes.
 	OnUndo func()
+	// OnExpire runs as the countdown ends, or the user closes the toast; the action stands.
+	OnExpire func()
 	// Duration is the countdown; zero is ToastDuration.
 	Duration time.Duration
 	// Action labels the button; empty uses "Undo".
 	Action string
 }
 
-// UndoToastResult reports how an UndoToast ended this frame, if it did.
-type UndoToastResult struct {
-	Element ui.Element
-	Undone  bool
-	// Expired: the countdown ran out, or the user closed it; the action stands.
-	Expired bool
-}
-
-// undoToastClock counts the time shown, stopped while hovered or focused.
-type undoToastClock struct {
-	message string
-	spent   time.Duration
-	runFrom time.Time
-}
-
-// UndoToast shows message at the bottom of the window with a countdown while *open; it never takes the focus.
-func UndoToast(c *ui.Context, open *bool, message string, opts UndoToastOptions) UndoToastResult {
-	if open == nil || message == "" || opts.OnUndo == nil {
-		panic("mujica: UndoToast needs open, a message and OnUndo")
+// UndoToast shows message at the bottom of the window with a countdown while open; it never takes the focus.
+func UndoToast[V ui.StringValue](open *ui.Signal[bool], message V, opts UndoToastOptions) {
+	const missing = "mujica: UndoToast needs open, a message and OnUndo"
+	if open == nil || core.IsNil(message) || opts.OnUndo == nil {
+		panic(missing)
 	}
 	if opts.Duration < 0 {
 		panic("mujica: negative UndoToast Duration")
 	}
-	clock := ui.Local(c.Root(), "undo_toast", func() *undoToastClock { return &undoToastClock{} })
-	s := *clock
-	var res UndoToastResult
-	if !*open {
-		*s = undoToastClock{}
-		return res
+	read := core.Str(message)
+	text := func() string {
+		m := read()
+		if m == "" {
+			panic(missing)
+		}
+		return m
 	}
-	now := c.Now()
 	life := cmp.Or(opts.Duration, ToastDuration)
-	if s.message != message {
-		*s = undoToastClock{message: message, runFrom: now}
-		c.Announce(message)
+	c := ui.Current()
+	// The clock counts the time shown, stopped while hovered or focused.
+	var spent time.Duration
+	var runFrom time.Time
+	stop := func() {}
+	ui.OnCleanup(func() { stop() })
+	seconds := ui.NewSignal(0)
+	elapsed := func(now time.Time) time.Duration {
+		if runFrom.IsZero() {
+			return spent
+		}
+		return spent + now.Sub(runFrom)
 	}
-	spent := s.spent
-	if !s.runFrom.IsZero() {
-		spent += now.Sub(s.runFrom)
+	end := func(event string, fn func()) {
+		stop()
+		spent, runFrom = 0, time.Time{}
+		open.Set(false)
+		slog.Debug("mujica: undo_toast " + event)
+		if fn != nil {
+			fn()
+		}
 	}
-	if spent >= life {
-		*open, res.Expired = false, true
-		*s = undoToastClock{}
-		slog.Debug("mujica: undo_toast expired")
-		return res
+	var tick func()
+	tick = func() {
+		stop()
+		left := life - elapsed(c.Now())
+		if left <= 0 {
+			end("expired", opts.OnExpire)
+			return
+		}
+		seconds.Set(int(math.Ceil(left.Seconds())))
+		if !runFrom.IsZero() {
+			// Wake for the next whole second of the count, and for the end.
+			stop = c.After(min(left, left-left.Truncate(time.Second)+time.Millisecond), tick)
+		}
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	ww, _ := c.Size()
-	left := life - spent
-	ui.Overlay(c, func() {
-		dock := ui.Row(c).Absolute().Left(0).Right(0).Bottom(u * 4).Justify(ui.Center).PassThrough()
-		dock.Children(func() {
-			card := ui.Column(c).Width(min(420, ww-8*u)).Radius(theme.PopupRadius).Background(k.Surface).
-				Border(theme.BorderWidth, k.ControlBorder).Role(ui.RoleStatus).Label(message).Clip()
-			card.Shadow(0, 4, 12, 0, ui.RGBA(0, 0, 0, 0.14))
-			card.Transition(ui.ElementTransition{Duration: theme.PopupDuration, Enter: &ui.Motion{Y: 8}, Exit: &ui.Motion{}})
-			res.Element = card
-			card.Children(func() {
-				ui.Row(c).AlignItems(ui.Center).Gap(u*3).Padding(u*2, u*2, u*2, u*4).Children(func() {
-					ui.Text(c, message).TextColor(k.Text).Grow(1).Shrink(1)
-					secs := int(math.Ceil(left.Seconds()))
-					label := fmt.Sprintf("%s (%d)", cmp.Or(opts.Action, core.Msg(c, "undo_toast.undo")), secs)
-					if input.Button(c, label, input.ButtonOptions{Variant: input.Ghost, Icon: icons.Must("refresh-cw")}).Clicked() {
-						res.Undone = true
-					}
-					if core.IconAction(c, icons.Must("x"), core.Msg(c, "toast.close")).Clicked() {
-						res.Expired = true
+	ui.Watch(func() string {
+		if !open.Get() {
+			return ""
+		}
+		return text()
+	}, func(m, _ string) {
+		stop()
+		spent, runFrom = 0, time.Time{}
+		if m == "" {
+			return
+		}
+		runFrom = c.Now()
+		c.Announce(m)
+		tick()
+	})
+	k := core.Tokens()
+	u := core.Density().Unit()
+	action := cmp.Or(opts.Action, core.Msg("undo_toast.undo"))
+	closeLabel := core.Msg("toast.close")
+	ui.Overlay(func() {
+		ui.Show(open, func() {
+			ww := c.Size().Peek().Width
+			dock := ui.Row().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(s.Length(u*4)), s.Justify(s.Center)).PassThrough(true)
+			dock.Children(func() {
+				card := ui.Column().Style(s.Width(s.Length(min(420, ww-8*u))), s.Radius(theme.PopupRadius), s.Background(k.Surface),
+					s.BorderWidth(theme.BorderWidth), s.BorderColor(k.ControlBorder), s.Overflow(s.Clip),
+					s.Shadow(s.BoxShadow{Y: 4, Blur: 12, Color: s.RGBA(0, 0, 0, 0.14)}),
+					s.Enter(s.Y(8), s.Opacity(0)), s.Exit(s.Opacity(0)),
+					ui.Animate(&ui.Transition{Pose: true, Opacity: true, Animation: ui.Animation{Duration: theme.PopupDuration}})).
+					Role(ui.RoleStatus).Label(text)
+				hovered := ui.NewSignal(false)
+				card.OnHover(func(in bool) { hovered.Set(in) })
+				// Hover or focus holds the countdown.
+				ui.Watch(func() bool { return hovered.Get() || card.FocusWithin() }, func(held, _ bool) {
+					switch {
+					case held && !runFrom.IsZero():
+						spent, runFrom = elapsed(c.Now()), time.Time{}
+						stop()
+					case !held && runFrom.IsZero() && open.Peek():
+						runFrom = c.Now()
+						tick()
 					}
 				})
-				still := c.Preferences().ReduceMotion
-				ui.Box(c).FillWidth().Height(2).Role(ui.RoleNone).Draw(func(p *ui.Painter, r ui.Rect) {
-					if still {
-						return
-					}
-					rest := left
-					if !s.runFrom.IsZero() {
-						rest = life - s.spent - p.Now().Sub(s.runFrom)
-						p.AnimationFrame()
-					}
-					p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W * max(0, float32(rest)/float32(life)), H: r.H}, k.AccentText, 0)
+				card.OnShortcut(0, ui.KeyEscape, func() { end("closed", opts.OnExpire) })
+				card.Children(func() {
+					ui.Row().Style(s.Align(s.Center), s.Gap(u*3), s.Padding(u*2, u*2, u*2, u*4)).Children(func() {
+						ui.Text(text).Style(s.TextColor(k.Text), s.Grow(1), s.Shrink(1))
+						input.Button(func() string { return fmt.Sprintf("%s (%d)", action, seconds.Get()) }, func() { end("undo", opts.OnUndo) },
+							input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Ghost }, Icon: func() *ui.SVG { return icons.Must("refresh-cw") }})
+						core.IconAction(icons.Must("x"), closeLabel, func() { end("closed", opts.OnExpire) })
+					})
+					ui.Box().Style(s.Width(s.Fill), s.Height(2)).Role(ui.RoleNone).Draw(func(p *ui.Painter, r ui.Rect) {
+						if p.ReduceMotion() {
+							return
+						}
+						if !runFrom.IsZero() {
+							p.AnimationFrame()
+						}
+						rest := life - elapsed(p.Now())
+						p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W * max(0, float32(rest)/float32(life)), H: r.H}, k.AccentText, 0)
+					})
 				})
 			})
-			if card.Shortcut(0, ui.KeyEscape) {
-				res.Expired = true
-			}
-			// Hover or focus holds the countdown.
-			switch held := card.Hovered() || card.FocusWithin(); {
-			case held && !s.runFrom.IsZero():
-				s.spent, s.runFrom = spent, time.Time{}
-			case !held && s.runFrom.IsZero():
-				s.runFrom = now
-			}
 		})
 	})
-	switch {
-	case res.Undone:
-		*open, res.Expired = false, false
-		*s = undoToastClock{}
-		slog.Debug("mujica: undo_toast undo")
-		opts.OnUndo()
-	case res.Expired:
-		*open = false
-		*s = undoToastClock{}
-		slog.Debug("mujica: undo_toast closed")
-	case !s.runFrom.IsZero():
-		// Wake for the next whole second of the count, and for the end.
-		c.After(min(left, left-left.Truncate(time.Second)+time.Millisecond))
-	}
-	return res
 }

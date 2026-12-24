@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package chart
 
 import (
@@ -17,28 +15,45 @@ import (
 // LineChartOptions configure a LineChart.
 type LineChartOptions struct {
 	Frame ChartFrame
-	// X places point i at ascending X[i]; nil means i.
-	X []float64
-	// Times makes a time axis; set X or Times.
-	Times []time.Time
+	// X follows and places point i at ascending X[i]; nil means i.
+	X func() []float64
+	// Times follows and makes a time axis; set X or Times.
+	Times func() []time.Time
 	// Format writes readout values; nil uses six digits.
 	Format func(v float64) string
 }
 
 // LineChart draws series as lines; NaN breaks them.
-func LineChart(c *ui.Context, series []ChartSeries, opts LineChartOptions) ChartResult {
-	n := chartCheckSeries(series)
-	ch := NewChart(c, opts.Frame)
-	ax := ChartMemo(ch, "x", [3]string{ChartID(opts.X), ChartID(opts.Times), ChartID(series)}, func() ChartX { return NewChartX(n, opts.X, opts.Times) })
-	lo, hi, ok := ChartYRange(ch, series, false, nil)
-	if !ok {
-		n = 0
+func LineChart[V ui.ListValue[ChartSeries]](series V, opts LineChartOptions) ui.Element {
+	ch := NewChart(opts.Frame)
+	list := core.List[ChartSeries](series)
+	return chartLines(ch, func() chartLineData {
+		all := list()
+		n := chartCheckSeries(all)
+		ax := chartAxisX(ch, n, all, opts.X, opts.Times)
+		lo, hi, ok := ChartYRange(ch, all, false, nil)
+		if !ok {
+			n = 0
+		}
+		tops := make([][]float64, len(all))
+		for i, s := range all {
+			tops[i] = s.Values
+		}
+		return chartLineData{series: all, tops: tops, ax: ax, lo: lo, hi: hi, n: n, format: opts.Format}
+	})
+}
+
+// chartAxisX is the memoized x axis of line and area charts.
+func chartAxisX(ch *chart, n int, series []ChartSeries, xs func() []float64, times func() []time.Time) ChartX {
+	var x []float64
+	var t []time.Time
+	if xs != nil {
+		x = xs()
 	}
-	tops := make([][]float64, len(series))
-	for i, s := range series {
-		tops[i] = s.Values
+	if times != nil {
+		t = times()
 	}
-	return chartLines(ch, chartLineData{series: series, tops: tops, ax: ax, lo: lo, hi: hi, n: n, format: opts.Format})
+	return ChartMemo(ch, "x", [3]string{ChartID(x), ChartID(t), ChartID(series)}, func() ChartX { return NewChartX(n, x, t) })
 }
 
 // ChartYRange is the memoized y domain of visible series.
@@ -70,10 +85,16 @@ type chartLineData struct {
 	format      func(float64) string
 }
 
-func chartLines(ch *chart, d chartLineData) ChartResult {
-	c, k := ch.c, core.Tokens(ch.c)
-	pal := internal.Palette(k)
-	size := core.FontSize(c, theme.CaptionSize)
+// chartLines builds the chart of followed line data.
+func chartLines(ch *chart, data func() chartLineData) ui.Element {
+	k := core.Tokens()
+	size := core.FontSize(theme.CaptionSize)
+	missing := core.Msg("chart.missing")
+	return ch.Build(func() ChartSpec { return chartLineSpec(ch, data(), k, size, missing) })
+}
+
+func chartLineSpec(ch *chart, d chartLineData, k theme.Tokens, size float32, missing string) ChartSpec {
+	pal := internal.Palette(core.Resolved())
 	keys := make([]ChartLegendItem, len(d.series))
 	for i, s := range d.series {
 		keys[i] = ChartLegendItem{Name: s.Name, Color: pal[i%len(pal)], Shape: i}
@@ -89,10 +110,16 @@ func chartLines(ch *chart, d chartLineData) ChartResult {
 		plot := ChartInset(r, 52, 26)
 		return plot, d.ax.Scale(plot), internal.Linear{D0: lo, D1: hi, R0: float64(plot.Y + plot.H), R1: float64(plot.Y)}
 	}
+	value := func(v float64) string {
+		if math.IsNaN(v) {
+			return missing
+		}
+		return ChartValue(v, d.format)
+	}
 	spec := ChartSpec{Marks: d.n, Legend: keys, Hidden: ch.Toggles(true)}
 	spec.Pick = func(r ui.Rect, x, y float32) int {
 		plot, xs, _ := geom(r)
-		if !(ui.Rect{X: plot.X - 6, Y: plot.Y, W: plot.W + 12, H: plot.H}).Contains(x, y) {
+		if !(ui.Rect{X: plot.X - 6, Y: plot.Y, W: plot.W + 12, H: plot.H}).Contains(ui.Point{X: x, Y: y}) {
 			return -1
 		}
 		return d.ax.Nearest(xs.Invert(x))
@@ -101,7 +128,7 @@ func chartLines(ch *chart, d chartLineData) ChartResult {
 		parts := []string{d.ax.label(i)}
 		for _, s := range d.series {
 			if !ch.Hidden(s.Name) {
-				parts = append(parts, s.Name+" "+ChartValue(c, s.Values[i], d.format))
+				parts = append(parts, s.Name+" "+value(s.Values[i]))
 			}
 		}
 		return strings.Join(parts, " · ")
@@ -110,7 +137,7 @@ func chartLines(ch *chart, d chartLineData) ChartResult {
 		lines := []ChartTooltipLine{{Text: d.ax.label(i)}}
 		for si, s := range d.series {
 			if !ch.Hidden(s.Name) {
-				lines = append(lines, ChartTooltipLine{Text: s.Name + " " + ChartValue(c, s.Values[i], d.format), Color: keys[si].Color, Shape: si})
+				lines = append(lines, ChartTooltipLine{Text: s.Name + " " + value(s.Values[i]), Color: keys[si].Color, Shape: si})
 			}
 		}
 		return lines
@@ -125,7 +152,7 @@ func chartLines(ch *chart, d chartLineData) ChartResult {
 		tx, tl := d.ax.Ticks(plot)
 		internal.AxisX(p, plot, tx, tl, size, k)
 		x := func(i int) float32 { return xs.Map(d.ax.Vals[i]) }
-		pt := func(i int, v float64) (float32, float32) { return internal.Snap(p, x(i)), internal.Snap(p, ys.Map(v)) }
+		pt := func(i int, v float64) (float32, float32) { return chartSnap(p, x(i)), chartSnap(p, ys.Map(v)) }
 		for si, s := range d.series {
 			if ch.Hidden(s.Name) {
 				continue
@@ -141,7 +168,14 @@ func chartLines(ch *chart, d chartLineData) ChartResult {
 					}
 				}
 				if d.bases != nil {
-					fill := line
+					var fill ui.Path
+					for j, i := range idx {
+						if j == 0 {
+							fill.MoveTo(pt(i, top[i]))
+						} else {
+							fill.LineTo(pt(i, top[i]))
+						}
+					}
 					for j := len(idx) - 1; j >= 0; j-- {
 						fill.LineTo(pt(idx[j], max(lo, min(hi, d.bases[si][idx[j]]))))
 					}
@@ -161,7 +195,7 @@ func chartLines(ch *chart, d chartLineData) ChartResult {
 		if active < 0 {
 			return
 		}
-		ax0 := internal.Snap(p, x(active))
+		ax0 := chartSnap(p, x(active))
 		p.Line(ax0, plot.Y, ax0, plot.Y+plot.H, 1, k.TextMuted)
 		for si, s := range d.series {
 			if v := d.tops[si][active]; !ch.Hidden(s.Name) && !math.IsNaN(v) {
@@ -170,6 +204,5 @@ func chartLines(ch *chart, d chartLineData) ChartResult {
 			}
 		}
 	}
-	res, _ := ch.Build(spec)
-	return res
+	return spec
 }

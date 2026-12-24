@@ -1,10 +1,9 @@
-//go:build mujica_old
-
 package feedback
 
 import (
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -22,7 +21,7 @@ type LayoutTransitionOptions struct {
 }
 
 // LayoutTransition animates its size and place when they change.
-func LayoutTransition(c *ui.Context, opts LayoutTransitionOptions, content func()) ui.Element {
+func LayoutTransition(opts LayoutTransitionOptions, content func()) ui.Element {
 	if opts.Duration < 0 {
 		panic("mujica: LayoutTransition Duration is negative")
 	}
@@ -30,14 +29,14 @@ func LayoutTransition(c *ui.Context, opts LayoutTransitionOptions, content func(
 	if d == 0 {
 		d = theme.StateDuration
 	}
-	box := ui.Column(c).AlignItems(ui.Stretch)
+	box := ui.Column().Style(s.Align(s.Stretch))
 	if opts.Row {
-		box.Row()
+		box.Style(s.Direction(s.Horizontal))
 	}
 	if opts.Clip {
-		box.Clip()
+		box.Style(s.Overflow(s.Clip))
 	}
-	box.Transition(ui.ElementTransition{Duration: core.Motion(c, d), Position: true, Size: true})
+	box.Style(core.Motion(&ui.Transition{Position: true, Size: true, Animation: ui.Animation{Duration: d}}))
 	if content != nil {
 		box.Children(content)
 	}

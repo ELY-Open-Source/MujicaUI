@@ -7,16 +7,17 @@
 ## 最小示例
 
 ```go
-var state git.CommitGraphState
+selected := ui.NewSignal("")
 commits := []git.Commit{
 	{Hash: "c3", Parents: []string{"c2", "b1"}, Subject: "Merge branch", Refs: []string{"main"}},
 	{Hash: "b1", Parents: []string{"c1"}, Subject: "Feature"},
 	{Hash: "c2", Parents: []string{"c1"}, Subject: "Fix"},
 	{Hash: "c1", Subject: "Initial commit"},
 }
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	git.CommitGraph(c, &state, commits, git.CommitGraphOptions{}).Element.Height(240)
+view := func() {
+	core.Use(nil, func() {
+		git.CommitGraph(selected, commits, git.CommitGraphOptions{}).Style(s.Height(240))
+	})
 }
 ui.Render(view, 400, 300, 1)
 ```

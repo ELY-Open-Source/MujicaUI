@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package messaging
 
 import (
@@ -7,6 +5,7 @@ import (
 	"log/slog"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -27,25 +26,23 @@ type MailItem struct {
 // MailListOptions configure a MailList.
 type MailListOptions struct {
 	// Height is the list's height; zero means 420.
-	Height   float32
-	Disabled bool
+	Height float32
+	// Selection holds the chosen IDs; nil keeps them inside.
+	Selection *ui.Set[string]
+	// OnOpen runs on Enter or double-click.
+	OnOpen func(id string)
+	// OnStar runs as the user toggles a star.
+	OnStar func(id string)
 }
 
-// MailListResult is a MailList's element and this frame's events.
-type MailListResult struct {
-	Element ui.Element
-	changed bool
-	// Opened contains the ID activated by Enter or double-click.
-	Opened string
-	// Starred is the ID whose star the user toggled.
-	Starred string
-}
-
-// Changed reports a new selection; s.Selection holds the chosen IDs.
-func (r MailListResult) Changed() bool { return r.changed }
-
-// MailList virtualizes previews, selection and star actions.
-func MailList(c *ui.Context, s *data.ListState[string], mails []MailItem, opts MailListOptions) MailListResult {
+// MailList virtualizes previews, selection and star actions; selected is the chosen mail's ID.
+func MailList[V ui.ListValue[MailItem]](selected *ui.Signal[string], mails V, opts MailListOptions) ui.Element {
+	if selected == nil {
+		panic("mujica: MailList requires non-nil selected")
+	}
+	if core.IsNil(mails) {
+		panic("mujica: MailList requires non-nil mails")
+	}
 	if opts.Height < 0 {
 		panic("mujica: MailList Height must not be negative")
 	}
@@ -53,92 +50,110 @@ func MailList(c *ui.Context, s *data.ListState[string], mails []MailItem, opts M
 	if h == 0 {
 		h = 420
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	small := core.FontSize(c, theme.CaptionSize)
-	var r MailListResult
-	box := ui.Column(c).Height(h).Disabled(opts.Disabled)
-	r.Element = box
-	box.Children(func() {
-		v := data.List(c, s, len(mails), data.ListOptions[string]{
-			Key:      func(i int) string { return mails[i].ID },
-			Label:    func(i int) string { return mailLabel(c, mails[i]) },
-			Multiple: true,
-			Empty:    core.Msg(c, "mail_list.empty"),
-		}, func(i int) {
-			m := mails[i]
+	set := opts.Selection
+	if set == nil {
+		set = ui.NewSet[string]()
+	}
+	read := core.List[MailItem](mails)
+	items := ui.NewMemoFunc(func() []MailItem {
+		all := read()
+		for _, m := range all {
 			if m.ID == "" {
 				panic("mujica: MailList item without an ID")
 			}
-			ui.Box(c).Width(8).Shrink(0).Children(func() {
-				if m.Unread {
-					ui.Box(c).Size(8, 8).Radius(4).Background(k.AccentText)
-				}
-			})
-			star := media.MediaToggleAction(c, icons.Must("star"), fmt.Sprintf(core.Msg(c, "mail_list.star"), m.Subject), m.Starred)
-			if m.Starred {
-				star.TextColor(k.Warning)
-			}
-			if star.Clicked() && !star.IsDisabled() {
-				r.Starred = m.ID
-			}
-			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Padding(u, 0).Children(func() {
-				ui.Row(c).Gap(u * 2).AlignItems(ui.Center).Children(func() {
-					from := ui.Text(c, m.From).SingleLine().Grow(1).MinWidth(0)
-					if m.Unread {
-						from.FontWeight(700)
-					}
-					if m.Attachments > 0 {
-						ui.Icon(c, msgPaperclip).Size(13, 13).TextColor(k.TextMuted).Label(fmt.Sprintf(core.Msg(c, "mail_list.attachments"), m.Attachments))
-					}
-					if !m.Time.IsZero() {
-						ui.Text(c, mailTime(c, m.Time)).FontSize(small).TextColor(k.TextMuted).FontFeatures("tnum").SingleLine()
-					}
-				})
-				subj := ui.Text(c, m.Subject).SingleLine()
-				if m.Unread {
-					subj.FontWeight(700)
-				}
-				ui.Text(c, m.Snippet).FontSize(small).TextColor(k.TextMuted).SingleLine()
-			})
-		})
-		v.Element.Grow(1)
-		r.changed = v.Changed()
-		if v.Element.IsDisabled() {
-			return
 		}
-		if id, ok := s.Selected(); ok {
-			if v.Submitted() {
-				r.Opened = id
-			}
-			if v.Element.Shortcut(0, ui.KeyS) {
-				r.Starred = id
-			}
+		return all
+	}, func(_, _ []MailItem) bool { return false })
+	star := func(id string) {
+		slog.Debug("mujica: mail_list action", "starred", id)
+		if opts.OnStar != nil {
+			opts.OnStar(id)
 		}
-	})
-	if r.Opened != "" || r.Starred != "" {
-		slog.Debug("mujica: mail_list action", "opened", r.Opened, "starred", r.Starred)
 	}
-	return r
+	box := ui.Column().Style(s.Height(h))
+	starChosen := func() {
+		id := selected.Peek()
+		for _, m := range ui.Untrack(items.Get) {
+			if m.ID == id {
+				star(id)
+				return
+			}
+		}
+	}
+	return box.Children(func() {
+		// A shortcut, unlike a key handler, comes before the list's type-ahead; it lasts while the focus is here.
+		ui.Show(box.FocusWithin, func() { ui.Shortcut(0, ui.KeyS, starChosen) })
+		unread, starred := core.Msg("mail_list.unread"), core.Msg("mail_list.starred")
+		empty := core.Msg("mail_list.empty")
+		starText, clips := core.Msg("mail_list.star"), core.Msg("mail_list.attachments")
+		date := core.Msg("mail_list.date")
+		list := data.List(selected, items, data.ListOptions[MailItem, string]{
+			Key: func(m MailItem) string { return m.ID },
+			// A row reads unread, starred, from, subject.
+			Label: func(m MailItem) string {
+				text := m.From + ", " + m.Subject
+				if m.Starred {
+					text = starred + ", " + text
+				}
+				if m.Unread {
+					text = unread + ", " + text
+				}
+				return text
+			},
+			Selection: set,
+			Empty:     func() string { return empty },
+			OnSubmit: func(m MailItem) {
+				slog.Debug("mujica: mail_list action", "opened", m.ID)
+				if opts.OnOpen != nil {
+					opts.OnOpen(m.ID)
+				}
+			},
+		}, func(m MailItem) {
+			mailRow(m, fmt.Sprintf(starText, m.Subject), fmt.Sprintf(clips, m.Attachments), date, func() { star(m.ID) })
+		}).Style(s.Grow(1))
+		list.OnChange(func() { box.SetChanged() })
+	})
 }
 
-// mailLabel reads a row: unread, starred, from, subject.
-func mailLabel(c *ui.Context, m MailItem) string {
-	s := m.From + ", " + m.Subject
+func mailRow(m MailItem, starName, clipName, date string, star func()) {
+	k := core.Tokens()
+	u := core.Density().Unit()
+	small := s.Of(s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(k.TextMuted))
+	ui.Box().Style(s.Width(8), s.NoShrink(true)).Children(func() {
+		if m.Unread {
+			ui.Box().Style(s.Size(8, 8), s.Radius(4), s.Background(k.AccentText))
+		}
+	})
+	mark := media.MediaToggleAction(icons.Must("star"), starName, func() bool { return m.Starred }, star)
 	if m.Starred {
-		s = core.Msg(c, "mail_list.starred") + ", " + s
+		mark.Style(s.TextColor(k.Warning))
 	}
-	if m.Unread {
-		s = core.Msg(c, "mail_list.unread") + ", " + s
-	}
-	return s
+	ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2), s.Padding(u, 0)).Children(func() {
+		ui.Row().Style(s.Gap(u*2), s.Align(s.Center)).Children(func() {
+			from := ui.Text(m.From).Style(s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+			if m.Unread {
+				from.Style(s.FontWeight(700))
+			}
+			if m.Attachments > 0 {
+				ui.Icon(msgPaperclip).Style(s.Size(13, 13), s.TextColor(k.TextMuted)).Label(clipName)
+			}
+			if !m.Time.IsZero() {
+				ui.Text(mailTime(m.Time, date)).Style(small, s.FontFeatures("tnum"), s.SingleLine(true))
+			}
+		})
+		subject := ui.Text(m.Subject).Style(s.SingleLine(true))
+		if m.Unread {
+			subject.Style(s.FontWeight(700))
+		}
+		ui.Text(m.Snippet).Style(small, s.SingleLine(true))
+	})
 }
 
 // mailTime shows today's mails by time, older ones by date.
-func mailTime(c *ui.Context, t time.Time) string {
-	now := c.Now().In(t.Location())
+func mailTime(t time.Time, date string) string {
+	now := ui.Current().Now().In(t.Location())
 	if y, m, d := t.Date(); y == now.Year() && m == now.Month() && d == now.Day() {
 		return t.Format("15:04")
 	}
-	return t.Format(core.Msg(c, "mail_list.date"))
+	return t.Format(date)
 }

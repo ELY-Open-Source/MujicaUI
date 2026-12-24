@@ -1,11 +1,10 @@
-//go:build mujica_old
-
 package finance
 
 import (
 	"cmp"
 	"math"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -19,10 +18,10 @@ type OptionGreeks struct {
 	Delta, Gamma, Theta, Vega, Rho float64
 }
 
-// GreeksRow is a labeled contract's greeks; NaN shows a dash.
+// GreeksRow is a labeled contract's greeks under a stable ID; NaN shows a dash.
 type GreeksRow struct {
-	Label  string
-	Greeks OptionGreeks
+	ID, Label string
+	Greeks    OptionGreeks
 }
 
 // GreeksTableOptions configure a GreeksTable.
@@ -35,60 +34,67 @@ type GreeksTableOptions struct {
 
 var greekNames = [5]string{"Delta", "Gamma", "Theta", "Vega", "Rho"}
 
-func GreeksTable(c *ui.Context, rows []GreeksRow, opts GreeksTableOptions) ui.Element {
+// GreeksTable lists contracts with their greeks.
+func GreeksTable[V ui.ListValue[GreeksRow]](rows V, opts GreeksTableOptions) ui.Element {
 	if opts.Decimals < 0 || opts.Decimals > 12 {
 		panic("mujica: GreeksTable Decimals is negative")
 	}
+	if core.IsNil(rows) {
+		panic("mujica: GreeksTable requires non-nil rows")
+	}
 	dec := cmp.Or(opts.Decimals, 4)
-	k := core.Tokens(c)
-	d := core.Density(c)
+	read := core.List[GreeksRow](rows)
+	list := ui.NewMemoFunc(func() []GreeksRow {
+		all := read()
+		core.Unique(all, func(r GreeksRow) string { return r.ID }, "mujica: GreeksTable")
+		return all
+	}, nil)
+	k := core.Tokens()
+	d := core.Density()
 	u := d.Unit()
-	col := ui.Column(c).Gap(u * 2)
-	col.Children(func() {
-		g := ui.Grid(c).ColumnTracks(ui.Fr(2), ui.Fr(1), ui.Fr(1), ui.Fr(1), ui.Fr(1), ui.Fr(1)).
-			GapX(u*2).Padding(u*2, u*3).Background(k.Surface).Border(theme.BorderWidth, k.Border).Radius(theme.CardRadius).
-			Role(ui.RoleTable).Label(core.Msg(c, "greeks_table.title"))
-		g.Children(func() {
-			ui.Text(c, core.Msg(c, "greeks_table.contract")).TextColor(k.TextMuted).FontSize(core.FontSize(c, theme.CaptionSize)).
-				MinHeight(d.ControlHeight()).Role(ui.RoleColumnHeader)
+	columns := s.Columns(s.Tracks(s.Fr(2), s.Fr(1), s.Fr(1), s.Fr(1), s.Fr(1), s.Fr(1)))
+	frame := s.Of(s.Background(k.Surface), s.BorderWidth(theme.BorderWidth), s.BorderColor(k.Border), s.Radius(theme.CardRadius))
+	return ui.Column().Style(s.Gap(u * 2)).Children(func() {
+		head := ui.Box().Style(columns, s.GapX(u*2), s.Padding(u*2, u*3), frame).Role(ui.RoleTable).Label(core.Msg("greeks_table.title"))
+		head.Children(func() {
+			ui.Text(core.Msg("greeks_table.contract")).Style(s.TextColor(k.TextMuted), s.FontSize(core.FontSize(theme.CaptionSize)),
+				s.MinHeight(d.ControlHeight())).Role(ui.RoleColumnHeader)
 			for i, name := range greekNames {
-				h := ui.Row(c.Key(name)).Gap(2).AlignItems(ui.Center).Justify(ui.End).MinHeight(d.ControlHeight()).
-					Role(ui.RoleColumnHeader).Label(name).Description(core.Msg(c, "greeks_table.note_"+greekKey(i)))
-				h.Tooltip(core.Msg(c, "greeks_table.note_"+greekKey(i)))
+				note := core.Msg("greeks_table.note_" + greekKey(i))
+				h := ui.Row().Style(s.Gap(2), s.Align(s.Center), s.Justify(s.End), s.MinHeight(d.ControlHeight())).
+					Role(ui.RoleColumnHeader).Label(name).Description(note).Tooltip(note)
 				h.Children(func() {
-					ui.Text(c, name).SingleLine().Font(theme.SerifFont).TextColor(k.Text)
-					ui.Icon(c, icons.Must("info")).Size(12, 12).TextColor(k.TextMuted)
+					ui.Text(name).Style(s.SingleLine(true), s.Font(theme.SerifFont), s.TextColor(k.Text))
+					ui.Icon(icons.Must("info")).Style(s.Size(12, 12), s.TextColor(k.TextMuted))
 				})
 			}
-
 		})
-		state := ui.Local(col, "mujica.greeks.rows", func() ui.ListState { return ui.ListState{} })
-		ui.List(c, state, len(rows), func(ri int) {
-			ui.Grid(c).ColumnTracks(ui.Fr(2), ui.Fr(1), ui.Fr(1), ui.Fr(1), ui.Fr(1), ui.Fr(1)).GapX(u*2).Padding(0, u*3).MinHeight(d.ControlHeight()).Children(func() {
-				r := rows[ri]
+		body := ui.List(list, func(r GreeksRow) string { return r.ID }, func(r GreeksRow, _ ui.ListRow) {
+			ui.Box().Style(columns, s.GapX(u*2), s.Padding(0, u*3), s.MinHeight(d.ControlHeight())).Children(func() {
 				vals := [5]float64{r.Greeks.Delta, r.Greeks.Gamma, r.Greeks.Theta, r.Greeks.Vega, r.Greeks.Rho}
-				ui.Text(c.Key(ri), r.Label).SingleLine().MinHeight(d.ControlHeight()).Role(ui.RoleCell)
+				ui.Text(r.Label).Style(s.SingleLine(true), s.MinHeight(d.ControlHeight())).Role(ui.RoleCell)
 				for i, v := range vals {
-					s := "—"
+					text := "—"
 					if !math.IsNaN(v) {
-						s = data.StatisticSigned(v, dec)
+						text = data.StatisticSigned(v, dec)
 					}
-					ui.Text(c.Key([2]int{ri, i}), s).JustifySelf(ui.End).FontFeatures("tnum").TextColor(k.Text).
-						Role(ui.RoleCell).Label(greekNames[i] + " " + s)
+					ui.Text(text).Style(s.JustifySelf(s.End), s.FontFeatures("tnum"), s.TextColor(k.Text)).
+						Role(ui.RoleCell).Label(greekNames[i] + " " + text)
 				}
 			})
-		}).Height(min(float32(len(rows))*d.ControlHeight(), 240)).Background(k.Surface).Border(theme.BorderWidth, k.Border).Radius(theme.CardRadius)
-
+		}).Style(frame)
+		ui.Effect(func() { body.Style(s.Height(min(float32(len(list.Get()))*d.ControlHeight(), 240))) })
 		if opts.Notes {
-			ui.Column(c).Gap(u).Children(func() {
+			ui.Column().Style(s.Gap(u)).Children(func() {
 				for i, name := range greekNames {
-					ui.RichText(c, ui.Span{Text: name + "  ", Weight: 700}, ui.Span{Text: core.Msg(c, "greeks_table.note_"+greekKey(i))}).
-						FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted)
+					ui.RichText(func() {
+						ui.Text(name + "  ").Style(s.FontWeight(700))
+						ui.Text(core.Msg("greeks_table.note_" + greekKey(i)))
+					}).Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(k.TextMuted))
 				}
 			})
 		}
 	})
-	return col
 }
 
 func greekKey(i int) string { return [5]string{"delta", "gamma", "theta", "vega", "rho"}[i] }

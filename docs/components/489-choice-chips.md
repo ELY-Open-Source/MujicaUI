@@ -7,12 +7,13 @@
 ## 最小示例
 
 ```go
-var status []string
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	input.ChoiceChips(c, &status, []input.ToggleItem[string]{
-		{Value: "open", Label: "Open"}, {Value: "closed", Label: "Closed"},
-	}, input.ChoiceChipsOptions{Multiple: true, Label: "Status"})
+status := ui.NewSignalFunc(nil, slices.Equal[[]string])
+view := func() {
+	core.Use(nil, func() {
+		input.ChoiceChips(status, []input.ToggleItem[string]{
+			{Value: "open", Label: "Open"}, {Value: "closed", Label: "Closed"},
+		}, input.ChoiceChipsOptions{Multiple: true, Label: "Status"})
+	})
 }
 ```
 

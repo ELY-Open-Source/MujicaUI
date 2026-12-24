@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package finance
 
 import (
@@ -12,16 +10,16 @@ import (
 	"github.com/ELY-Open-Source/MujicaUI/internal/snaptest"
 )
 
-func chatTester(w, h float32, view func()) *ui.Tester {
-	return ui.NewTester(func() {
-		core.Use(func() core.Settings { return core.Settings{} }, func() {
-			ui.Column().Style(s.Padding(10), s.Width(s.Fill), s.Height(s.Fill)).Children(view)
-		})
-	}, w, h)
+// chatTester opens view padded in a window that it fills; what MyGo reports of it fails t.
+func chatTester(t *testing.T, w, h float32, view func()) *ui.Tester {
+	t.Helper()
+	return snaptest.Open(t, w, h, core.Settings{}, ui.TesterOptions{}, func() {
+		ui.Column().Style(s.Padding(10), s.Width(s.Fill), s.Height(s.Fill)).Children(view)
+	})
 }
 
 // snapshot compares view in both themes with testdata/snapshots/<os>/<name>-<mode>.png.
 func snapshot(t *testing.T, name string, w, h float32, view func()) {
 	t.Helper()
-	snaptest.Run(t, name, w, h, func() { core.Use(func() core.Settings { return core.Settings{} }, view) }, nil)
+	snaptest.Run(t, name, w, h, func() { core.Use(nil, view) }, nil)
 }

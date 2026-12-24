@@ -7,14 +7,13 @@
 ## 最小示例
 
 ```go
-items := []chat.ContextItem{{ID: "f1", Label: "guests.csv", Kind: chat.ContextFile}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if id, ok := chat.ContextChips(c, items, chat.ContextChipsOptions{}).Removed(); ok {
-		fmt.Println("detach", id)
-	}
+items := []chat.ContextItem{{ID: "guests", Label: "guests.csv", Kind: chat.ContextFile}}
+view := func() {
+	chat.ContextChips(items, func(id string) {
+		fmt.Println("remove", id)
+	}, chat.ContextChipsOptions{})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

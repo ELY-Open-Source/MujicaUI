@@ -1,18 +1,17 @@
-//go:build mujica_old
-
 package code
 
 import (
 	"fmt"
 	"log/slog"
 	"path"
+	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/icons"
 	"github.com/ELY-Open-Source/MujicaUI/input"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/layout"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
@@ -28,104 +27,149 @@ type Breakpoint struct {
 
 // BreakpointListOptions configure a BreakpointList.
 type BreakpointListOptions struct {
-	Disabled bool
+	// OnToggle, OnEdit and OnOpen get the breakpoint's ID.
+	OnToggle, OnEdit, OnOpen func(id string)
 }
 
-// BreakpointListResult fields hold breakpoint IDs.
-type BreakpointListResult struct {
-	Element                 ui.Element
-	Toggled, Edited, Opened string
+// breakpointEditor is the condition being typed, one at a time.
+type breakpointEditor struct {
+	open      *ui.Signal[bool]
+	id, draft *ui.Signal[string]
 }
-
-type breakpointEdit struct{ id, draft string }
 
 // BreakpointList lists breakpoints with toggles and conditions.
-func BreakpointList(c *ui.Context, bps *[]Breakpoint, opts BreakpointListOptions) BreakpointListResult {
+func BreakpointList(bps *ui.Signal[[]Breakpoint], opts BreakpointListOptions) ui.Element {
 	if bps == nil {
 		panic("mujica: BreakpointList needs breakpoints")
 	}
-	seen := map[string]bool{}
-	for _, b := range *bps {
-		if b.ID == "" || seen[b.ID] {
-			panic("mujica: Breakpoint IDs must be set and unique")
+	ids := ui.NewMemoFunc(func() []string {
+		seen := map[string]bool{}
+		var out []string
+		for _, b := range bps.Get() {
+			if b.ID == "" || seen[b.ID] {
+				panic("mujica: Breakpoint IDs must be set and unique")
+			}
+			seen[b.ID] = true
+			out = append(out, b.ID)
 		}
-		seen[b.ID] = true
-	}
-	k := core.Tokens(c)
-	d := core.Density(c)
+		return out
+	}, slices.Equal)
+	ui.Effect(func() { ids.Get() })
+	k := core.Tokens()
+	u := core.Density().Unit()
+	edit := breakpointEditor{ui.NewSignal(false), ui.NewSignal(""), ui.NewSignal("")}
+	root := CodePanel().Label(core.Msg("breakpoint_list.label"))
+	root.Children(func() {
+		ui.Show(func() bool { return len(ids.Get()) == 0 }, func() {
+			CodeCaption(core.Msg("breakpoint_list.empty")).Style(s.Padding(u * 4))
+		}, func() {
+			layout.ScrollArea(nil, layout.ScrollAreaOptions{}, func() {
+				ui.For(ids, func(id string) string { return id }, func(id string) {
+					ui.Column().Style(s.NoShrink(true), s.Padding(u, u*2), s.Gap(u), s.BorderWidth(0, 0, theme.BorderWidth, 0), s.BorderColor(k.Border)).Children(func() {
+						breakpointRow(root, bps, id, edit, opts)
+					})
+				})
+			}).Style(s.Grow(1))
+		})
+	})
+	// A list that is turned off drops the editor.
+	core.CloseBlocked(root, edit.open, nil, func() {})
+	return root
+}
+
+// breakpointRow is one breakpoint's controls and condition.
+func breakpointRow(root ui.Element, bps *ui.Signal[[]Breakpoint], id string, edit breakpointEditor, opts BreakpointListOptions) {
+	k := core.Tokens()
+	d := core.Density()
 	u := d.Unit()
-	var res BreakpointListResult
-	res.Element = CodePanel(c).Disabled(opts.Disabled).Label(core.Msg(c, "breakpoint_list.label"))
-	edit := ui.Local(res.Element, "breakpoint_list.edit", func() breakpointEdit { return breakpointEdit{} })
-	disabled := res.Element.IsDisabled()
-	if disabled {
-		edit.id = ""
-	}
-	res.Element.Children(func() {
-		if len(*bps) == 0 {
-			CodeCaption(c, core.Msg(c, "breakpoint_list.empty")).Padding(u * 4)
+	at := ui.NewMemo(func() Breakpoint {
+		all := bps.Get()
+		if i := slices.IndexFunc(all, func(b Breakpoint) bool { return b.ID == id }); i >= 0 {
+			return all[i]
+		}
+		return Breakpoint{ID: id}
+	})
+	change := func(fn func(b *Breakpoint)) {
+		all := slices.Clone(bps.Peek())
+		i := slices.IndexFunc(all, func(b Breakpoint) bool { return b.ID == id })
+		if i < 0 {
 			return
 		}
-		layout.ScrollArea(c, nil, layout.ScrollAreaOptions{}, func() {
-			for i := range *bps {
-				b := &(*bps)[i]
-				ui.Column(c.Key(b.ID)).Padding(u, u*2).Gap(u).BorderWidth(0, 0, theme.BorderWidth, 0).BorderColor(k.Border).Children(func() {
-					ui.Row(c).MinHeight(d.ControlHeight()).Gap(u * 2).AlignItems(ui.Center).Children(func() {
-						on := b.Enabled
-						input.Checkbox(c, &on, "", input.CheckboxOptions{Disabled: opts.Disabled}).Label(fmt.Sprintf(core.Msg(c, "breakpoint_list.enable"), path.Base(b.File), b.Line))
-						if on != b.Enabled && !disabled {
-							b.Enabled, res.Toggled = on, b.ID
-							slog.Debug("mujica: breakpoint_list toggle", "id", b.ID, "enabled", on)
-						}
-						if breakpointLocation(c, *b).Clicked() && !disabled {
-							res.Opened = b.ID
-							slog.Debug("mujica: breakpoint_list open", "id", b.ID)
-						}
-						if core.IconAction(c, icons.Must("funnel"), fmt.Sprintf(core.Msg(c, "breakpoint_list.edit"), path.Base(b.File), b.Line)).Clicked() && !disabled {
-							*edit = breakpointEdit{b.ID, b.Condition}
-						}
-					})
-					switch {
-					case edit.id == b.ID:
-						in := input.TextInput(c, &edit.draft, input.TextInputOptions{Placeholder: core.Msg(c, "breakpoint_list.placeholder"), Label: core.Msg(c, "breakpoint_list.condition")})
-						core.AutoFocus(c, in.Input)
-						if in.Input.Shortcut(0, ui.KeyEscape) {
-							edit.id = ""
-						} else if in.Submitted() && !disabled {
-							b.Condition, res.Edited, edit.id = edit.draft, b.ID, ""
-							slog.Debug("mujica: breakpoint_list condition", "id", b.ID)
-						}
-					case b.Condition != "":
-						CodeMono(c, fmt.Sprintf(core.Msg(c, "breakpoint_list.when"), b.Condition)).TextColor(k.Warning).Padding(0, 0, 0, 28)
-					}
-				})
+		old := all[i]
+		fn(&all[i])
+		if all[i] != old {
+			bps.Set(all)
+			root.SetChanged()
+		}
+	}
+	named := func(key string) func() string {
+		format := core.Msg(key)
+		return func() string { return fmt.Sprintf(format, path.Base(at.Get().File), at.Get().Line) }
+	}
+	ui.Row().Style(s.MinHeight(d.ControlHeight()), s.Gap(u*2), s.Align(s.Center)).Children(func() {
+		on := ui.NewSignal(at.Peek().Enabled)
+		ui.Watch(func() bool { return at.Get().Enabled }, func(now, _ bool) { on.Set(now) })
+		input.Checkbox(on, "", input.CheckboxOptions{}).Label(named("breakpoint_list.enable")).OnChange(func() {
+			now := on.Peek()
+			change(func(b *Breakpoint) { b.Enabled = now })
+			slog.Debug("mujica: breakpoint_list toggle", "id", id, "enabled", now)
+			if opts.OnToggle != nil {
+				opts.OnToggle(id)
 			}
-		}).Grow(1)
+		})
+		breakpointLocation(at, func() {
+			slog.Debug("mujica: breakpoint_list open", "id", id)
+			if opts.OnOpen != nil {
+				opts.OnOpen(id)
+			}
+		})
+		core.IconAction(icons.Must("funnel"), named("breakpoint_list.edit"), func() {
+			edit.id.Set(id)
+			edit.draft.Set(at.Peek().Condition)
+			edit.open.Set(true)
+		})
 	})
-	return res
+	ui.Show(func() bool { return edit.open.Get() && edit.id.Get() == id }, func() {
+		_, in := input.TextInput(edit.draft, input.TextInputOptions{Placeholder: core.Msg("breakpoint_list.placeholder"), Label: core.Msg("breakpoint_list.condition"),
+			OnSubmit: func() {
+				text := edit.draft.Peek()
+				change(func(b *Breakpoint) { b.Condition = text })
+				edit.open.Set(false)
+				slog.Debug("mujica: breakpoint_list condition", "id", id)
+				if opts.OnEdit != nil {
+					opts.OnEdit(id)
+				}
+			}})
+		in.AutoFocus()
+		in.OnShortcut(0, ui.KeyEscape, func() { edit.open.Set(false) })
+	}, func() {
+		ui.Show(func() bool { return at.Get().Condition != "" }, func() {
+			format := core.Msg("breakpoint_list.when")
+			CodeMono(func() string { return fmt.Sprintf(format, at.Get().Condition) }).Style(s.TextColor(k.Warning), s.Padding(0, 0, 0, 28))
+		})
+	})
 }
 
 // breakpointLocation is a button opening the location.
-func breakpointLocation(c *ui.Context, b Breakpoint) ui.Element {
-	k := core.Tokens(c)
-	d := core.Density(c)
-	e := ui.ButtonBase(c).Grow(1).MinWidth(0).MinHeight(theme.MinHitSize).Justify(ui.Start).Gap(d.Unit()*2).Padding(0, d.Unit()).
-		Radius(theme.ControlRadius).Label(fmt.Sprintf("%s:%d", b.File, b.Line))
-	internal.Ring(e, k.Focus, theme.ControlRadius)
-	if e.Hovered() {
-		e.Background(k.SurfaceHover)
-	}
-	fg := k.Text
-	if !b.Enabled {
-		fg = k.TextMuted
-	}
-	return e.Children(func() {
+func breakpointLocation(at *ui.Memo[Breakpoint], open func()) {
+	k := core.Tokens()
+	u := core.Density().Unit()
+	ui.ButtonBase().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(theme.MinHitSize), s.Justify(s.Start), s.Gap(u*2), s.Padding(0, u),
+		s.Radius(theme.ControlRadius), s.Hover(s.Background(k.SurfaceHover))).
+		Label(func() string { return fmt.Sprintf("%s:%d", at.Get().File, at.Get().Line) }).OnClick(open).Children(func() {
 		// A filled dot is enabled, a ring disabled.
-		dot := ui.Box(c).Size(10, 10).Radius(5).Shrink(0).Role(ui.RoleNone).Border(theme.BorderWidth, k.Danger)
-		if b.Enabled {
-			dot.Background(k.Danger)
-		}
-		ui.Text(c, path.Base(b.File)).TextColor(fg).SingleLine()
-		CodeCaption(c, fmt.Sprintf("%s:%d", path.Dir(b.File), b.Line)).MinWidth(0)
+		dot := ui.Box().Style(s.Size(10, 10), s.Radius(5), s.NoShrink(true), s.BorderWidth(theme.BorderWidth), s.BorderColor(k.Danger)).Role(ui.RoleNone)
+		name := ui.Text(func() string { return path.Base(at.Get().File) }).Style(s.SingleLine(true))
+		ui.Effect(func() {
+			fill, fg := s.Transparent, k.Text
+			if at.Get().Enabled {
+				fill = k.Danger
+			} else {
+				fg = k.TextMuted
+			}
+			dot.Style(s.Background(fill))
+			name.Style(s.TextColor(fg))
+		})
+		CodeCaption(func() string { return fmt.Sprintf("%s:%d", path.Dir(at.Get().File), at.Get().Line) }).Style(s.MinWidth(0))
 	})
 }

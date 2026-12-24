@@ -1,69 +1,76 @@
-//go:build mujica_old
-
 package chat
 
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 func searchStages(done int) []SearchStage {
 	labels := []string{"Planning queries", "Searching the web", "Reading sources", "Writing the answer"}
 	out := make([]SearchStage, len(labels))
 	for i, l := range labels {
-		out[i] = SearchStage{Label: l, Done: i < done}
+		out[i] = SearchStage{ID: l, Label: l, Done: i < done}
 	}
 	return out
 }
 
+// searchRun is the caller's state behind a SearchProgress.
+type searchRun struct {
+	query       string
+	read, total int
+	stages      []SearchStage
+	done        bool
+}
+
+func searchOptions(run *ui.Signal[*searchRun]) SearchProgressOptions {
+	return SearchProgressOptions{
+		Query:  func() string { return run.Get().query },
+		Read:   func() int { return run.Get().read },
+		Total:  func() int { return run.Get().total },
+		Stages: func() []SearchStage { return run.Get().stages },
+		Done:   func() bool { return run.Get().done },
+	}
+}
+
 func TestSearchProgressFoldsWhenDone(t *testing.T) {
-	opts := SearchProgressOptions{Query: "Versailles 1682", Read: 3, Total: 8, Stages: searchStages(2)}
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		SearchProgress(c, opts)
-	}, 500, 300)
+	run := ui.NewSignal(&searchRun{query: "Versailles 1682", read: 3, total: 8, stages: searchStages(2)})
+	changes := 0
+	tt := chatTester(500, 300, func() { SearchProgress(searchOptions(run)).OnChange(func() { changes++ }) })
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
-	for _, s := range []string{"Searching for “Versailles 1682”", "Read 3 of 8 sources", "Reading sources"} {
-		if !tt.HasText(s) {
-			t.Errorf("missing %q in %q", s, tt.Texts())
+	for _, text := range []string{"Searching for “Versailles 1682”", "Read 3 of 8 sources", "Reading sources"} {
+		if !tt.HasText(text) {
+			t.Errorf("missing %q in %q", text, tt.Texts())
 		}
 	}
-	opts.Done, opts.Read, opts.Stages = true, 8, searchStages(4)
+	run.Set(&searchRun{query: "Versailles 1682", read: 8, total: 8, stages: searchStages(4), done: true})
 	tt.Frame()
-	if !tt.HasText("Searched “Versailles 1682”, read 8 sources") || tt.HasText("Reading sources") {
-		t.Fatalf("done: %q", tt.Texts())
+	if !tt.HasText("Searched “Versailles 1682”, read 8 sources") || tt.HasText("Reading sources") || changes != 0 {
+		t.Fatalf("done: changes %d, %q", changes, tt.Texts())
 	}
 	_ = tt.Click("Searched “Versailles 1682”, read 8 sources")
-	if !tt.HasText("Reading sources") {
-		t.Fatal("finished search does not open again")
+	if !tt.HasText("Reading sources") || changes != 1 {
+		t.Fatalf("finished search does not open again (changes %d)", changes)
 	}
 }
 
 func TestSearchProgressBadCounts(t *testing.T) {
-	defer func() {
-		if recover() == nil {
-			t.Fatal("no panic for Read above Total")
-		}
-	}()
-	ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		SearchProgress(c, SearchProgressOptions{Query: "q", Read: 3, Total: 1})
-	}, 100, 100)
+	mustPanic(t, "mujica: SearchProgress needs a Query and 0 <= Read <= Total", func() {
+		render(func() {
+			SearchProgress(SearchProgressOptions{Query: func() string { return "q" }, Read: func() int { return 3 }, Total: func() int { return 1 }})
+		})
+	})
+	mustPanic(t, "mujica: SearchProgress", func() { render(func() { SearchProgress(SearchProgressOptions{}) }) })
 }
 
 func TestSearchProgressReopensForNextSearch(t *testing.T) {
-	opts := SearchProgressOptions{Query: "first", Read: 1, Total: 2, Stages: []SearchStage{{Label: "First stage"}}}
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		SearchProgress(c, opts)
-	}, 400, 300)
+	run := ui.NewSignal(&searchRun{query: "first", read: 1, total: 2, stages: []SearchStage{{ID: "a", Label: "First stage"}}})
+	tt := chatTester(400, 300, func() { SearchProgress(searchOptions(run)) })
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
-	opts.Done = true
+	run.Set(&searchRun{query: "first", read: 1, total: 2, done: true})
 	tt.Frame()
-	opts = SearchProgressOptions{Query: "second", Total: 3, Stages: []SearchStage{{Label: "Next stage"}}}
+	run.Set(&searchRun{query: "second", total: 3, stages: []SearchStage{{ID: "b", Label: "Next stage"}}})
 	tt.Frame()
 	if !tt.HasText("Next stage") || !tt.HasText("Read 0 of 3 sources") {
 		t.Fatalf("next search remains folded: %q", tt.Texts())
@@ -71,10 +78,10 @@ func TestSearchProgressReopensForNextSearch(t *testing.T) {
 }
 
 func TestSearchProgressSnapshot(t *testing.T) {
-	snapshot(t, "search_progress", 440, 300, func(c *ui.Context) {
-		ui.Column(c).Padding(16).Gap(12).Children(func() {
-			SearchProgress(c, SearchProgressOptions{Query: "Versailles 1682", Read: 3, Total: 8, Stages: searchStages(2)})
-			SearchProgress(c, SearchProgressOptions{Query: "Hall of Mirrors", Read: 5, Total: 5, Stages: searchStages(4), Done: true})
+	snapshot(t, "search_progress", 440, 300, func() {
+		ui.Column().Style(s.Padding(16), s.Gap(12)).Children(func() {
+			SearchProgress(searchOptions(ui.NewSignal(&searchRun{query: "Versailles 1682", read: 3, total: 8, stages: searchStages(2)})))
+			SearchProgress(searchOptions(ui.NewSignal(&searchRun{query: "Hall of Mirrors", read: 5, total: 5, stages: searchStages(4), done: true})))
 		})
 	})
 }

@@ -1,11 +1,11 @@
-//go:build mujica_old
-
 package main
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/agent"
@@ -61,223 +61,191 @@ var agentPages = []page{
 var agentStates = []string{"Pending", "Planning", "Running", "Waiting", "Done", "Failed", "Skipped"}
 
 // agentStatePick is a select over agentStates, logging changes.
-func agentStatePick(c *ui.Context, log func(string), v *string) agent.AgentState {
-	if ui.Select(c, v, agentStates).Changed() {
-		log("state = " + *v)
-	}
-	for i, s := range agentStates {
-		if s == *v {
-			return agent.AgentState(i)
+func agentStatePick(log func(string), v *ui.Signal[string]) func() agent.AgentState {
+	ui.Select(v, agentStates).OnChange(func() { log("state = " + v.Peek()) })
+	return func() agent.AgentState {
+		name := v.Get()
+		for i, s := range agentStates {
+			if s == name {
+				return agent.AgentState(i)
+			}
 		}
+		panic("gallery: unknown state " + name)
 	}
-	panic("gallery: unknown state " + *v)
 }
 
-type toolCallDemoState struct {
-	state  string
-	failed bool
-	still  bool
-}
-
-func toolCallCardDemo(c *ui.Context, log func(string)) {
-	s := ui.Local(c.Root(), "261", func() toolCallDemoState { return toolCallDemoState{state: "Done"} })
-	var st agent.AgentState
-	overlayControls(c, func() {
-		st = agentStatePick(c, log, &s.state)
-		overlayCheck(c, log, &s.failed, "Error")
-		overlayCheck(c, log, &s.still, "Still")
+func toolCallCardDemo(log func(string)) {
+	state, failed, still := ui.NewSignal("Done"), ui.NewSignal(false), ui.NewSignal(false)
+	var st func() agent.AgentState
+	overlayControls(func() {
+		st = agentStatePick(log, state)
+		overlayCheck(log, failed, "Error")
+		overlayCheck(log, still, "Still")
 	})
-	call := agent.ToolCall{ID: "1", Name: "read_file", Args: `{"path":"court/ledger.md","limit":40}`,
-		Result: `{"lines":40,"truncated":false}`, State: st, Duration: 420 * time.Millisecond}
-	if s.failed {
-		call.Error = "permission denied: court/ledger.md"
+	call := func() agent.ToolCall {
+		call := agent.ToolCall{ID: "1", Name: "read_file", Args: `{"path":"court/ledger.md","limit":40}`,
+			Result: `{"lines":40,"truncated":false}`, State: st(), Duration: 420 * time.Millisecond}
+		if failed.Get() {
+			call.Error = "permission denied: court/ledger.md"
+		}
+		return call
 	}
-	if agent.ToolCallCard(c, call, agent.ToolCallCardOptions{Still: s.still}).Changed() {
-		log("folded or unfolded a section")
-	}
+	ui.DynamicOn(still.Get, func(quiet bool) {
+		agent.ToolCallCard(call, agent.ToolCallCardOptions{Still: quiet}).
+			OnChange(func() { log("folded or unfolded a section") })
+	})
 }
 
-func toolCallGroupDemo(c *ui.Context, log func(string)) {
-	open := ui.Local(c.Root(), "262", func() bool { return true })
+func toolCallGroupDemo(log func(string)) {
+	open := ui.NewSignal(true)
 	calls := []agent.ToolCall{
 		{ID: "a", Name: "list_dir", Args: `{"path":"court"}`, Result: `["ledger.md","menu.md"]`, State: agent.AgentDone, Duration: 300 * time.Millisecond},
 		{ID: "b", Name: "read_file", Args: `{"path":"court/wine.md"}`, Error: "not found", State: agent.AgentFailed, Duration: 1200 * time.Millisecond},
 		{ID: "c", Name: "grep", Args: `{"pattern":"Sakiko"}`, Result: `{"matches":3}`, State: agent.AgentDone, Duration: 500 * time.Millisecond},
 	}
-	if agent.ToolCallGroup(c, open, calls, agent.ToolCallGroupOptions{}).Changed() {
-		log(fmt.Sprintf("group open = %v", *open))
-	}
+	agent.ToolCallGroup(open, calls, agent.ToolCallGroupOptions{}).
+		OnChange(func() { log(fmt.Sprintf("group open = %v", open.Peek())) })
 }
 
-func toolApprovalDemo(c *ui.Context, log func(string)) {
-	open := ui.Local(c.Root(), "263", func() bool { return false })
-	if input.Button(c, "Run delete_files", input.ButtonOptions{}).Clicked() {
-		*open = true
+func toolApprovalDemo(log func(string)) {
+	open := ui.NewSignal(false)
+	input.Button("Run delete_files", func() {
+		open.Set(true)
 		log("asked for approval")
-	}
-	r := agent.ToolApprovalDialog(c, open, agent.ToolApprovalOptions{Tool: "delete_files",
-		Args: `{"glob":"build/*.tmp","dry_run":false}`, Reason: "The agent wants to clean temporary files from the build folder."})
-	if r.Allowed {
-		log("allowed")
-	}
-	if r.Denied {
-		log("denied")
-	}
-}
-
-type permissionDemoState struct {
-	open  bool
-	grant string
-}
-
-func permissionDemo(c *ui.Context, log func(string)) {
-	s := ui.Local(c.Root(), "264", func() permissionDemoState { return permissionDemoState{grant: "none"} })
-	ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-		if input.Button(c, "Ask to write", input.ButtonOptions{}).Clicked() {
-			s.open = true
-			log("asked for permission")
-		}
-		ui.Text(c, "Grant: "+s.grant)
-	})
-	r := agent.PermissionPrompt(c, &s.open, agent.PermissionPromptOptions{Title: "Write to the ledger?",
-		Description: "The agent wants to record tonight's guests.", Scope: "Write access to ~/court/ledger and its subfolders"})
-	if r.Choice != agent.PermissionNone {
-		s.grant = [...]string{"none", "once", "always", "denied"}[r.Choice]
-		log("choice = " + s.grant)
-	}
-}
-
-type stepDemoState struct {
-	steps    []agent.AgentStep
-	disabled bool
-}
-
-func agentStepListDemo(c *ui.Context, log func(string)) {
-	s := ui.Local(c.Root(), "265", func() stepDemoState {
-		return stepDemoState{steps: []agent.AgentStep{
-			{ID: "read", Title: "Read the guest list", State: agent.AgentDone, Duration: 800 * time.Millisecond, Detail: "42 guests, 3 arrive late."},
-			{ID: "seat", Title: "Assign the seats", State: agent.AgentFailed, Duration: 2 * time.Second, Detail: "Table 4 is over capacity."},
-			{ID: "send", Title: "Send the invitations", State: agent.AgentPending},
-		}}
-	})
-	overlayControls(c, func() { overlayCheck(c, log, &s.disabled, "Disabled") })
-	r := agent.AgentStepList(c, s.steps, agent.AgentStepListOptions{Disabled: s.disabled})
-	if r.Toggled != "" {
-		log("toggled " + r.Toggled)
-	}
-	if r.Retry != "" {
-		log("retry " + r.Retry)
-		for i := range s.steps {
-			if s.steps[i].ID == r.Retry {
-				s.steps[i].State, s.steps[i].Detail = agent.AgentRunning, "Retrying with a larger table."
+	}, input.ButtonOptions{})
+	agent.ToolApprovalDialog(open, agent.ToolApprovalOptions{Tool: "delete_files",
+		Args: `{"glob":"build/*.tmp","dry_run":false}`, Reason: "The agent wants to clean temporary files from the build folder.",
+		OnAction: func(id string) {
+			switch id {
+			case agent.ToolAllow:
+				log("allowed")
+			case agent.ToolDeny:
+				log("denied")
 			}
-		}
-	}
+		}})
 }
 
-type planDemoState struct {
-	items    []agent.PlanItem
-	disabled bool
-}
-
-func agentPlanDemo(c *ui.Context, log func(string)) {
-	s := ui.Local(c.Root(), "266", func() planDemoState {
-		return planDemoState{items: []agent.PlanItem{
-			{ID: "a", Text: "Read the guest list", State: agent.AgentDone},
-			{ID: "b", Text: "Assign the seats", State: agent.AgentRunning},
-			{ID: "c", Text: "Order the flowers"},
-		}}
+func permissionDemo(log func(string)) {
+	open, grant := ui.NewSignal(false), ui.NewSignal("none")
+	ui.Row().Style(s.Gap(12), s.Align(s.Center)).Children(func() {
+		input.Button("Ask to write", func() {
+			open.Set(true)
+			log("asked for permission")
+		}, input.ButtonOptions{})
+		ui.Text(func() string { return "Grant: " + grant.Get() })
 	})
-	overlayControls(c, func() {
-		overlayCheck(c, log, &s.disabled, "Disabled")
-		if input.Button(c, "Agent finishes a step", input.ButtonOptions{Variant: input.Secondary}).Clicked() {
-			for i := range s.items {
-				if s.items[i].State != agent.AgentDone && s.items[i].State != agent.AgentSkipped {
-					s.items[i].State = agent.AgentDone
-					log("agent checked " + s.items[i].Text)
+	agent.PermissionPrompt(open, agent.PermissionPromptOptions{Title: "Write to the ledger?",
+		Description: "The agent wants to record tonight's guests.", Scope: "Write access to ~/court/ledger and its subfolders",
+		OnAction: func(id string) {
+			grant.Set(map[string]string{agent.PermissionAllowOnce: "once", agent.PermissionAllowAlways: "always", agent.PermissionDeny: "denied"}[id])
+			log("choice = " + grant.Peek())
+		}})
+}
+
+func agentStepListDemo(log func(string)) {
+	steps := ui.NewSignalFunc([]agent.AgentStep{
+		{ID: "read", Title: "Read the guest list", State: agent.AgentDone, Duration: 800 * time.Millisecond, Detail: "42 guests, 3 arrive late."},
+		{ID: "seat", Title: "Assign the seats", State: agent.AgentFailed, Duration: 2 * time.Second, Detail: "Table 4 is over capacity."},
+		{ID: "send", Title: "Send the invitations", State: agent.AgentPending},
+	}, nil)
+	disabled := ui.NewSignal(false)
+	overlayControls(func() { overlayCheck(log, disabled, "Disabled") })
+	agent.AgentStepList(steps, agent.AgentStepListOptions{
+		OnToggle: func(id string) { log("toggled " + id) },
+		OnRetry: func(id string) {
+			log("retry " + id)
+			next := slices.Clone(steps.Peek())
+			for i := range next {
+				if next[i].ID == id {
+					next[i].State, next[i].Detail = agent.AgentRunning, "Retrying with a larger table."
+				}
+			}
+			steps.Set(next)
+		}}).Disabled(disabled)
+}
+
+func agentPlanDemo(log func(string)) {
+	items := ui.NewSignalFunc([]agent.PlanItem{
+		{ID: "a", Text: "Read the guest list", State: agent.AgentDone},
+		{ID: "b", Text: "Assign the seats", State: agent.AgentRunning},
+		{ID: "c", Text: "Order the flowers"},
+	}, nil)
+	disabled := ui.NewSignal(false)
+	overlayControls(func() {
+		overlayCheck(log, disabled, "Disabled")
+		input.Button("Agent finishes a step", func() {
+			next := slices.Clone(items.Peek())
+			for i := range next {
+				if next[i].State != agent.AgentDone && next[i].State != agent.AgentSkipped {
+					next[i].State = agent.AgentDone
+					items.Set(next)
+					log("agent checked " + next[i].Text)
 					break
 				}
 			}
-		}
+		}, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Secondary }})
 	})
-	if agent.AgentPlan(c, &s.items, agent.AgentPlanOptions{Disabled: s.disabled}).Changed() {
-		log(fmt.Sprintf("plan changed (%d items)", len(s.items)))
-	}
+	agent.AgentPlan(items, agent.AgentPlanOptions{}).Disabled(disabled).
+		OnChange(func() { log(fmt.Sprintf("plan changed (%d items)", len(items.Peek()))) })
 }
 
-type statusDemoState struct {
-	state string
-	still bool
-}
-
-func agentStatusDemo(c *ui.Context, log func(string)) {
-	s := ui.Local(c.Root(), "267", func() statusDemoState { return statusDemoState{state: "Running"} })
-	var st agent.AgentState
-	overlayControls(c, func() {
-		st = agentStatePick(c, log, &s.state)
-		overlayCheck(c, log, &s.still, "Still")
+func agentStatusDemo(log func(string)) {
+	state, still := ui.NewSignal("Running"), ui.NewSignal(false)
+	var st func() agent.AgentState
+	overlayControls(func() {
+		st = agentStatePick(log, state)
+		overlayCheck(log, still, "Still")
 	})
-	ui.Row(c).Gap(8).Wrap().Children(func() {
-		agent.AgentStatus(c, st, agent.AgentStatusOptions{Still: s.still})
-		for _, v := range []agent.AgentState{agent.AgentPlanning, agent.AgentRunning, agent.AgentWaiting, agent.AgentDone, agent.AgentFailed} {
-			agent.AgentStatus(c, v, agent.AgentStatusOptions{Still: s.still})
-		}
+	ui.DynamicOn(still.Get, func(quiet bool) {
+		ui.Row().Style(s.Gap(8), s.Wrap(true)).Children(func() {
+			agent.AgentStatus(st, agent.AgentStatusOptions{Still: quiet})
+			for _, v := range []agent.AgentState{agent.AgentPlanning, agent.AgentRunning, agent.AgentWaiting, agent.AgentDone, agent.AgentFailed} {
+				agent.AgentStatus(func() agent.AgentState { return v }, agent.AgentStatusOptions{Still: quiet})
+			}
+		})
 	})
 }
 
-type progressDemoState struct {
-	value         float64
-	indeterminate bool
-}
-
-func agentProgressDemo(c *ui.Context, log func(string)) {
-	s := ui.Local(c.Root(), "268", func() progressDemoState { return progressDemoState{value: 0.4} })
-	overlayControls(c, func() {
-		if ui.Slider(c, &s.value, 0, 1).Width(200).Changed() {
-			log(fmt.Sprintf("value = %.2f", s.value))
-		}
-		overlayCheck(c, log, &s.indeterminate, "Indeterminate")
+func agentProgressDemo(log func(string)) {
+	value, indeterminate := ui.NewSignal(0.4), ui.NewSignal(false)
+	overlayControls(func() {
+		ui.Slider(value, 0, 1).Style(s.Width(200)).OnChange(func() { log(fmt.Sprintf("value = %.2f", value.Peek())) })
+		overlayCheck(log, indeterminate, "Indeterminate")
 	})
-	action := "Reading ledger.md"
-	if s.value > 0.5 {
-		action = "Writing the seating chart"
-	}
-	agent.AgentProgress(c, s.value, agent.AgentProgressOptions{Label: "Preparing the ball", Action: action, Indeterminate: s.indeterminate})
+	agent.AgentProgress(value, agent.AgentProgressOptions{Label: "Preparing the ball", Indeterminate: indeterminate.Get,
+		Action: func() string {
+			if value.Get() > 0.5 {
+				return "Writing the seating chart"
+			}
+			return "Reading ledger.md"
+		}})
 }
 
-func subAgentTreeDemo(c *ui.Context, log func(string)) {
-	disabled := ui.Local(c.Root(), "269", func() bool { return false })
-	overlayControls(c, func() { overlayCheck(c, log, disabled, "Disabled") })
+func subAgentTreeDemo(log func(string)) {
+	disabled := ui.NewSignal(false)
+	overlayControls(func() { overlayCheck(log, disabled, "Disabled") })
 	agents := []agent.SubAgent{{ID: "lead", Name: "Steward", Task: "Prepare the ball", State: agent.AgentRunning, Children: []agent.SubAgent{
 		{ID: "music", Name: "Musician", Task: "Hire the quartet", State: agent.AgentDone},
 		{ID: "kitchen", Name: "Cook", Task: "Plan the menu", State: agent.AgentWaiting, Children: []agent.SubAgent{
 			{ID: "wine", Name: "Sommelier", Task: "Choose the wine", State: agent.AgentFailed},
 		}},
 	}}}
-	if agent.SubAgentTree(c, agents, agent.SubAgentTreeOptions{Disabled: *disabled}).Changed() {
-		log("expanded or collapsed an agent")
-	}
+	agent.SubAgentTree(agents, agent.SubAgentTreeOptions{}).Disabled(disabled).
+		OnChange(func() { log("expanded or collapsed an agent") })
 }
 
-type fileChangeDemoState struct {
-	decision agent.FileDecision
-	disabled bool
-	preview  float64
-}
-
-func fileChangeCardDemo(c *ui.Context, log func(string)) {
-	s := ui.Local(c.Root(), "270", func() fileChangeDemoState { return fileChangeDemoState{preview: 8} })
-	overlayControls(c, func() {
-		overlayCheck(c, log, &s.disabled, "Disabled")
-		overlaySlider(c, log, &s.preview, "Preview", "lines", 2, 12, 1)
+func fileChangeCardDemo(log func(string)) {
+	decision := ui.NewSignal(agent.FilePending)
+	disabled, preview := ui.NewSignal(false), ui.NewSignal(8.0)
+	overlayControls(func() {
+		overlayCheck(log, disabled, "Disabled")
+		overlaySlider(log, preview, "Preview", "lines", 2, 12, 1)
 	})
-	r := agent.FileChangeCard(c, &s.decision, agentDemoChange, agent.FileChangeCardOptions{Preview: int(s.preview), Disabled: s.disabled})
-	if r.Decided {
-		log(fmt.Sprintf("decision = %d", s.decision))
-	}
-	if r.OpenDiff {
-		log("open the full diff")
-	}
+	ui.DynamicOn(preview.Get, func(lines float64) {
+		agent.FileChangeCard(decision, func() agent.FileChange { return agentDemoChange }, agent.FileChangeCardOptions{Preview: int(lines),
+			OnOpenDiff: func() { log("open the full diff") }}).Disabled(disabled).
+			OnChange(func() { log(fmt.Sprintf("decision = %d", decision.Peek())) })
+	})
 }
 
 var agentDemoChange = agent.FileChange{Path: "court/ledger.md",

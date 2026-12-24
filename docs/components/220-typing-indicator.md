@@ -7,7 +7,9 @@
 ## 最小示例
 
 ```go
-chat.TypingIndicator(c, "Herald")
+view := func() {
+	chat.TypingIndicator("Herald")
+}
 ```
 
 签名：`func TypingIndicator(c *ui.Context, name string) ui.Element`

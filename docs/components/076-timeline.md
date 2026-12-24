@@ -7,15 +7,13 @@
 ## 最小示例
 
 ```go
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	data.Timeline(c, []data.TimelineItem{
-		{Time: "06:00", Title: "Matins sung", Status: data.TimelineDone},
-		{Time: "09:00", Title: "Relics moved", Content: "From the crypt to the altar.", Status: data.TimelineActive},
-		{Time: "18:00", Title: "Vespers"},
+view := func() {
+	data.Timeline([]data.TimelineItem{
+		{ID: "matins", Time: "06:00", Title: "Matins sung", Status: data.TimelineDone},
+		{ID: "relics", Time: "09:00", Title: "Relics moved", Content: "From the crypt to the altar.", Status: data.TimelineActive},
+		{ID: "vespers", Time: "18:00", Title: "Vespers"},
 	})
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

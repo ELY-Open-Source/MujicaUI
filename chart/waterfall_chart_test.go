@@ -1,13 +1,10 @@
-//go:build mujica_old
-
 package chart
 
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 var waterfallSteps = []WaterfallStep{
@@ -19,8 +16,8 @@ var waterfallSteps = []WaterfallStep{
 }
 
 func TestWaterfallChartReadout(t *testing.T) {
-	h := &chartHarness{build: func(c *ui.Context) ChartResult {
-		return WaterfallChart(c, waterfallSteps, WaterfallChartOptions{Frame: ChartFrame{Label: "Ledger"}})
+	h := &chartHarness{build: func(on func(int)) ui.Element {
+		return WaterfallChart(waterfallSteps, WaterfallChartOptions{Frame: ChartFrame{Label: "Ledger", OnPoint: on}})
 	}}
 	tt := ui.NewTester(h.view, 520, 420)
 	tabTo(t, tt, "Ledger")
@@ -35,24 +32,16 @@ func TestWaterfallChartReadout(t *testing.T) {
 
 func TestWaterfallChartBad(t *testing.T) {
 	for _, s := range []WaterfallStep{{Label: "x", Value: 3, Kind: WaterfallTotal}, {Value: 1}, {Label: "x", Kind: 9}} {
-		func() {
-			defer func() {
-				if recover() == nil {
-					t.Errorf("%+v: no panic", s)
-				}
-			}()
-			ui.NewTester(func(c *ui.Context) {
-				core.Use(c, core.Settings{})
-				WaterfallChart(c, []WaterfallStep{s}, WaterfallChartOptions{Frame: ChartFrame{Label: "x"}})
-			}, 300, 300)
-		}()
+		marketsPanic(t, func() {
+			WaterfallChart([]WaterfallStep{s}, WaterfallChartOptions{Frame: ChartFrame{Label: "x"}})
+		})
 	}
 }
 
 func TestWaterfallChartSnapshot(t *testing.T) {
-	snapshot(t, "waterfall_chart", 520, 320, func(c *ui.Context) {
-		ui.Column(c).Padding(16).Children(func() {
-			WaterfallChart(c, waterfallSteps, WaterfallChartOptions{Frame: ChartFrame{Label: "Ledger"}})
+	snapshot(t, "waterfall_chart", 520, 320, func() {
+		ui.Column().Style(s.Padding(16)).Children(func() {
+			WaterfallChart(waterfallSteps, WaterfallChartOptions{Frame: ChartFrame{Label: "Ledger"}})
 		})
 	})
 }

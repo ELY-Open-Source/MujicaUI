@@ -1,24 +1,24 @@
-//go:build mujica_old
-
 package project
 
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
-func issueCardTester(task Task, opts IssueCardOptions, n *int) *ui.Tester {
+func issueCardTester(task Task, opts IssueCardOptions, n *int, disabled ...bool) *ui.Tester {
 	opts.Statuses, opts.Members, opts.Labels = projStatuses, projMembers, projLabels
-	return ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Padding(16).Width(300).Children(func() {
-			if IssueCard(c, task, opts).Clicked() {
-				*n++
-			}
+	return ui.NewTester(func() {
+		core.Use(func() core.Settings { return core.Settings{} }, func() {
+			ui.Column().Style(s.Padding(16), s.Width(300)).Children(func() {
+				o := opts
+				o.OnOpen = func() { *n++ }
+				IssueCard(func() Task { return task }, o).Disabled(len(disabled) > 0)
+			})
 		})
 	}, 360, 260)
 }
@@ -41,7 +41,7 @@ func TestIssueCardShowsFieldsAndActivates(t *testing.T) {
 
 func TestIssueCardDisabledAndInvalid(t *testing.T) {
 	n := 0
-	tt := issueCardTester(projTasks()[0], IssueCardOptions{Disabled: true}, &n)
+	tt := issueCardTester(projTasks()[0], IssueCardOptions{}, &n, true)
 	_ = tt.Click("AVE-1 Write the overture")
 	if n != 0 {
 		t.Fatal("disabled card clicked")
@@ -58,11 +58,11 @@ func TestIssueCardDisabledAndInvalid(t *testing.T) {
 
 func TestIssueCardSnapshot(t *testing.T) {
 	tasks := projTasks()
-	snapshot(t, "issue_card", 640, 200, func(c *ui.Context) {
-		ui.Row(c).Padding(16).Gap(12).AlignItems(ui.Start).Children(func() {
+	snapshot(t, "issue_card", 640, 200, func() {
+		ui.Row().Style(s.Padding(16), s.Gap(12), s.Align(s.Start)).Children(func() {
 			for i, task := range tasks[:3] {
-				ui.Box(c).Width(190).Children(func() {
-					IssueCard(c, task, IssueCardOptions{Statuses: projStatuses, Members: projMembers, Labels: projLabels, Selected: i == 1})
+				ui.Box().Style(s.Width(190)).Children(func() {
+					IssueCard(func() Task { return task }, IssueCardOptions{Statuses: projStatuses, Members: projMembers, Labels: projLabels, Selected: func() bool { return i == 1 }})
 				})
 			}
 		})

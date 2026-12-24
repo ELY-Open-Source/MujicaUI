@@ -1,14 +1,14 @@
-//go:build mujica_old
-
 package media
 
 import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
+	"github.com/ELY-Open-Source/MujicaUI/internal/snaptest"
 )
 
 type videoCalls struct {
@@ -26,18 +26,17 @@ func (v *videoCalls) opts() VideoPlayerOptions {
 		OnPiP:        func(on bool) { v.pip = append(v.pip, on) }}
 }
 
-func videoTester(st *VideoState, o *VideoPlayerOptions) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Width(640).Children(func() { VideoPlayer(c, *st, *o) })
-	}, 700, 520)
+func videoTester(t *testing.T, st *ui.Signal[VideoState], o *VideoPlayerOptions) *ui.Tester {
+	return snaptest.Open(t, 700, 520, core.Settings{}, ui.TesterOptions{}, func() {
+		ui.Column().Style(s.Width(640)).Children(func() { VideoPlayer(st.Get, *o) })
+	})
 }
 
 func TestVideoPlayerStageKeys(t *testing.T) {
-	st := VideoState{Frame: mediaTestBitmap(160, 90), Position: 20 * time.Second, Duration: time.Minute}
+	st := ui.NewSignalFunc(VideoState{Frame: mediaTestBitmap(160, 90), Position: 20 * time.Second, Duration: time.Minute}, nil)
 	var v videoCalls
 	o := v.opts()
-	tt := videoTester(&st, &o)
+	tt := videoTester(t, st, &o)
 	tt.Key(0, ui.KeyTab)
 	if !tt.Focused("Video") {
 		t.Fatal("stage not first in Tab order")
@@ -52,10 +51,10 @@ func TestVideoPlayerStageKeys(t *testing.T) {
 }
 
 func TestVideoPlayerButtons(t *testing.T) {
-	st := VideoState{Position: 0, Duration: time.Minute, Fullscreen: true, Rate: 1}
+	st := ui.NewSignalFunc(VideoState{Position: 0, Duration: time.Minute, Fullscreen: true, Rate: 1}, nil)
 	var v videoCalls
 	o := v.opts()
-	tt := videoTester(&st, &o)
+	tt := videoTester(t, st, &o)
 	if !tt.HasText("No video") {
 		t.Fatal("empty stage not shown")
 	}
@@ -79,18 +78,20 @@ func TestVideoPlayerButtons(t *testing.T) {
 }
 
 func TestVideoPlayerSubtitleAndOptionalButtons(t *testing.T) {
-	st := VideoState{Duration: time.Minute, Subtitle: "Welcome to the masquerade"}
+	st := ui.NewSignalFunc(VideoState{Duration: time.Minute, Subtitle: "Welcome to the masquerade"}, nil)
 	var v videoCalls
 	o := v.opts()
 	o.OnPiP, o.OnRate = nil, nil
-	tt := videoTester(&st, &o)
+	tt := videoTester(t, st, &o)
 	if tt.HasText("Welcome to the masquerade") {
 		t.Fatal("subtitle shown while off")
 	}
 	if _, ok := tt.Find("Picture in picture"); ok {
 		t.Fatal("PiP button without OnPiP")
 	}
-	st.SubtitlesOn = true
+	v2 := st.Peek()
+	v2.SubtitlesOn = true
+	st.Set(v2)
 	tt.Frame()
 	if !tt.HasText("Welcome to the masquerade") {
 		t.Fatal("subtitle not shown")
@@ -98,11 +99,9 @@ func TestVideoPlayerSubtitleAndOptionalButtons(t *testing.T) {
 }
 
 func TestVideoPlayerDisabled(t *testing.T) {
-	st := VideoState{Duration: time.Minute}
+	st := ui.NewSignalFunc(VideoState{Duration: time.Minute}, nil)
 	var v videoCalls
-	o := v.opts()
-	o.Disabled = true
-	tt := videoTester(&st, &o)
+	tt := snaptest.Open(t, 700, 520, core.Settings{}, ui.TesterOptions{}, func() { VideoPlayer(st.Get, v.opts()).Disabled(true) })
 	_ = tt.Click("Play")
 	_ = tt.Click("Full screen")
 	tt.Key(0, ui.KeyTab)
@@ -114,11 +113,12 @@ func TestVideoPlayerDisabled(t *testing.T) {
 
 func TestVideoPlayerSnapshot(t *testing.T) {
 	var v videoCalls
-	snapshot(t, "video_player", 560, 400, func(c *ui.Context) {
-		ui.Column(c).Padding(20).Width(520).Children(func() {
-			VideoPlayer(c, VideoState{Frame: mediaTestBitmap(320, 180), Position: 95 * time.Second, Duration: 4 * time.Minute,
-				Buffered: []MediaRange{{0, 150 * time.Second}}, Playing: true, Rate: 1, SubtitlesOn: true,
-				Subtitle: "The curtain rises."}, v.opts())
+	st := ui.NewSignalFunc(VideoState{Frame: mediaTestBitmap(320, 180), Position: 95 * time.Second, Duration: 4 * time.Minute,
+		Buffered: []MediaRange{{0, 150 * time.Second}}, Playing: true, Rate: 1, SubtitlesOn: true,
+		Subtitle: "The curtain rises."}, nil)
+	snapshot(t, "video_player", 560, 400, func() {
+		ui.Column().Style(s.Padding(20), s.Width(520)).Children(func() {
+			VideoPlayer(st.Get, v.opts())
 		})
 	})
 }

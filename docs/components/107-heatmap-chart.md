@@ -9,9 +9,10 @@
 ```go
 rows, cols := []string{"Mon", "Tue"}, []string{"Matins", "Lauds", "Vespers"}
 values := [][]float64{{1, 4, 9}, {3, math.NaN(), 7}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	chart.HeatmapChart(c, rows, cols, values, chart.HeatmapChartOptions{Frame: chart.ChartFrame{Label: "Hours"}})
+view := func() {
+	core.Use(func() core.Settings { return core.Settings{} }, func() {
+		chart.HeatmapChart(rows, cols, values, chart.HeatmapChartOptions{Frame: chart.ChartFrame{Label: "Hours"}})
+	})
 }
 ui.Render(view, 400, 300, 1)
 ```

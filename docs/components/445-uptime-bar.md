@@ -8,15 +8,14 @@
 
 ```go
 days := []devtools.UptimeDay{{Date: core.Date{Year: 2026, Month: 10, Day: 1}, Uptime: 1}, {Date: core.Date{Year: 2026, Month: 10, Day: 2}, Uptime: 0.91, Note: "Recovery"}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := devtools.UptimeBar(c, days, devtools.UptimeBarOptions{Frame: chart.ChartFrame{Label: "API uptime"}})
-	if r.Changed() {
-		fmt.Println("day", r.Point)
-	}
-	if r.Retried() {
-		fmt.Println("retry")
-	}
+view := func() {
+	core.Use(nil, func() {
+		devtools.UptimeBar(days, devtools.UptimeBarOptions{Frame: chart.ChartFrame{
+			Label:   "API uptime",
+			OnPoint: func(i int) { fmt.Println("day", i) },
+			OnRetry: func() { fmt.Println("retry") },
+		}})
+	})
 }
 ui.Render(view, 720, 480, 1)
 ```

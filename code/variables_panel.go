@@ -1,14 +1,12 @@
-//go:build mujica_old
-
 package code
 
 import (
 	"log/slog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
-	"github.com/ELY-Open-Source/MujicaUI/data"
 	"github.com/ELY-Open-Source/MujicaUI/input"
 	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
@@ -21,125 +19,144 @@ type Variable struct {
 	Children          []Variable
 }
 
-// VariablesPanelState is the open rows, choice and edit.
-type VariablesPanelState struct {
-	outline ui.OutlineState[string]
-	cursor  int
-	byPath  map[string]*Variable
-	kids    map[string][]string
-	roots   []string
-	data    *Variable
-	n       int
-	editing string
-	draft   string
-	started bool
-}
-
-// VariablesPanelOptions configure a VariablesPanel.
-type VariablesPanelOptions struct {
-	Disabled bool
-}
-
 // VariableEdit is a typed value for a dotted Path.
 type VariableEdit struct{ Path, Value string }
 
-// VariablesPanelResult carries a committed edit.
-type VariablesPanelResult struct {
-	Element ui.Element
-	Edited  *VariableEdit
+// VariablesPanelOptions configure a VariablesPanel.
+type VariablesPanelOptions struct {
+	// OnEdit gets a committed edit.
+	OnEdit func(VariableEdit)
+}
+
+// variablesTree is the variables keyed by dotted path.
+type variablesTree struct {
+	byPath map[string]*Variable
+	kids   map[string][]string
+	roots  []string
 }
 
 // VariablesPanel shows an editable variable tree.
-func VariablesPanel(c *ui.Context, vars []Variable, s *VariablesPanelState, opts VariablesPanelOptions) VariablesPanelResult {
-	if s == nil {
-		panic("mujica: VariablesPanel needs a state")
-	}
-	if !s.started {
-		s.started, s.cursor = true, -1
-	}
-	variablesIndex(vars, s)
-	k := core.Tokens(c)
-	d := core.Density(c)
-	var res VariablesPanelResult
-	res.Element = CodePanel(c).Disabled(opts.Disabled)
-	disabled := res.Element.IsDisabled()
-	if disabled {
-		s.editing = ""
-	}
-	res.Element.Children(func() {
-		if len(vars) == 0 {
-			CodeCaption(c, core.Msg(c, "variables_panel.empty")).Padding(d.Unit() * 4)
-			return
-		}
-		s.outline.List.Selected = &s.cursor
-		s.outline.List.Label = func(i int) string { return s.byPath[s.outline.Item(i)].Name }
-		children := func(p string) []string { return s.kids[p] }
-		restore := data.DataSelectTheme(c, 0)
-		e := ui.Outline(c, &s.outline, s.roots, children, func(p string) {
-			v := s.byPath[p]
-			ui.Row(c).MinHeight(d.ControlHeight() - 2*c.Theme().Space(1)).Gap(d.Unit() * 2).AlignItems(ui.Center).Grow(1).MinWidth(0).Children(func() {
-				CodeMono(c, v.Name).TextColor(k.Info).Shrink(0)
-				if s.editing == p {
-					in := input.TextInput(c, &s.draft, input.TextInputOptions{Label: core.Msg(c, "variables_panel.value")})
-					in.Element.Grow(1).MinWidth(0)
-					core.AutoFocus(c, in.Input)
-					switch {
-					case in.Input.Shortcut(0, ui.KeyEscape):
-						s.editing = ""
-					case in.Submitted() && !disabled:
-						res.Edited = &VariableEdit{Path: p, Value: s.draft}
-						s.editing = ""
-						slog.Debug("mujica: variables_panel edit", "path", p)
-					}
-					return
-				}
-				variablesValue(c, v)
-			})
-		})
-		restore()
-		e.Grow(1).MinHeight(d.ControlHeight() * 3)
-		internal.Ring(e, k.Focus, theme.ControlRadius)
-		if disabled || s.editing != "" || s.cursor < 0 || s.cursor >= s.outline.Rows() {
-			return
-		}
-		p := s.outline.Item(s.cursor)
-		if len(s.kids[p]) == 0 && s.byPath[p].Children == nil && (e.Submitted() || e.Shortcut(0, ui.KeyF2)) {
-			s.editing, s.draft = p, s.byPath[p].Value
-			slog.Debug("mujica: variables_panel editing", "path", p)
-		}
-	})
-	return res
+func VariablesPanel[V ui.ListValue[Variable]](vars V, opts VariablesPanelOptions) ui.Element {
+	return variablesPanel(vars, ui.NewSet[string](), opts)
 }
 
-// variablesValue shows a value, marking changed ones.
-func variablesValue(c *ui.Context, v *Variable) {
-	k := core.Tokens(c)
-	if v.Changed {
-		ui.Box(c).Size(7, 7).Shrink(0).Role(ui.RoleNone).Draw(func(p *ui.Painter, r ui.Rect) {
-			p.FillPath(internal.Diamond(r.X+r.W/2, r.Y+r.H/2, r.W), k.AccentText)
+// variablesPanel is VariablesPanel with the open rows given.
+func variablesPanel[V ui.ListValue[Variable]](vars V, open *ui.Set[string], opts VariablesPanelOptions) ui.Element {
+	read := core.List[Variable](vars)
+	if read == nil {
+		panic("mujica: VariablesPanel requires non-nil vars")
+	}
+	index := ui.NewMemoFunc(func() variablesTree { return variablesIndex(read()) }, nil)
+	ui.Effect(func() { index.Get() })
+	k := core.Tokens()
+	d := core.Density()
+	editing := ui.NewSignal(false)
+	target, draft, chosen := ui.NewSignal(""), ui.NewSignal(""), ui.NewSignal("")
+	root := CodePanel()
+	root.Children(func() {
+		ui.Show(func() bool { return len(index.Get().roots) == 0 }, func() {
+			CodeCaption(core.Msg("variables_panel.empty")).Style(s.Padding(d.Unit() * 4))
+		}, func() {
+			var tree *ui.TreeElement[string, string]
+			leaf := func(p string) bool {
+				v := index.Peek().byPath[p]
+				return v != nil && v.Children == nil
+			}
+			start := func(p string) {
+				editing.Set(true)
+				target.Set(p)
+				draft.Set(index.Peek().byPath[p].Value)
+				slog.Debug("mujica: variables_panel editing", "path", p)
+			}
+			done := func() {
+				editing.Set(false)
+				tree.Focus()
+			}
+			commit := func() {
+				edit := VariableEdit{Path: target.Peek(), Value: draft.Peek()}
+				done()
+				slog.Debug("mujica: variables_panel edit", "path", edit.Path)
+				if opts.OnEdit != nil {
+					opts.OnEdit(edit)
+				}
+			}
+			tree = ui.Tree(func() []string { return index.Get().roots }, func(p string) string { return p },
+				func(p string) []string { return index.Get().kids[p] }, func(p string, row ui.TreeRow) {
+					// A row hides what its content says of itself.
+					changed := core.Msg("variables_panel.changed")
+					row.Element().Description(func() string {
+						if v := index.Get().byPath[p]; v != nil && v.Changed {
+							return changed
+						}
+						return ""
+					})
+					ui.Row().Style(s.MinHeight(d.ControlHeight()-2*d.Unit()), s.Gap(d.Unit()*2), s.Align(s.Center), s.Grow(1), s.MinWidth(0)).Children(func() {
+						variablesRow(index, p, func() bool { return editing.Get() && target.Get() == p }, func() {
+							frame, in := input.TextInput(draft, input.TextInputOptions{Label: core.Msg("variables_panel.value"), OnSubmit: commit})
+							frame.Style(s.Grow(1), s.MinWidth(0))
+							in.AutoFocus()
+							in.OnShortcut(0, ui.KeyEscape, done)
+						})
+					})
+				})
+			tree.Expanded(open).Select(chosen).RowLabel(func(p string) string {
+				if v := index.Peek().byPath[p]; v != nil {
+					return v.Name
+				}
+				return ""
+			}).Style(s.Grow(1), s.MinHeight(d.ControlHeight()*3))
+			tree.SelectionColor(k.Selection).FocusRingOffset(-theme.FocusGap - theme.FocusWidth)
+			tree.OnActivate(func(p string) {
+				if leaf(p) {
+					start(p)
+				}
+			})
+			tree.OnKey(func(ev ui.KeyEvent) bool {
+				p := chosen.Peek()
+				if ev.Mods != 0 || ev.Key != ui.KeyF2 || editing.Peek() || !leaf(p) {
+					return false
+				}
+				start(p)
+				return true
+			})
 		})
+	})
+	// A panel that is turned off drops the editor.
+	core.CloseBlocked(root, editing, nil, func() {})
+	return root
+}
+
+// variablesRow is a name, then the editor while edited, else the value.
+func variablesRow(index *ui.Memo[variablesTree], p string, edited func() bool, editor func()) {
+	k := core.Tokens()
+	at := func() Variable {
+		if v := index.Get().byPath[p]; v != nil {
+			return Variable{Name: v.Name, Value: v.Value, Type: v.Type, Changed: v.Changed}
+		}
+		return Variable{}
 	}
-	val := CodeMono(c, v.Value).MinWidth(0)
-	if v.Changed {
-		val.FontWeight(700).TextColor(k.AccentText).Description(core.Msg(c, "variables_panel.changed"))
-	}
-	ui.Spacer(c)
-	if v.Type != "" {
-		CodeCaption(c, v.Type).Shrink(0)
-	}
+	CodeMono(func() string { return at().Name }).Style(s.TextColor(k.Info), s.NoShrink(true))
+	ui.Show(edited, editor, func() {
+		ui.Show(func() bool { return at().Changed }, func() {
+			ui.Box().Style(s.Size(7, 7), s.NoShrink(true)).Role(ui.RoleNone).Draw(func(p *ui.Painter, r ui.Rect) {
+				p.FillPath(internal.Diamond(r.X+r.W/2, r.Y+r.H/2, r.W), k.AccentText)
+			})
+		})
+		ui.Show(func() bool { return at().Changed }, func() {
+			CodeMono(func() string { return at().Value }).Style(s.MinWidth(0), s.FontWeight(700), s.TextColor(k.AccentText))
+		}, func() {
+			CodeMono(func() string { return at().Value }).Style(s.MinWidth(0))
+		})
+		ui.Spacer()
+		ui.Show(func() bool { return at().Type != "" }, func() {
+			CodeCaption(func() string { return at().Type }).Style(s.NoShrink(true))
+		})
+	})
 }
 
 // variablesIndex keys variables by dotted path.
-func variablesIndex(vars []Variable, s *VariablesPanelState) {
-	var first *Variable
-	if len(vars) > 0 {
-		first = &vars[0]
-	}
-	if s.data == first && s.n == len(vars) && s.byPath != nil {
-		return
-	}
-	s.data, s.n = first, len(vars)
-	s.byPath, s.kids = map[string]*Variable{}, map[string][]string{}
+func variablesIndex(vars []Variable) variablesTree {
+	t := variablesTree{byPath: map[string]*Variable{}, kids: map[string][]string{}}
 	var walk func(list []Variable, prefix string) []string
 	walk = func(list []Variable, prefix string) []string {
 		paths := []string{}
@@ -148,16 +165,17 @@ func variablesIndex(vars []Variable, s *VariablesPanelState) {
 			if prefix != "" {
 				p = prefix + "." + p
 			}
-			if _, dup := s.byPath[p]; dup {
+			if _, dup := t.byPath[p]; dup {
 				panic("mujica: duplicate variable path " + p)
 			}
-			s.byPath[p] = &list[i]
+			t.byPath[p] = &list[i]
 			if list[i].Children != nil {
-				s.kids[p] = walk(list[i].Children, p)
+				t.kids[p] = walk(list[i].Children, p)
 			}
 			paths = append(paths, p)
 		}
 		return paths
 	}
-	s.roots = walk(vars, "")
+	t.roots = walk(vars, "")
+	return t
 }

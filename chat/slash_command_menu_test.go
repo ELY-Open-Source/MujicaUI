@@ -1,14 +1,11 @@
-//go:build mujica_old
-
 package chat
 
 import (
 	"fmt"
 	"testing"
 
+	st "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 var slashCommandsSample = []SlashCommand{
@@ -19,28 +16,25 @@ var slashCommandsSample = []SlashCommand{
 
 // slashTester records command choices and prompt submissions.
 type slashTester struct {
-	text   string
-	chosen []string
-	sends  int
-	off    bool
+	text           *ui.Signal[string]
+	chosen         []string
+	sends, changes int
+	off            bool
 }
 
-func (s *slashTester) view(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	ui.Column(c).Fill().Justify(ui.End).Padding(16).Children(func() {
-		p := PromptComposer(c, &s.text, PromptComposerOptions{Label: "Prompt", Disabled: s.off})
-		if p.Submitted() {
-			s.sends++
-		}
-		if cmd, ok := SlashCommandMenu(c, p, &s.text, slashCommandsSample).Chosen(); ok {
-			s.chosen = append(s.chosen, cmd.Name)
-		}
+func newSlashTester(text string) *slashTester { return &slashTester{text: ui.NewSignal(text)} }
+
+func (s *slashTester) view() {
+	ui.Column().Style(st.Height(st.Fill), st.Justify(st.End), st.Padding(16)).Children(func() {
+		p, in := PromptComposer(s.text, func() { s.sends++ }, PromptComposerOptions{Label: "Prompt"})
+		p.Disabled(s.off).OnChange(func() { s.changes++ })
+		SlashCommandMenu(p, in, s.text, slashCommandsSample, func(cmd SlashCommand) { s.chosen = append(s.chosen, cmd.Name) })
 	})
 }
 
 func TestSlashCommandMenuFilterAndKeys(t *testing.T) {
-	s := &slashTester{}
-	tt := ui.NewTester(s.view, 500, 400)
+	s := newSlashTester("")
+	tt := open(t, 500, 400, s.view)
 	_ = tt.Click("Prompt")
 	tt.Type("/s")
 	sr, _ := tt.Find("Search the web")
@@ -55,8 +49,11 @@ func TestSlashCommandMenuFilterAndKeys(t *testing.T) {
 	tt.Key(0, ui.KeyBackspace)
 	tt.Key(0, ui.KeyDown)
 	tt.Key(0, ui.KeyEnter)
-	if s.text != "/search " || len(s.chosen) != 1 || s.chosen[0] != "search" || s.sends != 0 {
-		t.Fatalf("Enter: text %q chosen %v sends %d", s.text, s.chosen, s.sends)
+	if s.text.Peek() != "/search " || len(s.chosen) != 1 || s.chosen[0] != "search" || s.sends != 0 {
+		t.Fatalf("Enter: text %q chosen %v sends %d", s.text.Peek(), s.chosen, s.sends)
+	}
+	if s.changes == 0 {
+		t.Fatal("no OnChange for the choice")
 	}
 	if tt.HasText("/summarize") {
 		t.Fatal("menu stays open after choosing")
@@ -64,15 +61,15 @@ func TestSlashCommandMenuFilterAndKeys(t *testing.T) {
 }
 
 func TestSlashCommandMenuTabCompletesAndEscapeCloses(t *testing.T) {
-	s := &slashTester{}
-	tt := ui.NewTester(s.view, 500, 400)
+	s := newSlashTester("")
+	tt := open(t, 500, 400, s.view)
 	_ = tt.Click("Prompt")
 	tt.Type("/tr")
 	tt.Key(0, ui.KeyTab)
-	if s.text != "/translate " || len(s.chosen) != 0 {
-		t.Fatalf("Tab: text %q chosen %v", s.text, s.chosen)
+	if s.text.Peek() != "/translate " || len(s.chosen) != 0 {
+		t.Fatalf("Tab: text %q chosen %v", s.text.Peek(), s.chosen)
 	}
-	s.text = ""
+	s.text.Set("")
 	tt.Frame()
 	tt.Type("/")
 	if !tt.HasText("/summarize") {
@@ -89,8 +86,8 @@ func TestSlashCommandMenuTabCompletesAndEscapeCloses(t *testing.T) {
 }
 
 func TestSlashCommandMenuClickAndEmpty(t *testing.T) {
-	s := &slashTester{}
-	tt := ui.NewTester(s.view, 500, 400)
+	s := newSlashTester("")
+	tt := open(t, 500, 400, s.view)
 	_ = tt.Click("Prompt")
 	tt.Type("/zz")
 	if !tt.HasText("No matching commands") {
@@ -107,8 +104,9 @@ func TestSlashCommandMenuClickAndEmpty(t *testing.T) {
 }
 
 func TestSlashCommandMenuDisabledComposer(t *testing.T) {
-	s := &slashTester{text: "/s", off: true}
-	tt := ui.NewTester(s.view, 500, 400)
+	s := newSlashTester("/s")
+	s.off = true
+	tt := open(t, 500, 400, s.view)
 	_ = tt.Click("Prompt")
 	tt.Key(0, ui.KeyEnter)
 	if tt.HasText("/search") || len(s.chosen) != 0 {
@@ -117,9 +115,7 @@ func TestSlashCommandMenuDisabledComposer(t *testing.T) {
 }
 
 func TestSlashCommandMenuSnapshot(t *testing.T) {
-	snapshotAfter(t, "slash_command_menu", 520, 360, func(c *ui.Context) {
-		(*ui.Local(c.Root(), "s", func() *slashTester { return &slashTester{} })).view(c)
-	}, func(tt *ui.Tester) {
+	snapshotAfter(t, "slash_command_menu", 520, 360, newSlashTester("").view, func(tt *ui.Tester) {
 		_ = tt.Click("Prompt")
 		tt.Type("/")
 		tt.Key(0, ui.KeyDown)
@@ -131,16 +127,14 @@ func TestSlashCommandMenuNarrowAndLargeData(t *testing.T) {
 	for i := range cmds {
 		cmds[i] = SlashCommand{Name: fmt.Sprintf("cmd%d", i)}
 	}
-	text := "/"
-	shown, b := false, ui.Rect{}
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		p := PromptComposer(c, &text, PromptComposerOptions{Label: "Prompt"})
-		panel := SlashCommandMenu(c, p, &text, cmds).Element
-		shown, b = panel.Valid(), panel.Bounds()
-	}, 180, 120)
+	text := ui.NewSignal("/")
+	tt := open(t, 180, 120, func() {
+		p, in := PromptComposer(text, func() {}, PromptComposerOptions{Label: "Prompt"})
+		SlashCommandMenu(p, in, text, cmds, func(SlashCommand) {})
+	})
 	_ = tt.Click("Prompt")
 	tt.Frame()
+	b, shown := tt.Find("Commands")
 	if !shown {
 		t.Fatal("menu missing")
 	}
@@ -153,8 +147,8 @@ func TestSlashCommandMenuNarrowAndLargeData(t *testing.T) {
 }
 
 func TestSlashCommandMenuReopensAfterTriggerRemoved(t *testing.T) {
-	s := &slashTester{}
-	tt := ui.NewTester(s.view, 500, 400)
+	s := newSlashTester("")
+	tt := open(t, 500, 400, s.view)
 	_ = tt.Click("Prompt")
 	tt.Type("/")
 	tt.Key(0, ui.KeyEscape)
@@ -170,16 +164,15 @@ func TestSlashCommandMenuQueryRevealsHighlight(t *testing.T) {
 	for i := range commands {
 		commands[i] = SlashCommand{Name: fmt.Sprintf("cmd%03d", i)}
 	}
-	text := "/"
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Fill().Justify(ui.End).Children(func() {
-			p := PromptComposer(c, &text, PromptComposerOptions{Label: "Prompt"})
-			SlashCommandMenu(c, p, &text, commands)
+	text := ui.NewSignal("/")
+	tt := open(t, 500, 400, func() {
+		ui.Column().Style(st.Height(st.Fill), st.Justify(st.End)).Children(func() {
+			p, in := PromptComposer(text, func() {}, PromptComposerOptions{Label: "Prompt"})
+			SlashCommandMenu(p, in, text, commands, func(SlashCommand) {})
 		})
-	}, 500, 400)
+	})
 	_ = tt.Click("Prompt")
-	tt.Scroll(100, 150, 0, 1500)
+	tt.Scroll(ui.Point{X: 100, Y: 150}, 0, 1500)
 	tt.Type("c")
 	b, ok := tt.Find("/cmd000")
 	if !ok || b.H == 0 || b.Y < 0 || b.Y+b.H > 400 {

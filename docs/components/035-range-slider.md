@@ -7,12 +7,12 @@
 ## 最小示例
 
 ```go
-low, high := 20.0, 80.0
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	input.RangeSlider(c, &low, &high, input.RangeSliderOptions{Step: 10, Label: "Price"})
+low, high := ui.NewSignal(20.0), ui.NewSignal(80.0)
+view := func() {
+	core.Use(nil, func() {
+		input.RangeSlider(low, high, input.RangeSliderOptions{Step: 10, Label: "Price"})
+	})
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

@@ -7,8 +7,9 @@
 ## 最小示例
 
 ```go
-if input.PasswordInput(c, &password, input.PasswordInputOptions{Label: "Password"}).Submitted() {
-	fmt.Println("signing in")
+password := ui.NewSignal("")
+view := func() {
+	input.PasswordInput(password, input.PasswordInputOptions{Label: "Password", OnSubmit: func() { fmt.Println("signing in") }})
 }
 ```
 

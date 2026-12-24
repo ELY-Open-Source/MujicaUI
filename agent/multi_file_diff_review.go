@@ -1,11 +1,11 @@
-//go:build mujica_old
-
 package agent
 
 import (
 	"fmt"
 	"log/slog"
+	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -17,146 +17,175 @@ import (
 // MultiFileDiffReviewOptions configure a MultiFileDiffReview.
 type MultiFileDiffReviewOptions struct {
 	// Height is 420 DIPs when zero.
-	Height   float32
-	Disabled bool
+	Height float32
 }
 
-type multiFileDiffState struct{ selected int }
-
 // MultiFileDiffReview reviews many file changes, one diff at a time.
-func MultiFileDiffReview(c *ui.Context, decisions *[]FileDecision, files []FileChange, opts MultiFileDiffReviewOptions) core.ChoiceResult {
-	if decisions == nil || len(*decisions) != len(files) {
-		panic("mujica: MultiFileDiffReview needs one decision per file")
+func MultiFileDiffReview[V ui.ListValue[FileChange]](decisions *ui.Signal[[]FileDecision], files V, opts MultiFileDiffReviewOptions) ui.Element {
+	const need = "mujica: MultiFileDiffReview needs one decision per file"
+	read := core.List[FileChange](files)
+	if decisions == nil || read == nil {
+		panic(need)
 	}
 	if opts.Height < 0 {
 		panic("mujica: MultiFileDiffReview Height is negative")
-	}
-	seen := map[string]bool{}
-	reviewed := 0
-	for i, f := range files {
-		if f.Path == "" || seen[f.Path] {
-			panic(fmt.Sprintf("mujica: MultiFileDiffReview file %d needs a unique Path", i))
-		}
-		seen[f.Path] = true
-		reviewed += agentB2I((*decisions)[i] != FilePending)
 	}
 	h := opts.Height
 	if h == 0 {
 		h = 420
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	var r core.ChoiceResult
-	r.Element = AgentCard(c).Height(h).Disabled(opts.Disabled).Label(core.Msg(c, "multi_file_diff_review.title"))
-	st := ui.Local(r.Element, "mujica.mfdr", func() multiFileDiffState { return multiFileDiffState{} })
-	st.selected = max(0, min(st.selected, len(files)-1))
-	locked := r.Element.IsDisabled()
-	r.Element.Children(func() {
-		ui.Row(c).Gap(u * 3).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, core.Msg(c, "multi_file_diff_review.title")).Font(theme.SerifFont).FontSize(core.FontSize(c, theme.H3Size)).FontWeight(600)
-			AgentCaption(c, fmt.Sprintf(core.Msg(c, "multi_file_diff_review.progress"), reviewed, len(files))).Grow(1)
-			all := reviewed < len(files)
-			if input.Button(c, core.Msg(c, "multi_file_diff_review.accept_all"), input.ButtonOptions{Variant: input.Secondary, Disabled: locked || !all}).Clicked() && !locked && all {
-				for i := range *decisions {
-					if (*decisions)[i] == FilePending {
-						(*decisions)[i] = FileAccepted
+	type review struct {
+		files    []FileChange
+		places   map[string]int
+		reviewed int
+		done     []FileDecision
+	}
+	all := ui.NewMemoFunc(func() review {
+		v := review{files: read(), done: decisions.Get()}
+		if len(v.done) != len(v.files) {
+			panic(need)
+		}
+		v.places = make(map[string]int, len(v.files))
+		for i, f := range v.files {
+			if _, twin := v.places[f.Path]; f.Path == "" || twin {
+				panic(fmt.Sprintf("mujica: MultiFileDiffReview file %d needs a unique Path", i))
+			}
+			v.places[f.Path] = i
+			v.reviewed += agentB2I(v.done[i] != FilePending)
+		}
+		return v
+	}, nil)
+	paths := func() []string {
+		out := make([]string, len(all.Get().files))
+		for i, f := range all.Get().files {
+			out[i] = f.Path
+		}
+		return out
+	}
+	file := func(path string) func() FileChange {
+		var last FileChange
+		return func() FileChange {
+			v := all.Get()
+			if i, ok := v.places[path]; ok {
+				last = v.files[i]
+			}
+			return last
+		}
+	}
+	decision := func(path string) func() FileDecision {
+		return func() FileDecision {
+			v := all.Get()
+			if i, ok := v.places[path]; ok {
+				return v.done[i]
+			}
+			return FilePending
+		}
+	}
+	chosen := ui.NewSignal("")
+	at := 0
+	selected := ui.NewMemo(func() string {
+		v, path := all.Get(), chosen.Get()
+		if i, ok := v.places[path]; ok {
+			at = i
+			return path
+		}
+		if len(v.files) == 0 {
+			return ""
+		}
+		return v.files[min(at, len(v.files)-1)].Path
+	})
+	k := core.Tokens()
+	u := core.Density().Unit()
+	title, format := core.Msg("multi_file_diff_review.title"), core.Msg("multi_file_diff_review.progress")
+	progress := func() string { return fmt.Sprintf(format, all.Get().reviewed, len(all.Get().files)) }
+	frac := func() float64 {
+		v := all.Get()
+		if len(v.files) == 0 {
+			return 0
+		}
+		return float64(v.reviewed) / float64(len(v.files))
+	}
+	root := AgentCard().Style(s.Height(h)).Label(title)
+	set := func(next []FileDecision) {
+		decisions.Set(next)
+		slog.Debug("mujica: multi_file_diff_review decide", "reviewed", all.Peek().reviewed)
+		root.SetChanged()
+	}
+	return root.Children(func() {
+		ui.Row().Style(s.Gap(u*3), s.Align(s.Center)).Children(func() {
+			ui.Text(title).Style(s.Font(theme.SerifFont), s.FontSize(core.FontSize(theme.H3Size)), s.FontWeight(600))
+			AgentCaption(progress).Style(s.Grow(1))
+			input.Button(core.Msg("multi_file_diff_review.accept_all"), func() {
+				next := slices.Clone(decisions.Peek())
+				for i := range next {
+					if next[i] == FilePending {
+						next[i] = FileAccepted
 					}
 				}
-				r = core.NewChoiceResult(r.Element, true)
-			}
+				set(next)
+			}, input.ButtonOptions{Variant: agentVariant(input.Secondary)}).
+				Disabled(func() bool { return all.Get().reviewed >= len(all.Get().files) })
 		})
-		frac := 0.0
-		if len(files) > 0 {
-			frac = float64(reviewed) / float64(len(files))
-		}
-		agentBar(c, frac, fmt.Sprintf(core.Msg(c, "multi_file_diff_review.progress"), reviewed, len(files)))
-		if len(files) == 0 {
-			AgentCaption(c, core.Msg(c, "multi_file_diff_review.empty"))
-			return
-		}
-		ui.Row(c).Grow(1).Shrink(1).Gap(u * 3).AlignItems(ui.Stretch).Children(func() {
-			row := func(i int) {
-				if multiFileRow(c, files[i], (*decisions)[i], i == st.selected) && !locked {
-					st.selected = i
-					slog.Debug("mujica: multi_file_diff_review select", "path", files[i].Path)
-				}
-			}
-			var list ui.Element
-			if len(files) > agentVirtualRows {
-				list = ui.List(c, nil, len(files), row)
-			} else {
-				list = ui.Scroll(c).Children(func() {
-					for i := range files {
-						row(i)
-					}
+		agentBar(frac, progress)
+		ui.Show(func() bool { return len(all.Get().files) == 0 }, func() {
+			AgentCaption(core.Msg("multi_file_diff_review.empty"))
+		}, func() {
+			ui.Row().Style(s.Grow(1), s.Shrink(1), s.Gap(u*3), s.Align(s.Stretch)).Children(func() {
+				AgentRows(paths, agentSame, func(path string) {
+					multiFileRow(path, file(path), decision(path), func() bool { return selected.Get() == path }, func() {
+						chosen.Set(path)
+						slog.Debug("mujica: multi_file_diff_review select", "path", path)
+					})
+				}).Style(s.Width(240), s.NoShrink(true), s.BorderWidth(theme.BorderWidth), s.BorderColor(k.Border),
+					s.Radius(theme.ControlRadius), s.Padding(u)).FocusGroup(ui.Vertical)
+				ui.Column().Style(s.Grow(1), s.Shrink(1), s.Gap(u*2)).Children(func() {
+					ui.DynamicOn(selected.Get, func(path string) {
+						fileChangeDecide(path, file(path), decision(path), func(d FileDecision) {
+							next := slices.Clone(decisions.Peek())
+							next[all.Peek().places[path]] = d
+							set(next)
+						})
+					})
 				})
-			}
-			list.Width(240).Shrink(0).FocusGroup(ui.Vertical).Border(theme.BorderWidth, k.Border).
-				Radius(theme.ControlRadius).Padding(u)
-			ui.Column(c).Grow(1).Shrink(1).Gap(u * 2).Children(func() {
-				i := st.selected
-				if fileChangeDecide(c, &(*decisions)[i], files[i], locked) {
-					r = core.NewChoiceResult(r.Element, true)
-				}
 			})
 		})
 	})
-	if r.Changed() {
-		slog.Debug("mujica: multi_file_diff_review decide", "reviewed", reviewed)
-	}
-	return r
 }
 
-// multiFileRow is one listed file; it reports a choice.
-func multiFileRow(c *ui.Context, f FileChange, d FileDecision, selected bool) bool {
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	row := ui.ButtonBase(c.Key(f.Path)).Justify(ui.Start).Gap(u*2).MinHeight(core.Density(c).ControlHeight()).
-		Padding(0, u*2).Radius(theme.ControlRadius).Label(f.Path)
-	internal.Ring(row, k.Focus, theme.ControlRadius)
-	dc := agentDiffOf(row, f)
-	switch {
-	case selected:
-		row.Background(k.Selection).DrawOver(func(p *ui.Painter, r ui.Rect) {
+// multiFileRow is one listed file; choose takes a click.
+func multiFileRow(path string, file func() FileChange, d func() FileDecision, selected func() bool, choose func()) {
+	k := core.Tokens()
+	u := core.Density().Unit()
+	row := ui.ButtonBase().Style(s.Justify(s.Start), s.Gap(u*2), s.MinHeight(core.Density().ControlHeight()),
+		s.Padding(0, u*2), s.Radius(theme.ControlRadius), s.Hover(s.Background(k.SurfaceHover)),
+		s.When(selected, s.Background(k.Selection))).Label(path).OnClick(choose)
+	row.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		if ui.Untrack(selected) {
 			p.Fill(ui.Rect{X: r.X, Y: r.Y + 4, W: 2, H: r.H - 8}, k.AccentText, 1)
-		})
-	case row.Hovered():
-		row.Background(k.SurfaceHover)
-	}
-	row.Children(func() {
-		agentDecisionIcon(c, d)
-		ui.Text(c, f.Path).Font(theme.MonoFont).FontSize(core.FontSize(c, theme.CaptionSize+1)).SingleLine().Grow(1).Shrink(1)
-		agentDiffStats(c, dc.add, dc.del)
+		}
 	})
-	return row.Clicked()
+	ui.Effect(func() {
+		selected()
+		row.Repaint()
+	})
+	diff := agentDiffOf(file)
+	row.Children(func() {
+		agentDecisionIcon(d)
+		ui.Text(path).Style(s.Font(theme.MonoFont), s.FontSize(core.FontSize(theme.CaptionSize+1)), s.SingleLine(true), s.Grow(1), s.Shrink(1))
+		agentDiffStats(diff)
+	})
 }
 
 // fileChangeDecide shows a full diff and its decision buttons.
-func fileChangeDecide(c *ui.Context, d *FileDecision, f FileChange, locked bool) bool {
-	u := core.Density(c).Unit()
-	changed := false
-	holder := ui.Column(c.Key(f.Path)).Grow(1).Shrink(1).Gap(u * 2)
-	dc := agentDiffOf(holder, f)
-	holder.Children(func() {
-		ui.Row(c).Gap(u * 2).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, f.Path).Font(theme.MonoFont).FontWeight(600).SingleLine().Grow(1).Shrink(1)
-			agentDecisionMark(c, *d)
+func fileChangeDecide(path string, file func() FileChange, d func() FileDecision, set func(FileDecision)) {
+	u := core.Density().Unit()
+	diff := agentDiffOf(file)
+	ui.Column().Style(s.Grow(1), s.Shrink(1), s.Gap(u*2)).Children(func() {
+		ui.Row().Style(s.Gap(u*2), s.Align(s.Center)).Children(func() {
+			ui.Text(path).Style(s.Font(theme.MonoFont), s.FontWeight(600), s.SingleLine(true), s.Grow(1), s.Shrink(1))
+			agentDecisionMark(d)
 		})
-		agentDiffView(c, dc.lines, 1e5).Grow(1).Font(theme.MonoFont)
-		ui.Row(c).Gap(u * 2).Justify(ui.End).Children(func() {
-			if *d != FilePending {
-				if input.Button(c, core.Msg(c, "file_change_card.undo"), input.ButtonOptions{Variant: input.Secondary, Disabled: locked}).Clicked() && !locked {
-					*d, changed = FilePending, true
-				}
-				return
-			}
-			if input.Button(c, core.Msg(c, "file_change_card.reject"), input.ButtonOptions{Variant: input.Secondary, Disabled: locked}).Clicked() && !locked {
-				*d, changed = FileRejected, true
-			}
-			if input.Button(c, core.Msg(c, "file_change_card.accept"), input.ButtonOptions{Disabled: locked}).Clicked() && !locked {
-				*d, changed = FileAccepted, true
-			}
-		})
+		agentDiffView(func() []internal.DiffLine { return diff.Get().lines }, 1e5).Style(s.Grow(1), s.Font(theme.MonoFont))
+		ui.Row().Style(s.Gap(u*2), s.Justify(s.End)).Children(func() { fileDecideButtons(d, set) })
 	})
-	return changed
 }

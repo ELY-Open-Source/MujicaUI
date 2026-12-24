@@ -8,9 +8,10 @@
 
 ```go
 groups := []chart.BoxGroup{{Name: "Choir", Values: []float64{1, 2, 3, 4, 5, 40}}, {Name: "Nave", Values: []float64{4, 5, 6, 7}}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	chart.BoxPlot(c, groups, chart.BoxPlotOptions{Frame: chart.ChartFrame{Label: "Hymns"}})
+view := func() {
+	core.Use(func() core.Settings { return core.Settings{} }, func() {
+		chart.BoxPlot(groups, chart.BoxPlotOptions{Frame: chart.ChartFrame{Label: "Hymns"}})
+	})
 }
 ui.Render(view, 400, 300, 1)
 ```

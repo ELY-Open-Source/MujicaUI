@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package chat
 
 import (
@@ -28,34 +26,38 @@ const (
 type ChatEmptyStateOptions struct {
 	Kind ChatEmptyKind
 	// Query, for ChatEmptyNoResults, is named in the description.
-	Query       string
+	Query       func() string
 	Title       string
 	Description string
 	// Action replaces the kind's built-in button text.
 	Action string
+	// OnAction runs as the user clicks the button.
+	OnAction func()
 }
 
 // ChatEmptyState explains an empty chat and offers the next step.
-func ChatEmptyState(c *ui.Context, opts ChatEmptyStateOptions) feedback.EmptyStateResult {
+func ChatEmptyState(opts ChatEmptyStateOptions) ui.Element {
 	switch opts.Kind {
 	case ChatEmptyNew:
-		return feedback.EmptyState(c, feedback.EmptyStateOptions{
-			Title:       cmp.Or(opts.Title, core.Msg(c, "chat_empty_state.new.title")),
-			Description: cmp.Or(opts.Description, core.Msg(c, "chat_empty_state.new.description")),
+		return feedback.EmptyState(feedback.EmptyStateOptions{
+			Title:       cmp.Or(opts.Title, core.Msg("chat_empty_state.new.title")),
+			Description: cmp.Or(opts.Description, core.Msg("chat_empty_state.new.description")),
 			Icon:        icons.Must("star"),
-			Action:      cmp.Or(opts.Action, core.Msg(c, "chat_empty_state.new.action")),
+			Action:      cmp.Or(opts.Action, core.Msg("chat_empty_state.new.action")),
+			OnAction:    opts.OnAction,
 		})
 	case ChatEmptyNoResults:
-		return feedback.EmptyState(c, feedback.EmptyStateOptions{
+		return feedback.EmptyState(feedback.EmptyStateOptions{
 			Kind: feedback.EmptyNoResults, Query: opts.Query, Title: opts.Title, Description: opts.Description,
-			Action: cmp.Or(opts.Action, core.Msg(c, "chat_empty_state.no_results.action")),
+			Action: cmp.Or(opts.Action, core.Msg("chat_empty_state.no_results.action")), OnAction: opts.OnAction,
 		})
 	case ChatEmptyOffline:
-		return feedback.EmptyState(c, feedback.EmptyStateOptions{
-			Title:       cmp.Or(opts.Title, core.Msg(c, "chat_empty_state.offline.title")),
-			Description: cmp.Or(opts.Description, core.Msg(c, "chat_empty_state.offline.description")),
+		return feedback.EmptyState(feedback.EmptyStateOptions{
+			Title:       cmp.Or(opts.Title, core.Msg("chat_empty_state.offline.title")),
+			Description: cmp.Or(opts.Description, core.Msg("chat_empty_state.offline.description")),
 			Icon:        icons.Must("wifi-off"),
-			Action:      cmp.Or(opts.Action, core.Msg(c, "chat_empty_state.offline.action")),
+			Action:      cmp.Or(opts.Action, core.Msg("chat_empty_state.offline.action")),
+			OnAction:    opts.OnAction,
 		})
 	}
 	panic("mujica: ChatEmptyState Kind out of range")

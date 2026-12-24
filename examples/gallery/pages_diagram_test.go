@@ -1,11 +1,10 @@
-//go:build mujica_old
-
 package main
 
 import (
 	"slices"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -13,10 +12,11 @@ import (
 
 func TestMermaidDemoSwitchesSamplesAndLogs(t *testing.T) {
 	var events []string
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Scroll(c).Fill().Padding(24).Children(func() {
-			diagramPages[0].Demo(c, func(s string) { events = append(events, s) })
+	tt := ui.NewTester(func() {
+		core.Use(nil, func() {
+			ui.Column().Style(s.Size(s.Fill, s.Fill), s.Padding(24), s.Overflow(s.Scroll)).Children(func() {
+				diagramPages[0].Demo(func(e string) { events = append(events, e) })
+			})
 		})
 	}, 900, 700)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})

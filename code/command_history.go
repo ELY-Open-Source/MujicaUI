@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package code
 
 import (
@@ -8,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -17,106 +16,80 @@ import (
 
 // HistoryEntry is one command a shell ran.
 type HistoryEntry struct {
+	ID       string
 	Command  string
 	Time     time.Time
 	ExitCode int
 }
 
-// CommandHistoryState is the filter and place of a CommandHistory.
-type CommandHistoryState struct {
-	Query    string
-	rows     ui.ListState
-	selected int
-	shown    []int
-	query    string
-	n        int
-	ran      bool
-}
-
-// CommandHistoryOptions configure a CommandHistory.
-type CommandHistoryOptions struct {
-	Disabled bool
-}
-
-// CommandHistoryResult carries the entry to replay.
-type CommandHistoryResult struct {
-	Element ui.Element
-	// Replayed is the entry to run again, or nil.
-	Replayed *HistoryEntry
-}
-
-// CommandHistory lists commands newest first with search and replay.
-func CommandHistory(c *ui.Context, entries []HistoryEntry, s *CommandHistoryState, opts CommandHistoryOptions) CommandHistoryResult {
-	if s == nil {
+// CommandHistory lists commands newest first with search by query; onReplay gets the entry to run again.
+func CommandHistory[V ui.ListValue[HistoryEntry]](entries V, query *ui.Signal[string], onReplay func(HistoryEntry)) ui.Element {
+	read := core.List[HistoryEntry](entries)
+	if read == nil {
+		panic("mujica: CommandHistory requires non-nil entries")
+	}
+	if query == nil {
 		panic("mujica: CommandHistory needs a state")
 	}
-	var res CommandHistoryResult
-	res.Element = CodePanel(c).Disabled(opts.Disabled)
-	disabled := res.Element.IsDisabled()
-	replay := func(i int) {
-		if disabled {
-			return
-		}
-		e := entries[i]
-		res.Replayed = &e
-		slog.Debug("mujica: command_history replay", "index", i)
+	if onReplay == nil {
+		panic("mujica: CommandHistory requires non-nil onReplay")
 	}
-	res.Element.Children(func() {
-		CodeHeader(c, func() {
-			input.SearchInput(c, &s.Query, input.SearchInputOptions{Disabled: opts.Disabled, Placeholder: core.Msg(c, "command_history.search")}).Element.Grow(1)
-		})
-		commandHistoryFilter(entries, s)
-		if len(s.shown) == 0 {
-			text := core.Msg(c, "command_history.empty")
-			if len(entries) > 0 {
-				text = core.Msg(c, "command_history.none")
+	id := func(e HistoryEntry) string { return e.ID }
+	shown := ui.NewMemoFunc(func() []HistoryEntry {
+		all := read()
+		core.Unique(all, id, "mujica: CommandHistory")
+		q := strings.ToLower(strings.TrimSpace(query.Get()))
+		var out []HistoryEntry
+		for i := len(all) - 1; i >= 0; i-- {
+			if q == "" || strings.Contains(strings.ToLower(all[i].Command), q) {
+				out = append(out, all[i])
 			}
-			CodeCaption(c, text).Padding(core.Density(c).Unit() * 4)
-			return
 		}
-		s.rows.Selected = &s.selected
-		s.rows.Key = func(i int) any { return s.shown[i] }
-		s.rows.Label = func(i int) string { return entries[s.shown[i]].Command }
-		list := CodeRows(c, &s.rows, len(s.shown), func(i int) {
-			e := entries[s.shown[i]]
-			commandHistoryRow(c, e)
-			if core.IconAction(c, icons.Must("refresh-cw"), fmt.Sprintf(core.Msg(c, "command_history.replay"), e.Command)).Clicked() {
-				replay(s.shown[i])
-			}
+		return out
+	}, nil)
+	ui.Effect(func() { shown.Get() })
+	start := ""
+	if first := shown.Peek(); len(first) > 0 {
+		start = first[0].ID
+	}
+	chosen := ui.NewSignal(start)
+	root := CodePanel()
+	replay := func(e HistoryEntry) {
+		slog.Debug("mujica: command_history replay", "id", e.ID)
+		onReplay(e)
+	}
+	return root.Children(func() {
+		CodeHeader(func() {
+			search, _ := input.SearchInput(query, input.SearchInputOptions{Placeholder: core.Msg("command_history.search")})
+			search.Style(s.Grow(1)).OnChange(func() { root.SetChanged() })
 		})
-		if list.Submitted() && s.selected >= 0 && s.selected < len(s.shown) {
-			replay(s.shown[s.selected])
-		}
+		ui.Show(func() bool { return len(shown.Get()) == 0 }, func() {
+			CodeCaption(func() string {
+				if len(read()) > 0 {
+					return core.Msg("command_history.none")
+				}
+				return core.Msg("command_history.empty")
+			}).Style(s.Padding(core.Density().Unit() * 4))
+		}, func() {
+			list := CodeRows(shown, id, chosen, func(e HistoryEntry) {
+				commandHistoryRow(e)
+				core.IconAction(icons.Must("refresh-cw"), fmt.Sprintf(core.Msg("command_history.replay"), e.Command), func() { replay(e) })
+			})
+			list.RowLabel(func(e HistoryEntry) string { return e.Command }).OnActivate(replay)
+		})
 	})
-	return res
 }
 
-// commandHistoryFilter refilters when entries or query change.
-func commandHistoryFilter(entries []HistoryEntry, s *CommandHistoryState) {
-	if s.ran && s.n == len(entries) && s.query == s.Query {
-		return
-	}
-	s.ran, s.n, s.query = true, len(entries), s.Query
-	s.shown = s.shown[:0]
-	q := strings.ToLower(strings.TrimSpace(s.Query))
-	for i := len(entries) - 1; i >= 0; i-- {
-		if q == "" || strings.Contains(strings.ToLower(entries[i].Command), q) {
-			s.shown = append(s.shown, i)
-		}
-	}
-	s.selected = min(s.selected, len(s.shown)-1)
-}
-
-func commandHistoryRow(c *ui.Context, e HistoryEntry) {
-	k := core.Tokens(c)
-	ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-		CodeMono(c, e.Command)
-		ui.Row(c).Gap(core.Density(c).Unit() * 2).Children(func() {
+func commandHistoryRow(e HistoryEntry) {
+	k := core.Tokens()
+	ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+		CodeMono(e.Command)
+		ui.Row().Style(s.Gap(core.Density().Unit() * 2)).Children(func() {
 			if !e.Time.IsZero() {
-				CodeCaption(c, e.Time.Format("15:04:05"))
+				CodeCaption(e.Time.Format("15:04:05"))
 			}
 			if e.ExitCode != 0 {
-				CodeCaption(c, fmt.Sprintf(core.Msg(c, "command_history.exit"), e.ExitCode)).TextColor(k.Danger)
+				CodeCaption(fmt.Sprintf(core.Msg("command_history.exit"), e.ExitCode)).Style(s.TextColor(k.Danger))
 			}
 		})
 	})

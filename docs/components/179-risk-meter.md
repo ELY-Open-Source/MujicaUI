@@ -9,11 +9,11 @@
 ## 最小示例
 
 ```go
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	finance.RiskMeter(c, 4, finance.RiskMeterOptions{})
+level := ui.NewSignal(4)
+view := func() {
+	finance.RiskMeter(level.Get, finance.RiskMeterOptions{})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

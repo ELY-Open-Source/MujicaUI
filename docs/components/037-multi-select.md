@@ -7,17 +7,15 @@
 ## 最小示例
 
 ```go
-tags := []int{1}
+tags := ui.NewSignalFunc([]int{1}, slices.Equal[[]int])
 options := []input.SelectOption[int]{
 	{Value: 1, Label: "Rose"},
 	{Value: 2, Label: "Lily"},
 	{Value: 3, Label: "Iris"},
 }
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	input.MultiSelect(c, &tags, options, input.MultiSelectOptions{Max: 2, Label: "Flowers"})
+view := func() {
+	input.MultiSelect(tags, options, input.MultiSelectOptions{Max: 2, Label: "Flowers"})
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

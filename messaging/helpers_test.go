@@ -1,10 +1,9 @@
-//go:build mujica_old
-
 package messaging
 
 import (
 	"image"
 	"image/color"
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -13,22 +12,31 @@ import (
 	"github.com/ELY-Open-Source/MujicaUI/internal/snaptest"
 )
 
-// mediaPanics fails t unless view panics.
-func mediaPanics(t *testing.T, name string, view func()) {
+// mediaOpen builds view in a window and checks MyGo's reports as the test ends.
+func mediaOpen(t *testing.T, w, h float32, view func()) *ui.Tester {
+	t.Helper()
+	return snaptest.Open(t, w, h, core.Settings{}, ui.TesterOptions{}, view)
+}
+
+// mediaPanics fails t unless view panics with a message holding want.
+func mediaPanics(t *testing.T, want string, view func()) {
 	t.Helper()
 	defer func() {
-		if recover() == nil {
-			t.Errorf("%s: no panic", name)
+		t.Helper()
+		if r := recover(); r == nil {
+			t.Errorf("%s: no panic", want)
+		} else if msg, ok := r.(string); !ok || !strings.Contains(msg, want) {
+			t.Errorf("panic %v, want %s", r, want)
 		}
 	}()
-	tt := ui.NewTester(func() { core.Use(func() core.Settings { return core.Settings{} }, view) }, 400, 300)
+	tt := ui.NewTester(func() { core.Use(nil, view) }, 400, 300)
 	tt.Frame()
 }
 
 // snapshot compares view in both themes with testdata/snapshots/<os>/<name>-<mode>.png.
 func snapshot(t *testing.T, name string, w, h float32, view func()) {
 	t.Helper()
-	snaptest.Run(t, name, w, h, func() { core.Use(func() core.Settings { return core.Settings{} }, view) }, nil)
+	snaptest.Run(t, name, w, h, func() { core.Use(nil, view) }, nil)
 }
 
 func mediaTestBitmap(w, h int) *ui.Bitmap { return ui.NewBitmap(mediaTestImage(w, h)) }
@@ -49,4 +57,15 @@ func mediaTestImage(w, h int) *image.RGBA {
 		}
 	}
 	return img
+}
+
+// mediaTextCount counts texts equal to s.
+func mediaTextCount(tt *ui.Tester, s string) int {
+	n := 0
+	for _, x := range tt.Texts() {
+		if x == s {
+			n++
+		}
+	}
+	return n
 }

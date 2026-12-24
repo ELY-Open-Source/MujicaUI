@@ -7,18 +7,15 @@
 ## 最小示例
 
 ```go
-open := false
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	b := input.Button(c, "Archive", input.ButtonOptions{Variant: input.Secondary})
-	if b.Clicked() {
-		open = true
-	}
-	if overlay.Popconfirm(c, b, &open, overlay.PopconfirmOptions{Title: "Archive this letter?"}).Confirmed {
-		fmt.Println("archived")
-	}
+open := ui.NewSignal(false)
+view := func() {
+	b := input.Button("Archive", func() { open.Set(true) }, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Secondary }})
+	overlay.Popconfirm(b, open, overlay.PopconfirmOptions{
+		Title:    func() string { return "Archive this letter?" },
+		OnAction: func(string) { fmt.Println("archived") },
+	})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 签名：`func Popconfirm(c *ui.Context, anchor ui.Element, open *bool, opts PopconfirmOptions) PopconfirmResult`。`anchor` 为 nil 或 `Title` 为空时 panic。

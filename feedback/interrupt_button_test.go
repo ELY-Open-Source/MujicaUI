@@ -1,39 +1,34 @@
-//go:build mujica_old
-
 package feedback
 
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 func TestInterruptButtonDirectAndConfirmed(t *testing.T) {
-	running, interrupting, confirm := true, false, false
+	running, interrupting, confirm := ui.NewSignal(true), ui.NewSignal(false), ui.NewSignal(false)
 	stops := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Padding(20).Children(func() {
-			if InterruptButton(c, running, InterruptButtonOptions{Confirm: confirm, Interrupting: interrupting}).Changed() {
-				stops++
-			}
+	tt := motionFrames(t, func() {
+		ui.Column().Style(s.Padding(20)).Children(func() {
+			ui.DynamicOn(confirm.Get, func(ask bool) {
+				InterruptButton(running, func() { stops++ }, InterruptButtonOptions{Confirm: ask, Interrupting: interrupting.Get})
+			})
 		})
 	}, 400, 300)
-	if err := tt.Click("Stop"); err != nil {
-		t.Fatal(err)
-	}
+	click(t, tt, "Stop")
 	if stops != 1 {
 		t.Fatalf("direct stop %d", stops)
 	}
-	confirm = true
+	confirm.Set(true)
 	tt.Frame()
 	_ = tt.Click("Stop")
 	if stops != 1 || !tt.HasText("Stop the agent?") {
 		t.Fatalf("confirm not asked: %q", tt.Texts())
 	}
 	_ = tt.Click("Keep running")
+	tt.Frame()
 	if stops != 1 || tt.HasText("Stop the agent?") {
 		t.Fatal("cancel interrupted")
 	}
@@ -43,13 +38,14 @@ func TestInterruptButtonDirectAndConfirmed(t *testing.T) {
 	if stops != 2 {
 		t.Fatalf("confirmed stop %d: %q", stops, tt.Texts())
 	}
-	interrupting = true
+	interrupting.Set(true)
 	tt.Frame()
 	_ = tt.Click("Stopping")
 	if stops != 2 || !tt.HasText("Stopping") {
 		t.Fatalf("interrupting: stops %d %q", stops, tt.Texts())
 	}
-	interrupting, running = false, false
+	interrupting.Set(false)
+	running.Set(false)
 	tt.Frame()
 	_ = tt.Click("Stop")
 	if stops != 2 {
@@ -63,35 +59,32 @@ func TestInterruptButtonInvalid(t *testing.T) {
 			t.Fatal("no panic")
 		}
 	}()
-	ui.Render(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		InterruptButton(c, false, InterruptButtonOptions{Interrupting: true})
-	}, 100, 50, 1)
+	ui.Render(used(func() {
+		InterruptButton(false, func() {}, InterruptButtonOptions{Interrupting: func() bool { return true }})
+	}), 100, 50, 1)
 }
 
 func TestInterruptButtonSnapshot(t *testing.T) {
-	snapshot(t, "interrupt_button", 460, 90, func(c *ui.Context) {
-		ui.Row(c).Padding(20).Gap(12).Children(func() {
-			InterruptButton(c, true, InterruptButtonOptions{})
-			InterruptButton(c, true, InterruptButtonOptions{Interrupting: true})
-			InterruptButton(c, false, InterruptButtonOptions{Label: "Cancel run"})
+	snapshot(t, "interrupt_button", 460, 90, func() {
+		ui.Row().Style(s.Padding(20), s.Gap(12)).Children(func() {
+			InterruptButton(true, func() {}, InterruptButtonOptions{})
+			InterruptButton(true, func() {}, InterruptButtonOptions{Interrupting: func() bool { return true }})
+			InterruptButton(false, func() {}, InterruptButtonOptions{Label: "Cancel run"})
 		})
 	})
 }
 
 func TestInterruptButtonAncestorDisabledClosesConfirmation(t *testing.T) {
-	disabled := false
+	disabled := ui.NewSignal(false)
 	stops := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Disabled(disabled).Children(func() {
-			if InterruptButton(c, true, InterruptButtonOptions{Confirm: true}).Changed() {
-				stops++
-			}
+	tt := motionFrames(t, func() {
+		ui.Column().Disabled(disabled.Get).Children(func() {
+			InterruptButton(true, func() { stops++ }, InterruptButtonOptions{Confirm: true})
 		})
 	}, 400, 300)
 	_ = tt.Click("Stop")
-	disabled = true
+	disabled.Set(true)
+	tt.Frame()
 	tt.Frame()
 	if tt.HasText("Stop the agent?") || stops != 0 {
 		t.Fatal("disabled confirmation retained")

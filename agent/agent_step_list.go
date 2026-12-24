@@ -1,17 +1,17 @@
-//go:build mujica_old
-
 package agent
 
 import (
 	"fmt"
 	"log/slog"
+	"slices"
+	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/icons"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
@@ -26,118 +26,142 @@ type AgentStep struct {
 
 // AgentStepListOptions configure an AgentStepList.
 type AgentStepListOptions struct {
-	Disabled bool
-	Still    bool
-}
-
-// AgentStepListResult reports this frame's events.
-type AgentStepListResult struct {
-	Element ui.Element
-	// Retry is the failed step to retry, else "".
-	Retry string
-	// Toggled is the step whose detail toggled, else "".
-	Toggled string
+	Still bool
+	// OnRetry hears the failed step to retry.
+	OnRetry func(id string)
+	// OnToggle hears the step whose detail toggled.
+	OnToggle func(id string)
 }
 
 // AgentStepList is a step timeline with details and retries.
-func AgentStepList(c *ui.Context, steps []AgentStep, opts AgentStepListOptions) AgentStepListResult {
-	current := -1
-	seen := make(map[string]bool, len(steps))
-	for i, s := range steps {
-		if s.ID == "" || s.Title == "" || seen[s.ID] {
-			panic(fmt.Sprintf("mujica: AgentStepList step %d needs a unique ID and a Title", i))
-		}
-		seen[s.ID] = true
-		if current < 0 && (s.State == AgentRunning || s.State == AgentWaiting || s.State == AgentPlanning) {
-			current = i
-		}
+func AgentStepList[V ui.ListValue[AgentStep]](steps V, opts AgentStepListOptions) ui.Element {
+	read := core.List[AgentStep](steps)
+	if read == nil {
+		panic("mujica: AgentStepList requires non-nil steps")
 	}
-	var r AgentStepListResult
-	r.Element = ui.Column(c).Shrink(0).FocusGroup(ui.Vertical).Disabled(opts.Disabled)
-	open := ui.Local(r.Element, "mujica.steps.open", func() map[string]bool { return map[string]bool{} })
-	r.Element.Children(func() {
-		for i, s := range steps {
-			ui.Column(c.Key(s.ID)).Children(func() {
-				if agentStepRow(c, s, i, len(steps), i == current, (*open)[s.ID], opts.Still, &r) {
-					(*open)[s.ID] = !(*open)[s.ID]
-					r.Toggled = s.ID
-				}
-			})
+	checked := ui.NewMemoFunc(func() []AgentStep {
+		v := read()
+		seen := make(map[string]bool, len(v))
+		for i, step := range v {
+			if step.ID == "" || step.Title == "" || seen[step.ID] {
+				panic(fmt.Sprintf("mujica: AgentStepList step %d needs a unique ID and a Title", i))
+			}
+			seen[step.ID] = true
+		}
+		return v
+	}, nil)
+	ids, at := agentByID(checked.Get, func(step AgentStep) string { return step.ID })
+	current := ui.NewMemo(func() string {
+		for _, step := range checked.Get() {
+			if step.State == AgentRunning || step.State == AgentWaiting || step.State == AgentPlanning {
+				return step.ID
+			}
+		}
+		return ""
+	})
+	open := ui.NewSet[string]()
+	ui.Watch(func() string { return strings.Join(ids(), "\x00") }, func(string, string) {
+		for _, id := range open.Keys() {
+			if !slices.Contains(ui.Untrack(ids), id) {
+				open.Delete(id)
+			}
 		}
 	})
-	if r.Element.IsDisabled() {
-		r.Retry, r.Toggled = "", ""
-	}
-	for id := range *open {
-		if !seen[id] {
-			delete(*open, id)
-		}
-	}
-	if r.Retry != "" || r.Toggled != "" {
-		slog.Debug("mujica: agent_step_list event", "retry", r.Retry, "toggled", r.Toggled)
-	}
-	return r
+	root := ui.Column().Style(s.NoShrink(true)).FocusGroup(ui.Vertical)
+	return root.Children(func() {
+		ui.For(ids, agentSame, func(id string) {
+			agentStepRow(id, at(id), func() (int, int) {
+				all := ids()
+				return slices.Index(all, id), len(all)
+			}, func() bool { return current.Get() == id }, open, opts)
+		})
+	})
 }
 
-// agentStepRow builds one step, reporting a header click.
-func agentStepRow(c *ui.Context, s AgentStep, i, n int, current, open, still bool, r *AgentStepListResult) bool {
-	k := core.Tokens(c)
-	d := core.Density(c)
+// agentStepRail joins the marks; it is drawn, not focusable.
+func agentStepRail(state func() AgentState, place func() (int, int), still bool) {
+	k := core.Tokens()
+	top := (core.Density().ControlHeight() - 18) / 2 // centers the mark on the step header
+	rail := ui.Column().Style(s.Width(20), s.NoShrink(true), s.Align(s.Center))
+	rail.Draw(func(p *ui.Painter, rc ui.Rect) {
+		i := ui.Untrack(func() int { i, _ := place(); return i })
+		n := ui.Untrack(func() int { _, n := place(); return n })
+		x := agentSnap(p, rc.X+rc.W/2)
+		if i > 0 {
+			p.Line(x, rc.Y, x, rc.Y+top-3, 1, k.ControlBorder)
+		}
+		if i < n-1 {
+			p.Line(x, rc.Y+top+21, x, rc.Y+rc.H, 1, k.ControlBorder)
+		}
+	}).Children(func() {
+		ui.Box().Style(s.Height(top))
+		agentMark(state, 18, still)
+	})
+	ui.Effect(func() {
+		place()
+		rail.Repaint()
+	})
+}
+
+// agentStepRow builds one step.
+func agentStepRow(id string, step func() AgentStep, place func() (int, int), current func() bool, open *ui.Set[string], opts AgentStepListOptions) {
+	k := core.Tokens()
+	d := core.Density()
 	u := d.Unit()
-	clicked := false
-	top := (d.ControlHeight() - 18) / 2 // centers the mark on the step header
-	ui.Row(c).Gap(u * 3).AlignItems(ui.Stretch).Children(func() {
-		// The rail joins the marks; it is drawn, not focusable.
-		ui.Column(c).Width(20).Shrink(0).AlignItems(ui.Center).Draw(func(p *ui.Painter, rc ui.Rect) {
-			x := internal.Snap(p, rc.X+rc.W/2)
-			if i > 0 {
-				p.Line(x, rc.Y, x, rc.Y+top-3, 1, k.ControlBorder)
-			}
-			if i < n-1 {
-				p.Line(x, rc.Y+top+21, x, rc.Y+rc.H, 1, k.ControlBorder)
-			}
-		}).Children(func() {
-			ui.Box(c).Height(top)
-			agentMark(c, s.State, 18, still)
-		})
-		ui.Column(c).Grow(1).Shrink(1).Gap(u).Padding(0, 0, u*2, 0).Children(func() {
-			head := ui.ButtonBase(c).Justify(ui.Start).Gap(u*2).MinHeight(d.ControlHeight()).Padding(0, u*2).
-				Radius(theme.ControlRadius).Label(s.Title + ", " + agentWord(c, s.State))
-			internal.Ring(head, k.Focus, theme.ControlRadius)
-			if current {
-				head.Background(k.Selection).Border(theme.BorderWidth, k.AccentText)
-			} else if head.Hovered() {
-				head.Background(k.SurfaceHover)
-			}
-			head.Children(func() {
-				ui.Text(c, s.Title).FontWeight(600).Grow(1).Shrink(1)
-				if current {
-					AgentCaption(c, core.Msg(c, "agent_step_list.current"))
+	state := func() AgentState { return step().State }
+	title := func() string { return step().Title }
+	detail := func() string { return step().Detail }
+	ui.Row().Style(s.Gap(u*3), s.Align(s.Stretch)).Children(func() {
+		agentStepRail(state, place, opts.Still)
+		ui.Column().Style(s.Grow(1), s.Shrink(1), s.Gap(u), s.Padding(0, 0, u*2, 0)).Children(func() {
+			head := ui.ButtonBase().Style(s.Justify(s.Start), s.Gap(u*2), s.MinHeight(d.ControlHeight()), s.Padding(0, u*2),
+				s.Radius(theme.ControlRadius), s.Hover(s.Background(k.SurfaceHover)),
+				s.When(current, s.Background(k.Selection), s.BorderWidth(theme.BorderWidth), s.BorderColor(k.AccentText))).
+				Label(func() string { return title() + ", " + agentWord(state()) })
+			head.OnClick(func() {
+				if step().Detail == "" {
+					return
 				}
-				AgentCaption(c, agentWord(c, s.State))
-				if s.State == AgentDone || s.State == AgentFailed {
-					AgentCaption(c, AgentDuration(s.Duration))
+				if open.Has(id) {
+					open.Delete(id)
+				} else {
+					open.Add(id)
 				}
-				if s.Detail != "" {
-					chev := "chevron-right"
-					if open {
-						chev = "chevron-down"
-					}
-					ui.Icon(c, icons.Must(chev)).Size(14, 14).TextColor(k.TextMuted)
+				slog.Debug("mujica: agent_step_list event", "toggled", id)
+				if opts.OnToggle != nil {
+					opts.OnToggle(id)
 				}
 			})
-			clicked = s.Detail != "" && !head.IsDisabled() && head.Clicked()
-			if open && s.Detail != "" {
-				ui.Text(c, s.Detail).TextColor(k.TextMuted).Selectable().Padding(0, u*2)
-			}
-			if s.State == AgentFailed {
-				ui.Row(c).Children(func() {
-					if AgentToggle(c, core.Msg(c, "agent_step_list.retry"), "refresh-cw", head.IsDisabled()) {
-						r.Retry = s.ID
-					}
+			head.Children(func() {
+				ui.Text(title).Style(s.FontWeight(600), s.Grow(1), s.Shrink(1))
+				ui.Show(current, func() { AgentCaption(core.Msg("agent_step_list.current")) })
+				AgentCaption(func() string { return agentWord(state()) })
+				ui.Show(func() bool { return state() == AgentDone || state() == AgentFailed }, func() {
+					AgentCaption(func() string { return AgentDuration(step().Duration) })
 				})
-			}
+				ui.Show(func() bool { return detail() != "" }, func() {
+					ui.DynamicOn(func() bool { return open.Has(id) }, func(on bool) {
+						chev := "chevron-right"
+						if on {
+							chev = "chevron-down"
+						}
+						ui.Icon(icons.Must(chev)).Style(s.Size(14, 14), s.TextColor(k.TextMuted))
+					})
+				})
+			})
+			ui.Show(func() bool { return open.Has(id) && detail() != "" }, func() {
+				ui.Text(detail).Style(s.TextColor(k.TextMuted), s.Padding(0, u*2)).Selectable()
+			})
+			ui.Show(func() bool { return state() == AgentFailed }, func() {
+				ui.Row().Children(func() {
+					AgentToggle(core.Msg("agent_step_list.retry"), "refresh-cw", func() {
+						slog.Debug("mujica: agent_step_list event", "retry", id)
+						if opts.OnRetry != nil {
+							opts.OnRetry(id)
+						}
+					})
+				})
+			})
 		})
 	})
-	return clicked
 }

@@ -1,232 +1,186 @@
-//go:build mujica_old
-
 package main
 
 // Snippets are the bodies of the Examples of package code.
 
 const codeTerminalCode = `var term code.TerminalState
 term.Write("\x1b[1m~/court\x1b[0m $ ls\r\n\x1b[34mdecrees\x1b[0m  ledger.txt\r\n$ ")
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	code.Terminal(c, &term, code.TerminalOptions{
+view := func() {
+	code.Terminal(&term, code.TerminalOptions{
 		Input:   func(data string) { fmt.Printf("to pty: %q\n", data) },
 		Resized: func(cols, rows int) { fmt.Println("pty size", cols, rows) },
-	}).Size(380, 200)
+	}).Style(s.Size(380, 200))
 }
-ui.Render(view, 400, 300, 1)`
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)`
 
-const codeTerminalTabsCode = `tabs := []code.TerminalTab{{ID: "a", Title: "zsh"}, {ID: "b", Title: "build", Busy: true}}
-active := "a"
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := code.TerminalTabs(c, &tabs, &active, code.TerminalTabsOptions{}, func(id string) {
-		ui.Text(c, "terminal "+id)
-	})
-	if r.Closed != "" {
-		fmt.Println("close pty", r.Closed)
-	}
+const codeTerminalTabsCode = `tabs := ui.NewSignalFunc([]code.TerminalTab{{ID: "a", Title: "zsh"}, {ID: "b", Title: "build", Busy: true}}, nil)
+active := ui.NewSignal("a")
+view := func() {
+	code.TerminalTabs(tabs, active, code.TerminalTabsOptions{OnClose: func(id string) { fmt.Println("close pty", id) }},
+		func(id string) { ui.Text("terminal " + id) })
 }
-ui.Render(view, 400, 300, 1)`
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)`
 
 const codeTerminalSearchCode = `var term code.TerminalState
 term.Write("build ok\r\nerror: missing seal\r\n")
-var search code.TerminalSearchState
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	ui.Column(c).Gap(8).Children(func() {
-		code.TerminalSearch(c, &term, &search, code.TerminalSearchOptions{})
-		code.Terminal(c, &term, code.TerminalOptions{}).Height(160)
+query, current := ui.NewSignal(""), ui.NewSignal(0)
+view := func() {
+	ui.Column().Style(s.Gap(8)).Children(func() {
+		code.TerminalSearch(&term, query, current)
+		code.Terminal(&term, code.TerminalOptions{}).Style(s.Height(160))
 	})
 }
-ui.Render(view, 400, 300, 1)`
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)`
 
-const codeCommandHistoryCode = `history := []code.HistoryEntry{{Command: "git status"}, {Command: "go test ./...", ExitCode: 1}}
-var state code.CommandHistoryState
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := code.CommandHistory(c, history, &state, code.CommandHistoryOptions{})
-	r.Element.Height(240)
-	if r.Replayed != nil {
-		fmt.Println("run", r.Replayed.Command)
-	}
+const codeCommandHistoryCode = `history := []code.HistoryEntry{{ID: "1", Command: "git status"}, {ID: "2", Command: "go test ./...", ExitCode: 1}}
+query := ui.NewSignal("")
+view := func() {
+	code.CommandHistory(history, query, func(e code.HistoryEntry) { fmt.Println("run", e.Command) }).Style(s.Height(240))
 }
-ui.Render(view, 400, 300, 1)`
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)`
 
-const codeLogViewerCode = `lines := []code.LogLine{{Level: code.LogInfo, Text: "court opened"}, {Level: code.LogError, Text: "seal missing"}}
-var state code.LogViewerState
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	code.LogViewer(c, lines, &state, code.LogViewerOptions{}).Element.Height(240)
+const codeLogViewerCode = `lines := []code.LogLine{{ID: "1", Level: code.LogInfo, Text: "court opened"}, {ID: "2", Level: code.LogError, Text: "seal missing"}}
+hidden, query, follow := ui.NewSignal([4]bool{}), ui.NewSignal(""), ui.NewSignal(true)
+view := func() {
+	code.LogViewer(lines, hidden, query, follow).Style(s.Height(240))
 }
-ui.Render(view, 400, 300, 1)`
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)`
 
 const codeProcessListCode = `procs := []code.Process{{PID: 7, Name: "archivist", CPU: 42, Memory: 50 << 20}, {PID: 9, Name: "herald", CPU: 3, Memory: 8 << 20}}
-var state code.ProcessListState
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := code.ProcessList(c, procs, &state, code.ProcessListOptions{})
-	r.Element.Height(240)
-	if r.End != nil {
-		fmt.Println("kill", r.End.PID)
-	}
+sort := ui.NewSignal(ui.SortOrder{Column: "cpu", Descending: true})
+view := func() {
+	code.ProcessList(procs, sort, code.ProcessListOptions{OnEnd: func(p code.Process) { fmt.Println("kill", p.PID) }}).Style(s.Height(240))
 }
-ui.Render(view, 400, 300, 1)`
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)`
 
 const codeCodeViewerCode = `lines := []string{"func Seal(d string) int {", "\treturn len(d)", "}"}
-var state code.CodeViewerState
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	code.CodeViewer(c, lines, &state, code.CodeViewerOptions{Language: "go"}).Element.Height(240)
+state := ui.NewSignalFunc(code.CodeViewerState{Line: -1}, nil)
+view := func() {
+	code.CodeViewer(lines, state, code.CodeViewerOptions{Language: func() string { return "go" }}).Style(s.Height(240))
 }
-ui.Render(view, 400, 300, 1)`
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)`
 
 const codeMinimapCode = `lines := []string{"package court", "", "func Seal() {}", "func Herald() {}"}
-view := code.MinimapView{Top: 0, Visible: 2}
-draw := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if code.Minimap(c, lines, &view, code.MinimapOptions{Language: "go"}).Changed() {
-		fmt.Println("scroll editor to", view.Top)
-	}
+at := ui.NewSignal(code.MinimapView{Top: 0, Visible: 2})
+view := func() {
+	code.Minimap(lines, at, code.MinimapOptions{Language: "go"}).OnChange(func() {
+		fmt.Println("scroll editor to", at.Peek().Top)
+	})
 }
-ui.Render(draw, 400, 300, 1)`
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)`
 
-const codeFindWidgetCode = `text := "the seal and the seal"
-state := code.FindState{Query: "seal", Replacement: "signet", ShowReplace: true}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if code.FindWidget(c, &text, &state, code.FindWidgetOptions{}).Replaced > 0 {
-		fmt.Println(text)
-	}
+const codeFindWidgetCode = `text := ui.NewSignal("the seal and the seal")
+state := ui.NewSignal(code.FindState{Query: "seal", Replacement: "signet", ShowReplace: true})
+view := func() {
+	code.FindWidget(text, state, code.FindWidgetOptions{OnReplace: func(int) { fmt.Println(text.Peek()) }})
 }
-ui.Render(view, 400, 300, 1)`
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)`
 
 const codeSearchPanelCode = `results := []code.SearchFileResult{{Path: "court/seal.go", Matches: []code.SearchMatch{{Line: 12, Text: "func Seal() {", Start: 5, End: 9}}}}
-state := code.SearchPanelState{Query: "seal"}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := code.SearchPanel(c, results, &state, code.SearchPanelOptions{})
-	r.Element.Height(280)
-	if r.Opened != nil {
-		fmt.Println("open", r.Opened.Path, r.Opened.Line)
-	}
+state := ui.NewSignalFunc(code.SearchPanelState{Query: "seal"}, nil)
+view := func() {
+	code.SearchPanel(results, state, code.SearchPanelOptions{OnOpen: func(o code.SearchOpen) {
+		fmt.Println("open", o.Path, o.Line)
+	}}).Style(s.Height(280))
 }
-ui.Render(view, 400, 300, 1)`
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)`
 
-const codeProblemsPanelCode = `problems := []code.Problem{{Severity: code.ProblemError, File: "court/seal.go", Line: 12, Col: 5, Message: "undefined: Decree"}}
-var state code.ProblemsPanelState
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := code.ProblemsPanel(c, problems, &state, code.ProblemsPanelOptions{})
-	r.Element.Height(240)
-	if r.Opened != nil {
-		fmt.Println("go to", r.Opened.File, r.Opened.Line)
-	}
+const codeProblemsPanelCode = `problems := []code.Problem{{ID: "p1", Severity: code.ProblemError, File: "court/seal.go", Line: 12, Col: 5, Message: "undefined: Decree"}}
+hidden, collapsed := ui.NewSignal([3]bool{}), ui.NewSet[string]()
+view := func() {
+	code.ProblemsPanel(problems, hidden, collapsed, code.ProblemsPanelOptions{OnOpen: func(p code.Problem) {
+		fmt.Println("go to", p.File, p.Line)
+	}}).Style(s.Height(240))
 }
-ui.Render(view, 400, 300, 1)`
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)`
 
-const codeOutputPanelCode = `channels := []code.OutputChannel{{Name: "Build", Lines: []string{"compiling court", "\x1b[32mok\x1b[0m"}}}
-var state code.OutputPanelState
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := code.OutputPanel(c, channels, &state, code.OutputPanelOptions{})
-	r.Element.Height(240)
-	if r.Cleared != "" {
-		channels[state.Channel].Lines = nil
-	}
+const codeOutputPanelCode = `channels := ui.NewSignalFunc([]code.OutputChannel{{ID: "build", Name: "Build", Lines: []string{"compiling court", "\x1b[32mok\x1b[0m"}}}, nil)
+channel, follow := ui.NewSignal("build"), ui.NewSignal(true)
+view := func() {
+	code.OutputPanel(channels, channel, follow, code.OutputPanelOptions{OnClear: func(name string) {
+		all := slices.Clone(channels.Peek())
+		for i := range all {
+			if all[i].Name == name {
+				all[i].Lines = nil
+			}
+		}
+		channels.Set(all)
+	}}).Style(s.Height(240))
 }
-ui.Render(view, 400, 300, 1)`
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)`
 
-const codeSymbolOutlineCode = `symbols := []code.Symbol{{Name: "Court", Kind: code.SymbolType, Line: 3, EndLine: 40, Children: []code.Symbol{
-	{Name: "Seal", Kind: code.SymbolMethod, Line: 10, EndLine: 20},
+const codeSymbolOutlineCode = `symbols := []code.Symbol{{ID: "court", Name: "Court", Kind: code.SymbolType, Line: 3, EndLine: 40, Children: []code.Symbol{
+	{ID: "seal", Name: "Seal", Kind: code.SymbolMethod, Line: 10, EndLine: 20},
 }}}
-var state code.SymbolOutlineState
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := code.SymbolOutline(c, symbols, &state, code.SymbolOutlineOptions{CursorLine: 12})
-	r.Element.Height(240)
-	if r.Jumped != nil {
-		fmt.Println("go to line", r.Jumped.Line)
-	}
+query, line := ui.NewSignal(""), ui.NewSignal(12)
+view := func() {
+	code.SymbolOutline(symbols, query, code.SymbolOutlineOptions{CursorLine: line.Get, OnJump: func(sym code.Symbol) {
+		fmt.Println("go to line", sym.Line)
+	}}).Style(s.Height(240))
 }
-ui.Render(view, 400, 300, 1)`
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)`
 
-const codeCompletionMenuCode = `text := "se"
-open := true
-items := []code.Completion{{Label: "Seal", Kind: code.SymbolMethod, Detail: "func()"}, {Label: "Search", Kind: code.SymbolFunction}}
-var state code.CompletionMenuState
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	in := input.TextInput(c, &text, input.TextInputOptions{Label: "Code"})
-	if r := code.CompletionMenu(c, in.Input, &open, items, &state, code.CompletionMenuOptions{}); r.Accepted != nil {
-		text = r.Accepted.Label
-	}
+const codeCompletionMenuCode = `text := ui.NewSignal("se")
+open := ui.NewSignal(true)
+items := []code.Completion{{ID: "seal", Label: "Seal", Kind: code.SymbolMethod, Detail: "func()"}, {ID: "search", Label: "Search", Kind: code.SymbolFunction}}
+chosen := ui.NewSignal("seal")
+view := func() {
+	_, in := input.TextInput(text, input.TextInputOptions{Label: "Code"})
+	code.CompletionMenu(in, open, items, chosen, func(it code.Completion) { text.Set(it.Label) }, code.CompletionMenuOptions{})
 }
-ui.Render(view, 400, 300, 1)`
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)`
 
-const codeDebugToolbarCode = `state := code.DebugPaused
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	switch code.DebugToolbar(c, state, code.DebugToolbarOptions{}).Action {
-	case code.DebugContinue:
-		state = code.DebugRunning
-	case code.DebugStop:
-		state = code.DebugStopped
-	}
+const codeDebugToolbarCode = `state := ui.NewSignal(code.DebugPaused)
+view := func() {
+	code.DebugToolbar(state.Get, func(a code.DebugAction) {
+		switch a {
+		case code.DebugContinue:
+			state.Set(code.DebugRunning)
+		case code.DebugStop:
+			state.Set(code.DebugStopped)
+		}
+	})
 }
-ui.Render(view, 400, 300, 1)`
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)`
 
-const codeBreakpointListCode = `bps := []code.Breakpoint{{ID: "a", File: "court/seal.go", Line: 12, Enabled: true}, {ID: "b", File: "main.go", Line: 9, Condition: "n > 3"}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := code.BreakpointList(c, &bps, code.BreakpointListOptions{})
-	r.Element.Height(200)
-	if r.Toggled != "" || r.Edited != "" {
-		fmt.Println("sync breakpoints with the debugger")
-	}
+const codeBreakpointListCode = `bps := ui.NewSignalFunc([]code.Breakpoint{{ID: "a", File: "court/seal.go", Line: 12, Enabled: true}, {ID: "b", File: "main.go", Line: 9, Condition: "n > 3"}}, nil)
+view := func() {
+	sync := func(string) { fmt.Println("sync breakpoints with the debugger") }
+	code.BreakpointList(bps, code.BreakpointListOptions{OnToggle: sync, OnEdit: sync}).Style(s.Height(200))
 }
-ui.Render(view, 400, 300, 1)`
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)`
 
 const codeCallStackCode = `threads := []code.DebugThread{{ID: "t1", Name: "main", Frames: []code.StackFrame{
 	{ID: "f1", Name: "court.Seal", File: "court/seal.go", Line: 14},
 	{ID: "f2", Name: "main.main", File: "main.go", Line: 9},
 }}}
-state := code.CallStackState{Current: "f1"}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := code.CallStack(c, threads, &state, code.CallStackOptions{})
-	r.Element.Height(200)
-	if r.Changed() {
-		fmt.Println("show frame", state.Current)
-	}
+current, collapsed := ui.NewSignal("f1"), ui.NewSet[string]()
+view := func() {
+	code.CallStack(threads, current, collapsed).Style(s.Height(200)).OnChange(func() {
+		fmt.Println("show frame", current.Peek())
+	})
 }
-ui.Render(view, 400, 300, 1)`
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)`
 
 const codeVariablesPanelCode = `vars := []code.Variable{{Name: "decree", Value: "{…}", Children: []code.Variable{{Name: "id", Value: "42", Changed: true}}}, {Name: "count", Value: "7"}}
-var state code.VariablesPanelState
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := code.VariablesPanel(c, vars, &state, code.VariablesPanelOptions{})
-	r.Element.Height(200)
-	if r.Edited != nil {
-		fmt.Println("set", r.Edited.Path, "=", r.Edited.Value)
-	}
+view := func() {
+	code.VariablesPanel(vars, code.VariablesPanelOptions{OnEdit: func(e code.VariableEdit) {
+		fmt.Println("set", e.Path, "=", e.Value)
+	}}).Style(s.Height(200))
 }
-ui.Render(view, 400, 300, 1)`
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)`
 
 const codeHexViewerCode = `data := []byte("MUJICA court ledger\x00\x01")
-var state code.HexViewerState
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	code.HexViewer(c, data, &state, code.HexViewerOptions{}).Element.Height(160)
+state := ui.NewSignal(code.HexViewerState{})
+view := func() {
+	code.HexViewer(data, state).Style(s.Height(160))
 }
-ui.Render(view, 400, 300, 1)`
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)`
 
 const codeFlamegraphCode = `root := &code.FlameNode{Name: "main", Value: 100, Children: []code.FlameNode{
 	{Name: "court.Seal", Value: 60}, {Name: "ledger.Write", Value: 30},
 }}
-var state code.FlamegraphState
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	code.Flamegraph(c, root, &state, code.FlamegraphOptions{Unit: "ms"})
+state := ui.NewSignalFunc(code.FlamegraphState{}, nil)
+view := func() {
+	code.Flamegraph(func() *code.FlameNode { return root }, state, code.FlamegraphOptions{Unit: "ms"})
 }
-ui.Render(view, 400, 300, 1)`
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)`

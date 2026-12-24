@@ -7,15 +7,11 @@
 ## 最小示例
 
 ```go
-alarm := datetime.TimeOfDay{Hour: 7, Minute: 30}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
+alarm := ui.NewSignal(datetime.TimeOfDay{Hour: 7, Minute: 30})
+view := func() {
 	opts := datetime.TimePickerOptions{Label: "Alarm", Hour12: true, MinuteStep: 5}
-	if datetime.TimePicker(c, &alarm, opts).Changed() {
-		fmt.Println("alarm", alarm)
-	}
+	datetime.TimePicker(alarm, opts).OnChange(func() { fmt.Println("alarm", alarm.Peek()) })
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

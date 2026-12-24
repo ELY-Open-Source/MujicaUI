@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package project
 
 import (
@@ -7,6 +5,7 @@ import (
 	"log/slog"
 	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -34,185 +33,174 @@ const (
 
 // TaskListOptions configure a TaskList.
 type TaskListOptions struct {
-	GroupBy TaskGrouping
+	// GroupBy follows; nil is TaskGroupNone.
+	GroupBy func() TaskGrouping
 	// Statuses order the status groups; required with TaskGroupStatus.
 	Statuses []WorkflowStatus
 	Members  []ProjectMember
-	// Version must change when tasks change in place.
-	Version int
 	// Today anchors overdue marks; zero uses the system clock.
-	Today    core.Date
-	Disabled bool
-	Label    string
+	Today core.Date
+	Label string
+	// OnEdit runs after the user edits a task.
+	OnEdit func(id string)
+	// OnOpen runs as the user activates a task.
+	OnOpen func(id string)
 }
 
 // taskRow identifies a heading or task.
 type taskRow struct {
-	head string
-	task int
+	head, id string
 }
 
-// taskListCache keeps rows until the data, grouping or filter change.
-type taskListCache struct {
-	first    *Task
-	n, ver   int
-	group    TaskGrouping
-	filter   TaskFilter
-	rows     []taskRow
-	counted  [3]int
-	statuses []WorkflowStatus
-	locale   core.Locale
+type taskListData struct {
+	rows    []taskRow
+	byID    map[string]Task
+	counted [3]int
 }
 
 // TaskList groups and filters tasks, virtualizing visible rows.
-func TaskList(c *ui.Context, tasks []Task, filter *TaskFilter, opts TaskListOptions) ProjectResult {
-	if opts.GroupBy < TaskGroupNone || opts.GroupBy > TaskGroupPriority || *filter < TaskShowAll || *filter > TaskShowDone {
-		panic(fmt.Sprintf("mujica: TaskList grouping %d or filter %d out of range", opts.GroupBy, *filter))
-	}
-	if opts.GroupBy == TaskGroupStatus && len(opts.Statuses) == 0 {
-		panic("mujica: TaskList grouping by status needs Statuses")
-	}
-	k := core.Tokens(c)
-	d := core.Density(c)
+func TaskList(tasks *ui.Signal[[]Task], filter *ui.Signal[TaskFilter], opts TaskListOptions) ui.Element {
+	projectRequire("TaskList", opts.Label, "tasks", tasks)
+	projectRequire("TaskList", opts.Label, "filter", filter)
+	k := core.Tokens()
+	d := core.Density()
 	label := opts.Label
 	if label == "" {
-		label = core.Msg(c, "task_list.label")
+		label = core.Msg("task_list.label")
 	}
-	r := ProjectResult{}
-	root := ui.Column(c).Grow(1).MinHeight(0).Gap(d.Unit() * 2).Role(ui.RoleGroup).Label(label).Disabled(opts.Disabled)
-	r.Element = root
-	cache := ui.Local(root, "task-list", func() *taskListCache { return &taskListCache{} })
-	var first *Task
-	if len(tasks) > 0 {
-		first = &tasks[0]
-	}
-	if x := *cache; x.rows == nil || x.first != first || x.n != len(tasks) || x.ver != opts.Version || x.group != opts.GroupBy || x.filter != *filter || !slices.Equal(x.statuses, opts.Statuses) || x.locale != core.CurrentLocale(c) {
-		*cache = &taskListCache{first: first, n: len(tasks), ver: opts.Version, group: opts.GroupBy, filter: *filter, statuses: slices.Clone(opts.Statuses), locale: core.CurrentLocale(c)}
-		(*cache).rows, (*cache).counted = taskListRows(c, tasks, opts, *filter)
-	}
-	rows := (*cache).rows
-	state := ui.Local(root, "task-list-state", func() *ui.ListState { return &ui.ListState{} })
-	st := *state
-	st.Key = func(i int) any {
-		if rows[i].task < 0 {
-			return "head:" + rows[i].head
+	data := ui.NewMemoFunc(func() taskListData {
+		group := TaskGroupNone
+		if opts.GroupBy != nil {
+			group = opts.GroupBy()
 		}
-		return tasks[rows[i].task].ID
-	}
-	st.Header = func(i int) bool { return rows[i].task < 0 }
-	root.Children(func() {
-		counts := (*cache).counted
-		sel := int(*filter)
-		taskListFilter(c, &sel, []string{
-			fmt.Sprintf(core.Msg(c, "task_list.all"), counts[0]),
-			fmt.Sprintf(core.Msg(c, "task_list.open"), counts[1]),
-			fmt.Sprintf(core.Msg(c, "task_list.done"), counts[2]),
+		shown := filter.Get()
+		if group < TaskGroupNone || group > TaskGroupPriority || shown < TaskShowAll || shown > TaskShowDone {
+			panic(fmt.Sprintf("mujica: TaskList grouping %d or filter %d out of range", group, shown))
+		}
+		if group == TaskGroupStatus && len(opts.Statuses) == 0 {
+			panic("mujica: TaskList grouping by status needs Statuses")
+		}
+		return taskListRows(tasks.Get(), group, opts.Statuses, shown)
+	}, nil)
+	ui.Effect(func() { data.Get() })
+	byID := ui.NewMemoFunc(func() map[string]Task { return data.Get().byID }, nil)
+	root := ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Gap(d.Unit()*2)).Role(ui.RoleGroup).Label(label)
+	row := func(r taskRow, _ ui.ListRow) {
+		if r.id == "" {
+			h := ui.Row().Style(s.MinHeight(d.ControlHeight()), s.Align(s.Center), s.PaddingX(d.Unit()*2), s.Background(k.Background)).Role(ui.RoleColumnHeader)
+			h.Children(func() { ui.Text(r.head).Style(s.Font(theme.SerifFont), s.TextColor(k.Text)) })
+			h.DrawOver(func(p *ui.Painter, rr ui.Rect) { internal.Rule(p, rr.X, rr.X+rr.W, rr.Y+rr.H-1, k.Ornament) })
+			return
+		}
+		item := projectRow(byID, r.id)
+		task := projectMirror(item, func(Task, Task) bool { return false })
+		TaskItem(task, TaskItemOptions{Members: opts.Members, Today: opts.Today, OnOpen: func() {
+			if opts.OnOpen != nil {
+				opts.OnOpen(r.id)
+			}
+		}}).OnChange(func() {
+			next := slices.Clone(tasks.Peek())
+			if i := slices.IndexFunc(next, func(t Task) bool { return t.ID == r.id }); i >= 0 {
+				next[i] = task.Peek()
+				tasks.Set(next)
+				root.SetChanged()
+				if opts.OnEdit != nil {
+					opts.OnEdit(r.id)
+				}
+			}
 		})
-		if sel != int(*filter) && !root.IsDisabled() {
-			*filter = TaskFilter(sel)
-			slog.Debug("mujica: task_list filter", "filter", *filter)
-		}
-		list := ui.List(c, st, len(rows), func(i int) {
-			row := rows[i]
-			if row.task < 0 {
-				h := ui.Row(c).MinHeight(d.ControlHeight()).AlignItems(ui.Center).PaddingX(d.Unit() * 2).Background(k.Background).Role(ui.RoleColumnHeader)
-				h.Children(func() { ui.Text(c, row.head).Font(theme.SerifFont).TextColor(k.Text) })
-				h.DrawOver(func(p *ui.Painter, rr ui.Rect) { internal.Rule(p, rr.X, rr.X+rr.W, rr.Y+rr.H-1, k.Ornament) })
-				return
-			}
-			ir := TaskItem(c, &tasks[row.task], TaskItemOptions{Members: opts.Members, Today: opts.Today, Disabled: opts.Disabled})
-			if id, ok := ir.Changed(); ok {
-				r.changed = id
-				(*cache).rows = nil
-				c.Invalidate()
-			}
-			if id, ok := ir.Opened(); ok {
-				r.opened = id
-			}
-		}).Grow(1).MinHeight(d.ControlHeight() * 4)
-		list.Children(func() {
-			if len(rows) == 0 {
-				ui.Text(c, core.Msg(c, "task_list.empty")).TextColor(k.TextMuted).Padding(d.Unit() * 3)
-			}
+	}
+	return root.Children(func() {
+		taskListFilter(filter, func() [3]int { return data.Get().counted }, func() {
+			slog.Debug("mujica: task_list filter", "filter", filter.Peek())
+			root.SetChanged()
+		})
+		list := ui.List(func() []taskRow { return data.Get().rows }, func(r taskRow) taskRow { return r }, row)
+		list.Header(func(r taskRow) bool { return r.id == "" })
+		list.Style(s.Grow(1), s.MinHeight(d.ControlHeight()*4))
+		ui.Show(func() bool { return len(data.Get().rows) == 0 }, func() {
+			ui.Text(core.Msg("task_list.empty")).Style(s.TextColor(k.TextMuted), s.Padding(d.Unit()*3))
 		})
 	})
-	return r
 }
 
 // taskListRows computes groups and completion counts.
-func taskListRows(c *ui.Context, tasks []Task, opts TaskListOptions, filter TaskFilter) ([]taskRow, [3]int) {
-	var counts [3]int
+func taskListRows(tasks []Task, group TaskGrouping, statuses []WorkflowStatus, filter TaskFilter) taskListData {
+	out := taskListData{byID: map[string]Task{}}
 	keep := make([]int, 0, len(tasks))
 	for i, t := range tasks {
-		counts[0]++
+		out.counted[0]++
 		if t.Done {
-			counts[2]++
+			out.counted[2]++
 		} else {
-			counts[1]++
+			out.counted[1]++
 		}
 		if filter == TaskShowAll || (filter == TaskShowDone) == t.Done {
 			keep = append(keep, i)
+			out.byID[t.ID] = t
 		}
 	}
-	rows := make([]taskRow, 0, len(keep)+8)
-	switch opts.GroupBy {
+	section := func(head string, in func(Task) bool) {
+		found := false
+		for _, i := range keep {
+			if in(tasks[i]) {
+				if !found && head != "" {
+					out.rows = append(out.rows, taskRow{head: head})
+				}
+				found = true
+				out.rows = append(out.rows, taskRow{id: tasks[i].ID})
+			}
+		}
+	}
+	switch group {
 	case TaskGroupNone:
-		for _, i := range keep {
-			rows = append(rows, taskRow{task: i})
-		}
+		section("", func(Task) bool { return true })
 	case TaskGroupStatus:
-		for _, s := range opts.Statuses {
-			rows = taskListSection(rows, s.Name, keep, func(i int) bool { return tasks[i].Status == s.ID })
-		}
 		for _, i := range keep {
-			projectStatus(opts.Statuses, tasks[i].Status)
+			projectStatus(statuses, tasks[i].Status)
+		}
+		for _, st := range statuses {
+			section(st.Name, func(t Task) bool { return t.Status == st.ID })
 		}
 	case TaskGroupPriority:
 		for p := PriorityUrgent; p >= PriorityNone; p-- {
-			rows = taskListSection(rows, PriorityName(c, p), keep, func(i int) bool { return tasks[i].Priority == p })
+			section(PriorityName(p), func(t Task) bool { return t.Priority == p })
 		}
 	}
-	return slices.Clip(rows), counts
-}
-
-// taskListSection appends a heading and its tasks when any match.
-func taskListSection(rows []taskRow, head string, keep []int, in func(int) bool) []taskRow {
-	start := len(rows)
-	for _, i := range keep {
-		if in(i) {
-			if len(rows) == start {
-				rows = append(rows, taskRow{head: head, task: -1})
-			}
-			rows = append(rows, taskRow{task: i})
-		}
-	}
-	return rows
+	return out
 }
 
 // taskListFilter marks the selected completion filter with an inset.
-func taskListFilter(c *ui.Context, value *int, labels []string) {
-	k, d := core.Tokens(c), core.Density(c)
-	parts := ui.SegmentedBase(c, value, len(labels))
-	parts.Track.MinHeight(max(d.ControlHeight(), theme.MinHitSize+4)).AlignItems(ui.Stretch).Padding(2).Gap(2).Radius(theme.ControlRadius+2).
-		Background(k.Background).Border(theme.BorderWidth, k.ControlBorder).Label(core.Msg(c, "task_list.filter"))
-	parts.Track.Children(func() {
-		for i, label := range labels {
-			selected := i == *value
-			seg := parts.Segment(i).MinWidth(theme.MinHitSize).MinHeight(theme.MinHitSize).PaddingX(d.Unit() * 3).Radius(theme.ControlRadius).Label(label)
-			fg := k.TextMuted
-			if selected {
-				fg = k.AccentText
-				seg.Background(k.Selection).FontWeight(600)
-				seg.Draw(func(p *ui.Painter, r ui.Rect) {
-					p.Stroke(ui.Rect{X: r.X + 2, Y: r.Y + 2, W: r.W - 4, H: r.H - 4}, k.AccentText, theme.ControlRadius, 1)
-				})
-			} else if seg.Hovered() {
-				fg = k.Text
-				seg.Background(k.SurfaceHover)
-			}
-			internal.Ease(seg, core.Motion(c, theme.StateDuration), fg)
-			internal.Ring(seg, k.Focus, theme.ControlRadius)
-			seg.Children(func() { ui.Text(c, label).SingleLine() })
+func taskListFilter(filter *ui.Signal[TaskFilter], counts func() [3]int, changed func()) {
+	k, d := core.Tokens(), core.Density()
+	value := projectMirror(func() int { return int(filter.Get()) }, projectSame[int])
+	parts := ui.SegmentedBase(value)
+	group := parts.Group.Style(s.MinHeight(max(d.ControlHeight(), theme.MinHitSize+4)), s.Align(s.Stretch), s.Padding(2), s.Gap(2),
+		s.Radius(theme.ControlRadius+2), s.Background(k.Background), s.BorderWidth(theme.BorderWidth), s.BorderColor(k.ControlBorder)).
+		Label(core.Msg("task_list.filter"))
+	group.OnChange(func() {
+		filter.Set(TaskFilter(value.Peek()))
+		changed()
+	})
+	group.Children(func() {
+		for i, key := range []string{"task_list.all", "task_list.open", "task_list.done"} {
+			text := func() string { return fmt.Sprintf(core.Msg(key), counts()[i]) }
+			selected := func() bool { return value.Get() == i }
+			seg := parts.Segment().Label(text)
+			seg.Style(s.MinWidth(theme.MinHitSize), s.MinHeight(theme.MinHitSize), s.PaddingX(d.Unit()*3), s.Radius(theme.ControlRadius),
+				s.Align(s.Center), s.Justify(s.Center), s.TextColor(k.TextMuted), core.Ease(),
+				s.When(selected, s.TextColor(k.AccentText), s.Background(k.Selection), s.FontWeight(600)),
+				s.When(func() bool { return !selected() }, s.Hover(s.TextColor(k.Text), s.Background(k.SurfaceHover))))
+			seg.Draw(func(p *ui.Painter, r ui.Rect) {
+				if value.Peek() == i {
+					p.Border(ui.Rect{X: r.X + 2, Y: r.Y + 2, W: r.W - 4, H: r.H - 4}, k.AccentText, 1, theme.ControlRadius)
+				}
+			})
+			ui.Effect(func() {
+				value.Get()
+				seg.Repaint()
+			})
+			seg.Children(func() { ui.Text(text).Style(s.SingleLine(true)) })
 		}
 	})
 }

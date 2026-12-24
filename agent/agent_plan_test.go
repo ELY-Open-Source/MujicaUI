@@ -1,13 +1,11 @@
-//go:build mujica_old
-
 package agent
 
 import (
+	"slices"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 func agentPlanSample() []PlanItem {
@@ -18,60 +16,69 @@ func agentPlanSample() []PlanItem {
 	}
 }
 
-func planTester(items *[]PlanItem, opts AgentPlanOptions, changes *int) *ui.Tester {
+func planTester(items *ui.Signal[[]PlanItem], opts AgentPlanOptions, changes *int, disabled bool) *ui.Tester {
 	opts.Still = true
-	return ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if AgentPlan(c, items, opts).Changed() {
-			*changes++
-		}
-	}, 560, 500)
+	return ui.NewTester(view(func() {
+		AgentPlan(items, opts).Disabled(disabled).OnChange(func() { *changes++ })
+	}), 560, 500)
 }
 
+func planSignal(v []PlanItem) *ui.Signal[[]PlanItem] { return ui.NewSignalFunc(v, nil) }
+
 func TestAgentPlanProgressCheckSkipAdd(t *testing.T) {
-	items := agentPlanSample()
+	sig := planSignal(agentPlanSample())
+	items := sig.Peek
 	changes := 0
-	tt := planTester(&items, AgentPlanOptions{}, &changes)
+	tt := planTester(sig, AgentPlanOptions{}, &changes, false)
 	if !tt.HasText("1 / 3 done") || !tt.HasText("In progress") {
 		t.Fatalf("texts %q", tt.Texts())
 	}
 	_ = tt.Click("Order the flowers") // the box is named by the item
-	if items[2].State != AgentDone || changes != 1 || !tt.HasText("2 / 3 done") {
-		t.Fatalf("check: %+v changes %d", items[2], changes)
+	if items()[2].State != AgentDone || changes != 1 || !tt.HasText("2 / 3 done") {
+		t.Fatalf("check: %+v changes %d", items()[2], changes)
 	}
 	skips, _ := tt.Find("Skip")
-	tt.ClickAt(skips.X+4, skips.Y+4) // the running item's Skip
-	if items[1].State != AgentSkipped || !tt.HasText("2 / 2 done") {
-		t.Fatalf("skip: %+v texts %q", items[1], tt.Texts())
+	tt.ClickAt(ui.Point{X: skips.X + 4, Y: skips.Y + 4}) // the running item's Skip
+	if items()[1].State != AgentSkipped || !tt.HasText("2 / 2 done") {
+		t.Fatalf("skip: %+v texts %q", items()[1], tt.Texts())
 	}
 	_ = tt.Click("Restore")
-	if items[1].State != AgentPending {
-		t.Fatalf("restore: %+v", items[1])
+	if items()[1].State != AgentPending {
+		t.Fatalf("restore: %+v", items()[1])
 	}
 	_ = tt.Click("Add a step")
 	tt.Type("  ")
 	tt.Key(0, ui.KeyEnter)
-	if len(items) != 3 {
+	if len(items()) != 3 {
 		t.Fatal("blank item added")
 	}
 	tt.Type("Light the candles")
 	tt.Key(0, ui.KeyEnter)
-	if len(items) != 4 || items[3].Text != "Light the candles" || items[3].ID == "" || !tt.HasText("Light the candles") {
-		t.Fatalf("add: %+v", items)
+	if len(items()) != 4 || items()[3].Text != "Light the candles" || items()[3].ID == "" || !tt.HasText("Light the candles") {
+		t.Fatalf("add: %+v", items())
 	}
 }
 
+// shown reports whether assistive technology has s; a hidden element keeps its text.
+func shown(tt *ui.Tester, s string) bool {
+	_, ok := tt.AccessNamed(s)
+	return ok
+}
+
 func TestAgentPlanLiveUpdateAndDisabled(t *testing.T) {
-	items := agentPlanSample()
+	sig := planSignal(agentPlanSample())
+	items := sig.Peek
 	changes := 0
-	tt := planTester(&items, AgentPlanOptions{Disabled: true, Title: "Ball"}, &changes)
+	tt := planTester(sig, AgentPlanOptions{Title: "Ball"}, &changes, true)
 	_ = tt.Click("Order the flowers")
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeySpace)
-	if changes != 0 || items[2].State != AgentPending || tt.HasText("Add a step") || tt.HasText("Skip") {
-		t.Fatalf("disabled plan changed: %+v", items)
+	if changes != 0 || items()[2].State != AgentPending || shown(tt, "Add a step") || shown(tt, "Skip") {
+		t.Fatalf("disabled plan changed: %+v", items())
 	}
-	items[2].State = AgentDone // the agent checks it off
+	next := slices.Clone(items())
+	next[2].State = AgentDone // the agent checks it off
+	sig.Set(next)
 	tt.Frame()
 	if !tt.HasText("2 / 3 done") || !tt.HasText("Ball") {
 		t.Fatalf("live update: %q", tt.Texts())
@@ -86,13 +93,13 @@ func TestAgentPlanRejectsBadState(t *testing.T) {
 	}()
 	items := []PlanItem{{ID: "a", Text: "x", State: AgentFailed}}
 	n := 0
-	planTester(&items, AgentPlanOptions{}, &n)
+	planTester(planSignal(items), AgentPlanOptions{}, &n, false)
 }
 
 func TestAgentPlanSnapshot(t *testing.T) {
-	snapshot(t, "agent_plan", 520, 330, func(c *ui.Context) {
+	snapshot(t, "agent_plan", 520, 330, func() {
 		items := agentPlanSample()
 		items = append(items, PlanItem{ID: "d", Text: "Hire the quartet", State: AgentSkipped})
-		ui.Column(c).Padding(16).Children(func() { AgentPlan(c, &items, AgentPlanOptions{Still: true}) })
+		ui.Column().Style(s.Padding(16)).Children(func() { AgentPlan(planSignal(items), AgentPlanOptions{Still: true}) })
 	})
 }

@@ -8,10 +8,11 @@
 
 ```go
 entries := []files.ArchiveEntry{{Path: "court/seal.go", Size: 4000, Packed: 1000}}
-var state files.ArchiveViewerState
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	files.ArchiveViewer(c, entries, &state, files.ArchiveViewerOptions{}).Element.Height(240)
+selected := ui.NewSignal("")
+view := func() {
+	core.Use(nil, func() {
+		files.ArchiveViewer(selected, entries, files.ArchiveViewerOptions{}).Style(s.Height(240))
+	})
 }
 ui.Render(view, 600, 300, 1)
 ```

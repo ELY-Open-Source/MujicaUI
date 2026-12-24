@@ -1,13 +1,12 @@
-//go:build mujica_old
-
 package code
 
 import (
+	"slices"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/data"
 )
 
@@ -20,33 +19,41 @@ func searchPanelSample() []SearchFileResult {
 
 type searchPanelProbe struct {
 	results []SearchFileResult
-	s       SearchPanelState
-	opts    SearchPanelOptions
+	st      *ui.Signal[SearchPanelState]
+	status  data.DataStatus
+	err     string
 	changed int
+	edits   int
 	opened  []SearchOpen
 }
 
-func (p *searchPanelProbe) view(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := SearchPanel(c, p.results, &p.s, p.opts)
-	r.Element.Height(400)
-	if r.Changed {
-		p.changed++
+func (p *searchPanelProbe) view() {
+	if p.st == nil {
+		p.st = ui.NewSignalFunc(SearchPanelState{}, nil)
 	}
-	if r.Opened != nil {
-		p.opened = append(p.opened, *r.Opened)
-	}
+	SearchPanel(p.results, p.st, SearchPanelOptions{
+		Status:   func() data.DataStatus { return p.status },
+		Error:    func() string { return p.err },
+		OnSearch: func() { p.changed++ },
+		OnOpen:   func(o SearchOpen) { p.opened = append(p.opened, o) },
+	}).Style(s.Height(400)).OnChange(func() { p.edits++ })
+}
+
+func (p *searchPanelProbe) folded(path string) bool {
+	return slices.Contains(p.st.Peek().Collapsed, path)
 }
 
 func TestSearchPanelGroupsAndOpens(t *testing.T) {
 	p := &searchPanelProbe{results: searchPanelSample()}
-	tt := ui.NewTester(p.view, 560, 420)
+	tt := open(t, 560, 420, p.view)
 	if !tt.HasText("3 results in 2 files") || !tt.HasText("court/seal.go") {
 		t.Fatalf("texts %q", tt.Texts())
 	}
 	r, _ := tt.Find("12")
-	tt.ClickAt(r.X+60, r.Y+r.H/2)
-	tt.ClickAt(r.X+60, r.Y+r.H/2)
+	at := ui.Point{X: r.X + 60, Y: r.Y + r.H/2}
+	tt.ClickAt(at)
+	tt.PressButton(at, 0, 2)
+	tt.ReleaseButton(at, 0)
 	if len(p.opened) != 1 || p.opened[0] != (SearchOpen{"court/seal.go", 12}) {
 		t.Fatalf("opened %v", p.opened)
 	}
@@ -64,7 +71,7 @@ func TestSearchPanelGroupsAndOpens(t *testing.T) {
 
 func TestSearchPanelQueryAndPatternsReport(t *testing.T) {
 	p := &searchPanelProbe{}
-	tt := ui.NewTester(p.view, 560, 420)
+	tt := open(t, 560, 420, p.view)
 	if !tt.HasText("Type to search in files") {
 		t.Fatalf("texts %q", tt.Texts())
 	}
@@ -72,8 +79,8 @@ func TestSearchPanelQueryAndPatternsReport(t *testing.T) {
 	tt.Type("seal")
 	tt.Key(0, ui.KeyTab)
 	tt.Type("*.go")
-	if p.changed != 2 || p.s.Query != "seal" || p.s.Include != "*.go" {
-		t.Fatalf("changed %d query %q include %q", p.changed, p.s.Query, p.s.Include)
+	if st := p.st.Peek(); p.changed != 2 || p.edits != 2 || st.Query != "seal" || st.Include != "*.go" {
+		t.Fatalf("searched %d times, %d changes, %+v", p.changed, p.edits, st)
 	}
 	if !tt.HasText("No results") {
 		t.Fatal("empty search with a query says nothing")
@@ -82,13 +89,13 @@ func TestSearchPanelQueryAndPatternsReport(t *testing.T) {
 
 func TestSearchPanelKeyboard(t *testing.T) {
 	p := &searchPanelProbe{results: searchPanelSample()}
-	tt := ui.NewTester(p.view, 560, 420)
+	tt := open(t, 560, 420, p.view)
 	for range 5 {
 		tt.Key(0, ui.KeyTab)
 	}
 	tt.Key(0, ui.KeyDown)
 	tt.Key(0, ui.KeyLeft)
-	if !p.s.Collapsed.Has("court/seal.go") {
+	if !p.folded("court/seal.go") {
 		t.Fatal("Left on a file did not fold it")
 	}
 	tt.Key(0, ui.KeyRight)
@@ -101,15 +108,15 @@ func TestSearchPanelKeyboard(t *testing.T) {
 }
 
 func TestSearchPanelStatusAndDisabled(t *testing.T) {
-	p := &searchPanelProbe{opts: SearchPanelOptions{Status: data.DataFailed, Error: "index unavailable"}}
-	tt := ui.NewTester(p.view, 560, 420)
+	p := &searchPanelProbe{status: data.DataFailed, err: "index unavailable"}
+	tt := open(t, 560, 420, p.view)
 	if !tt.HasText("index unavailable") {
 		t.Fatalf("texts %q", tt.Texts())
 	}
-	p = &searchPanelProbe{results: searchPanelSample(), opts: SearchPanelOptions{Disabled: true}}
-	tt = ui.NewTester(p.view, 560, 420)
+	p = &searchPanelProbe{results: searchPanelSample()}
+	tt = open(t, 560, 420, func() { ui.Column().Disabled(true).Children(p.view) })
 	_ = tt.Click("Fold court/seal.go")
-	if p.s.Collapsed.Len() != 0 {
+	if len(p.st.Peek().Collapsed) != 0 {
 		t.Fatal("disabled panel folded")
 	}
 }
@@ -121,14 +128,31 @@ func TestSearchPanelBadRangePanics(t *testing.T) {
 		}
 	}()
 	p := &searchPanelProbe{results: []SearchFileResult{{Path: "a", Matches: []SearchMatch{{Text: "ab", Start: 1, End: 9}}}}}
-	ui.NewTester(p.view, 560, 420)
+	open(t, 560, 420, p.view)
+}
+
+func TestSearchPanelFollowsTheApp(t *testing.T) {
+	results := ui.NewSignalFunc[[]SearchFileResult](nil, nil)
+	st := ui.NewSignalFunc(SearchPanelState{}, nil)
+	tt := open(t, 560, 420, func() { SearchPanel(results, st, SearchPanelOptions{}).Style(s.Height(400)) })
+	st.Set(SearchPanelState{Query: "seal", Exclude: "*.md"})
+	results.Set(searchPanelSample())
+	tt.Frame()
+	if !tt.HasText("seal") || !tt.HasText("*.md") || !tt.HasText("3 results in 2 files") {
+		t.Fatalf("texts %q", tt.Texts())
+	}
+	st.Set(SearchPanelState{Collapsed: []string{"court/seal.go"}})
+	tt.Frame()
+	if tt.HasText("30") || !tt.HasText("4") {
+		t.Fatalf("the app's fold did not show: %q", tt.Texts())
+	}
 }
 
 func TestSearchPanelSnapshot(t *testing.T) {
-	snapshot(t, "search_panel", 520, 300, func(c *ui.Context) {
-		s := ui.Local(c.Root(), "snap", func() *SearchPanelState { return &SearchPanelState{Query: "seal", Include: "*.go, *.md"} })
-		ui.Column(c).Padding(12).Children(func() {
-			SearchPanel(c, searchPanelSample(), *s, SearchPanelOptions{}).Element.Height(276)
+	st := ui.NewSignalFunc(SearchPanelState{Query: "seal", Include: "*.go, *.md"}, nil)
+	snapshot(t, "search_panel", 520, 300, func() {
+		ui.Column().Style(s.Padding(12)).Children(func() {
+			SearchPanel(searchPanelSample(), st, SearchPanelOptions{}).Style(s.Height(276))
 		})
 	})
 }

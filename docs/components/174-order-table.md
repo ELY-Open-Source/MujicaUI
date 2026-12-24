@@ -9,13 +9,12 @@
 ## 最小示例
 
 ```go
-var state finance.OrderTableState
+filter, selected := ui.NewSignal(finance.OrdersAll), ui.NewSignal("")
 rows := []finance.OrderRow{{ID: "o1", Symbol: "MUJC", Side: finance.SideBuy, Price: 99.5, Quantity: 100, Filled: 40, Status: finance.OrderPartial}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if id, ok := finance.OrderTable(c, &state, rows, finance.OrderTableOptions{}).Acted(); ok {
-		fmt.Println("cancel", id)
-	}
+view := func() {
+	core.Use(nil, func() {
+		finance.OrderTable(filter, selected, rows, finance.OrderTableOptions{OnAction: func(id string) { fmt.Println("cancel", id) }})
+	})
 }
 ui.Render(view, 400, 300, 1)
 ```

@@ -1,56 +1,51 @@
-//go:build mujica_old
-
 package chat
 
 import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 func TestVoiceInputButtonStartStopAndTime(t *testing.T) {
-	var opts VoiceInputOptions
+	recording, started := ui.NewSignal(false), ui.NewSignal(time.Time{})
 	presses := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if VoiceInputButton(c, opts).Changed() {
+	var tt *ui.Tester
+	tt = open(t, 300, 100, func() {
+		VoiceInputButton(func() {
 			presses++
-			if opts.Recording {
-				opts = VoiceInputOptions{}
-			} else {
-				opts = VoiceInputOptions{Recording: true, Started: c.Now().Add(-65 * time.Second)}
+			if recording.Peek() {
+				recording.Set(false)
+				return
 			}
-		}
-	}, 300, 100)
+			started.Set(tt.Now().Add(-65 * time.Second))
+			recording.Set(true)
+		}, VoiceInputOptions{Recording: recording.Get, Started: started.Get})
+	})
 	_ = tt.Click("Start voice input")
 	tt.Frame()
-	if !opts.Recording || !tt.HasText("1:05") {
-		t.Fatalf("recording %v texts %q", opts.Recording, tt.Texts())
+	if !recording.Peek() || !tt.HasText("1:05") {
+		t.Fatalf("recording %v texts %q", recording.Peek(), tt.Texts())
 	}
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeySpace)
-	if opts.Recording || presses != 2 {
-		t.Fatalf("stop: recording %v presses %d", opts.Recording, presses)
+	if recording.Peek() || presses != 2 {
+		t.Fatalf("stop: recording %v presses %d", recording.Peek(), presses)
 	}
 }
 
 func TestVoiceInputButtonDeniedAndDisabled(t *testing.T) {
-	opts := VoiceInputOptions{Denied: true}
-	presses := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if VoiceInputButton(c, opts).Changed() {
-			presses++
-		}
-	}, 400, 100)
+	off, presses := ui.NewSignal(false), 0
+	tt := open(t, 400, 100, func() {
+		VoiceInputButton(func() { presses++ }, VoiceInputOptions{Denied: func() bool { return true }}).Disabled(off)
+	})
 	if !tt.HasText("Microphone access denied") {
 		t.Fatalf("texts %q", tt.Texts())
 	}
 	_ = tt.Click("Start voice input")
-	opts.Disabled = true
+	off.Set(true)
+	tt.Frame()
 	_ = tt.Click("Start voice input")
 	if presses != 1 {
 		t.Fatalf("presses %d, want 1 (retry once, then disabled)", presses)
@@ -58,23 +53,19 @@ func TestVoiceInputButtonDeniedAndDisabled(t *testing.T) {
 }
 
 func TestVoiceInputButtonRecordingNeedsStart(t *testing.T) {
-	defer func() {
-		if recover() == nil {
-			t.Fatal("no panic for recording without Started")
-		}
-	}()
-	ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		VoiceInputButton(c, VoiceInputOptions{Recording: true})
-	}, 100, 100)
+	mustPanic(t, "mujica: VoiceInputButton recording needs Started and no Denied", func() {
+		render(func() { VoiceInputButton(func() {}, VoiceInputOptions{Recording: func() bool { return true }}) })
+	})
 }
 
 func TestVoiceInputButtonSnapshot(t *testing.T) {
-	snapshot(t, "voice_input_button", 360, 170, func(c *ui.Context) {
-		ui.Column(c).Padding(12).Gap(8).Children(func() {
-			VoiceInputButton(c, VoiceInputOptions{})
-			VoiceInputButton(c, VoiceInputOptions{Recording: true, Started: c.Now().Add(-12 * time.Second)})
-			VoiceInputButton(c, VoiceInputOptions{Denied: true})
+	yes := func() bool { return true }
+	snapshot(t, "voice_input_button", 360, 170, func() {
+		started := ui.Current().Now().Add(-12 * time.Second)
+		ui.Column().Style(s.Padding(12), s.Gap(8)).Children(func() {
+			VoiceInputButton(func() {}, VoiceInputOptions{})
+			VoiceInputButton(func() {}, VoiceInputOptions{Recording: yes, Started: func() time.Time { return started }})
+			VoiceInputButton(func() {}, VoiceInputOptions{Denied: yes})
 		})
 	})
 }

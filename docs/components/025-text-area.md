@@ -7,9 +7,10 @@
 ## 最小示例
 
 ```go
-r := input.TextArea(c, &notes, input.TextAreaOptions{Label: "Notes", MaxHeight: 160, MaxLength: 200})
-if r.Submitted() {
-	fmt.Println("send", notes)
+notes := ui.NewSignal("")
+view := func() {
+	input.TextArea(notes, input.TextAreaOptions{Label: "Notes", MaxHeight: 160, MaxLength: func() int { return 200 },
+		OnSubmit: func() { fmt.Println("send", notes.Peek()) }})
 }
 ```
 

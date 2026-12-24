@@ -9,16 +9,17 @@
 ## 最小示例
 
 ```go
-code := ""
-resendAt := time.Now().Add(30 * time.Second)
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := account.TwoFactorInput(c, &code, account.TwoFactorInputOptions{ResendAt: resendAt})
-	if r.Completed() {
-		fmt.Println("verify the code")
+code := ui.NewSignal("")
+var resendAt time.Time
+render(func() {
+	if resendAt.IsZero() {
+		resendAt = ui.Current().Now().Add(30 * time.Second)
 	}
-}
-ui.Render(view, 400, 300, 1)
+	account.TwoFactorInput(code, account.TwoFactorInputOptions{
+		ResendAt:   func() time.Time { return resendAt },
+		OnComplete: func() { fmt.Println("verify the code") },
+	})
+})
 ```
 
 ## 参数

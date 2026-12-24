@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package media_test
 
 import (
@@ -14,73 +12,64 @@ import (
 )
 
 func ExampleImageCropper() {
-	crop := media.ImageCrop{} // empty: starts fitted to the image
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if media.ImageCropper(c, examplePhoto, &crop, media.ImageCropperOptions{Aspect: 1}).Changed() {
-			_ = crop.Rect // in pixels of the photo turned by crop.Rotation
-		}
+	crop := ui.NewSignal(media.ImageCrop{}) // empty: starts fitted to the image
+	view := func() {
+		media.ImageCropper(examplePhoto, crop, media.ImageCropperOptions{Aspect: 1}).OnChange(func() {
+			_ = crop.Peek().Rect // in pixels of the photo turned by the crop's Rotation
+		})
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 }
 
 func ExampleImageAnnotator() {
 	photo := ui.NewBitmap(examplePhoto)
-	var notes []media.Annotation
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if media.ImageAnnotator(c, photo, &notes, media.ImageAnnotatorOptions{}).Changed() {
-			data, _ := media.ExportAnnotations(notes)
+	notes := ui.NewSignalFunc([]media.Annotation{}, nil)
+	view := func() {
+		media.ImageAnnotator(photo, notes, media.ImageAnnotatorOptions{}).OnChange(func() {
+			data, _ := media.ExportAnnotations(notes.Peek())
 			_ = data // save the JSON
-		}
+		})
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 }
 
 func ExampleLightbox() {
-	images := []data.ViewerImage{{Source: ui.NewBitmap(examplePhoto), Alt: "The grand hall"}}
-	open, index := false, 0
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if input.Button(c, "View photos", input.ButtonOptions{}).Clicked() {
-			open = true
-		}
-		media.Lightbox(c, &open, &index, images)
+	images := []data.ViewerImage{{ID: "hall", Source: ui.NewBitmap(examplePhoto), Alt: "The grand hall"}}
+	open, index := ui.NewSignal(false), ui.NewSignal(0)
+	view := func() {
+		input.Button("View photos", func() { open.Set(true) }, input.ButtonOptions{})
+		media.Lightbox(open, index, images, media.LightboxOptions{})
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 }
 
 func ExamplePlaylist() {
-	items := []media.PlaylistItem{{ID: "a", Title: "Overture"}, {ID: "b", Title: "Masquerade"}}
-	current := "a"
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if r := media.Playlist(c, &items, media.PlaylistOptions{Current: current}); r.Played != "" {
-			current = r.Played
-		}
+	items := ui.NewSignalFunc([]media.PlaylistItem{{ID: "a", Title: "Overture"}, {ID: "b", Title: "Masquerade"}}, nil)
+	current := ui.NewSignal("a")
+	view := func() {
+		media.Playlist(items, media.PlaylistOptions{Current: current.Get, OnPlay: current.Set})
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 }
 
 func ExampleSubtitleEditor() {
-	cues := []media.SubtitleCue{{Start: 0, End: 2 * time.Second, Text: "The curtain rises."}}
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		media.SubtitleEditor(c, &cues, media.SubtitleEditorOptions{})
-		if len(media.CheckSubtitles(cues)) > 0 {
-			_ = cues // block saving until the issues are fixed
-		}
+	cues := ui.NewSignalFunc([]media.SubtitleCue{{ID: "1", Start: 0, End: 2 * time.Second, Text: "The curtain rises."}}, nil)
+	view := func() {
+		media.SubtitleEditor(cues, media.SubtitleEditorOptions{}).OnChange(func() {
+			if len(media.CheckSubtitles(cues.Peek())) > 0 {
+				_ = cues // block saving until the issues are fixed
+			}
+		})
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 }
 
 func ExampleMicLevelMeter() {
-	level := float32(0.4) // the input's peak, 0 to 1 of full scale
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		media.MicLevelMeter(c, level, media.MicLevelMeterOptions{})
+	level := ui.NewSignal(0.4) // the input's peak, 0 to 1 of full scale
+	view := func() {
+		media.MicLevelMeter(level, media.MicLevelMeterOptions{})
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 }
 
 func ExampleDeviceSelector() {
@@ -88,20 +77,18 @@ func ExampleDeviceSelector() {
 		Microphones: []media.MediaDevice{{ID: "mic-1", Name: "Built-in Microphone"}},
 		Speakers:    []media.MediaDevice{{ID: "out-1", Name: "Headphones"}},
 	}
-	sel := media.DeviceSelection{Microphone: "mic-1"}
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		media.DeviceSelector(c, &sel, devices, media.DeviceSelectorOptions{})
+	sel := ui.NewSignal(media.DeviceSelection{Microphone: "mic-1"})
+	view := func() {
+		media.DeviceSelector(sel, func() media.MediaDevices { return devices })
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 }
 
 func ExampleImageCompare() {
 	before, after := ui.NewBitmap(examplePhoto), ui.NewBitmap(examplePhoto)
-	split := 0.5
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		media.ImageCompare(c, before, after, &split, media.ImageCompareOptions{})
+	split := ui.NewSignal(0.5)
+	view := func() {
+		media.ImageCompare(before, after, split, media.ImageCompareOptions{})
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 }

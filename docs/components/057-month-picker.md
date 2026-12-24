@@ -7,15 +7,11 @@
 ## 最小示例
 
 ```go
-var month datetime.YearMonth
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
+month := ui.NewSignal(datetime.YearMonth{})
+view := func() {
 	opts := datetime.MonthPickerOptions{Label: "Billing month", Clearable: true}
-	if datetime.MonthPicker(c, &month, opts).Changed() {
-		fmt.Println("month", month)
-	}
+	datetime.MonthPicker(month, opts).OnChange(func() { fmt.Println("month", month.Peek()) })
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

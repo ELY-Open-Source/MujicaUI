@@ -1,28 +1,28 @@
-//go:build mujica_old
-
 package feedback
 
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 func TestCountUpCountsAndSettles(t *testing.T) {
-	value := 100.0
-	tt, n := motionFrames(func(c *ui.Context) {
-		CountUp(c, value, CountUpOptions{Duration: 300 * time.Millisecond})
+	value := ui.NewSignal(100.0)
+	tt := motionFrames(t, func() {
+		CountUp(value, CountUpOptions{Duration: 300 * time.Millisecond})
 	}, 200, 60)
-	if !tt.HasText("100") || motionBusy(tt, n) {
+	if !tt.HasText("100") || motionBusy(tt) {
 		t.Fatalf("first value shown at once: %q", tt.Texts())
 	}
-	value = 200
+	value.Set(200)
 	tt.Frame()
 	tt.Advance(100 * time.Millisecond)
 	mid := ""
@@ -35,22 +35,21 @@ func TestCountUpCountsAndSettles(t *testing.T) {
 		t.Fatalf("no value between: %q", tt.Texts())
 	}
 	tt.Advance(300 * time.Millisecond)
-	if motionCount(tt, "200") != 2 || motionBusy(tt, n) {
+	if !slices.Equal(tt.Texts(), []string{"200"}) || motionBusy(tt) {
 		t.Fatalf("did not settle: %q", tt.Texts())
 	}
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
-	value = 5
+	value.Set(5)
 	tt.Frame()
-	if motionCount(tt, "5") != 2 {
+	if !slices.Equal(tt.Texts(), []string{"5"}) {
 		t.Fatalf("reduced motion did not jump: %q", tt.Texts())
 	}
 }
 
 func TestCountUpFormatAndInvalid(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		CountUp(c, 12.345, CountUpOptions{Decimals: 1})
-		CountUp(c, 3, CountUpOptions{Format: func(v float64) string { return fmt.Sprintf("%.0f items", v) }})
+	tt := motionFrames(t, func() {
+		CountUp(12.345, CountUpOptions{Decimals: 1})
+		CountUp(3, CountUpOptions{Format: func(v float64) string { return fmt.Sprintf("%.0f items", v) }})
 	}, 300, 80)
 	if !tt.HasText("12.3") || !tt.HasText("3 items") {
 		t.Fatalf("format: %q", tt.Texts())
@@ -62,7 +61,7 @@ func TestCountUpFormatAndInvalid(t *testing.T) {
 					t.Errorf("%+v did not panic", o)
 				}
 			}()
-			ui.Render(func(c *ui.Context) { core.Use(c, core.Settings{}); CountUp(c, 1, o) }, 100, 50, 1)
+			ui.Render(used(func() { CountUp(1, o) }), 100, 50, 1)
 		}()
 	}
 	defer func() {
@@ -70,7 +69,7 @@ func TestCountUpFormatAndInvalid(t *testing.T) {
 			t.Fatal("NaN did not panic")
 		}
 	}()
-	ui.Render(func(c *ui.Context) { core.Use(c, core.Settings{}); CountUp(c, nanValue(), CountUpOptions{}) }, 100, 50, 1)
+	ui.Render(used(func() { CountUp(nanValue(), CountUpOptions{}) }), 100, 50, 1)
 }
 
 func nanValue() float64 {
@@ -79,54 +78,55 @@ func nanValue() float64 {
 }
 
 func TestCountUpSnapshot(t *testing.T) {
-	snapshot(t, "count_up", 300, 100, func(c *ui.Context) {
-		ui.Column(c).Padding(16).Gap(8).Children(func() {
-			CountUp(c, 12840, CountUpOptions{}).FontSize(core.FontSize(c, 28)).Font("Georgia, serif")
-			CountUp(c, 0.875, CountUpOptions{Format: func(v float64) string { return fmt.Sprintf("%.1f%%", v*100) }})
+	snapshot(t, "count_up", 300, 100, func() {
+		ui.Column().Style(s.Padding(16), s.Gap(8)).Children(func() {
+			CountUp(12840, CountUpOptions{}).Style(s.FontSize(core.FontSize(28)), s.Font("Georgia, serif"))
+			CountUp(0.875, CountUpOptions{Format: func(v float64) string { return fmt.Sprintf("%.1f%%", v*100) }})
 		})
 	})
 }
 
 func TestCountUpFiniteExtremeInterpolation(t *testing.T) {
-	value := -math.MaxFloat64
-	tt, _ := motionFrames(func(c *ui.Context) {
-		CountUp(c, value, CountUpOptions{Duration: time.Second, Format: func(v float64) string {
+	value := ui.NewSignal(-math.MaxFloat64)
+	tt := motionFrames(t, func() {
+		CountUp(value, CountUpOptions{Duration: time.Second, Format: func(v float64) string {
 			if math.IsNaN(v) || math.IsInf(v, 0) {
-				t.Fatal("finite endpoints produced non-finite text")
+				t.Error("finite endpoints produced non-finite text")
 			}
 			return fmt.Sprintf("%g", v)
 		}})
 	}, 300, 80)
-	value = math.MaxFloat64
+	value.Set(math.MaxFloat64)
 	tt.Frame()
 }
 
 func TestCountUpOffscreenStopsFrames(t *testing.T) {
-	value := 1.0
-	tt, n := motionFrames(func(c *ui.Context) {
-		ui.Column(c).Height(80).Clip().Children(func() {
-			ui.Box(c).Size(10, 200).Shrink(0)
-			CountUp(c, value, CountUpOptions{Duration: time.Second})
+	value := ui.NewSignal(1.0)
+	tt := motionFrames(t, func() {
+		ui.Column().Style(s.Height(80), s.Overflow(s.Clip)).Children(func() {
+			ui.Box().Style(s.Size(10, 200), s.Shrink(0))
+			CountUp(value, CountUpOptions{Duration: time.Second})
 		})
 	}, 300, 80)
-	value = 2
+	value.Set(2)
 	tt.Frame()
-	if motionBusy(tt, n) {
+	if motionBusy(tt) {
 		t.Fatal("offscreen CountUp requested continuous rebuilds")
 	}
 }
 
 func TestCountUpRestoredMotionKeepsFinalValue(t *testing.T) {
-	value := 0.0
+	value := ui.NewSignal(0.0)
 	shown := 0.0
-	tt, n := motionFrames(func(c *ui.Context) {
-		CountUp(c, value, CountUpOptions{Duration: 5 * time.Second, Format: func(v float64) string { shown = v; return fmt.Sprintf("%g", v) }})
+	tt := motionFrames(t, func() {
+		CountUp(value, CountUpOptions{Duration: 5 * time.Second, Format: func(v float64) string { shown = v; return fmt.Sprintf("%g", v) }})
 	}, 300, 100)
-	value = 100
+	value.Set(100)
 	tt.Frame()
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
 	tt.SetPreferences(ui.Preferences{TextScale: 1})
-	if shown != 100 || motionBusy(tt, n) {
+	tt.Frame()
+	if shown != 100 || motionBusy(tt) {
 		t.Fatalf("restored value %v", shown)
 	}
 }

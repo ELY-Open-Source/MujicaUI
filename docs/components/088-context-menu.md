@@ -7,19 +7,16 @@
 ## 最小示例
 
 ```go
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	row := ui.Row(c).Padding(12).Children(func() {
-		ui.Text(c, "Letter to the Countess")
+view := func() {
+	row := ui.Row().Style(s.Padding(12)).Children(func() {
+		ui.Text("Letter to the Countess")
 	})
-	overlay.ContextMenu(c, row, overlay.ContextMenuOptions{}, func(m *overlay.PopupMenu) {
-		if m.Item("Reply", overlay.PopupMenuItemOptions{}) {
-			fmt.Println("reply")
-		}
-		m.Item("Delete", overlay.PopupMenuItemOptions{})
+	overlay.ContextMenu(row, overlay.ContextMenuOptions{}, func(m *overlay.PopupMenu) {
+		m.Item("Reply", overlay.PopupMenuItemOptions{}, func() { fmt.Println("reply") })
+		m.Item("Delete", overlay.PopupMenuItemOptions{}, func() { fmt.Println("delete") })
 	})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 签名：`func ContextMenu(c *ui.Context, target ui.Element, opts ContextMenuOptions, build func(m *PopupMenu)) ui.Element`，返回 `target`。`target` 或 `build` 为 nil 时 panic。

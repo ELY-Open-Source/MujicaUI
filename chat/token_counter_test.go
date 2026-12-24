@@ -1,13 +1,10 @@
-//go:build mujica_old
-
 package chat
 
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 func TestTokenCounterLevels(t *testing.T) {
@@ -20,10 +17,10 @@ func TestTokenCounterLevels(t *testing.T) {
 		{7500, "≈ 7,500 / 8,000", "About 7,500 of 8,000 tokens"},
 		{9100, "≈ 9,100 / 8,000", "About 9,100 of 8,000 tokens, 1,100 over the limit"},
 	} {
-		tt := ui.NewTester(func(c *ui.Context) {
-			core.Use(c, core.Settings{})
-			TokenCounter(c, tc.used, 8000)
-		}, 300, 60)
+		used := ui.NewSignal(0)
+		tt := open(t, 300, 60, func() { TokenCounter(used.Get, func() int { return 8000 }) })
+		used.Set(tc.used)
+		tt.Frame()
 		if !tt.HasText(tc.text) {
 			t.Errorf("%d: texts %q", tc.used, tt.Texts())
 		}
@@ -37,23 +34,17 @@ func TestTokenCounterLevels(t *testing.T) {
 }
 
 func TestTokenCounterBadLimit(t *testing.T) {
-	defer func() {
-		if recover() == nil {
-			t.Fatal("no panic for a zero limit")
-		}
-	}()
-	ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		TokenCounter(c, 1, 0)
-	}, 100, 100)
+	mustPanic(t, "mujica: TokenCounter needs used >= 0 and limit > 0", func() {
+		render(func() { TokenCounter(func() int { return 1 }, func() int { return 0 }) })
+	})
 }
 
 func TestTokenCounterSnapshot(t *testing.T) {
-	snapshot(t, "token_counter", 240, 110, func(c *ui.Context) {
-		ui.Column(c).Padding(12).Gap(8).Children(func() {
-			TokenCounter(c, 1234, 8000)
-			TokenCounter(c, 7500, 8000)
-			TokenCounter(c, 9100, 8000)
+	snapshot(t, "token_counter", 240, 110, func() {
+		ui.Column().Style(s.Padding(12), s.Gap(8)).Children(func() {
+			for _, used := range []int{1234, 7500, 9100} {
+				TokenCounter(func() int { return used }, func() int { return 8000 })
+			}
 		})
 	})
 }

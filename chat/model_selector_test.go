@@ -1,14 +1,12 @@
-//go:build mujica_old
-
 package chat
 
 import (
 	"fmt"
 	"testing"
+	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 var modelsSample = []ModelOption{
@@ -17,20 +15,17 @@ var modelsSample = []ModelOption{
 	{ID: "oracle", Name: "Oracle", ContextTokens: 1000000, Unavailable: "Needs the Court plan"},
 }
 
-func modelTester(v *string, changes *int, off *bool) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Padding(16).Children(func() {
-			if ModelSelector(c, v, modelsSample, ModelSelectorOptions{Disabled: *off}).Changed() {
-				*changes++
-			}
+func modelTester(t *testing.T, v *ui.Signal[string], changes *int, off bool) *ui.Tester {
+	return open(t, 500, 500, func() {
+		ui.Column().Style(s.Padding(16)).Children(func() {
+			ModelSelector(v, modelsSample, ModelSelectorOptions{}).Disabled(func() bool { return off }).OnChange(func() { *changes++ })
 		})
-	}, 500, 500)
+	})
 }
 
 func TestModelSelectorShowsDetailsAndChooses(t *testing.T) {
-	v, n, off := "herald", 0, false
-	tt := modelTester(&v, &n, &off)
+	v, n := ui.NewSignal("herald"), 0
+	tt := modelTester(t, v, &n, false)
 	_ = tt.Click("Model")
 	for _, s := range []string{"200K context", "Vision", "1M context", "Needs the Court plan", "32K context"} {
 		if !tt.HasText(s) {
@@ -38,8 +33,8 @@ func TestModelSelectorShowsDetailsAndChooses(t *testing.T) {
 		}
 	}
 	_ = tt.Click("Oracle")
-	if v != "herald" || n != 0 {
-		t.Fatalf("unavailable model chosen: %q", v)
+	if v.Peek() != "herald" || n != 0 {
+		t.Fatalf("unavailable model chosen: %q", v.Peek())
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Key(0, ui.KeyTab)
@@ -47,14 +42,19 @@ func TestModelSelectorShowsDetailsAndChooses(t *testing.T) {
 	tt.Key(0, ui.KeyDown)
 	tt.Key(0, ui.KeyDown)
 	tt.Key(0, ui.KeyEnter)
-	if v != "page" || n != 1 {
-		t.Fatalf("keyboard choice %q changes %d (Down stops before the unavailable model)", v, n)
+	if v.Peek() != "page" || n != 1 {
+		t.Fatalf("keyboard choice %q changes %d (Down stops before the unavailable model)", v.Peek(), n)
+	}
+	v.Set("herald")
+	tt.Frame()
+	if !tt.HasText("Herald 2") || n != 1 {
+		t.Fatalf("set from outside: %q changes %d", tt.Texts(), n)
 	}
 }
 
 func TestModelSelectorDisabled(t *testing.T) {
-	v, n, off := "herald", 0, true
-	tt := modelTester(&v, &n, &off)
+	v, n := ui.NewSignal("herald"), 0
+	tt := modelTester(t, v, &n, true)
 	_ = tt.Click("Model")
 	if tt.HasText("Page Mini") {
 		t.Fatal("disabled selector opened")
@@ -70,29 +70,26 @@ func TestModelSelectorTokens(t *testing.T) {
 }
 
 func TestModelSelectorSnapshot(t *testing.T) {
-	snapshotAfter(t, "model_selector", 440, 330, func(c *ui.Context) {
-		v := ui.Local(c.Root(), "v", func() string { return "herald" })
-		ui.Column(c).Padding(16).Children(func() { ModelSelector(c, v, modelsSample, ModelSelectorOptions{}) })
+	v := ui.NewSignal("herald")
+	snapshotAfter(t, "model_selector", 440, 330, func() {
+		ui.Column().Style(s.Padding(16)).Children(func() { ModelSelector(v, modelsSample, ModelSelectorOptions{}) })
 	}, func(tt *ui.Tester) { _ = tt.Click("Model") })
 }
 
 func TestModelSelectorAncestorDisabledCloses(t *testing.T) {
-	v, off, changes := "herald", false, 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Disabled(off).Children(func() {
-			if ModelSelector(c, &v, modelsSample, ModelSelectorOptions{}).Changed() {
-				changes++
-			}
+	v, off, changes := ui.NewSignal("herald"), ui.NewSignal(false), 0
+	tt := open(t, 400, 400, func() {
+		ui.Column().Disabled(off.Get).Children(func() {
+			ModelSelector(v, modelsSample, ModelSelectorOptions{}).OnChange(func() { changes++ })
 		})
-	}, 400, 400)
+	})
 	_ = tt.Click("Model")
-	off = true
-	tt.Frame()
+	off.Set(true)
+	tt.Advance(time.Second)
 	tt.Key(0, ui.KeyDown)
 	tt.Key(0, ui.KeyEnter)
-	if tt.HasText("Page Mini") || v != "herald" || changes != 0 {
-		t.Fatalf("disabled popup: value %q changes %d texts %q", v, changes, tt.Texts())
+	if tt.HasText("Page Mini") || v.Peek() != "herald" || changes != 0 {
+		t.Fatalf("disabled popup: value %q changes %d texts %q", v.Peek(), changes, tt.Texts())
 	}
 }
 
@@ -101,32 +98,28 @@ func TestModelSelectorLargeDataAndEnd(t *testing.T) {
 	for i := range models {
 		models[i] = ModelOption{ID: fmt.Sprint(i), Name: fmt.Sprintf("Model %d", i)}
 	}
-	v := "0"
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ModelSelector(c, &v, models, ModelSelectorOptions{})
-	}, 400, 300)
+	v := ui.NewSignal("0")
+	tt := open(t, 400, 300, func() { ModelSelector(v, models, ModelSelectorOptions{}) })
 	_ = tt.Click("Model")
 	if n := len(tt.Texts()); n > 200 {
 		t.Errorf("built %d labels, want <= 200", n)
 	}
 	tt.Key(0, ui.KeyEnd)
 	tt.Key(0, ui.KeyEnter)
-	if v != "99999" {
-		t.Errorf("End choice %q, want 99999", v)
+	if v.Peek() != "99999" {
+		t.Errorf("End choice %q, want 99999", v.Peek())
 	}
 }
 
 func TestModelSelectorPopupFitsWindow(t *testing.T) {
-	value := "0"
+	value := ui.NewSignal("0")
 	models := make([]ModelOption, 100)
 	for i := range models {
 		models[i] = ModelOption{ID: fmt.Sprint(i), Name: fmt.Sprintf("Model %d", i)}
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Padding(16).Children(func() { ModelSelector(c, &value, models, ModelSelectorOptions{}) })
-	}, 440, 330)
+	tt := open(t, 440, 330, func() {
+		ui.Column().Style(s.Padding(16)).Children(func() { ModelSelector(value, models, ModelSelectorOptions{}) })
+	})
 	_ = tt.Click("Model")
 	tt.Key(0, ui.KeyEnd)
 	b, ok := tt.Find("Model 99")

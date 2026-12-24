@@ -7,18 +7,15 @@
 ## 最小示例
 
 ```go
-text := "se"
-open := true
-items := []code.Completion{{Label: "Seal", Kind: code.SymbolMethod, Detail: "func()"}, {Label: "Search", Kind: code.SymbolFunction}}
-var state code.CompletionMenuState
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	in := input.TextInput(c, &text, input.TextInputOptions{Label: "Code"})
-	if r := code.CompletionMenu(c, in.Input, &open, items, &state, code.CompletionMenuOptions{}); r.Accepted != nil {
-		text = r.Accepted.Label
-	}
+text := ui.NewSignal("se")
+open := ui.NewSignal(true)
+items := []code.Completion{{ID: "seal", Label: "Seal", Kind: code.SymbolMethod, Detail: "func()"}, {ID: "search", Label: "Search", Kind: code.SymbolFunction}}
+chosen := ui.NewSignal("seal")
+view := func() {
+	_, in := input.TextInput(text, input.TextInputOptions{Label: "Code"})
+	code.CompletionMenu(in, open, items, chosen, func(it code.Completion) { text.Set(it.Label) }, code.CompletionMenuOptions{})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

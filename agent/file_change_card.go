@@ -1,38 +1,31 @@
-//go:build mujica_old
-
 package agent
 
 import (
 	"log/slog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/icons"
 	"github.com/ELY-Open-Source/MujicaUI/input"
+	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
 // FileChangeCardOptions configure a FileChangeCard.
 type FileChangeCardOptions struct {
 	// Preview is the diff lines shown; zero means 8.
-	Preview  int
-	Disabled bool
-}
-
-// FileChangeResult reports this frame's events.
-type FileChangeResult struct {
-	Element ui.Element
-	// Decided reports that *decision changed.
-	Decided bool
-	// OpenDiff asks the caller to show the full diff.
-	OpenDiff bool
+	Preview int
+	// OnOpenDiff asks the caller to show the full diff.
+	OnOpenDiff func()
 }
 
 // FileChangeCard previews a file change to accept or reject.
-func FileChangeCard(c *ui.Context, decision *FileDecision, change FileChange, opts FileChangeCardOptions) FileChangeResult {
-	if decision == nil || change.Path == "" {
-		panic("mujica: FileChangeCard needs a decision and a Path")
+func FileChangeCard(decision *ui.Signal[FileDecision], change func() FileChange, opts FileChangeCardOptions) ui.Element {
+	const need = "mujica: FileChangeCard needs a decision and a Path"
+	if decision == nil || change == nil {
+		panic(need)
 	}
 	if opts.Preview < 0 {
 		panic("mujica: FileChangeCard Preview is negative")
@@ -41,49 +34,64 @@ func FileChangeCard(c *ui.Context, decision *FileDecision, change FileChange, op
 	if preview == 0 {
 		preview = 8
 	}
-	u := core.Density(c).Unit()
-	var r FileChangeResult
-	r.Element = AgentCard(c).Disabled(opts.Disabled).Label(change.Path)
-	dc := agentDiffOf(r.Element, change)
-	locked := r.Element.IsDisabled()
-	r.Element.Children(func() {
-		ui.Row(c).Gap(u * 2).AlignItems(ui.Center).MinHeight(theme.MinHitSize).Children(func() {
-			ui.Icon(c, icons.Must("file-text")).Size(16, 16).TextColor(core.Tokens(c).TextMuted).Shrink(0)
-			ui.Text(c, change.Path).Font(theme.MonoFont).FontWeight(600).SingleLine().Grow(1).Shrink(1)
-			switch {
-			case change.Old == "" && change.New != "":
-				AgentCaption(c, core.Msg(c, "file_change_card.new"))
-			case change.New == "" && change.Old != "":
-				AgentCaption(c, core.Msg(c, "file_change_card.deleted"))
-			}
-			agentDiffStats(c, dc.add, dc.del)
-			agentDecisionMark(c, *decision)
-		})
-		from := max(0, dc.firstEdit-2)
-		shown := dc.lines[from:min(len(dc.lines), from+preview)]
-		if len(shown) > 0 {
-			agentDiffView(c, shown, 320).Font(theme.MonoFont)
+	checked := ui.NewMemo(func() FileChange {
+		v := change()
+		if v.Path == "" {
+			panic(need)
 		}
-		ui.Row(c).Gap(u * 2).Justify(ui.End).Wrap().Children(func() {
-			if input.Button(c, core.Msg(c, "file_change_card.open"), input.ButtonOptions{Variant: input.Ghost, Disabled: locked}).Clicked() && !locked {
-				r.OpenDiff = true
-			}
-			if *decision != FilePending {
-				if input.Button(c, core.Msg(c, "file_change_card.undo"), input.ButtonOptions{Variant: input.Secondary, Disabled: locked}).Clicked() && !locked {
-					*decision, r.Decided = FilePending, true
+		return v
+	})
+	diff := agentDiffOf(checked.Get)
+	shown := func() []internal.DiffLine {
+		d := diff.Get()
+		from := max(0, d.firstEdit-2)
+		return d.lines[from:min(len(d.lines), from+preview)]
+	}
+	u := core.Density().Unit()
+	path := func() string { return checked.Get().Path }
+	root := AgentCard().Label(path)
+	return root.Children(func() {
+		ui.Row().Style(s.Gap(u*2), s.Align(s.Center), s.MinHeight(theme.MinHitSize)).Children(func() {
+			ui.Icon(icons.Must("file-text")).Style(s.Size(16, 16), s.TextColor(core.Tokens().TextMuted), s.NoShrink(true))
+			ui.Text(path).Style(s.Font(theme.MonoFont), s.FontWeight(600), s.SingleLine(true), s.Grow(1), s.Shrink(1))
+			ui.Show(func() bool { return checked.Get().Old == "" && checked.Get().New != "" }, func() {
+				AgentCaption(core.Msg("file_change_card.new"))
+			})
+			ui.Show(func() bool { return checked.Get().New == "" && checked.Get().Old != "" }, func() {
+				AgentCaption(core.Msg("file_change_card.deleted"))
+			})
+			agentDiffStats(diff)
+			agentDecisionMark(decision.Get)
+		})
+		ui.Show(func() bool { return len(shown()) > 0 }, func() {
+			agentDiffView(shown, 320).Style(s.Font(theme.MonoFont))
+		})
+		ui.Row().Style(s.Gap(u*2), s.Justify(s.End), s.Wrap(true)).Children(func() {
+			input.Button(core.Msg("file_change_card.open"), func() {
+				slog.Debug("mujica: file_change_card event", "path", checked.Peek().Path, "open", true)
+				if opts.OnOpenDiff != nil {
+					opts.OnOpenDiff()
 				}
-				return
-			}
-			if input.Button(c, core.Msg(c, "file_change_card.reject"), input.ButtonOptions{Variant: input.Secondary, Disabled: locked}).Clicked() && !locked {
-				*decision, r.Decided = FileRejected, true
-			}
-			if input.Button(c, core.Msg(c, "file_change_card.accept"), input.ButtonOptions{Disabled: locked}).Clicked() && !locked {
-				*decision, r.Decided = FileAccepted, true
-			}
+			}, input.ButtonOptions{Variant: agentVariant(input.Ghost)})
+			fileDecideButtons(decision.Get, func(d FileDecision) {
+				decision.Set(d)
+				slog.Debug("mujica: file_change_card event", "path", checked.Peek().Path, "decision", int(d))
+				root.SetChanged()
+			})
 		})
 	})
-	if r.Decided || r.OpenDiff {
-		slog.Debug("mujica: file_change_card event", "path", change.Path, "decision", int(*decision), "open", r.OpenDiff)
-	}
-	return r
+}
+
+// fileDecideButtons shows Undo for a decided file, else Reject and Accept.
+func fileDecideButtons(decision func() FileDecision, set func(FileDecision)) {
+	ui.Row().Style(s.Gap(core.Density().Unit() * 2)).Children(func() {
+		ui.Show(func() bool { return decision() != FilePending }, func() {
+			input.Button(core.Msg("file_change_card.undo"), func() { set(FilePending) },
+				input.ButtonOptions{Variant: agentVariant(input.Secondary)})
+		}, func() {
+			input.Button(core.Msg("file_change_card.reject"), func() { set(FileRejected) },
+				input.ButtonOptions{Variant: agentVariant(input.Secondary)})
+			input.Button(core.Msg("file_change_card.accept"), func() { set(FileAccepted) }, input.ButtonOptions{})
+		})
+	})
 }

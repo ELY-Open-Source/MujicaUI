@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package chart
 
 import (
@@ -7,6 +5,7 @@ import (
 	"math"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -25,14 +24,16 @@ func TestTrendIndicatorWordsAndColors(t *testing.T) {
 		{-3, true, "down −3.0%", true},
 		{0, false, "unchanged 0.0%", false},
 	} {
-		var r ui.Rect
-		tt := ui.NewTester(func(c *ui.Context) {
-			core.Use(c, core.Settings{Mode: core.Light})
-			ui.Column(c).Padding(10).AlignItems(ui.Start).Children(func() {
-				r = TrendIndicator(c, tc.change, TrendIndicatorOptions{Precision: 1, Unit: "%", Invert: tc.invert, Note: "vs Lent"}).Bounds()
+		var e ui.Element
+		tt := ui.NewTester(func() {
+			core.Use(func() core.Settings { return core.Settings{Mode: core.Light} }, func() {
+				ui.Column().Style(s.Padding(10), s.Align(s.Start)).Children(func() {
+					e = TrendIndicator(tc.change, TrendIndicatorOptions{Precision: 1, Unit: "%", Invert: tc.invert, Note: "vs Lent"})
+				})
 			})
 		}, 300, 100)
 		tt.Frame()
+		r := e.Bounds()
 		if _, ok := tt.Find(tc.label); !ok || !tt.HasText("vs Lent") {
 			t.Fatalf("%v: no %q in %q", tc.change, tc.label, tt.Texts())
 		}
@@ -55,10 +56,9 @@ func TestTrendIndicatorWordsAndColors(t *testing.T) {
 }
 
 func TestTrendIndicatorFormatAndBad(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		TrendIndicator(c, 2, TrendIndicatorOptions{Format: func(v float64) string { return "two more" }})
-	}, 200, 100)
+	tt := ui.NewTester(used(func() {
+		TrendIndicator(2.0, TrendIndicatorOptions{Format: func(v float64) string { return "two more" }})
+	}), 200, 100)
 	if !tt.HasText("two more") {
 		t.Fatalf("format %q", tt.Texts())
 	}
@@ -67,28 +67,26 @@ func TestTrendIndicatorFormatAndBad(t *testing.T) {
 			t.Fatal("no panic for NaN")
 		}
 	}()
-	ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		TrendIndicator(c, math.NaN(), TrendIndicatorOptions{})
-	}, 100, 100)
+	ui.NewTester(used(func() { TrendIndicator(math.NaN(), TrendIndicatorOptions{}) }), 100, 100)
 }
 
 func TestTrendIndicatorSnapshot(t *testing.T) {
-	snapshot(t, "trend_indicator", 420, 80, func(c *ui.Context) {
-		ui.Row(c).Padding(16).Gap(24).Children(func() {
-			TrendIndicator(c, 12.5, TrendIndicatorOptions{Precision: 1, Unit: "%", Note: "vs Lent"})
-			TrendIndicator(c, -3, TrendIndicatorOptions{Unit: " souls"})
-			TrendIndicator(c, -4, TrendIndicatorOptions{Unit: "%", Invert: true})
-			TrendIndicator(c, 0, TrendIndicatorOptions{})
+	snapshot(t, "trend_indicator", 420, 80, func() {
+		ui.Row().Style(s.Padding(16), s.Gap(24)).Children(func() {
+			TrendIndicator(12.5, TrendIndicatorOptions{Precision: 1, Unit: "%", Note: "vs Lent"})
+			TrendIndicator(-3.0, TrendIndicatorOptions{Unit: " souls"})
+			TrendIndicator(-4.0, TrendIndicatorOptions{Unit: "%", Invert: true})
+			TrendIndicator(0.0, TrendIndicatorOptions{})
 		})
 	})
 }
 
 func TestTrendIndicatorFiniteAndChinese(t *testing.T) {
-	charts2MustPanic(t, func(c *ui.Context) { TrendIndicator(c, math.Inf(1), TrendIndicatorOptions{}) })
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{Locale: core.ZhCN})
-		TrendIndicator(c, -2, TrendIndicatorOptions{Unit: "%"})
+	charts2MustPanicView(t, func() { TrendIndicator(math.Inf(1), TrendIndicatorOptions{}) })
+	tt := ui.NewTester(func() {
+		core.Use(func() core.Settings { return core.Settings{Locale: core.ZhCN} }, func() {
+			TrendIndicator(-2.0, TrendIndicatorOptions{Unit: "%"})
+		})
 	}, 200, 100)
 	if _, ok := tt.Find("下降 −2%"); !ok {
 		t.Fatalf("Chinese readout %q", tt.Texts())

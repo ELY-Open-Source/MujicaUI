@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package account
 
 import (
@@ -12,23 +10,23 @@ var oauthProviders = []OAuthProvider{{ID: "gh", Name: "GitHub"}, {ID: "sso", Nam
 
 func TestOAuthButtonsChooseAndPending(t *testing.T) {
 	var chosen []string
-	opts := OAuthButtonsOptions{}
-	tt := accountTester(420, 200, func(c *ui.Context) {
-		if id, ok := OAuthButtons(c, oauthProviders, opts).Chosen(); ok {
-			chosen = append(chosen, id)
-		}
+	pending, disabled := ui.NewSignal(""), ui.NewSignal(false)
+	tt := accountTester(t, 420, 200, func() {
+		OAuthButtons(oauthProviders, func(id string) { chosen = append(chosen, id) }, OAuthButtonsOptions{Pending: pending.Get}).
+			Disabled(disabled.Get)
 	})
 	if err := tt.Click("Continue with Company SSO"); err != nil {
 		t.Fatal(err)
 	}
-	opts.Pending = "sso"
+	pending.Set("sso")
 	tt.Frame()
 	_ = tt.Click("Continue with GitHub")
 	_ = tt.Click("Continue with Company SSO")
 	if len(chosen) != 1 || chosen[0] != "sso" {
 		t.Fatalf("chosen %v", chosen)
 	}
-	opts = OAuthButtonsOptions{Disabled: true}
+	pending.Set("")
+	disabled.Set(true)
 	tt.Frame()
 	_ = tt.Click("Continue with GitHub")
 	if len(chosen) != 1 {
@@ -39,21 +37,21 @@ func TestOAuthButtonsChooseAndPending(t *testing.T) {
 			t.Fatal("nameless provider accepted")
 		}
 	}()
-	accountTester(100, 100, func(c *ui.Context) { OAuthButtons(c, []OAuthProvider{{ID: "x"}}, OAuthButtonsOptions{}) })
+	accountTester(t, 100, 100, func() { OAuthButtons([]OAuthProvider{{ID: "x"}}, func(string) {}, OAuthButtonsOptions{}) })
 }
 
 func TestOAuthButtonsSnapshot(t *testing.T) {
-	snapshot(t, "oauth_buttons", 380, 130, func(c *ui.Context) {
-		ui.Column(c).Padding(16).Children(func() { OAuthButtons(c, oauthProviders, OAuthButtonsOptions{Pending: "gh"}) })
+	snapshot(t, "oauth_buttons", 380, 130, func() {
+		padded(func() {
+			OAuthButtons(oauthProviders, func(string) {}, OAuthButtonsOptions{Pending: func() string { return "gh" }})
+		})
 	})
 }
 
 func TestOAuthButtonsKeyboard(t *testing.T) {
 	chosen := ""
-	tt := accountTester(600, 300, func(c *ui.Context) {
-		if id, ok := OAuthButtons(c, oauthProviders, OAuthButtonsOptions{}).Chosen(); ok {
-			chosen = id
-		}
+	tt := accountTester(t, 600, 300, func() {
+		OAuthButtons(oauthProviders, func(id string) { chosen = id }, OAuthButtonsOptions{})
 	})
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyTab)

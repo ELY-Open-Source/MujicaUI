@@ -7,12 +7,11 @@ K 线、美国线、折线、面积、平均 K 线切换。
 ## 最小示例
 
 ```go
-	value := chart.ChartCandles
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		chart.ChartTypeSwitcher(c, &value, chart.ChartTypeSwitcherOptions{})
+	value := ui.NewSignal(chart.ChartCandles)
+	view := func() {
+		chart.ChartTypeSwitcher(value)
 	}
-	ui.Render(view, 640, 400, 1)
+	ui.Render(func() { core.Use(nil, view) }, 640, 400, 1)
 ```
 
 ## 参数

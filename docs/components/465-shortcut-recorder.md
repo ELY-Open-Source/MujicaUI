@@ -9,15 +9,14 @@
 ## 最小示例
 
 ```go
-palette := account.Shortcut{Mods: ui.Cmd | ui.Shift, Key: ui.KeyP}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	account.ShortcutRecorder(c, &palette, account.ShortcutRecorderOptions{
+palette := ui.NewSignal(account.Shortcut{Mods: ui.Cmd | ui.Shift, Key: ui.KeyP})
+taken := []account.ShortcutBinding{{ID: "save", Action: "Save", Shortcut: account.Shortcut{Mods: ui.Cmd, Key: ui.KeyS}}}
+render(func() {
+	account.ShortcutRecorder(palette, account.ShortcutRecorderOptions{
 		Label: "Command palette",
-		Taken: []account.ShortcutBinding{{Action: "Save", Shortcut: account.Shortcut{Mods: ui.Cmd, Key: ui.KeyS}}},
+		Taken: func() []account.ShortcutBinding { return taken },
 	})
-}
-ui.Render(view, 400, 300, 1)
+})
 ```
 
 ## 参数

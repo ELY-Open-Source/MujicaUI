@@ -7,13 +7,12 @@
 ## 最小示例
 
 ```go
-var st agent.ScreenshotStreamState
-var frames []agent.ScreenshotFrame // appended as the agent captures them
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	agent.ScreenshotStream(c, &st, frames, agent.ScreenshotStreamOptions{})
+st := ui.NewSignal(agent.ScreenshotStreamState{})
+frames := ui.NewSignalFunc([]agent.ScreenshotFrame(nil), nil) // appended as the agent captures them
+view := func() {
+	agent.ScreenshotStream(st, frames, agent.ScreenshotStreamOptions{})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 签名：`func ScreenshotStream(c *ui.Context, st *ScreenshotStreamState, frames []ScreenshotFrame, opts ScreenshotStreamOptions) ChoiceResult`。`st` 为 nil、帧没有图像或 `Height` 为负时 panic。

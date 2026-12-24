@@ -9,15 +9,15 @@
 ## 最小示例
 
 ```go
-var state finance.DepthLadderState
+offset := ui.NewSignal(0)
 book := finance.OrderBookData{Bids: []finance.BookLevel{{Price: 100, Size: 5}}, Asks: []finance.BookLevel{{Price: 100.01, Size: 2}}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if price, side, ok := finance.DepthLadder(c, &state, 100, book, finance.DepthLadderOptions{TickSize: 0.01}).Clicked(); ok {
-		fmt.Println("place", side, "at", price)
-	}
+view := func() {
+	core.Use(nil, func() {
+		finance.DepthLadder(offset, 100.0, func() finance.OrderBookData { return book }, finance.DepthLadderOptions{TickSize: 0.01,
+			OnOrder: func(price float64, side finance.OrderSide) { fmt.Println(price, side) }})
+	})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(view, 960, 440, 1)
 ```
 
 ## 参数

@@ -7,14 +7,15 @@
 ## 最小示例
 
 ```go
-people := []datetime.Attendee{{Name: "Sakiko", Status: datetime.AttendeeAccepted, Organizer: true}, {Name: "Mutsumi"}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if i, ok := datetime.AttendeeList(c, people, datetime.AttendeeListOptions{Removable: true}).Removed(); ok {
-		people = append(people[:i], people[i+1:]...)
-	}
+people := ui.NewSignalFunc([]datetime.Attendee{
+	{ID: "sakiko", Name: "Sakiko", Status: datetime.AttendeeAccepted, Organizer: true},
+	{ID: "mutsumi", Name: "Mutsumi"},
+}, nil)
+view := func() {
+	datetime.AttendeeList(people, datetime.AttendeeListOptions{Removable: true, OnRemove: func(id string) {
+		people.Set(slices.DeleteFunc(slices.Clone(people.Peek()), func(a datetime.Attendee) bool { return a.ID == id }))
+	}})
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

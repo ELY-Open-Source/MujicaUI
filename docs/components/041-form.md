@@ -10,19 +10,18 @@
 
 ```go
 var state input.FormState
-name := ""
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	res := input.Form(c, &state, input.FormOptions{}, func(f *input.FormScope) {
-		input.FormItem(c, f, "name", &name, input.FormItemOptions[string]{Label: "Name", Required: true}, func() ui.Element {
-			return input.InputGroup(c, &name, input.InputGroupOptions{Invalid: state.Error("name") != ""}).Input
+name := ui.NewSignal("")
+save := func() {
+	state.EndSubmit("") // after saving name
+}
+view := func() {
+	input.Form(&state, save, input.FormOptions{}, func(f *input.FormScope) {
+		input.FormItem(f, "name", name, input.FormItemOptions[string]{Label: "Name", Required: true}, func() ui.Element {
+			_, in := input.InputGroup(name, input.InputGroupOptions{Invalid: func() bool { return state.Error("name") != "" }})
+			return in
 		})
 	})
-	if res.Submitted() {
-		state.EndSubmit("") // after saving name
-	}
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

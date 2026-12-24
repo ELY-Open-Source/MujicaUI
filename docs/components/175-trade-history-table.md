@@ -9,15 +9,14 @@
 ## 最小示例
 
 ```go
-var state finance.TradeHistoryTableState
-rows := []finance.FillRow{{ID: "f1", Time: time.Now(), Symbol: "MUJC", Side: finance.SideBuy, Price: 400, Quantity: 10, Fee: 1.2}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if fills, ok := finance.TradeHistoryTable(c, &state, rows, finance.TradeHistoryTableOptions{}).Exported(); ok {
-		fmt.Println("export", len(fills))
-	}
+dates := ui.NewSignal(datetime.DateRange{})
+rows := []finance.FillRow{{ID: "f1", Time: time.Date(2026, 10, 5, 9, 30, 0, 0, time.UTC), Symbol: "MUJC", Side: finance.SideBuy, Price: 400, Quantity: 10, Fee: 1.2}}
+view := func() {
+	finance.TradeHistoryTable(dates, rows, finance.TradeHistoryTableOptions{
+		OnExport: func(fills []finance.FillRow) { fmt.Println("export", len(fills)) },
+	})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

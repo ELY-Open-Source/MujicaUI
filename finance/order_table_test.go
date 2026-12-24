@@ -1,11 +1,10 @@
-//go:build mujica_old
-
 package finance
 
 import (
 	"fmt"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -20,28 +19,41 @@ func orderTableSample() []OrderRow {
 	}
 }
 
-func orderTableTester(s *OrderTableState, rows *[]OrderRow, opts *OrderTableOptions, acted *string) *ui.Tester {
-	return tradingTester(core.GreenUp, 1000, 400, func(c *ui.Context) {
-		ui.Box(c).Width(960).Height(320).Children(func() {
-			if id, ok := OrderTable(c, s, *rows, *opts).Acted(); ok {
-				*acted = id
-			}
+type orderTableProbe struct {
+	filter   *ui.Signal[OrderFilter]
+	rows     *ui.Signal[[]OrderRow]
+	version  *ui.Signal[int]
+	disabled bool
+	acted    string
+	changes  int
+}
+
+func newOrderTableProbe(rows []OrderRow) *orderTableProbe {
+	return &orderTableProbe{filter: ui.NewSignal(OrdersAll), rows: ui.NewSignalFunc(rows, nil), version: ui.NewSignal(0)}
+}
+
+func (p *orderTableProbe) tester(t *testing.T) *ui.Tester {
+	t.Helper()
+	selected := ui.NewSignal("")
+	return tradingTester(t, core.GreenUp, 1000, 400, func() {
+		tradingBox(960, 320, func() {
+			OrderTable(p.filter, selected, p.rows.Get, OrderTableOptions{Version: p.version.Get, OnAction: func(id string) { p.acted = id }}).
+				Disabled(p.disabled).OnChange(func() { p.changes++ })
 		})
 	})
 }
 
 func TestOrderTableFilterProgressAndCancel(t *testing.T) {
-	var s OrderTableState
-	rows, opts, acted := orderTableSample(), OrderTableOptions{}, ""
-	tt := orderTableTester(&s, &rows, &opts, &acted)
+	p := newOrderTableProbe(orderTableSample())
+	tt := p.tester(t)
 	if !tt.HasText("40 / 100") || !tt.HasText("Partly filled") || !tt.HasText("Market") {
 		t.Fatalf("texts %q", tt.Texts())
 	}
 	if err := tt.Click("Working"); err != nil {
 		t.Fatal(err)
 	}
-	if tt.HasText("AVE") || tt.HasText("OBLV") || !tt.HasText("DOLO") {
-		t.Fatalf("working filter: %q", tt.Texts())
+	if p.filter.Peek() != OrdersWorking || p.changes != 1 || tt.HasText("AVE") || tt.HasText("OBLV") || !tt.HasText("DOLO") {
+		t.Fatalf("working filter: %v %d %q", p.filter.Peek(), p.changes, tt.Texts())
 	}
 	if _, ok := tt.Find("Cancel AVE"); ok {
 		t.Fatal("filled order offers cancel")
@@ -49,72 +61,67 @@ func TestOrderTableFilterProgressAndCancel(t *testing.T) {
 	if err := tt.Click("Cancel DOLO"); err != nil {
 		t.Fatal(err)
 	}
-	if acted != "o4" {
-		t.Fatalf("acted %q", acted)
+	if p.acted != "o4" {
+		t.Fatalf("acted %q", p.acted)
 	}
 	_ = tt.Click("Closed")
 	if !tt.HasText("OBLV") || tt.HasText("MUJC") {
 		t.Fatalf("closed filter: %q", tt.Texts())
 	}
+	p.filter.Set(OrdersFilled)
+	tt.Frame()
+	if !tt.HasText("AVE") || tt.HasText("OBLV") || p.changes != 2 {
+		t.Fatalf("set from outside: %d %q", p.changes, tt.Texts())
+	}
 }
 
-func TestOrderTableFiltersOnlyOnChange(t *testing.T) {
-	var s OrderTableState
-	rows, opts, acted := orderTableSample(), OrderTableOptions{}, ""
-	tt := orderTableTester(&s, &rows, &opts, &acted)
-	view := s.cache.visible
-	tt.Frame()
-	if &s.cache.visible[0] != &view[0] {
-		t.Fatal("refiltered without a change")
-	}
+func TestOrderTableVersion(t *testing.T) {
+	rows := orderTableSample()
+	p := newOrderTableProbe(rows)
+	tt := p.tester(t)
 	rows[0].Status = OrderFilled
-	opts.Version++
+	p.version.Set(1)
+	tt.Frame()
 	_ = tt.Click("Working")
-	if len(s.cache.visible) != 1 {
-		t.Fatalf("version change ignored: %d rows", len(s.cache.visible))
+	if tt.HasText("MUJC") || !tt.HasText("DOLO") {
+		t.Fatalf("version change ignored: %q", tt.Texts())
 	}
 }
 
 func TestOrderTableDisabledAndBadFill(t *testing.T) {
-	var s OrderTableState
-	rows, opts, acted := orderTableSample(), OrderTableOptions{Disabled: true}, ""
-	tt := orderTableTester(&s, &rows, &opts, &acted)
+	p := newOrderTableProbe(orderTableSample())
+	p.disabled = true
+	tt := p.tester(t)
 	_ = tt.Click("Cancel DOLO")
 	_ = tt.Click("Working")
-	if acted != "" || s.Filter != OrdersAll {
+	if p.acted != "" || p.filter.Peek() != OrdersAll {
 		t.Fatal("disabled table acted")
 	}
-	defer func() {
-		if recover() == nil {
-			t.Fatal("overfilled order accepted")
-		}
-	}()
-	var s2 OrderTableState
-	bad := []OrderRow{{ID: "x", Quantity: 1, Filled: 2}}
-	orderTableTester(&s2, &bad, &OrderTableOptions{}, &acted)
+	marketsPanic(t, func() {
+		OrderTable(ui.NewSignal(OrdersAll), ui.NewSignal(""), []OrderRow{{ID: "x", Quantity: 1, Filled: 2}}, OrderTableOptions{})
+	})
 }
 
 func TestOrderTableSnapshot(t *testing.T) {
-	snapshot(t, "order_table", 960, 300, func(c *ui.Context) {
-		ui.Column(c).Padding(16).Height(280).Width(940).Children(func() {
-			s := ui.Local(c.Root(), "snap", func() OrderTableState { return OrderTableState{} })
-			OrderTable(c, s, orderTableSample(), OrderTableOptions{})
+	filter, selected := ui.NewSignal(OrdersAll), ui.NewSignal("")
+	snapshot(t, "order_table", 960, 300, func() {
+		ui.Column().Style(s.Padding(16), s.Height(s.Length(280)), s.Width(s.Length(940))).Children(func() {
+			OrderTable(filter, selected, orderTableSample(), OrderTableOptions{})
 		})
 	})
 }
 
-// 100,000 orders filter once and build only visible rows.
+// 100,000 orders build only visible rows.
 func TestOrderTableLargeData(t *testing.T) {
-	var s OrderTableState
 	rows := make([]OrderRow, 100_000)
 	for i := range rows {
 		rows[i] = OrderRow{ID: fmt.Sprint(i), Symbol: fmt.Sprintf("S%05d", i), Side: SideBuy, Price: 1, Quantity: 10, Status: OrderStatus(i % 5)}
 	}
-	opts, acted := OrderTableOptions{}, ""
-	tt := orderTableTester(&s, &rows, &opts, &acted)
+	p := newOrderTableProbe(rows)
+	tt := p.tester(t)
 	_ = tt.Click("Working")
-	if len(s.cache.visible) != 40_000 {
-		t.Fatalf("working rows %d", len(s.cache.visible))
+	if !tt.HasText("S00001") || tt.HasText("S00002") {
+		t.Fatalf("working rows %q", tt.Texts())
 	}
 	if n := len(tt.Texts()); n > 400 {
 		t.Fatalf("built %d texts", n)

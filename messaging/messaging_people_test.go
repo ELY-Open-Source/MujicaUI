@@ -1,13 +1,11 @@
-//go:build mujica_old
-
 package messaging
 
 import (
 	"fmt"
+	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 var channelTestGroups = []ChannelGroup{
@@ -19,15 +17,13 @@ var channelTestGroups = []ChannelGroup{
 	{ID: "dm", Title: "Direct messages", Channels: []Channel{{ID: "uika", Name: "Uika", Direct: true, Presence: PresenceOnline}}},
 }
 
-func channelTester(sel *string, disabled bool, n *int) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Width(260).Children(func() {
-			if ChannelList(c, sel, channelTestGroups, ChannelListOptions{Disabled: disabled}).Changed() {
-				*n++
-			}
+func channelTester(t *testing.T, sel *ui.Signal[string], disabled bool, n *int) *ui.Tester {
+	t.Helper()
+	return mediaOpen(t, 320, 480, func() {
+		ui.Column().Style(s.Width(260)).Children(func() {
+			ChannelList(sel, channelTestGroups, ChannelListOptions{}).Disabled(disabled).OnChange(func() { *n++ })
 		})
-	}, 320, 480)
+	})
 }
 
 func memberTestList(n int) []Member {

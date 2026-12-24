@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package main
 
 import (
@@ -7,7 +5,9 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/chat"
@@ -15,94 +15,114 @@ import (
 	"github.com/ELY-Open-Source/MujicaUI/input"
 )
 
-func chatinputDemoPromptComposer(c *ui.Context, log func(string)) {
-	type state struct {
-		text                                               string
-		disabled, cmd, composing, attached, web, streaming bool
+// chatTick runs step every d for as long as on holds; a change of on restarts the wait.
+func chatTick(on func() bool, d time.Duration, step func()) {
+	c := ui.Current()
+	cancel := func() {}
+	var arm func()
+	arm = func() {
+		cancel = c.After(d, func() {
+			step()
+			if on() {
+				cancel()
+				arm()
+			}
+		})
 	}
-	s := ui.Local(c.Root(), "221", func() state { return state{attached: true} })
-	choiceDemo(c, func() {
-		choiceFlag(c, &s.disabled, "Disabled", log)
-		choiceFlag(c, &s.cmd, "Cmd+Enter sends", log)
-		choiceFlag(c, &s.composing, "Composition guard", log)
-		choiceFlag(c, &s.attached, "Attachment", log)
+	ui.Watch(on, func(v, _ bool) {
+		cancel()
+		if v {
+			arm()
+		}
+	})
+	ui.OnCleanup(func() { cancel() })
+}
+
+func chatinputDemoPromptComposer(log func(string)) {
+	text := ui.NewSignal("")
+	disabled, cmd, composing := ui.NewSignal(false), ui.NewSignal(false), ui.NewSignal(false)
+	attached, web, streaming := ui.NewSignal(true), ui.NewSignal(false), ui.NewSignal(false)
+	choiceDemo(func() {
+		choiceFlag(disabled, "Disabled", log)
+		choiceFlag(cmd, "Cmd+Enter sends", log)
+		choiceFlag(composing, "Composition guard", log)
+		choiceFlag(attached, "Attachment", log)
 	}, func() {
-		ui.Column(c).Width(520).Children(func() {
-			r := chat.PromptComposer(c, &s.text, chat.PromptComposerOptions{Label: "Prompt", Placeholder: "Ask the herald", Disabled: s.disabled, CmdEnterSends: s.cmd, Composing: s.composing,
-				Attachments: func() {
-					if s.attached && chat.AttachmentChip(c, chat.Attachment{Name: "guests.csv", Size: 4096}).Removed() {
-						s.attached = false
-						log("remove attachment")
-					}
-				},
-				Tools: func() {
-					if _, ok := chat.ToolToggleMenu(c, []chat.ToolItem{{ID: "web", Label: "Web search", On: &s.web}}).Changed(); ok {
-						log("toggle web search")
-					}
-				},
-				Actions: func() {
-					r := chat.SendButton(c, chat.SendButtonOptions{Streaming: s.streaming, Disabled: strings.TrimSpace(s.text) == "" || s.composing, Shortcut: "Enter"})
-					if r.Sent() {
-						s.streaming = true
-						s.text = ""
-						log("send")
-					}
-					if r.Stopped() {
-						s.streaming = false
-						log("stop")
-					}
-				},
+		ui.Column().Style(s.Width(520)).Children(func() {
+			ui.DynamicOn(cmd.Get, func(cmdEnter bool) {
+				root, _ := chat.PromptComposer(text, func() {
+					text.Set("")
+					streaming.Set(true)
+					log("submit")
+				}, chat.PromptComposerOptions{Label: "Prompt", Placeholder: "Ask the herald", CmdEnterSends: cmdEnter, Composing: composing.Get,
+					Attachments: func() {
+						ui.Show(attached, func() {
+							chat.AttachmentChip(func() chat.Attachment { return chat.Attachment{Name: "guests.csv", Size: 4096} },
+								chat.AttachmentChipOptions{OnRemove: func() {
+									attached.Set(false)
+									log("remove attachment")
+								}})
+						})
+					},
+					Tools: func() {
+						chat.ToolToggleMenu([]chat.ToolItem{{ID: "web", Label: "Web search", On: web}}, chat.ToolToggleMenuOptions{}).
+							OnChange(func() { log("toggle web search") })
+					},
+					Actions: func() {
+						chat.SendButton(func() {
+							streaming.Set(true)
+							text.Set("")
+							log("send")
+						}, chat.SendButtonOptions{Streaming: streaming.Get, Shortcut: "Enter",
+							Disabled: func() bool { return strings.TrimSpace(text.Get()) == "" || composing.Get() },
+							OnStop: func() {
+								streaming.Set(false)
+								log("stop")
+							}})
+					},
+				})
+				root.Disabled(disabled).OnChange(func() { log(fmt.Sprintf("edit %d characters", len(text.Peek()))) })
 			})
-			if r.Changed() {
-				log(fmt.Sprintf("edit %d characters", len(s.text)))
-			}
-			if r.Submitted() {
-				s.text = ""
-				s.streaming = true
-				log("submit")
-			}
 		})
 	})
 }
 
-func chatinputDemoAttachmentChip(c *ui.Context, log func(string)) {
-	type state struct {
-		upload, fail, disabled, removed bool
-		progress                        float64
-	}
-	s := ui.Local(c.Root(), "222", func() state { return state{upload: true, progress: 0.4} })
-	choiceDemo(c, func() {
-		choiceFlag(c, &s.upload, "Uploading", log)
-		choiceFlag(c, &s.fail, "Failed", log)
-		choiceFlag(c, &s.disabled, "Disabled", log)
-		if input.Slider(c, &s.progress, input.SliderOptions{Min: 0, Max: 1, Step: 0.1, Label: "Upload progress"}).Changed() {
-			log(fmt.Sprint("progress ", s.progress))
-		}
-		if input.Button(c, "Restore attachment", input.ButtonOptions{}).Clicked() {
-			s.removed = false
+func chatinputDemoAttachmentChip(log func(string)) {
+	upload, fail := ui.NewSignal(true), ui.NewSignal(false)
+	disabled, removed := ui.NewSignal(false), ui.NewSignal(false)
+	progress := ui.NewSignal(0.4)
+	choiceDemo(func() {
+		choiceFlag(upload, "Uploading", log)
+		choiceFlag(fail, "Failed", log)
+		choiceFlag(disabled, "Disabled", log)
+		input.Slider(progress, input.SliderOptions{Min: 0, Max: 1, Step: 0.1, Label: "Upload progress"}).
+			OnChange(func() { log(fmt.Sprint("progress ", progress.Peek())) })
+		input.Button("Restore attachment", func() {
+			removed.Set(false)
 			log("restore")
-		}
+		}, input.ButtonOptions{})
 	}, func() {
-		ui.Column(c).Disabled(s.disabled).Children(func() {
-			if s.removed {
-				ui.Text(c, "Attachment removed")
-				return
-			}
-			a := chat.Attachment{Name: "guests.csv", Size: 4096, Uploading: s.upload, Progress: s.progress}
-			if s.fail {
-				a.Err = errors.New("upload rejected")
-			}
-			r := chat.AttachmentChip(c, a)
-			if r.Removed() {
-				s.removed = true
-				log("remove")
-			}
-			if r.Retried() {
-				s.fail = false
-				s.upload = true
-				s.progress = 0
-				log("retry")
-			}
+		ui.Column().Disabled(disabled).Children(func() {
+			ui.Show(removed, func() { ui.Text("Attachment removed") }, func() {
+				chat.AttachmentChip(func() chat.Attachment {
+					a := chat.Attachment{Name: "guests.csv", Size: 4096, Uploading: upload.Get(), Progress: progress.Get()}
+					if fail.Get() {
+						a.Err = errors.New("upload rejected")
+					}
+					return a
+				}, chat.AttachmentChipOptions{
+					OnRemove: func() {
+						removed.Set(true)
+						log("remove")
+					},
+					OnRetry: func() {
+						fail.Set(false)
+						upload.Set(true)
+						progress.Set(0)
+						log("retry")
+					},
+				})
+			})
 		})
 	})
 }
@@ -116,100 +136,97 @@ func chatinputPictures() []chat.PastedImage {
 	return out
 }
 
-func chatinputDemoPasteImagePreview(c *ui.Context, log func(string)) {
-	type state struct {
-		images   []chat.PastedImage
-		disabled bool
-	}
-	s := ui.Local(c.Root(), "223", func() state { return state{images: chatinputPictures()} })
-	choiceDemo(c, func() {
-		choiceFlag(c, &s.disabled, "Disabled", log)
-		if input.Button(c, "Restore images", input.ButtonOptions{}).Clicked() {
-			s.images = chatinputPictures()
+func chatinputDemoPasteImagePreview(log func(string)) {
+	images := ui.NewSignalFunc(chatinputPictures(), nil)
+	disabled := ui.NewSignal(false)
+	choiceDemo(func() {
+		choiceFlag(disabled, "Disabled", log)
+		input.Button("Restore images", func() {
+			images.Set(chatinputPictures())
 			log("restore images")
-		}
+		}, input.ButtonOptions{})
 	}, func() {
-		ui.Column(c).Padding(12).Disabled(s.disabled).Children(func() {
-			if id, ok := chat.PasteImagePreview(c, s.images).Removed(); ok {
-				for i, im := range s.images {
-					if im.ID == id {
-						s.images = append(s.images[:i], s.images[i+1:]...)
-						break
+		ui.Column().Style(s.Padding(12)).Disabled(disabled).Children(func() {
+			chat.PasteImagePreview(images, func(id string) {
+				var left []chat.PastedImage
+				for _, im := range images.Peek() {
+					if im.ID != id {
+						left = append(left, im)
 					}
 				}
+				images.Set(left)
 				log("remove image " + id)
-			}
-		})
-		ui.Text(c, "Decoded images arrive from the caller's paste or drop handler.")
-	})
-}
-
-func chatinputDemoDragDropOverlay(c *ui.Context, log func(string)) {
-	type state struct {
-		imagesOnly, disabled bool
-		accepted, rejected   int
-	}
-	s := ui.Local(c.Root(), "224", func() state { return state{imagesOnly: true} })
-	choiceDemo(c, func() {
-		choiceFlag(c, &s.imagesOnly, "PNG only", log)
-		choiceFlag(c, &s.disabled, "Disabled", log)
-	}, func() {
-		ui.Column(c).Width(520).Height(180).Disabled(s.disabled).Children(func() {
-			r := chat.DragDropOverlay(c, chat.DragDropOverlayOptions{Accept: func(p string) bool { return !s.imagesOnly || strings.EqualFold(filepath.Ext(p), ".png") }}, func() {
-				ui.Box(c).Fill().Border(1, core.Tokens(c).ControlBorder).Center().Children(func() { ui.Text(c, "Drop files here") })
 			})
-			r.Element.Fill()
-			if n := len(r.Accepted()); n > 0 {
-				s.accepted += n
-				log(fmt.Sprintf("accept %d files", n))
-			}
-			if n := len(r.Rejected()); n > 0 {
-				s.rejected += n
-				log(fmt.Sprintf("reject %d files", n))
-			}
 		})
-		ui.Text(c, fmt.Sprintf("Accepted %d · Rejected %d", s.accepted, s.rejected))
+		ui.Text("Decoded images arrive from the caller's paste or drop handler.")
 	})
 }
 
-func chatinputDemoVoiceInputButton(c *ui.Context, log func(string)) {
-	s := ui.Local(c.Root(), "225", func() chat.VoiceInputOptions { return chat.VoiceInputOptions{} })
-	choiceDemo(c, func() {
-		choiceFlag(c, &s.Disabled, "Disabled", log)
-		if input.Button(c, "Permission failure", input.ButtonOptions{}).Clicked() {
-			s.Recording = false
-			s.Denied = true
+func chatinputDemoDragDropOverlay(log func(string)) {
+	imagesOnly, disabled := ui.NewSignal(true), ui.NewSignal(false)
+	accepted, rejected := ui.NewSignal(0), ui.NewSignal(0)
+	choiceDemo(func() {
+		choiceFlag(imagesOnly, "PNG only", log)
+		choiceFlag(disabled, "Disabled", log)
+	}, func() {
+		ui.Column().Style(s.Size(520, 180)).Disabled(disabled).Children(func() {
+			accept := func(p string) bool { return !imagesOnly.Peek() || strings.EqualFold(filepath.Ext(p), ".png") }
+			chat.DragDropOverlay(func(ok, no []string) {
+				if n := len(ok); n > 0 {
+					accepted.Set(accepted.Peek() + n)
+					log(fmt.Sprintf("accept %d files", n))
+				}
+				if n := len(no); n > 0 {
+					rejected.Set(rejected.Peek() + n)
+					log(fmt.Sprintf("reject %d files", n))
+				}
+			}, chat.DragDropOverlayOptions{Accept: accept}, func() {
+				ui.Box().Style(s.Size(s.Fill, s.Fill), s.BorderWidth(1), s.BorderColor(core.Tokens().ControlBorder), s.Align(s.Center), s.Justify(s.Center)).
+					Children(func() { ui.Text("Drop files here") })
+			}).Style(s.Size(s.Fill, s.Fill))
+		})
+		ui.Text(func() string { return fmt.Sprintf("Accepted %d · Rejected %d", accepted.Get(), rejected.Get()) })
+	})
+}
+
+func chatinputDemoVoiceInputButton(log func(string)) {
+	recording, denied, disabled := ui.NewSignal(false), ui.NewSignal(false), ui.NewSignal(false)
+	started := ui.NewSignal(time.Time{})
+	choiceDemo(func() {
+		choiceFlag(disabled, "Disabled", log)
+		input.Button("Permission failure", func() {
+			recording.Set(false)
+			denied.Set(true)
 			log("permission denied")
-		}
+		}, input.ButtonOptions{})
 	}, func() {
-		if chat.VoiceInputButton(c, *s).Changed() {
-			s.Recording = !s.Recording
-			s.Denied = false
-			s.Started = c.Now()
-			log(fmt.Sprintf("recording %v", s.Recording))
-		}
-		ui.Text(c, "The caller records audio; this demo changes recording state.")
+		c := ui.Current()
+		chat.VoiceInputButton(func() {
+			started.Set(c.Now())
+			recording.Set(!recording.Peek())
+			denied.Set(false)
+			log(fmt.Sprintf("recording %v", recording.Peek()))
+		}, chat.VoiceInputOptions{Recording: recording.Get, Started: started.Get, Denied: denied.Get}).Disabled(disabled)
+		ui.Text("The caller records audio; this demo changes recording state.")
 	})
 }
 
-func chatinputDemoVoiceWaveform(c *ui.Context, log func(string)) {
-	type state struct {
-		silent bool
-		level  float64
-	}
-	s := ui.Local(c.Root(), "226", func() state { return state{level: 0.6} })
-	choiceDemo(c, func() {
-		choiceFlag(c, &s.silent, "Silent", log)
-		if input.Slider(c, &s.level, input.SliderOptions{Min: 0, Max: 1, Step: 0.1, Label: "Input level"}).Changed() {
-			log(fmt.Sprint("level ", s.level))
-		}
+func chatinputDemoVoiceWaveform(log func(string)) {
+	silent := ui.NewSignal(false)
+	level := ui.NewSignal(0.6)
+	choiceDemo(func() {
+		choiceFlag(silent, "Silent", log)
+		input.Slider(level, input.SliderOptions{Min: 0, Max: 1, Step: 0.1, Label: "Input level"}).
+			OnChange(func() { log(fmt.Sprint("level ", level.Peek())) })
 	}, func() {
-		levels := make([]float32, 40)
-		for i := range levels {
-			if !s.silent {
-				levels[i] = float32(s.level) * float32(i%7+1) / 7
+		chat.VoiceWaveform(func() []float32 {
+			levels := make([]float32, 40)
+			for i := range levels {
+				if !silent.Get() {
+					levels[i] = float32(level.Get()) * float32(i%7+1) / 7
+				}
 			}
-		}
-		chat.VoiceWaveform(c, levels, chat.VoiceWaveformOptions{})
+			return levels
+		}, chat.VoiceWaveformOptions{})
 	})
 }

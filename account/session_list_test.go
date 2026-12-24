@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package account
 
 import (
@@ -8,6 +6,9 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+
+	"github.com/ELY-Open-Source/MujicaUI/core"
+	"github.com/ELY-Open-Source/MujicaUI/internal/snaptest"
 )
 
 func sessionSample(now time.Time) []Session {
@@ -21,15 +22,17 @@ func sessionSample(now time.Time) []Session {
 func TestSessionListRevokeOneAndOthers(t *testing.T) {
 	var revoked []string
 	others := 0
-	disabled := false
-	tt := accountTester(600, 500, func(c *ui.Context) {
-		r := SessionList(c, sessionSample(c.Now()), SessionListOptions{Disabled: disabled})
-		if id, ok := r.Revoked(); ok {
-			revoked = append(revoked, id)
+	disabled := ui.NewSignal(false)
+	var sessions []Session
+	// The clock starts after the sample dates, so that they show as past.
+	opts := ui.TesterOptions{ReduceMotion: true, Now: time.Date(2026, 10, 2, 0, 0, 0, 0, time.Local)}
+	tt := snaptest.Open(t, 600, 500, core.Settings{}, opts, func() {
+		if sessions == nil {
+			sessions = sessionSample(ui.Current().Now())
 		}
-		if r.OthersRevoked() {
-			others++
-		}
+		padded(func() {
+			SessionList(sessions, func(id string) { revoked = append(revoked, id) }, func() { others++ }).Disabled(disabled.Get)
+		})
 	})
 	for _, want := range []string{"This device", "Tokyo · Active now", "Osaka · 2026-10-01 09:30", "Last active unknown"} {
 		if !tt.HasText(want) {
@@ -56,7 +59,7 @@ func TestSessionListRevokeOneAndOthers(t *testing.T) {
 	if len(revoked) != 1 || revoked[0] != "s2" || others != 1 {
 		t.Fatalf("revoked %v others %d", revoked, others)
 	}
-	disabled = true
+	disabled.Set(true)
 	tt.Frame()
 	_ = tt.Click("Sign out of Windows · Edge")
 	if len(revoked) != 1 {
@@ -65,8 +68,11 @@ func TestSessionListRevokeOneAndOthers(t *testing.T) {
 }
 
 func TestSessionListSnapshot(t *testing.T) {
-	snapshot(t, "session_list", 560, 300, func(c *ui.Context) {
-		ui.Column(c).Padding(16).Children(func() { SessionList(c, sessionSample(c.Now()), SessionListOptions{}) })
+	snapshot(t, "session_list", 560, 300, func() {
+		// The snapshot clock starts in 1970: only a date before it shows as a date.
+		items := sessionSample(ui.Current().Now())
+		items[1].LastActive = time.Date(1969, 10, 1, 9, 30, 0, 0, time.Local)
+		padded(func() { SessionList(items, func(string) {}, func() {}) })
 	})
 }
 
@@ -75,7 +81,7 @@ func TestSessionListLargeDataBuildsVisibleRows(t *testing.T) {
 	for i := range items {
 		items[i] = Session{ID: fmt.Sprint(i), Device: fmt.Sprintf("Device %d", i), Current: i == 0}
 	}
-	tt := accountTester(600, 500, func(c *ui.Context) { SessionList(c, items, SessionListOptions{}) })
+	tt := accountTester(t, 600, 500, func() { SessionList(items, func(string) {}, func() {}) })
 	if n := len(tt.Texts()); n > 100 {
 		t.Fatalf("built %d text elements for a bounded viewport", n)
 	}

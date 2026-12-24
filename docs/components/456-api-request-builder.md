@@ -7,18 +7,13 @@
 ## 最小示例
 
 ```go
-request := devtools.ApiRequest{Method: "POST", URL: "https://example.com/api", Headers: []devtools.KeyValue{{Key: "Accept", Value: "application/json", Enabled: true}}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := devtools.ApiRequestBuilder(c, &request, devtools.ApiRequestBuilderOptions{})
-	if r.Send {
-		fmt.Println("send", request.Method)
-	}
-	if r.Changed {
-		fmt.Println("request changed")
-	}
+view := func() {
+	request := ui.NewSignalFunc(devtools.ApiRequest{Method: "POST", URL: "https://example.com/api", Headers: []devtools.KeyValue{{ID: "accept", Key: "Accept", Value: "application/json", Enabled: true}}}, nil)
+	devtools.ApiRequestBuilder(request, devtools.ApiRequestBuilderOptions{
+		OnSend: func() { fmt.Println("send", request.Peek().Method) },
+	}).OnChange(func() { fmt.Println("request changed") })
 }
-ui.Render(view, 720, 480, 1)
+ui.Render(func() { core.Use(nil, view) }, 720, 480, 1)
 ```
 
 ## 参数

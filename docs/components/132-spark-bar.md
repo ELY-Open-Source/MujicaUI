@@ -8,11 +8,10 @@
 
 ```go
 values := []float64{3, -2, 4, 1, -3}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	chart.SparkBar(c, values, chart.SparkBarOptions{Frame: chart.ChartFrame{Label: "Alms"}, BarWidth: 10})
+view := func() {
+	chart.SparkBar(values, chart.SparkBarOptions{Frame: chart.ChartFrame{Label: "Alms"}, BarWidth: 10})
 }
-ui.Render(view, 400, 100, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 100, 1)
 ```
 
 ## 参数

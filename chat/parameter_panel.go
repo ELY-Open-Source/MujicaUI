@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package chat
 
 import (
@@ -8,6 +6,7 @@ import (
 	"math"
 	"strconv"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -20,79 +19,91 @@ import (
 type ModelParam struct {
 	// Label and Value are required.
 	Label string
-	Value *float64
+	Value *ui.Signal[float64]
 	// Min, Max and Step define the grid; Default selects reset.
 	Min, Max, Step, Default float64
 }
 
 // ParameterPanel displays bounded generation sliders and reset actions.
-func ParameterPanel(c *ui.Context, params []ModelParam) core.ChoiceResult {
-	for _, p := range params {
+func ParameterPanel(params []ModelParam) ui.Element {
+	params = append([]ModelParam(nil), params...)
+	specs := make([]input.NumberInputSpec, len(params))
+	for i, p := range params {
 		if p.Label == "" || p.Value == nil || !(p.Min < p.Max) || !(p.Step > 0) || !(p.Default >= p.Min && p.Default <= p.Max) {
 			panic("mujica: ModelParam needs Label, Value, Min < Max, Step > 0 and Default in range")
 		}
-		for _, v := range []float64{p.Min, p.Max, p.Step, p.Default, *p.Value} {
-			if math.IsNaN(v) || math.IsInf(v, 0) {
-				panic("mujica: ModelParam values must be finite")
-			}
+		for _, v := range []float64{p.Min, p.Max, p.Step, p.Default} {
+			parameterFinite(v)
 		}
-		if *p.Value < p.Min || *p.Value > p.Max {
-			panic("mujica: ModelParam value must be in range")
-		}
-		spec := input.NumberInputResolve(input.NumberInputOptions{Min: p.Min, Max: p.Max, Step: p.Step, Precision: input.SliderDecimals(p.Min, p.Step)})
-		if spec.StepBy(p.Default, 0) != p.Default {
+		specs[i] = input.NumberInputResolve(input.NumberInputOptions{Min: p.Min, Max: p.Max, Step: p.Step, Precision: input.SliderDecimals(p.Min, p.Step)})
+		if specs[i].StepBy(p.Default, 0) != p.Default {
 			panic("mujica: ModelParam default must lie on the step grid")
 		}
-		if spec.StepBy(*p.Value, 0) != *p.Value {
-			panic("mujica: ModelParam value must lie on the step grid")
-		}
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	small := core.FontSize(c, theme.CaptionSize)
-	var r core.ChoiceResult
-	r.Element = ui.Column(c).Gap(u * 4).MinWidth(240).Role(ui.RoleGroup).Label(core.Msg(c, "parameter_panel.label"))
-	disabled := r.Element.IsDisabled()
-	set := func(p ModelParam, v float64) {
-		if *p.Value != v && !disabled {
-			*p.Value, r = v, core.NewChoiceResult(r.Element, true)
-			slog.Debug("mujica: parameter_panel set", "param", p.Label, "value", v)
-		}
-	}
-	r.Element.Children(func() {
-		for _, p := range params {
-			format := func(v float64) string {
-				return strconv.FormatFloat(v, 'f', input.SliderDecimals(p.Min, p.Step, p.Default), 64)
+	u := core.Density().Unit()
+	root := ui.Column().Style(s.Gap(u*4), s.MinWidth(240)).Role(ui.RoleGroup).Label(core.Msg("parameter_panel.label"))
+	// The values follow, so they are checked before any slider reads one.
+	for i, p := range params {
+		ui.Effect(func() {
+			v := p.Value.Get()
+			parameterFinite(v)
+			if v < p.Min || v > p.Max {
+				panic("mujica: ModelParam value must be in range")
 			}
-			ui.Column(c.Key(p.Label)).Gap(u).Children(func() {
-				ui.Row(c).Gap(u * 2).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, p.Label).FontWeight(600).Grow(1).SingleLine()
-					ui.Text(c, format(*p.Value)).FontFeatures("tnum").TextColor(k.AccentText).SingleLine()
-					ui.Row(c).Disabled(*p.Value == p.Default).Children(func() {
-						if core.IconAction(c, icons.Must("rotate-ccw"), fmt.Sprintf(core.Msg(c, "parameter_panel.reset"), p.Label)).
-							Tooltip(fmt.Sprintf(core.Msg(c, "parameter_panel.default"), format(p.Default))).Clicked() {
-							set(p, p.Default)
-						}
-					})
-				})
-				v := *p.Value
-				if input.Slider(c, &v, input.SliderOptions{Min: p.Min, Max: p.Max, Step: p.Step, Label: p.Label, Disabled: disabled}).Changed() {
-					set(p, v)
-				}
-				ui.Row(c).Children(func() {
-					ui.Text(c, format(p.Min)).FontSize(small).TextColor(k.TextMuted).Grow(1)
-					ui.Text(c, fmt.Sprintf(core.Msg(c, "parameter_panel.default"), format(p.Default))).FontSize(small).TextColor(k.TextMuted)
-					ui.Text(c, format(p.Max)).FontSize(small).TextColor(k.TextMuted).Grow(1).TextAlign(ui.End)
-				})
-			})
+			if specs[i].StepBy(v, 0) != v {
+				panic("mujica: ModelParam value must lie on the step grid")
+			}
+		})
+	}
+	set := func(p ModelParam, v float64) {
+		if p.Value.Peek() != v {
+			p.Value.Set(v)
+			slog.Debug("mujica: parameter_panel set", "param", p.Label, "value", v)
+			root.SetChanged()
 		}
-		ui.Row(c).Justify(ui.End).Children(func() {
-			if input.Button(c, core.Msg(c, "parameter_panel.reset_all"), input.ButtonOptions{Variant: input.Ghost, Icon: icons.Must("rotate-ccw")}).Clicked() {
+	}
+	return root.Children(func() {
+		for _, p := range params {
+			parameterRow(root, p, set)
+		}
+		ui.Row().Style(s.Justify(s.End)).Children(func() {
+			input.Button(core.Msg("parameter_panel.reset_all"), func() {
 				for _, p := range params {
 					set(p, p.Default)
 				}
-			}
+			}, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Ghost }, Icon: func() *ui.SVG { return icons.Must("rotate-ccw") }})
 		})
 	})
-	return r
+}
+
+func parameterFinite(v float64) {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		panic("mujica: ModelParam values must be finite")
+	}
+}
+
+// parameterRow is a parameter's name, value, reset, slider and bounds.
+func parameterRow(root ui.Element, p ModelParam, set func(ModelParam, float64)) {
+	k := core.Tokens()
+	u := core.Density().Unit()
+	small := core.FontSize(theme.CaptionSize)
+	format := func(v float64) string {
+		return strconv.FormatFloat(v, 'f', input.SliderDecimals(p.Min, p.Step, p.Default), 64)
+	}
+	def := fmt.Sprintf(core.Msg("parameter_panel.default"), format(p.Default))
+	ui.Column().Style(s.Gap(u)).Children(func() {
+		ui.Row().Style(s.Gap(u*2), s.Align(s.Center)).Children(func() {
+			ui.Text(p.Label).Style(s.FontWeight(600), s.Grow(1), s.SingleLine(true))
+			ui.Text(func() string { return format(p.Value.Get()) }).Style(s.FontFeatures("tnum"), s.TextColor(k.AccentText), s.SingleLine(true))
+			ui.Row().Disabled(func() bool { return p.Value.Get() == p.Default }).Children(func() {
+				core.IconAction(icons.Must("rotate-ccw"), fmt.Sprintf(core.Msg("parameter_panel.reset"), p.Label), func() { set(p, p.Default) }).Tooltip(def)
+			})
+		})
+		input.Slider(p.Value, input.SliderOptions{Min: p.Min, Max: p.Max, Step: p.Step, Label: p.Label}).OnChange(func() { root.SetChanged() })
+		ui.Row().Children(func() {
+			ui.Text(format(p.Min)).Style(s.FontSize(small), s.TextColor(k.TextMuted), s.Grow(1))
+			ui.Text(def).Style(s.FontSize(small), s.TextColor(k.TextMuted))
+			ui.Text(format(p.Max)).Style(s.FontSize(small), s.TextColor(k.TextMuted), s.Grow(1), s.TextAlign(s.End))
+		})
+	})
 }

@@ -7,13 +7,12 @@
 ## 最小示例
 
 ```go
-color := ui.Hex("#7D2034")
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	input.ColorPalette(c, &color, []input.ColorSwatch{
-		{Color: ui.Hex("#7D2034"), Name: "Wine"},
-		{Color: ui.Hex("#AD9164"), Name: "Old gold"},
-		{Color: ui.Hex("#355E80"), Name: "Slate blue"},
+color := ui.NewSignal(s.Hex("#7D2034"))
+view := func() {
+	input.ColorPalette(color, []input.ColorSwatch{
+		{Color: s.Hex("#7D2034"), Name: "Wine"},
+		{Color: s.Hex("#AD9164"), Name: "Old gold"},
+		{Color: s.Hex("#355E80"), Name: "Slate blue"},
 	}, input.ColorPaletteOptions{Custom: true, Label: "Tag color"})
 }
 ```

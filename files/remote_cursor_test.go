@@ -1,15 +1,15 @@
-//go:build mujica_old
-
 package files
 
 import (
 	"image/color"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/input"
+	"github.com/ELY-Open-Source/MujicaUI/internal/snaptest"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
@@ -29,21 +29,18 @@ func remoteMono() RemoteCursorOptions {
 	}
 }
 
-func remoteTester(carets []RemoteCaret, button *int) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{Mode: core.Light})
-		ui.Box(c).Size(320, 120).Children(func() {
-			if input.Button(c, "Underneath", input.ButtonOptions{}).Size(320, 120).Clicked() {
-				*button++
-			}
-			RemoteCursor(c, carets, remoteMono())
+func remoteTester(t *testing.T, carets []RemoteCaret, button *int) *ui.Tester {
+	return snaptest.Open(t, 340, 140, core.Settings{Mode: core.Light}, ui.TesterOptions{}, func() {
+		ui.Box().Style(s.Size(320, 120)).Children(func() {
+			input.Button("Underneath", func() { *button++ }, input.ButtonOptions{}).Style(s.Size(320, 120))
+			RemoteCursor(carets, remoteMono())
 		})
-	}, 340, 140)
+	})
 }
 
 func TestRemoteCursorDrawCaretAndSelection(t *testing.T) {
 	carets := []RemoteCaret{{ID: "ada", Name: "Ada", Offset: 45, Anchor: 42}}
-	tt := remoteTester(carets, new(int))
+	tt := remoteTester(t, carets, new(int))
 	col := remoteColor(theme.Light(), "ada")
 	img := tt.Image()
 	// Offset 45 places the caret at x=40, y=20..40.
@@ -60,8 +57,8 @@ func TestRemoteCursorDrawCaretAndSelection(t *testing.T) {
 
 func TestRemoteCursorPassInput(t *testing.T) {
 	n := 0
-	tt := remoteTester([]RemoteCaret{{ID: "b", Name: "Blaise", Offset: 3, Anchor: 3}}, &n)
-	tt.ClickAt(30, 10)
+	tt := remoteTester(t, []RemoteCaret{{ID: "b", Name: "Blaise", Offset: 3, Anchor: 3}}, &n)
+	tt.ClickAt(ui.Point{X: 30, Y: 10})
 	if n != 1 {
 		t.Fatal("the overlay took the click")
 	}
@@ -73,19 +70,19 @@ func TestRemoteCursorInvalid(t *testing.T) {
 			t.Fatal("missing ID did not panic")
 		}
 	}()
-	remoteTester([]RemoteCaret{{Name: "x"}}, new(int))
+	ui.NewTester(func() { core.Use(nil, func() { RemoteCursor([]RemoteCaret{{Name: "x"}}, remoteMono()) }) }, 340, 140)
 }
 
 func TestRemoteCursorSnapshot(t *testing.T) {
-	snapshot(t, "remote_cursor", 360, 120, func(c *ui.Context) {
-		k := core.Tokens(c)
-		ui.Box(c).Margin(12).Size(320, 80).Background(k.Surface).Children(func() {
-			ui.Column(c).Children(func() {
+	snapshot(t, "remote_cursor", 360, 120, func() {
+		k := core.Tokens()
+		ui.Box().Style(s.Margin(12), s.Size(320, 80), s.Background(k.Surface)).Children(func() {
+			ui.Column().Children(func() {
 				for _, l := range []string{"The seal of the court is kept", "by the chancellor, who answers"} {
-					ui.Text(c, l).Font(theme.MonoFont).FontSize(core.FontSize(c, 13)).Height(20)
+					ui.Text(l).Style(s.Font(theme.MonoFont), s.FontSize(core.FontSize(13)), s.Height(20))
 				}
 			})
-			RemoteCursor(c, []RemoteCaret{{ID: "ada", Name: "Ada", Offset: 48, Anchor: 43}, {ID: "blaise", Name: "Blaise", Offset: 8, Anchor: 8}}, remoteMono())
+			RemoteCursor([]RemoteCaret{{ID: "ada", Name: "Ada", Offset: 48, Anchor: 43}, {ID: "blaise", Name: "Blaise", Offset: 8, Anchor: 8}}, remoteMono())
 		})
 	})
 }

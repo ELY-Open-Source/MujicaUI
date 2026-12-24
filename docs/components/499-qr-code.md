@@ -7,9 +7,9 @@
 ## 最小示例
 
 ```go
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	input.QRCode(c, "https://example.com/mujica", input.QRCodeOptions{Level: input.QRQuartile})
+level := func() input.QRLevel { return input.QRQuartile }
+view := func() {
+	input.QRCode("https://example.com/mujica", input.QRCodeOptions{Level: level})
 }
 ```
 

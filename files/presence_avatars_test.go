@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package files
 
 import (
@@ -7,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -19,30 +18,32 @@ func presenceSample() []Collaborator {
 
 type presenceProbe struct {
 	people    []Collaborator
-	following string
+	following *ui.Signal[string]
 	max       int
 	disabled  bool
 	events    []string
 }
 
-func (p *presenceProbe) view(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	ui.Column(c).Padding(12).Children(func() {
-		r := PresenceAvatars(c, p.people, PresenceAvatarsOptions{Max: p.max, Following: p.following, Disabled: p.disabled})
-		if r.Follow != "" {
-			p.following = r.Follow
-			p.events = append(p.events, "follow "+r.Follow)
-		}
-		if r.Unfollow {
-			p.following = ""
-			p.events = append(p.events, "unfollow")
-		}
+func (p *presenceProbe) view() {
+	if p.following == nil {
+		p.following = ui.NewSignal("")
+	}
+	ui.Column().Style(s.Padding(12)).Children(func() {
+		PresenceAvatars(p.people, PresenceAvatarsOptions{Max: p.max, Following: p.following.Get,
+			OnFollow: func(id string) {
+				p.following.Set(id)
+				p.events = append(p.events, "follow "+id)
+			},
+			OnUnfollow: func() {
+				p.following.Set("")
+				p.events = append(p.events, "unfollow")
+			}}).Disabled(p.disabled)
 	})
 }
 
 func TestPresenceAvatarsFollow(t *testing.T) {
 	p := &presenceProbe{people: presenceSample(), max: 3}
-	tt := ui.NewTester(p.view, 400, 300)
+	tt := show(t, 400, 300, p.view)
 	if !tt.HasText("+2") {
 		t.Fatalf("overflow missing: %q", tt.Texts())
 	}
@@ -66,17 +67,17 @@ func TestPresenceAvatarsFollow(t *testing.T) {
 
 func TestPresenceAvatarsKeyboardAndDisabled(t *testing.T) {
 	p := &presenceProbe{people: presenceSample()}
-	tt := ui.NewTester(p.view, 400, 300)
+	tt := show(t, 400, 300, p.view)
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyRight)
 	tt.Key(0, ui.KeyEnter)
-	if p.following != "b" {
-		t.Fatalf("keyboard followed %q", p.following)
+	if p.following.Peek() != "b" {
+		t.Fatalf("keyboard followed %q", p.following.Peek())
 	}
 	p = &presenceProbe{people: presenceSample(), disabled: true}
-	tt = ui.NewTester(p.view, 400, 300)
+	tt = show(t, 400, 300, p.view)
 	_ = tt.Click("Follow Ada Lovelace")
-	if p.following != "" {
+	if p.following.Peek() != "" {
 		t.Fatal("disabled avatars followed")
 	}
 }
@@ -87,20 +88,21 @@ func TestPresenceAvatarsInvalid(t *testing.T) {
 			t.Fatal("missing ID did not panic")
 		}
 	}()
-	ui.NewTester((&presenceProbe{people: []Collaborator{{Name: "x"}}}).view, 400, 300)
+	ui.NewTester(func() { core.Use(nil, (&presenceProbe{people: []Collaborator{{Name: "x"}}}).view) }, 400, 300)
 }
 
 func TestPresenceAvatarsSnapshot(t *testing.T) {
-	snapshot(t, "presence_avatars", 300, 70, func(c *ui.Context) {
-		ui.Column(c).Padding(12).Children(func() { PresenceAvatars(c, presenceSample(), PresenceAvatarsOptions{Following: "c"}) })
+	snapshot(t, "presence_avatars", 300, 70, func() {
+		ui.Column().Style(s.Padding(12)).Children(func() {
+			PresenceAvatars(presenceSample(), PresenceAvatarsOptions{Following: func() string { return "c" }})
+		})
 	})
 }
 
 func TestPresenceAvatarsSmallHitArea(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		PresenceAvatars(c, presenceSample(), PresenceAvatarsOptions{Size: 12, Max: 1})
-	}, 300, 200)
+	tt := ui.NewTester(used(func() {
+		PresenceAvatars(presenceSample(), PresenceAvatarsOptions{Size: 12, Max: 1})
+	}), 300, 200)
 	for _, name := range []string{"Follow Ada Lovelace", "4 more people"} {
 		r, ok := tt.Find(name)
 		if !ok || r.W < 28 || r.H < 28 {
@@ -114,10 +116,9 @@ func TestPresenceAvatarsLargeOverflow(t *testing.T) {
 	for i := range people {
 		people[i] = Collaborator{ID: fmt.Sprint(i), Name: fmt.Sprintf("Member %d", i)}
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		PresenceAvatars(c, people, PresenceAvatarsOptions{Max: 1})
-	}, 400, 300)
+	tt := ui.NewTester(used(func() {
+		PresenceAvatars(people, PresenceAvatarsOptions{Max: 1})
+	}), 400, 300)
 	if err := tt.Click("99999 more people"); err != nil {
 		t.Fatal(err)
 	}

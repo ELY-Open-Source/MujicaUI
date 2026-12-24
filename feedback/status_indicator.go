@@ -1,10 +1,9 @@
-//go:build mujica_old
-
 package feedback
 
 import (
 	"fmt"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -41,41 +40,51 @@ func (s Status) String() string {
 
 // StatusIndicatorOptions configure a StatusIndicator.
 type StatusIndicatorOptions struct {
-	// Label replaces the status's built-in word, as "Database online".
-	Label string
+	// Label follows and replaces the status's built-in word, as "Database online".
+	Label func() string
 }
 
 // StatusIndicator shows a status by its own shape and a word, never by color alone.
-func StatusIndicator(c *ui.Context, status Status, opts StatusIndicatorOptions) ui.Element {
-	key := "status_indicator." + status.String() // panics on an unknown Status
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	label := opts.Label
-	if label == "" {
-		label = core.Msg(c, key)
+func StatusIndicator(status func() Status, opts StatusIndicatorOptions) ui.Element {
+	if status == nil {
+		panic("mujica: StatusIndicator requires non-nil status")
 	}
-	var tone ui.Color
-	var icon *ui.SVG
-	switch status {
-	case StatusSuccess:
-		tone, icon = k.Success, icons.Must("circle-check")
-	case StatusWarning:
-		tone, icon = k.Warning, icons.Must("triangle-alert")
-	case StatusError:
-		tone, icon = k.Danger, icons.Must("circle-x")
-	case StatusOffline:
-		tone, icon = k.TextMuted, icons.Must("wifi-off")
-	case StatusBusy:
-		tone = k.Info
+	now := ui.NewMemo(status)
+	words := map[Status]string{}
+	for st := StatusSuccess; st <= StatusBusy; st++ {
+		words[st] = core.Msg("status_indicator." + st.String())
 	}
-	row := ui.Row(c).AlignItems(ui.Center).Gap(u * 1.5).Role(ui.RoleStatus).Label(label)
-	row.Children(func() {
-		if status == StatusBusy {
-			core.Spinner(c, core.SpinnerOptions{Size: 16, Color: tone, Label: label})
-		} else {
-			ui.Icon(c, icon).Size(16, 16).TextColor(tone)
+	given := option(opts.Label)
+	label := func() string {
+		st := now.Get()
+		_ = st.String() // panics on an unknown Status
+		if l := given(); l != "" {
+			return l
 		}
-		ui.Text(c, label).TextColor(k.Text).FontSize(core.FontSize(c, theme.BodySize)).SingleLine()
+		return words[st]
+	}
+	k := core.Tokens()
+	u := core.Density().Unit()
+	row := ui.Row().Style(s.Align(s.Center), s.Gap(u*1.5)).Role(ui.RoleStatus).Label(label)
+	return row.Children(func() {
+		ui.DynamicOn(now.Get, func(st Status) {
+			var tone s.Color
+			var icon *ui.SVG
+			switch st {
+			case StatusSuccess:
+				tone, icon = k.Success, icons.Must("circle-check")
+			case StatusWarning:
+				tone, icon = k.Warning, icons.Must("triangle-alert")
+			case StatusError:
+				tone, icon = k.Danger, icons.Must("circle-x")
+			case StatusOffline:
+				tone, icon = k.TextMuted, icons.Must("wifi-off")
+			case StatusBusy:
+				core.Spinner(core.SpinnerOptions{Size: 16, Color: k.Info, Label: label})
+				return
+			}
+			ui.Icon(icon).Style(s.Size(16, 16), s.TextColor(tone))
+		})
+		ui.Text(label).Style(s.TextColor(k.Text), s.FontSize(core.FontSize(theme.BodySize)), s.SingleLine(true))
 	})
-	return row
 }

@@ -7,9 +7,10 @@
 ## 最小示例
 
 ```go
-r := input.TextInput(c, &name, input.TextInputOptions{Label: "Name", Placeholder: "Your name", Clearable: true})
-if r.Submitted() {
-	fmt.Println("hello", name)
+name := ui.NewSignal("")
+view := func() {
+	input.TextInput(name, input.TextInputOptions{Label: "Name", Placeholder: "Your name", Clearable: true,
+		OnSubmit: func() { fmt.Println("hello", name.Peek()) }})
 }
 ```
 

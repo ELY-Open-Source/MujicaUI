@@ -8,12 +8,11 @@
 
 ```go
 times := []time.Time{time.Date(2026, 10, 5, 9, 0, 0, 0, time.UTC), time.Date(2026, 10, 5, 9, 0, 5, 0, time.UTC)}
-metrics := []devtools.MonitorMetric{{Name: "CPU", Unit: "%", Samples: []float64{42, 51}}, {Name: "Memory", Unit: "GB", Samples: []float64{3.2, 3.4}}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if devtools.SystemMonitor(c, times, metrics, devtools.SystemMonitorOptions{}).Changed() {
-		fmt.Println("retry")
-	}
+metrics := []devtools.MonitorMetric{{ID: "cpu", Name: "CPU", Unit: "%", Samples: []float64{42, 51}}, {ID: "memory", Name: "Memory", Unit: "GB", Samples: []float64{3.2, 3.4}}}
+view := func() {
+	core.Use(nil, func() {
+		devtools.SystemMonitor(times, metrics, devtools.SystemMonitorOptions{OnRetry: func() { fmt.Println("retry") }})
+	})
 }
 ui.Render(view, 720, 480, 1)
 ```

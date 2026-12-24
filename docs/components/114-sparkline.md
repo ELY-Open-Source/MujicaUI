@@ -8,11 +8,10 @@
 
 ```go
 values := []float64{3, 5, 4, 7, 6, 9}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	chart.Sparkline(c, values, chart.SparklineOptions{Frame: chart.ChartFrame{Label: "Bells"}, Kind: chart.SparklineArea})
+view := func() {
+	chart.Sparkline(values, chart.SparklineOptions{Frame: chart.ChartFrame{Label: "Bells"}, Kind: func() chart.SparklineKind { return chart.SparklineArea }})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

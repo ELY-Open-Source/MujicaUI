@@ -7,13 +7,13 @@
 ## 最小示例
 
 ```go
-var recent []string
-tone := 0
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if r := messaging.EmojiPicker(c, messaging.EmojiPickerOptions{Recent: &recent, Tone: &tone}); r.Picked != "" {
-		_ = r.Picked // insert it
-	}
+recent := ui.NewSignalFunc([]string(nil), func(_, _ []string) bool { return false })
+tone := ui.NewSignal(0)
+view := func() {
+	core.Use(nil, func() {
+		messaging.EmojiPicker(func(emoji string) {}, // insert it
+			messaging.EmojiPickerOptions{Recent: recent, Tone: tone})
+	})
 }
 ui.Render(view, 400, 300, 1)
 ```

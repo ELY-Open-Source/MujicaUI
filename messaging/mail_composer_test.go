@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package messaging
 
 import (
@@ -7,50 +5,45 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/input"
 )
 
+func draftSignal(d MailDraft) *ui.Signal[MailDraft] { return ui.NewSignalFunc(d, composerSame) }
+
 func TestMailComposerDisabledDefersSave(t *testing.T) {
-	draft := MailDraft{To: []string{"a@example.com"}}
-	disabled, saves := false, 0
-	var state *composerState
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Disabled(disabled).Children(func() {
-			r := MailComposer(c, &draft, MailComposerOptions{OnSaveDraft: func(MailDraft) { saves++ }})
-			state = *ui.Local(r.Element, composerKey{}, func() *composerState { panic("missing state") })
+	draft := draftSignal(MailDraft{To: []string{"a@example.com"}})
+	disabled, saves := ui.NewSignal(false), 0
+	tt := mediaOpen(t, 600, 600, func() {
+		ui.Column().Disabled(disabled).Children(func() {
+			MailComposer(draft, MailComposerOptions{OnSaveDraft: func(MailDraft) { saves++ }})
 		})
-	}, 600, 600)
+	})
 	if err := tt.Click("Subject"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Type("Draft")
-	disabled = true
-	state.edited = time.Now().Add(-10 * time.Second)
-	tt.Frame()
+	disabled.Set(true)
+	tt.Advance(10 * time.Second)
 	if saves != 0 {
 		t.Fatalf("disabled save callbacks: %d", saves)
 	}
-	disabled = false
-	tt.Frame()
+	disabled.Set(false)
+	tt.Advance(3 * time.Second)
 	if saves != 1 {
 		t.Fatalf("resumed save callbacks: %d", saves)
 	}
 }
 
 func TestMailComposerManualSaveAndFocus(t *testing.T) {
-	draft := MailDraft{To: []string{"a@example.com"}}
+	draft := draftSignal(MailDraft{To: []string{"a@example.com"}})
 	saves, sent := 0, 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if MailComposer(c, &draft, MailComposerOptions{OnSaveDraft: func(MailDraft) { saves++ }}).Sent {
-			sent++
-		}
-		input.TextInput(c, new(string), input.TextInputOptions{Label: "Other"})
-	}, 600, 700)
+	tt := mediaOpen(t, 600, 700, func() {
+		MailComposer(draft, MailComposerOptions{OnSaveDraft: func(MailDraft) { saves++ }, OnSend: func() { sent++ }})
+		input.TextInput(ui.NewSignal(""), input.TextInputOptions{Label: "Other"})
+	})
 	if err := tt.Click("Subject"); err != nil {
 		t.Fatal(err)
 	}
@@ -58,33 +51,35 @@ func TestMailComposerManualSaveAndFocus(t *testing.T) {
 	if saves != 1 {
 		t.Fatalf("manual save callbacks: %d", saves)
 	}
+	tt.Key(ui.Cmd, ui.KeyEnter)
+	if sent != 1 {
+		t.Fatalf("Cmd+Enter in Subject sent %d", sent)
+	}
 	if err := tt.Click("Other"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Key(ui.Cmd, ui.KeyEnter)
-	if sent != 0 {
+	if sent != 1 {
 		t.Fatalf("composer submitted from another field: %d", sent)
 	}
 }
 
 func TestMailComposerAutosaveAndSend(t *testing.T) {
-	d := MailDraft{To: []string{"uika@example.com"}}
+	d := draftSignal(MailDraft{To: []string{"uika@example.com"}})
 	var saves []MailDraft
-	sent := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Padding(20).Width(560).Children(func() {
-			if MailComposer(c, &d, MailComposerOptions{OnSaveDraft: func(m MailDraft) { saves = append(saves, m) }}).Sent {
-				sent++
-			}
+	sent, changes := 0, 0
+	tt := mediaOpen(t, 700, 700, func() {
+		ui.Column().Style(s.Padding(20), s.Width(560)).Children(func() {
+			MailComposer(d, MailComposerOptions{OnSaveDraft: func(m MailDraft) { saves = append(saves, m) }, OnSend: func() { sent++ }}).
+				OnChange(func() { changes++ })
 		})
-	}, 700, 700)
+	})
 	if err := tt.Click("Subject"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Type("Second act")
-	if len(saves) != 0 || !tt.HasText("Unsaved changes") {
-		t.Fatal("saved before the draft rested")
+	if len(saves) != 0 || !tt.HasText("Unsaved changes") || changes == 0 {
+		t.Fatalf("saved %d before the draft rested, changes %d", len(saves), changes)
 	}
 	tt.Key(ui.Cmd, ui.KeyS)
 	if len(saves) != 1 || saves[0].Subject != "Second act" {
@@ -98,57 +93,56 @@ func TestMailComposerAutosaveAndSend(t *testing.T) {
 	}
 	tt.Type("The score is attached.")
 	tt.Key(ui.Cmd, ui.KeyEnter)
-	if sent != 1 || d.Body != "The score is attached." {
-		t.Fatalf("sent %d body %q", sent, d.Body)
+	if sent != 1 || d.Peek().Body != "The score is attached." {
+		t.Fatalf("sent %d body %q", sent, d.Peek().Body)
+	}
+	tt.Advance(3 * time.Second)
+	if len(saves) != 2 || saves[1].Body != "The score is attached." {
+		t.Fatalf("autosave %+v", saves)
 	}
 }
 
 func TestMailComposerNeedsRecipientsAndDisabled(t *testing.T) {
-	d := MailDraft{Subject: "x"}
+	d := draftSignal(MailDraft{Subject: "x"})
 	sent := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if MailComposer(c, &d, MailComposerOptions{OnSaveDraft: func(MailDraft) {}}).Sent {
-			sent++
-		}
-	}, 700, 700)
+	tt := mediaOpen(t, 700, 700, func() {
+		MailComposer(d, MailComposerOptions{OnSaveDraft: func(MailDraft) {}, OnSend: func() { sent++ }})
+	})
 	_ = tt.Click("Send")
 	tt.Key(ui.Cmd, ui.KeyEnter)
 	if sent != 0 {
 		t.Fatal("sent without recipients")
 	}
-	mediaPanics(t, "no save callback", func(c *ui.Context) { MailComposer(c, &d, MailComposerOptions{}) })
+	mediaPanics(t, "mujica: MailComposer needs OnSaveDraft", func() { MailComposer(d, MailComposerOptions{}) })
 }
 
 func TestMailComposerSnapshot(t *testing.T) {
-	d := MailDraft{To: []string{"Uika Misumi <uika@example.com>"}, Subject: "The second act", Body: "The score is attached.",
-		Attachments: []MailAttachment{{Name: "score.pdf", Size: 2048}}}
-	snapshot(t, "mail_composer", 600, 460, func(c *ui.Context) {
-		ui.Column(c).Padding(20).Width(560).Children(func() {
-			MailComposer(c, &d, MailComposerOptions{OnSaveDraft: func(MailDraft) {}, OnAttach: func() {}})
+	d := draftSignal(MailDraft{To: []string{"Uika Misumi <uika@example.com>"}, Subject: "The second act", Body: "The score is attached.",
+		Attachments: []MailAttachment{{Name: "score.pdf", Size: 2048}}})
+	snapshot(t, "mail_composer", 600, 460, func() {
+		ui.Column().Style(s.Padding(20), s.Width(560)).Children(func() {
+			MailComposer(d, MailComposerOptions{OnSaveDraft: func(MailDraft) {}, OnAttach: func() {}})
 		})
 	})
 }
 
 func TestMailComposerAttachmentsAndAddressFields(t *testing.T) {
-	d := MailDraft{To: []string{"uika@example.com"}}
+	d := draftSignal(MailDraft{To: []string{"uika@example.com"}})
 	attachments, discards := 0, 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		r := MailComposer(c, &d, MailComposerOptions{OnSaveDraft: func(MailDraft) {}, OnAttach: func() {
-			d.Attachments = append(d.Attachments, MailAttachment{Name: "score.pdf", Size: 2048})
+	tt := mediaOpen(t, 700, 700, func() {
+		MailComposer(d, MailComposerOptions{OnSaveDraft: func(MailDraft) {}, OnDiscard: func() { discards++ }, OnAttach: func() {
+			next := composerCopy(d.Peek())
+			next.Attachments = append(next.Attachments, MailAttachment{Name: "score.pdf", Size: 2048})
+			d.Set(next)
 			attachments++
 		}})
-		if r.Discarded {
-			discards++
-		}
-	}, 700, 700)
+	})
 	for _, label := range []string{"Cc", "Bcc", "Attach"} {
 		if err := tt.Click(label); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if attachments != 1 || len(d.Attachments) != 1 {
+	if attachments != 1 || len(d.Peek().Attachments) != 1 {
 		t.Fatal("attachment callback did not update draft")
 	}
 	if err := tt.Click("Cc"); err != nil {
@@ -161,13 +155,13 @@ func TestMailComposerAttachmentsAndAddressFields(t *testing.T) {
 	}
 	tt.Type("bcc@example.com")
 	tt.Key(0, ui.KeyEnter)
-	if !slices.Equal(d.Cc, []string{"cc@example.com"}) || !slices.Equal(d.Bcc, []string{"bcc@example.com"}) {
-		t.Fatal("address fields did not commit")
+	if got := d.Peek(); !slices.Equal(got.Cc, []string{"cc@example.com"}) || !slices.Equal(got.Bcc, []string{"bcc@example.com"}) {
+		t.Fatalf("address fields did not commit: %+v", got)
 	}
 	if err := tt.Click("Remove score.pdf"); err != nil {
 		t.Fatal(err)
 	}
-	if len(d.Attachments) != 0 {
+	if len(d.Peek().Attachments) != 0 {
 		t.Fatal("attachment removal failed")
 	}
 	if err := tt.Click("Discard"); err != nil {
@@ -179,12 +173,9 @@ func TestMailComposerAttachmentsAndAddressFields(t *testing.T) {
 }
 
 func TestMailComposerLoadedAddressFields(t *testing.T) {
-	d := MailDraft{}
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		MailComposer(c, &d, MailComposerOptions{OnSaveDraft: func(MailDraft) {}})
-	}, 700, 700)
-	d = MailDraft{Cc: []string{"cc@example.com"}, Bcc: []string{"bcc@example.com"}}
+	d := draftSignal(MailDraft{})
+	tt := mediaOpen(t, 700, 700, func() { MailComposer(d, MailComposerOptions{OnSaveDraft: func(MailDraft) {}}) })
+	d.Set(MailDraft{Cc: []string{"cc@example.com"}, Bcc: []string{"bcc@example.com"}})
 	tt.Frame()
 	if !tt.HasText("cc@example.com") || !tt.HasText("bcc@example.com") {
 		t.Fatal("loaded recipients remain hidden")

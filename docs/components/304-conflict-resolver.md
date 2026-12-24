@@ -9,11 +9,12 @@
 ```go
 var state git.ConflictResolverState
 text := "a\n<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> feature\nb"
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if git.ConflictResolver(c, &state, text, git.ConflictResolverOptions{}).Changed() {
-		_ = state.Result() // save the file once every block is resolved
-	}
+view := func() {
+	core.Use(nil, func() {
+		git.ConflictResolver(&state, text).OnChange(func() {
+			_ = state.Result() // save the file once every block is resolved
+		})
+	})
 }
 ui.Render(view, 400, 300, 1)
 ```

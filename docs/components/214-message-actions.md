@@ -7,9 +7,12 @@
 ## 最小示例
 
 ```go
-if a, ok := chat.MessageActions(c, chat.MessageAssistant, chat.MessageActionsOptions{Feedback: &rating}).Action(); ok {
-	fmt.Println("action", a)
+rating := ui.NewSignal(chat.FeedbackNone)
+view := func() {
+	chat.MessageActions(chat.MessageAssistant, func(a chat.MessageAction) { fmt.Println("action", a) },
+		chat.MessageActionsOptions{Feedback: rating})
 }
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 签名：`func MessageActions(c *ui.Context, role MessageRole, opts MessageActionsOptions) MessageActionsResult`

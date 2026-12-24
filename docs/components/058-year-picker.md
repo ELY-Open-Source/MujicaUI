@@ -7,15 +7,11 @@
 ## 最小示例
 
 ```go
-year := 2026
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
+year := ui.NewSignal(2026)
+view := func() {
 	opts := datetime.YearPickerOptions{Label: "Vintage", Min: 1990, Max: 2030}
-	if datetime.YearPicker(c, &year, opts).Changed() {
-		fmt.Println("year", year)
-	}
+	datetime.YearPicker(year, opts).OnChange(func() { fmt.Println("year", year.Peek()) })
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

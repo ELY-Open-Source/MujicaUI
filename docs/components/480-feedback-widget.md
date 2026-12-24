@@ -10,14 +10,12 @@
 
 ```go
 var state account.FeedbackWidgetState
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if f, ok := account.FeedbackWidget(c, &state, account.FeedbackWidgetOptions{}).Submitted(); ok {
+render(func() {
+	account.FeedbackWidget(&state, func(f account.Feedback) {
 		fmt.Println("send", f.Kind)
 		state.EndSubmit("")
-	}
-}
-ui.Render(view, 400, 300, 1)
+	}, account.FeedbackWidgetOptions{})
+})
 ```
 
 ## 参数

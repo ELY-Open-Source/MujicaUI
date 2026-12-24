@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package main
 
 import (
@@ -9,12 +7,15 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+
+	"github.com/ELY-Open-Source/MujicaUI/data"
+	"github.com/ELY-Open-Source/MujicaUI/internal/snaptest"
 )
 
 // compositeTester opens the gallery on one composition at 1200×800.
 func compositeTester(id string) (*gallery, *ui.Tester) {
 	g := newGallery()
-	g.selected = id
+	g.selected.Set(id)
 	return g, ui.NewTester(g.view, 1200, 800)
 }
 
@@ -37,15 +38,15 @@ func TestCompositeSettingsSaveAndReset(t *testing.T) {
 	s := &g.cSettings
 	click(t, tt, "Appearance")
 	click(t, tt, "Reduce motion")
-	if !s.draft.reduce || s.saved.reduce {
-		t.Fatalf("draft reduce %v, saved reduce %v", s.draft.reduce, s.saved.reduce)
+	if !s.draft.reduce.Peek() || s.saved.Peek().reduce {
+		t.Fatalf("draft reduce %v, saved reduce %v", s.draft.reduce.Peek(), s.saved.Peek().reduce)
 	}
 	if !tt.HasText("Unsaved changes") {
 		t.Fatalf("no unsaved flag in %q", tt.Texts())
 	}
 	click(t, tt, "Save")
-	if s.saved != s.draft || !s.saved.reduce {
-		t.Fatalf("saved %+v, draft %+v", s.saved, s.draft)
+	if s.saved.Peek() != s.draft.values() || !s.saved.Peek().reduce {
+		t.Fatalf("saved %+v, draft %+v", s.saved.Peek(), s.draft.values())
 	}
 	if !tt.HasText("Settings saved") || !tt.HasText("All changes saved") {
 		t.Fatalf("no saved toast in %q", tt.Texts())
@@ -53,12 +54,13 @@ func TestCompositeSettingsSaveAndReset(t *testing.T) {
 	// The toast can lie over the footer's buttons.
 	click(t, tt, "Dismiss notification")
 	click(t, tt, "Reset")
-	if s.draft != settingsInitial || !s.saved.reduce {
-		t.Fatalf("reset draft %+v, saved %+v", s.draft, s.saved)
+	if s.draft.values() != settingsInitial || !s.saved.Peek().reduce {
+		t.Fatalf("reset draft %+v, saved %+v", s.draft.values(), s.saved.Peek())
 	}
 	if !tt.HasText("Unsaved changes") {
 		t.Fatal("reset away from the saved values is not flagged")
 	}
+	snaptest.Clean(t, tt)
 }
 
 func TestCompositeFilesFilterSelectDelete(t *testing.T) {
@@ -66,27 +68,29 @@ func TestCompositeFilesFilterSelectDelete(t *testing.T) {
 	s := &g.cFiles
 	click(t, tt, "Filter files")
 	tt.Type("rehearsal")
-	if s.query != "rehearsal" || s.table.Rows() != 1 {
-		t.Fatalf("query %q shows %d rows", s.query, s.table.Rows())
+	rows := len(data.DataTableRows(s.entries.Peek(), g.fileColumns(), s.sort.Peek(), s.query.Peek()))
+	if s.query.Peek() != "rehearsal" || rows != 1 || !tt.HasText("rehearsal-0412.wav") || tt.HasText("stage-plot.png") {
+		t.Fatalf("query %q shows %d rows, texts %q", s.query.Peek(), rows, tt.Texts())
 	}
 	click(t, tt, "Select row")
-	if s.table.Selection.Len() != 1 || !s.table.Selection.Has(2) {
-		t.Fatalf("selection %v", slices.Collect(s.table.Selection.All()))
+	if s.selection.PeekLen() != 1 || !s.selection.PeekHas(2) {
+		t.Fatalf("selection %v", s.selection.PeekKeys())
 	}
 	click(t, tt, "Delete")
-	if !s.deleting || !slices.Equal(s.doomed, []int{2}) {
-		t.Fatalf("deleting %v, doomed %v", s.deleting, s.doomed)
+	if !s.deleting.Peek() || !slices.Equal(s.doomed, []int{2}) {
+		t.Fatalf("deleting %v, doomed %v", s.deleting.Peek(), s.doomed)
 	}
 	click(t, tt, "Delete permanently")
-	if len(s.entries) != 7 || slices.ContainsFunc(s.entries, func(f fileEntry) bool { return f.ID == 2 }) {
-		t.Fatalf("entries after delete %+v", s.entries)
+	if len(s.entries.Peek()) != 7 || slices.ContainsFunc(s.entries.Peek(), func(f fileEntry) bool { return f.ID == 2 }) {
+		t.Fatalf("entries after delete %+v", s.entries.Peek())
 	}
-	if s.deleting || s.table.Selection.Len() != 0 {
-		t.Fatalf("deleting %v, selection %d", s.deleting, s.table.Selection.Len())
+	if s.deleting.Peek() || s.selection.PeekLen() != 0 {
+		t.Fatalf("deleting %v, selection %d", s.deleting.Peek(), s.selection.PeekLen())
 	}
 	if !tt.HasText("Nothing matches “rehearsal”.") {
 		t.Fatalf("no empty search state in %q", tt.Texts())
 	}
+	snaptest.Clean(t, tt)
 }
 
 func TestCompositeFormInvalidThenValid(t *testing.T) {
@@ -112,9 +116,9 @@ func TestCompositeFormInvalidThenValid(t *testing.T) {
 	tt.Type("guitar")
 	tt.Key(0, ui.KeyEnter)
 	click(t, tt, "I accept the covenant of the masquerade")
-	if s.name != "Mortis" || s.password != "hunter22secret" || s.debut.Format("2006-01-02") != "2026-12-24" ||
-		!slices.Equal(s.tags, []string{"guitar"}) || !s.terms {
-		t.Fatalf("values %q, password ok %v, %v %q %v", s.name, s.password == "hunter22secret", s.debut, s.tags, s.terms)
+	name, password, debut, tags := s.name.Peek(), s.password.Peek(), s.debut.Peek().Format("2006-01-02"), s.tags.Peek()
+	if name != "Mortis" || password != "hunter22secret" || debut != "2026-12-24" || !slices.Equal(tags, []string{"guitar"}) || !s.terms.Peek() {
+		t.Fatalf("values %q, password ok %v, %v %q %v", name, password == "hunter22secret", debut, tags, s.terms.Peek())
 	}
 	click(t, tt, "Submit entry")
 	await(tt, func() bool { return tt.HasText("Submitting…") }) // the name check finishes first
@@ -125,13 +129,13 @@ func TestCompositeFormInvalidThenValid(t *testing.T) {
 	if !ok {
 		t.Fatal("no Submit entry button")
 	}
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2) // the overlay blocks a second submit
-	await(tt, func() bool { return s.phase == formSucceeded })
-	if s.phase != formSucceeded || !tt.HasText("Entry received") {
-		t.Fatalf("phase %d, texts %q", s.phase, tt.Texts())
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}) // the overlay blocks a second submit
+	await(tt, func() bool { return s.phase.Peek() == formSucceeded })
+	if s.phase.Peek() != formSucceeded || !tt.HasText("Entry received") {
+		t.Fatalf("phase %d, texts %q", s.phase.Peek(), tt.Texts())
 	}
 	submits := 0
-	for i, e := range g.events {
+	for i, e := range g.events.Peek() {
 		if strings.Contains(e.text, "hunter22secret") {
 			t.Fatalf("password logged in event %d of page %s", i, e.page)
 		}
@@ -142,4 +146,5 @@ func TestCompositeFormInvalidThenValid(t *testing.T) {
 	if submits != 1 {
 		t.Fatalf("%d submits, want 1", submits)
 	}
+	snaptest.Clean(t, tt)
 }

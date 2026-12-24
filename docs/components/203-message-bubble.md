@@ -7,9 +7,11 @@
 ## 最小示例
 
 ```go
-chat.MessageBubble(c, chat.MessageAssistant, chat.MessageBubbleOptions{Name: "Herald"}, func() {
-	ui.Text(c, "The ball begins at nine.")
-})
+view := func() {
+	chat.MessageBubble(chat.MessageAssistant, chat.MessageBubbleOptions{Name: "Herald"}, func() {
+		ui.Text("The ball begins at nine.")
+	})
+}
 ```
 
 签名：`func MessageBubble(c *ui.Context, role MessageRole, opts MessageBubbleOptions, content func()) ui.Element`

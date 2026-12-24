@@ -7,14 +7,13 @@
 ## 最小示例
 
 ```go
-loading := true
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	feedback.Shimmer(c, loading, feedback.ShimmerOptions{Height: 48}, func() {
-		ui.Text(c, "Report ready")
+loading := ui.NewSignal(true)
+view := func() {
+	feedback.Shimmer(loading, feedback.ShimmerOptions{Height: 48}, func() {
+		ui.Text("Report ready")
 	})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 签名：`func Shimmer(c *ui.Context, loading bool, opts ShimmerOptions, content func()) ui.Element`

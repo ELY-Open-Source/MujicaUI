@@ -9,14 +9,12 @@
 ## 最小示例
 
 ```go
-var files []input.DroppedFile
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	input.FileDropZone(c, &files, input.FileDropZoneOptions{
+files := ui.NewSignalFunc[[]input.DroppedFile](nil, nil)
+view := func() {
+	input.FileDropZone(files, input.FileDropZoneOptions{
 		Extensions: []string{"png", "jpg"}, MaxFiles: 3, MaxSize: 5 << 20,
 	})
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

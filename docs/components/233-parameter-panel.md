@@ -7,13 +7,12 @@
 ## 最小示例
 
 ```go
-temperature := 1.0
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	params := []chat.ModelParam{{Label: "Temperature", Value: &temperature, Min: 0, Max: 2, Step: 0.1, Default: 1}}
-	chat.ParameterPanel(c, params)
+temperature := ui.NewSignal(1.0)
+params := []chat.ModelParam{{Label: "Temperature", Value: temperature, Min: 0, Max: 2, Step: 0.1, Default: 1}}
+view := func() {
+	chat.ParameterPanel(params)
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

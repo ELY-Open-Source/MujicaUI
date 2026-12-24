@@ -8,16 +8,11 @@
 
 ```go
 procs := []code.Process{{PID: 7, Name: "archivist", CPU: 42, Memory: 50 << 20}, {PID: 9, Name: "herald", CPU: 3, Memory: 8 << 20}}
-var state code.ProcessListState
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := code.ProcessList(c, procs, &state, code.ProcessListOptions{})
-	r.Element.Height(240)
-	if r.End != nil {
-		fmt.Println("kill", r.End.PID)
-	}
+sort := ui.NewSignal(ui.SortOrder{Column: "cpu", Descending: true})
+view := func() {
+	code.ProcessList(procs, sort, code.ProcessListOptions{OnEnd: func(p code.Process) { fmt.Println("kill", p.PID) }}).Style(s.Height(240))
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

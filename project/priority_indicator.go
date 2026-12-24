@@ -1,8 +1,7 @@
-//go:build mujica_old
-
 package project
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -19,35 +18,45 @@ var priorityKeys = [...]string{"priority_indicator.none", "priority_indicator.lo
 	"priority_indicator.high", "priority_indicator.urgent"}
 
 // PriorityName is a priority's localized name.
-func PriorityName(c *ui.Context, p Priority) string {
+func PriorityName(p Priority) string {
 	projectCheckPriority(p)
-	return core.Msg(c, priorityKeys[p])
+	return core.Msg(priorityKeys[p])
 }
 
 // PriorityIndicator displays urgency with shapes and localized text.
-func PriorityIndicator(c *ui.Context, p Priority, opts PriorityIndicatorOptions) ui.Element {
-	name := PriorityName(c, p)
-	k := core.Tokens(c)
-	d := core.Density(c)
-	col := k.TextMuted
-	switch p {
-	case PriorityUrgent:
-		col = k.Danger
-	case PriorityHigh:
-		col = k.Warning
+func PriorityIndicator(priority func() Priority, opts PriorityIndicatorOptions) ui.Element {
+	projectRequire("PriorityIndicator", "", "priority", priority)
+	name := func() string { return PriorityName(priority()) }
+	k := core.Tokens()
+	d := core.Density()
+	color := func() s.Color {
+		switch priority() {
+		case PriorityUrgent:
+			return k.Danger
+		case PriorityHigh:
+			return k.Warning
+		}
+		return k.TextMuted
 	}
-	row := ui.Row(c).Gap(d.Unit()).AlignItems(ui.Center).Shrink(0).Role(ui.RoleImage).Label(name)
-	row.Children(func() {
-		ui.Box(c).Size(14, 14).Shrink(0).Draw(func(pp *ui.Painter, r ui.Rect) { priorityGlyph(pp, r, p, col, k.Surface, k.Border) })
+	row := ui.Row().Style(s.Gap(d.Unit()), s.Align(s.Center), s.NoShrink(true)).Role(ui.RoleImage).Label(name)
+	return row.Children(func() {
+		box := ui.Box().Style(s.Size(14, 14), s.NoShrink(true))
+		box.Draw(func(p *ui.Painter, r ui.Rect) { priorityGlyph(p, r, priority(), color(), k.Surface, k.Border) })
+		shown := ui.NewMemo(priority)
+		ui.Effect(func() {
+			shown.Get()
+			box.Repaint()
+		})
 		if !opts.IconOnly {
-			ui.Text(c, name).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(col).SingleLine()
+			ui.Text(name).Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.SingleLine(true), s.TextColor(k.TextMuted),
+				s.When(func() bool { return priority() == PriorityUrgent }, s.TextColor(k.Danger)),
+				s.When(func() bool { return priority() == PriorityHigh }, s.TextColor(k.Warning)))
 		}
 	})
-	return row
 }
 
 // priorityGlyph draws level bars, urgency marks or empty dashes.
-func priorityGlyph(p *ui.Painter, r ui.Rect, pr Priority, col, bg, faint ui.Color) {
+func priorityGlyph(p *ui.Painter, r ui.Rect, pr Priority, col, bg, faint s.Color) {
 	switch pr {
 	case PriorityUrgent:
 		p.Fill(r, col, 2)

@@ -7,7 +7,10 @@
 ## 最小示例
 
 ```go
-chat.MessageHeader(c, chat.MessageHeaderOptions{Model: "herald-2", Time: time.Now(), Status: chat.MessageSent})
+view := func() {
+	chat.MessageHeader(chat.MessageHeaderOptions{Model: "herald-2", Time: time.Now(),
+		Status: func() chat.MessageStatus { return chat.MessageSent }})
+}
 ```
 
 签名：`func MessageHeader(c *ui.Context, opts MessageHeaderOptions) ui.Element`

@@ -1,85 +1,120 @@
-//go:build mujica_old
-
 package chat
 
 import (
 	"log/slog"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
-// MessageListState keeps a MessageList's place and what the user has seen.
+// MessageListState keeps what a MessageList's user has seen and reaches its list.
 type MessageListState struct {
-	list    ui.ListState
 	seen    int
 	started bool
+	unread  *ui.Signal[int]
+	scroll  func()
+	atEnd   func() bool
 }
 
 // ScrollToEnd shows the newest message and follows new ones again.
-func (s *MessageListState) ScrollToEnd() { s.list.ScrollToEnd() }
+func (st *MessageListState) ScrollToEnd() {
+	if st.scroll != nil {
+		st.scroll()
+	}
+}
 
 // AtEnd reports whether the newest message is in view.
-func (s *MessageListState) AtEnd() bool { return s.list.AtEnd() }
-
-// MessageListOptions configure a MessageList.
-type MessageListOptions struct {
-	// ID returns message i's stable identity; required.
-	ID func(i int) string
-	// Date returns message i's time; set, a separator heads each new day.
-	Date func(i int) time.Time
-	// Label returns message i's text for assistive technology and typing to find.
-	Label func(i int) string
-}
-
-// MessageListResult is a MessageList's element and its unread count.
-type MessageListResult struct {
-	Element ui.Element
-	unread  int
-}
+func (st *MessageListState) AtEnd() bool { return st.atEnd == nil || st.atEnd() }
 
 // Unread returns how many messages arrived since the user scrolled away from the end.
-func (r MessageListResult) Unread() int { return r.unread }
+func (st *MessageListState) Unread() int { return st.count().Get() }
 
-// MessageList shows n messages, building only those in view, and follows the end until the user scrolls up.
-func MessageList(c *ui.Context, s *MessageListState, n int, opts MessageListOptions, row func(i int)) MessageListResult {
-	if opts.ID == nil || row == nil {
+func (st *MessageListState) count() *ui.Signal[int] {
+	if st.unread == nil {
+		st.unread = ui.NewSignal(0)
+	}
+	return st.unread
+}
+
+// MessageListOptions configure a MessageList.
+type MessageListOptions[T any] struct {
+	// Date returns a message's time; set, a separator heads each new day.
+	Date func(item T) time.Time
+	// Label returns a message's text for assistive technology and typing to find.
+	Label func(item T) string
+}
+
+// messageListRow is a message and whether a day separator heads it.
+type messageListRow[T any] struct {
+	item T
+	head bool
+}
+
+// MessageList shows items, building only those in view, and follows the end until the user scrolls up.
+func MessageList[T any, K comparable, V ui.ListValue[T]](st *MessageListState, items V, key func(item T) K, opts MessageListOptions[T], row func(item T)) ui.Element {
+	if st == nil {
+		panic("mujica: MessageList requires non-nil state")
+	}
+	if core.IsNil(items) {
+		panic("mujica: MessageList requires non-nil items")
+	}
+	if key == nil || row == nil {
 		panic("mujica: MessageList needs ID and row")
 	}
-	if n < 0 {
-		panic("mujica: MessageList with negative message count")
-	}
-	u := core.Density(c).Unit()
-	s.list.Key = func(i int) any { return opts.ID(i) }
-	s.list.Label = opts.Label
-	s.list.FollowEnd = true
-	at := !s.started || s.list.AtEnd()
-	if at || n < s.seen {
-		s.seen = n
-	}
-	s.started = true
-	r := MessageListResult{unread: n - s.seen}
-	r.Element = ui.Box(c).Grow(1).MinHeight(0)
-	r.Element.Children(func() {
-		ui.List(c, &s.list, n, func(i int) {
-			ui.Column(c).Padding(u*2, u*4).Gap(u * 2).Children(func() {
-				if opts.Date != nil && (i == 0 || !messageListSameDay(opts.Date(i-1), opts.Date(i))) {
-					messageListDay(c, opts.Date(i))
-				}
-				row(i)
-			})
-		}).Fill().Justify(ui.End).Label(core.Msg(c, "message_list.label"))
-		jump := ScrollToBottomButton(c, !at, r.unread)
-		if jump.Clicked() && !r.Element.IsDisabled() {
-			s.list.ScrollToEnd()
-			s.seen = n
-			slog.Debug("mujica: message_list jump", "unread", r.unread)
+	u := core.Density().Unit()
+	read := core.List[T](items)
+	rows := ui.NewMemoFunc(func() []messageListRow[T] {
+		all := read()
+		core.Unique(all, key, "mujica: MessageList")
+		out := make([]messageListRow[T], len(all))
+		for i, it := range all {
+			out[i] = messageListRow[T]{it, opts.Date != nil && (i == 0 || !messageListSameDay(opts.Date(all[i-1]), opts.Date(it)))}
 		}
+		return out
+	}, func(_, _ []messageListRow[T]) bool { return false })
+	today := core.DatetimeToday(core.Date{})
+	root := ui.Box().Style(s.Grow(1), s.MinHeight(0))
+	return root.Children(func() {
+		list := ui.List(rows, func(r messageListRow[T]) K { return key(r.item) }, func(r messageListRow[T], _ ui.ListRow) {
+			ui.Column().Style(s.Padding(u*2, u*4), s.Gap(u*2)).Children(func() {
+				if r.head {
+					messageListDay(opts.Date(r.item), today)
+				}
+				row(r.item)
+			})
+		})
+		list.Style(s.Grow(1), s.Height(s.Fill), s.Justify(s.End)).Label(core.Msg("message_list.label"))
+		list.FollowEnd()
+		if opts.Label != nil {
+			list.RowLabel(func(r messageListRow[T]) string { return opts.Label(r.item) })
+		}
+		st.scroll, st.atEnd = list.ScrollToEnd, list.AtEnd
+		total := func() int { return len(rows.Get()) }
+		unread := st.count()
+		if !st.started {
+			st.seen, st.started = ui.Untrack(total), true
+		}
+		see := func(n int, at bool) {
+			if at || n < st.seen {
+				st.seen = n
+			}
+			unread.Set(n - st.seen)
+		}
+		type place struct {
+			n  int
+			at bool
+		}
+		ui.Watch(func() place { return place{total(), list.AtEnd()} }, func(p, _ place) { see(p.n, p.at) })
+		ScrollToBottomButton(func() bool { return !list.AtEnd() }, unread.Get, func() {
+			slog.Debug("mujica: message_list jump", "unread", unread.Peek())
+			list.ScrollToEnd()
+			see(ui.Untrack(total), true)
+		})
 	})
-	return r
 }
 
 func messageListSameDay(a, b time.Time) bool {
@@ -89,23 +124,27 @@ func messageListSameDay(a, b time.Time) bool {
 }
 
 // messageListDay is a separator naming the day: today, yesterday or the date.
-func messageListDay(c *ui.Context, t time.Time) {
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	label := t.Format(core.Msg(c, "message_list.date"))
-	now := c.Now().In(t.Location())
-	switch {
-	case messageListSameDay(t, now):
-		label = core.Msg(c, "message_list.today")
-	case messageListSameDay(t, now.AddDate(0, 0, -1)):
-		label = core.Msg(c, "message_list.yesterday")
+func messageListDay(t time.Time, today func() core.Date) {
+	k := core.Tokens()
+	u := core.Density().Unit()
+	c := ui.Current()
+	label := func() string {
+		today() // Named again as the day turns.
+		now := c.Now().In(t.Location())
+		switch {
+		case messageListSameDay(t, now):
+			return core.Msg("message_list.today")
+		case messageListSameDay(t, now.AddDate(0, 0, -1)):
+			return core.Msg("message_list.yesterday")
+		}
+		return t.Format(core.Msg("message_list.date"))
 	}
-	ui.Row(c).Gap(u*3).AlignItems(ui.Center).Padding(u*2, 0).Role(ui.RoleText).Label(label).Children(func() {
+	ui.Row().Style(s.Gap(u*3), s.Align(s.Center), s.Padding(u*2, 0)).Role(ui.RoleText).Label(label).Children(func() {
 		rule := func() {
-			ui.Box(c).Grow(1).Height(theme.BorderWidth).Background(k.Border)
+			ui.Box().Style(s.Grow(1), s.Height(theme.BorderWidth), s.Background(k.Border))
 		}
 		rule()
-		ui.Text(c, label).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted).SingleLine()
+		ui.Text(label).Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(k.TextMuted), s.SingleLine(true))
 		rule()
 	})
 }

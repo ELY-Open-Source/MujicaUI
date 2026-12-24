@@ -7,12 +7,13 @@
 ## 最小示例
 
 ```go
-subtasks := []project.Subtask{{ID: "one", Title: "Review", Done: true}, {ID: "two", Title: "Ship"}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if project.SubtaskList(c, &subtasks, project.SubtaskListOptions{}).Changed() {
-		log.Println("subtasks changed", len(subtasks))
-	}
+subtasks := ui.NewSignalFunc([]project.Subtask{{ID: "one", Title: "Review", Done: true}, {ID: "two", Title: "Ship"}}, nil)
+view := func() {
+	core.Use(nil, func() {
+		project.SubtaskList(subtasks, project.SubtaskListOptions{}).OnChange(func() {
+			log.Println("subtasks changed", len(subtasks.Peek()))
+		})
+	})
 }
 ui.Render(view, 1000, 700, 1)
 ```

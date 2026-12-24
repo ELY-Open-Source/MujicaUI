@@ -8,13 +8,12 @@
 
 ```go
 art := agent.Artifact{Title: "seating.go", Language: "go", Content: "package court\n"}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if agent.ArtifactPanel(c, art, agent.ArtifactPanelOptions{}).Exported {
-		fmt.Println("save the file")
-	}
+view := func() {
+	agent.ArtifactPanel(func() agent.Artifact { return art }, agent.ArtifactPanelOptions{
+		OnExport: func() { fmt.Println("save the file") },
+	})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 签名：`func ArtifactPanel(c *ui.Context, art Artifact, opts ArtifactPanelOptions) ArtifactPanelResult`。`Title` 为空、`Kind` 越界、文档或网页缺少 `Preview`、`Height` 为负时 panic。

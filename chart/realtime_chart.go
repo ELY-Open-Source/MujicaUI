@@ -1,13 +1,13 @@
-//go:build mujica_old
-
 package chart
 
 import (
+	"fmt"
 	"log/slog"
 	"math"
 	"sort"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -20,6 +20,8 @@ type RealtimeBuffer struct {
 	limit int
 	times []time.Time
 	vals  [][]float64
+	// changes repaints the charts of the buffer after an Append.
+	changes *ui.Signal[int]
 }
 
 // NewRealtimeBuffer keeps up to capacity samples of the named series.
@@ -27,7 +29,7 @@ func NewRealtimeBuffer(capacity int, names ...string) *RealtimeBuffer {
 	if capacity < 2 || len(names) == 0 {
 		panic("mujica: RealtimeBuffer needs a capacity of 2 or more and a series name")
 	}
-	return &RealtimeBuffer{names: names, limit: capacity, vals: make([][]float64, len(names))}
+	return &RealtimeBuffer{names: names, limit: capacity, vals: make([][]float64, len(names)), changes: ui.NewSignal(0)}
 }
 
 // Append adds one sample per series at a non-decreasing t.
@@ -36,6 +38,7 @@ func (b *RealtimeBuffer) Append(t time.Time, values ...float64) {
 		panic("mujica: RealtimeBuffer.Append needs one value per series and a time not before the last")
 	}
 	b.times = append(b.times, t)
+	defer func() { b.changes.Set(b.changes.Peek() + 1) }()
 	for i, v := range values {
 		b.vals[i] = append(b.vals[i], v)
 	}
@@ -67,60 +70,97 @@ type RealtimeChartState struct {
 }
 
 // RealtimeChart shows a fixed window ending at the newest sample.
-func RealtimeChart(c *ui.Context, s *RealtimeChartState, buf *RealtimeBuffer, opts RealtimeChartOptions) ChartResult {
+func RealtimeChart(state *ui.Signal[RealtimeChartState], buf *RealtimeBuffer, opts RealtimeChartOptions) ui.Element {
 	if opts.Window <= 0 {
 		panic("mujica: RealtimeChart needs a positive Window")
 	}
-	u := core.Density(c).Unit()
-	var res ChartResult
-	wrap := ui.Column(c).Gap(u * 2).MinWidth(0)
-	wrap.Children(func() {
-		label := core.Msg(c, "realtime_chart.pause")
-		if s.Paused {
-			label = core.Msg(c, "realtime_chart.resume")
+	if state == nil {
+		panic(fmt.Sprintf("mujica: RealtimeChart %q requires non-nil value signal", opts.Frame.Label))
+	}
+	if buf == nil {
+		panic(fmt.Sprintf("mujica: RealtimeChart %q requires non-nil buf", opts.Frame.Label))
+	}
+	pause, resume := core.Msg("realtime_chart.pause"), core.Msg("realtime_chart.resume")
+	newest := func() time.Time {
+		if n := len(buf.times); n > 0 {
+			return buf.times[n-1]
 		}
-		if b := input.Button(c, label, input.ButtonOptions{Variant: input.Secondary, Disabled: wrap.IsDisabled()}).AlignSelf(ui.Start); b.Clicked() && !b.IsDisabled() {
-			s.Paused, res.value = !s.Paused, true
-			slog.Debug("mujica: realtime_chart pause", "paused", s.Paused)
+		return time.Time{}
+	}
+	// A pause holds the newest time of its moment; an empty buffer holds the first to come.
+	ui.Watch(func() bool {
+		buf.changes.Get()
+		return state.Get().Paused && state.Get().end.IsZero() && !newest().IsZero()
+	}, func(hold, _ bool) {
+		if hold {
+			st := state.Peek()
+			st.end = newest()
+			state.Set(st)
 		}
-		times := buf.times[max(0, len(buf.times)-buf.limit):]
-		last := time.Time{}
-		if len(times) > 0 {
-			last = times[len(times)-1]
-		}
-		if !s.Paused || s.end.IsZero() {
-			s.end = last
-		}
-		from := s.end.Add(-opts.Window)
-		i0 := sort.Search(len(times), func(i int) bool { return !times[i].Before(from) })
-		i1 := sort.Search(len(times), func(i int) bool { return times[i].After(s.end) })
-		off := len(buf.times) - len(times)
-		ch := NewChart(c, opts.Frame)
-		series := make([]ChartSeries, len(buf.names))
-		tops := make([][]float64, len(buf.names))
-		for i, name := range buf.names {
-			series[i] = ChartSeries{Name: name, Values: buf.vals[i][off+i0 : off+i1]}
-			tops[i] = series[i].Values
-		}
-		n := i1 - i0
-		var ax ChartX
-		if n > 0 {
-			ax = ChartMemo(ch, "x", [2]any{ChartID(times[i0:i1]), s.end}, func() ChartX {
-				a := NewChartX(n, nil, times[i0:i1])
-				a.d0, a.d1 = float64(from.UnixNano())/1e9, float64(s.end.UnixNano())/1e9
-				if a.d1 == a.d0 {
-					a.d0 -= 1
-				}
-				return a
-			})
-		}
-		lo, hi, ok := ChartYRange(ch, series, false, nil)
-		if !ok || math.IsNaN(lo) {
-			n = 0
-		}
-		r := chartLines(ch, chartLineData{series: series, tops: tops, ax: ax, lo: lo, hi: hi, n: n, format: opts.Format})
-		res.Point, res.changed, res.retry, res.toggled = r.Point, r.changed, r.retry, r.toggled
 	})
-	res.Element = wrap
-	return res
+	ui.Watch(func() bool { return state.Get().Paused }, func(paused, _ bool) {
+		if st := state.Peek(); !paused && !st.end.IsZero() {
+			st.end = time.Time{}
+			state.Set(st)
+		}
+	})
+	wrap := ui.Column().Style(s.Gap(core.Density().Unit()*2), s.MinWidth(0))
+	return wrap.Children(func() {
+		label := func() string {
+			if state.Get().Paused {
+				return resume
+			}
+			return pause
+		}
+		b := input.Button(label, func() {
+			st := state.Peek()
+			st.Paused = !st.Paused
+			state.Set(st)
+			slog.Debug("mujica: realtime_chart pause", "paused", st.Paused)
+			wrap.SetChanged()
+		}, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Secondary }})
+		b.Style(s.AlignSelf(s.Start))
+		ch := NewChart(opts.Frame)
+		chartLines(ch, func() chartLineData {
+			buf.changes.Get()
+			st := state.Get()
+			end := st.end
+			if !st.Paused || end.IsZero() {
+				end = newest()
+			}
+			return realtimeData(ch, buf, end, opts)
+		})
+	})
+}
+
+// realtimeData is the window of samples ending at end.
+func realtimeData(ch *chart, buf *RealtimeBuffer, end time.Time, opts RealtimeChartOptions) chartLineData {
+	times := buf.times[max(0, len(buf.times)-buf.limit):]
+	from := end.Add(-opts.Window)
+	i0 := sort.Search(len(times), func(i int) bool { return !times[i].Before(from) })
+	i1 := sort.Search(len(times), func(i int) bool { return times[i].After(end) })
+	off := len(buf.times) - len(times)
+	series := make([]ChartSeries, len(buf.names))
+	tops := make([][]float64, len(buf.names))
+	for i, name := range buf.names {
+		series[i] = ChartSeries{Name: name, Values: buf.vals[i][off+i0 : off+i1]}
+		tops[i] = series[i].Values
+	}
+	n := i1 - i0
+	var ax ChartX
+	if n > 0 {
+		ax = ChartMemo(ch, "x", [2]any{ChartID(times[i0:i1]), end}, func() ChartX {
+			a := NewChartX(n, nil, times[i0:i1])
+			a.d0, a.d1 = float64(from.UnixNano())/1e9, float64(end.UnixNano())/1e9
+			if a.d1 == a.d0 {
+				a.d0 -= 1
+			}
+			return a
+		})
+	}
+	lo, hi, ok := ChartYRange(ch, series, false, nil)
+	if !ok || math.IsNaN(lo) {
+		n = 0
+	}
+	return chartLineData{series: series, tops: tops, ax: ax, lo: lo, hi: hi, n: n, format: opts.Format}
 }

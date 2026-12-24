@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package devtools
 
 import (
@@ -7,9 +5,8 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 var waterfallSample = []WaterfallSpan{
@@ -19,18 +16,15 @@ var waterfallSample = []WaterfallSpan{
 	{ID: "pay", Parent: "root", Name: "Charge", Service: "payments", Start: 230 * time.Millisecond, Duration: 80 * time.Millisecond, Error: true},
 }
 
-func traceTester(spans []WaterfallSpan, changes *int) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if TraceWaterfall(c, spans, TraceWaterfallOptions{}).Changed() {
-			*changes++
-		}
-	}, 700, 460)
+func traceTester(t *testing.T, spans []WaterfallSpan, changes *int) *ui.Tester {
+	return showClean(t, 700, 460, func() {
+		TraceWaterfall(spans, TraceWaterfallOptions{}).OnChange(func() { *changes++ })
+	})
 }
 
 func TestTraceWaterfallOrderAndDetail(t *testing.T) {
 	n := 0
-	tt := traceTester(waterfallSample, &n)
+	tt := traceTester(t, waterfallSample, &n)
 	if !tt.HasText("4 spans · 320 ms") {
 		t.Fatalf("summary: %q", tt.Texts())
 	}
@@ -54,7 +48,7 @@ func TestTraceWaterfallOrderAndDetail(t *testing.T) {
 
 func TestTraceWaterfallRulesAndMany(t *testing.T) {
 	n := 0
-	tt := traceTester(nil, &n)
+	tt := traceTester(t, nil, &n)
 	if !tt.HasText("No spans") {
 		t.Fatal("empty")
 	}
@@ -63,7 +57,7 @@ func TestTraceWaterfallRulesAndMany(t *testing.T) {
 	for i := 1; i < len(many); i++ {
 		many[i] = WaterfallSpan{ID: fmt.Sprint(i), Parent: "0", Name: fmt.Sprint("span ", i), Start: time.Duration(i) * time.Microsecond, Duration: time.Microsecond}
 	}
-	tt = traceTester(many, &n)
+	tt = traceTester(t, many, &n)
 	if got := len(tt.Texts()); got > 400 {
 		t.Fatalf("%d texts for 100000 spans", got)
 	}
@@ -72,32 +66,40 @@ func TestTraceWaterfallRulesAndMany(t *testing.T) {
 			t.Fatal("cycle did not panic")
 		}
 	}()
-	traceTester([]WaterfallSpan{{ID: "a", Parent: "b", Name: "a"}, {ID: "b", Parent: "a", Name: "b"}}, &n)
+	traceTester(t, []WaterfallSpan{{ID: "a", Parent: "b", Name: "a"}, {ID: "b", Parent: "a", Name: "b"}}, &n)
 }
 
 func TestTraceWaterfallSnapshot(t *testing.T) {
-	snapshot(t, "trace_waterfall", 680, 280, func(c *ui.Context) {
-		ui.Column(c).Padding(16).Children(func() { TraceWaterfall(c, waterfallSample, TraceWaterfallOptions{Height: 180}) })
+	snapshot(t, "trace_waterfall", 680, 280, func() {
+		ui.Column().Style(s.Padding(16)).Children(func() { TraceWaterfall(waterfallSample, TraceWaterfallOptions{Height: 180}) })
 	})
 }
 
 func TestTraceWaterfallAncestorDisabled(t *testing.T) {
-	disabled := false
+	disabled := ui.NewSignal(false)
 	changes := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Disabled(disabled).Children(func() {
-			if TraceWaterfall(c, waterfallSample, TraceWaterfallOptions{}).Changed() {
-				changes++
-			}
+	tt := showClean(t, 700, 460, func() {
+		ui.Column().Disabled(disabled).Children(func() {
+			TraceWaterfall(waterfallSample, TraceWaterfallOptions{}).OnChange(func() { changes++ })
 		})
-	}, 700, 460)
+	})
 	_ = tt.Click("Charge")
-	disabled = true
+	disabled.Set(true)
+	tt.Frame()
 	tt.Key(0, ui.KeyUp)
 	tt.Key(0, ui.KeyEnter)
 	_ = tt.Click("ListGuests")
 	if changes != 1 || !tt.HasText("payments · starts at 230 ms · takes 80 ms") {
 		t.Fatal("disabled trace selection changed")
+	}
+}
+
+func TestTraceWaterfallFollowsSpans(t *testing.T) {
+	spans := ui.NewSignalFunc(waterfallSample[1:2], nil)
+	tt := showClean(t, 700, 460, func() { TraceWaterfall(spans, TraceWaterfallOptions{}) })
+	spans.Set(waterfallSample)
+	tt.Frame()
+	if !tt.HasText("4 spans · 320 ms") || !tt.HasText("Charge") {
+		t.Fatalf("new spans: %q", tt.Texts())
 	}
 }

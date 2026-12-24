@@ -1,44 +1,37 @@
-//go:build mujica_old
-
 package files
 
 import (
 	"testing"
 
+	st "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 type reactionsProbe struct {
-	items    []Reaction
-	disabled bool
-	toggled  []string
-	added    []string
+	items          *ui.Signal[[]Reaction]
+	off            *ui.Signal[bool]
+	toggled, added []string
 }
 
 var reactionChoices = []string{"👍", "❤️", "🎉", "👀", "🙏", "😂", "🔥"}
 
-func (p *reactionsProbe) view(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	ui.Column(c).Padding(12).Children(func() {
-		r := Reactions(c, p.items, ReactionsOptions{Choices: reactionChoices, Disabled: p.disabled})
-		if r.Toggled != "" {
-			p.toggled = append(p.toggled, r.Toggled)
-		}
-		if r.Added != "" {
-			p.added = append(p.added, r.Added)
-		}
+func (p *reactionsProbe) view() {
+	ui.Column().Style(st.Padding(12)).Children(func() {
+		Reactions(p.items, func(e string) { p.toggled = append(p.toggled, e) }, func(e string) { p.added = append(p.added, e) },
+			ReactionsOptions{Choices: reactionChoices}).Disabled(p.off.Get)
 	})
 }
 
 func newReactionsProbe() *reactionsProbe {
-	return &reactionsProbe{items: []Reaction{{Emoji: "👍", Count: 3, Mine: true, People: []string{"Ada", "Blaise", "you"}}, {Emoji: "🎉", Count: 1}}}
+	return &reactionsProbe{off: ui.NewSignal(false), items: ui.NewSignalFunc([]Reaction{
+		{Emoji: "👍", Count: 3, Mine: true, People: []string{"Ada", "Blaise", "you"}}, {Emoji: "🎉", Count: 1}}, nil)}
 }
 
 func TestReactionsToggleAndAdd(t *testing.T) {
 	p := newReactionsProbe()
-	tt := ui.NewTester(p.view, 400, 300)
+	tt := show(t, 400, 300, p.view)
 	if err := tt.Click("👍 3, including you"); err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +54,7 @@ func TestReactionsToggleAndAdd(t *testing.T) {
 
 func TestReactionsKeyboard(t *testing.T) {
 	p := newReactionsProbe()
-	tt := ui.NewTester(p.view, 400, 300)
+	tt := show(t, 400, 300, p.view)
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeySpace)
 	tt.Key(0, ui.KeyTab)
@@ -77,8 +70,8 @@ func TestReactionsKeyboard(t *testing.T) {
 
 func TestReactionsDisabledAndInvalid(t *testing.T) {
 	p := newReactionsProbe()
-	p.disabled = true
-	tt := ui.NewTester(p.view, 400, 300)
+	p.off.Set(true)
+	tt := show(t, 400, 300, p.view)
 	_ = tt.Click("🎉 1")
 	_ = tt.Click("Add reaction")
 	if len(p.toggled) != 0 || tt.HasText("❤️") {
@@ -89,11 +82,26 @@ func TestReactionsDisabledAndInvalid(t *testing.T) {
 			t.Fatal("zero count did not panic")
 		}
 	}()
-	ui.NewTester((&reactionsProbe{items: []Reaction{{Emoji: "x"}}}).view, 400, 300)
+	bad := newReactionsProbe()
+	bad.items.Set([]Reaction{{Emoji: "x"}})
+	ui.NewTester(func() { core.Use(nil, bad.view) }, 400, 300)
 }
 
 func TestReactionsSnapshot(t *testing.T) {
-	snapshot(t, "reactions", 300, 70, func(c *ui.Context) {
-		ui.Column(c).Padding(12).Children(func() { Reactions(c, newReactionsProbe().items, ReactionsOptions{Choices: reactionChoices}) })
-	})
+	snapshot(t, "reactions", 300, 70, func() { newReactionsProbe().view() })
+}
+
+func TestReactionsFollowsItemsAndKeepsFocus(t *testing.T) {
+	p := newReactionsProbe()
+	tt := show(t, 400, 300, p.view)
+	tt.Key(0, ui.KeyTab)
+	p.items.Set([]Reaction{{Emoji: "👍", Count: 4, Mine: true}})
+	tt.Frame()
+	if !tt.HasText("4") || tt.HasText("🎉") {
+		t.Fatalf("texts %q", tt.Texts())
+	}
+	tt.Key(0, ui.KeySpace)
+	if len(p.toggled) != 1 {
+		t.Fatalf("focus lost: %v", p.toggled)
+	}
 }

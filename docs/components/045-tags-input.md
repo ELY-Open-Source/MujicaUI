@@ -9,12 +9,10 @@
 ## 最小示例
 
 ```go
-tags := []string{"gothic"}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	input.TagsInput(c, &tags, input.TagsInputOptions{Max: 5, Placeholder: "Add a tag", Label: "Tags"})
+tags := ui.NewSignalFunc([]string{"gothic"}, slices.Equal[[]string])
+view := func() {
+	input.TagsInput(tags, input.TagsInputOptions{Max: 5, Placeholder: "Add a tag", Label: "Tags"})
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

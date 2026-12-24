@@ -7,12 +7,12 @@
 ## 最小示例
 
 ```go
-input := ""
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	chat.SuggestionChips(c, &input, []string{"Plan a ball", "Write a sonnet"}, chat.SuggestionChipsOptions{})
+input := ui.NewSignal("")
+view := func() {
+	chat.SuggestionChips(input, []chat.Suggestion{{ID: "ball", Text: "Plan a ball"}, {ID: "sonnet", Text: "Write a sonnet"}},
+		chat.SuggestionChipsOptions{})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

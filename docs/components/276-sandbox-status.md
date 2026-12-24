@@ -9,11 +9,10 @@
 ```go
 info := agent.SandboxInfo{Name: "sandbox-7", State: agent.SandboxRunning,
 	Resources: []agent.SandboxResource{{Name: "CPU", Used: 1.5, Limit: 2, Unit: "cores"}}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	agent.SandboxStatus(c, info, agent.SandboxStatusOptions{})
+view := func() {
+	agent.SandboxStatus(func() agent.SandboxInfo { return info }, agent.SandboxStatusOptions{})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 签名：`func SandboxStatus(c *ui.Context, info SandboxInfo, opts SandboxStatusOptions) ui.Element`。状态未知、资源名为空、`Limit` 不大于 0 或 `Used` 不在 0 到 `Limit` 之间时 panic。

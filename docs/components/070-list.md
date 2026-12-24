@@ -8,20 +8,15 @@
 
 ```go
 names := []string{"Matins", "Lauds", "Prime", "Terce"}
-var state data.ListState[string]
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	v := data.List(c, &state, len(names), data.ListOptions[string]{
-		Key:   func(i int) string { return names[i] },
-		Label: func(i int) string { return names[i] },
-	}, func(i int) { ui.Text(c, names[i]) })
-	v.Element.Size(240, 200)
-	if v.Changed() {
-		key, _ := state.Selected()
-		fmt.Println("chose", key)
-	}
+selected := ui.NewSignal("")
+view := func() {
+	data.List(selected, names, data.ListOptions[string, string]{
+		Key:   func(name string) string { return name },
+		Label: func(name string) string { return name },
+	}, func(name string) { ui.Text(name) }).
+		Style(s.Size(240, 200)).
+		OnChange(func() { fmt.Println("chose", selected.Peek()) })
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

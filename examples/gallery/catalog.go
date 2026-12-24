@@ -1,10 +1,4 @@
-//go:build mujica_old
-
 package main
-
-import (
-	"github.com/egoist/mygo/ui"
-)
 
 // page is one component's gallery entry.
 type page struct {
@@ -13,7 +7,7 @@ type page struct {
 	ZhName   string
 	Category string
 	// Demo builds the interactive example; log records events.
-	Demo func(c *ui.Context, log func(string))
+	Demo func(log func(string))
 	Code string
 	Keys string
 }

@@ -9,9 +9,10 @@
 ```go
 axes := []string{"Voice", "Latin", "Chant", "Organ"}
 series := []chart.ChartSeries{{Name: "Agnès", Values: []float64{8, 6, 9, 4}}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	chart.RadarChart(c, axes, series, chart.RadarChartOptions{Frame: chart.ChartFrame{Label: "Skills"}})
+view := func() {
+	core.Use(nil, func() {
+		chart.RadarChart(axes, series, chart.RadarChartOptions{Frame: chart.ChartFrame{Label: "Skills"}})
+	})
 }
 ui.Render(view, 400, 300, 1)
 ```

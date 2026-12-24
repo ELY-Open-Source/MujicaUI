@@ -7,14 +7,12 @@
 ## 最小示例
 
 ```go
-prompt, saved := "You are helpful.", "You are helpful."
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if chat.SystemPromptEditor(c, &prompt, chat.SystemPromptEditorOptions{Default: "You are helpful.", Saved: saved}).Save {
-		saved = prompt
-	}
+prompt, saved := ui.NewSignal("You are helpful."), ui.NewSignal("You are helpful.")
+view := func() {
+	chat.SystemPromptEditor(prompt, chat.SystemPromptEditorOptions{Default: "You are helpful.", Saved: saved.Get,
+		OnSave: func() { saved.Set(prompt.Peek()) }})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

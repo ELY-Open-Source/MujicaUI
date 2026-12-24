@@ -7,12 +7,11 @@
 ## 最小示例
 
 ```go
-thinking := true
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	feedback.ShimmerText(c, "Thinking…", feedback.ShimmerTextOptions{Active: thinking})
+thinking := ui.NewSignal(true)
+view := func() {
+	feedback.ShimmerText("Thinking…", feedback.ShimmerTextOptions{Active: thinking.Get})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 签名：`func ShimmerText(c *ui.Context, text string, opts ShimmerTextOptions) ui.Element`

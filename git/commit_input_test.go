@@ -1,30 +1,22 @@
-//go:build mujica_old
-
 package git
 
 import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 func TestCommitInputCommitOnceWhileBusy(t *testing.T) {
-	m := CommitMessage{}
-	busy := false
+	m := ui.NewSignal(CommitMessage{})
+	busy := ui.NewSignal(false)
+	changed := 0
 	commits, amends := 0, 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		r := CommitInput(c, &m, CommitInputOptions{Busy: busy})
-		if r.Committed() {
-			commits++
-		}
-		if r.Amended() {
-			amends++
-		}
-	}, 600, 400)
+	tt := show(t, 600, 400, func() {
+		CommitInput(m, func() { commits++ }, CommitInputOptions{Busy: busy.Get, OnAmend: func() { amends++ }}).
+			OnChange(func() { changed++ })
+	})
 	_ = tt.Click("Commit")
 	if commits != 0 {
 		t.Fatal("empty title committed")
@@ -33,16 +25,19 @@ func TestCommitInputCommitOnceWhileBusy(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Type("Add git components")
+	if changed == 0 || m.Peek().Title != "Add git components" {
+		t.Fatalf("changed %d message %+v", changed, m.Peek())
+	}
 	tt.Key(0, ui.KeyEnter)
 	_ = tt.Click("Commit")
 	if commits != 1 {
 		t.Fatalf("commits %d, want 1 before Busy clears", commits)
 	}
-	busy = true
+	busy.Set(true)
 	tt.Frame()
 	_ = tt.Click("Commit")
 	_ = tt.Click("Amend")
-	busy = false
+	busy.Set(false)
 	tt.Frame()
 	if commits != 1 || amends != 0 {
 		t.Fatalf("busy: commits %d amends %d", commits, amends)
@@ -54,15 +49,14 @@ func TestCommitInputCommitOnceWhileBusy(t *testing.T) {
 }
 
 func TestCommitInputTitleHint(t *testing.T) {
-	m := CommitMessage{Title: strings.Repeat("x", 55)}
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		CommitInput(c, &m, CommitInputOptions{})
-	}, 600, 400)
+	m := ui.NewSignal(CommitMessage{Title: strings.Repeat("x", 55)})
+	tt := show(t, 600, 400, func() {
+		CommitInput(m, func() {}, CommitInputOptions{})
+	})
 	if _, ok := tt.Find("Summary is 5 characters over the suggested length"); !ok {
 		t.Fatal("over-length hint not named")
 	}
-	m.Title = "short"
+	m.Set(CommitMessage{Title: "short"})
 	tt.Frame()
 	if _, ok := tt.Find("5 of 50 characters"); !ok {
 		t.Fatal("count not named")
@@ -70,13 +64,11 @@ func TestCommitInputTitleHint(t *testing.T) {
 }
 
 func TestCommitInputDisabledAndInvalid(t *testing.T) {
-	m := CommitMessage{Title: "x"}
+	m := ui.NewSignal(CommitMessage{Title: "x"})
 	acted := false
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		r := CommitInput(c, &m, CommitInputOptions{Disabled: true})
-		acted = acted || r.Committed() || r.Amended()
-	}, 600, 400)
+	tt := show(t, 600, 400, func() {
+		CommitInput(m, func() { acted = true }, CommitInputOptions{OnAmend: func() { acted = true }}).Disabled(true)
+	})
 	_ = tt.Click("Commit")
 	_ = tt.Click("Amend")
 	if acted {
@@ -87,19 +79,16 @@ func TestCommitInputDisabledAndInvalid(t *testing.T) {
 			t.Fatal("no panic")
 		}
 	}()
-	ui.Render(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		CommitInput(c, &m, CommitInputOptions{TitleLimit: -1})
-	}, 300, 100, 1)
+	render(func() {
+		CommitInput(m, func() {}, CommitInputOptions{TitleLimit: -1})
+	})
 }
 
 func TestCommitInputSnapshot(t *testing.T) {
-	snapshot(t, "commit_input", 520, 280, func(c *ui.Context) {
-		m := ui.Local(c.Root(), "msg", func() CommitMessage {
-			return CommitMessage{Title: "Add CommitGraph lanes with merge lines", Body: "Lanes are laid out once per history."}
-		})
-		ui.Column(c).Padding(16).Children(func() {
-			CommitInput(c, m, CommitInputOptions{})
+	snapshot(t, "commit_input", 520, 280, func() {
+		m := ui.NewSignal(CommitMessage{Title: "Add CommitGraph lanes with merge lines", Body: "Lanes are laid out once per history."})
+		ui.Column().Style(s.Padding(16)).Children(func() {
+			CommitInput(m, func() {}, CommitInputOptions{})
 		})
 	})
 }

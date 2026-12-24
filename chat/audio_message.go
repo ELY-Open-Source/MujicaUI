@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package chat
 
 import (
@@ -7,11 +5,11 @@ import (
 	"log/slog"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/icons"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
@@ -19,69 +17,84 @@ import (
 type AudioMessageOptions struct {
 	// Duration is the length; required.
 	Duration time.Duration
-	// Position is how far playback has gone, 0 to Duration.
-	Position time.Duration
-	Playing  bool
+	// Playing follows; nil is paused.
+	Playing func() bool
 	// Waveform holds loudness samples from 0 to 1; empty draws a flat line.
 	Waveform []float32
+	// OnToggle runs on a press of play or pause.
+	OnToggle func()
 }
-
-// AudioMessageResult is an AudioMessage's element and the user's requests this frame.
-type AudioMessageResult struct {
-	Element ui.Element
-	toggled bool
-	seek    time.Duration
-	seeked  bool
-}
-
-// Toggled reports a press of play or pause.
-func (r AudioMessageResult) Toggled() bool { return r.toggled }
-
-// Seek returns the position the user moved to by click, drag or keys.
-func (r AudioMessageResult) Seek() (time.Duration, bool) { return r.seek, r.seeked }
 
 // audioBarWidth and audioBarGap space the waveform's bars.
 const audioBarWidth, audioBarGap float32 = 2, 2
 
-// AudioMessage shows a voice bar: play button, waveform with progress, and times.
-func AudioMessage(c *ui.Context, opts AudioMessageOptions) AudioMessageResult {
-	if opts.Duration <= 0 || opts.Position < 0 || opts.Position > opts.Duration {
-		panic("mujica: AudioMessage needs 0 <= Position <= Duration and Duration > 0")
+// AudioMessage shows a voice bar: play button, waveform with progress, and times; position is how far playback has gone.
+func AudioMessage(position *ui.Signal[time.Duration], opts AudioMessageOptions) ui.Element {
+	if position == nil {
+		panic("mujica: AudioMessage requires non-nil position")
+	}
+	const bounds = "mujica: AudioMessage needs 0 <= Position <= Duration and Duration > 0"
+	if opts.Duration <= 0 {
+		panic(bounds)
 	}
 	for _, v := range opts.Waveform {
 		if !(v >= 0 && v <= 1) {
 			panic("mujica: AudioMessage Waveform samples must be from 0 to 1")
 		}
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	var r AudioMessageResult
-	r.Element = ui.Row(c).Gap(u*2).AlignItems(ui.Center).Padding(u, u*3, u, u).Width(300).
-		Radius(theme.CardRadius).Background(k.Surface).Border(theme.BorderWidth, k.Border)
-	disabled := r.Element.IsDisabled()
-	r.Element.Children(func() {
-		icon, name := "play", core.Msg(c, "audio_message.play")
-		if opts.Playing {
-			icon, name = "pause", core.Msg(c, "audio_message.pause")
+	at := ui.NewMemo(func() time.Duration {
+		p := position.Get()
+		if p < 0 || p > opts.Duration {
+			panic(bounds)
 		}
-		if core.IconAction(c, icons.Must(icon), name).Clicked() && !disabled {
-			r.toggled = true
-			slog.Debug("mujica: audio_message toggle", "playing", !opts.Playing)
-		}
-		pos := opts.Position.Seconds()
-		s := ui.SliderBase(c, &pos, 0, opts.Duration.Seconds()).Grow(1).Height(theme.MinHitSize).
-			Label(core.Msg(c, "audio_message.seek")).Description(audioClock(opts.Position) + " / " + audioClock(opts.Duration))
-		internal.Ring(s, k.Focus, theme.ControlRadius)
-		if s.Changed() && !disabled {
-			r.seek, r.seeked = time.Duration(pos*float64(time.Second)), true
-			slog.Debug("mujica: audio_message seek", "at", r.seek)
-		}
-		frac := float32(opts.Position.Seconds() / opts.Duration.Seconds())
-		s.Draw(func(p *ui.Painter, b ui.Rect) { audioWave(p, b, opts.Waveform, frac, k) })
-		ui.Text(c, audioClock(opts.Position)+" / "+audioClock(opts.Duration)).FontFeatures("tnum").
-			FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted).SingleLine().Shrink(0)
+		return p
 	})
-	return r
+	k := core.Tokens()
+	u := core.Density().Unit()
+	playing := func() bool { return opts.Playing != nil && opts.Playing() }
+	clock := func() string { return audioClock(at.Get()) + " / " + audioClock(opts.Duration) }
+	root := ui.Row().Style(s.Gap(u*2), s.Align(s.Center), s.Padding(u, u*3, u, u), s.Width(300),
+		s.Radius(theme.CardRadius), s.Background(k.Surface), s.BorderWidth(theme.BorderWidth), s.BorderColor(k.Border))
+	return root.Children(func() {
+		core.IconAction(func() *ui.SVG {
+			if playing() {
+				return icons.Must("pause")
+			}
+			return icons.Must("play")
+		}, func() string {
+			if playing() {
+				return core.Msg("audio_message.pause")
+			}
+			return core.Msg("audio_message.play")
+		}, func() {
+			slog.Debug("mujica: audio_message toggle", "playing", !ui.Untrack(playing))
+			if opts.OnToggle != nil {
+				opts.OnToggle()
+			}
+		})
+		secs := ui.NewSignal(ui.Untrack(at.Get).Seconds())
+		ui.Watch(at.Get, func(p, _ time.Duration) { secs.Set(p.Seconds()) })
+		bar := ui.SliderBase(secs, 0, opts.Duration.Seconds()).Style(s.Grow(1), s.Height(theme.MinHitSize), s.Radius(theme.ControlRadius)).
+			Label(core.Msg("audio_message.seek")).Description(clock)
+		bar.OnChange(func() {
+			to := time.Duration(secs.Peek() * float64(time.Second))
+			if to == position.Peek() {
+				return
+			}
+			position.Set(to)
+			root.SetChanged()
+			slog.Debug("mujica: audio_message seek", "at", to)
+		})
+		bar.Draw(func(p *ui.Painter, b ui.Rect) {
+			frac := float32(ui.Untrack(at.Get).Seconds() / opts.Duration.Seconds())
+			audioWave(p, b, opts.Waveform, frac, k)
+		})
+		ui.Effect(func() {
+			at.Get()
+			bar.Repaint()
+		})
+		ui.Text(clock).Style(s.FontFeatures("tnum"), s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(k.TextMuted), s.SingleLine(true), s.NoShrink(true))
+	})
 }
 
 // audioWave draws bars, played ones in AccentText, with a position line so progress is not color alone.
@@ -104,7 +117,7 @@ func audioWave(p *ui.Painter, b ui.Rect, wave []float32, frac float32, k theme.T
 		}
 		p.Fill(ui.Rect{X: x, Y: cy - h/2, W: audioBarWidth, H: h}, col, 1)
 	}
-	at := internal.Snap(p, b.X+b.W*frac)
+	at := chatSnap(p, b.X+b.W*frac)
 	p.Fill(ui.Rect{X: at - 1, Y: b.Y + 2, W: 2, H: b.H - 4}, k.Text, 1)
 }
 

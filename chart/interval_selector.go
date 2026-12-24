@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package chart
 
 import (
@@ -7,6 +5,7 @@ import (
 	"log/slog"
 	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -27,101 +26,116 @@ var intervalGroups = []struct {
 	{"interval_selector.days", []Interval{"1D", "3D", "1W", "1M"}},
 }
 
-// IntervalSelectorOptions configure an IntervalSelector.
-type IntervalSelectorOptions struct {
-	Disabled bool
-}
-
 // IntervalSelector groups candle periods and preserves caller-owned favorites.
-func IntervalSelector(c *ui.Context, value *Interval, favorites *[]Interval, opts IntervalSelectorOptions) core.ChoiceResult {
+func IntervalSelector(value *ui.Signal[Interval], favorites *ui.Signal[[]Interval]) ui.Element {
 	if value == nil || favorites == nil {
 		panic("mujica: IntervalSelector needs a value and favorites")
 	}
-	for _, iv := range append([]Interval{*value}, *favorites...) {
-		if !slices.Contains(Intervals, iv) {
-			panic(fmt.Sprintf("mujica: unknown Interval %q", string(iv)))
+	ui.Effect(func() {
+		for _, iv := range append([]Interval{value.Get()}, favorites.Get()...) {
+			if !slices.Contains(Intervals, iv) {
+				panic(fmt.Sprintf("mujica: unknown Interval %q", string(iv)))
+			}
 		}
+	})
+	u := core.Density().Unit()
+	row := ui.Row().Style(s.Gap(u*2), s.Align(s.Center))
+	choose := func(iv Interval) {
+		if value.Peek() == iv {
+			return
+		}
+		value.Set(iv)
+		slog.Debug("mujica: interval_selector changed", "interval", iv)
+		row.SetChanged()
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	changed := false
-	row := ui.Row(c).Gap(u * 2).AlignItems(ui.Center).Disabled(opts.Disabled)
-	disabled := row.IsDisabled()
-	row.Children(func() {
-		quick := slices.Clone(*favorites)
-		if !slices.Contains(quick, *value) {
-			quick = append(quick, *value)
+	return row.Children(func() {
+		sel := ui.NewSignalFunc([]Interval{value.Peek()}, slices.Equal[[]Interval])
+		ui.Watch(value.Get, func(iv, _ Interval) { sel.Set([]Interval{iv}) })
+		quick := func() []input.ToggleItem[Interval] {
+			list := slices.Clone(favorites.Get())
+			if !slices.Contains(list, value.Get()) {
+				list = append(list, value.Get())
+			}
+			slices.SortFunc(list, func(a, b Interval) int { return slices.Index(Intervals, a) - slices.Index(Intervals, b) })
+			items := make([]input.ToggleItem[Interval], len(list))
+			for i, iv := range list {
+				items[i] = input.ToggleItem[Interval]{Value: iv, Label: string(iv)}
+			}
+			return items
 		}
-		slices.SortFunc(quick, func(a, b Interval) int { return slices.Index(Intervals, a) - slices.Index(Intervals, b) })
-		items := make([]input.ToggleItem[Interval], len(quick))
-		for i, iv := range quick {
-			items[i] = input.ToggleItem[Interval]{Value: iv, Label: string(iv)}
-		}
-		sel := []Interval{*value}
-		if input.ToggleGroup(c, &sel, items, input.ToggleGroupOptions{Label: core.Msg(c, "interval_selector.label")}).Changed() && !disabled {
-			*value, changed = sel[0], true
-		}
-		trigger := input.Button(c, "", input.ButtonOptions{Variant: input.Ghost, Icon: icons.Must("chevron-down"), Label: core.Msg(c, "interval_selector.all")})
-		open := ui.Local(row, "interval_selector.open", func() bool { return false })
-		if disabled {
-			*open = false
-		}
-		if trigger.Clicked() && !disabled {
-			*open = !*open
-		}
-		overlay.Popover(c, trigger, open, overlay.PopoverOptions{Label: core.Msg(c, "interval_selector.all"), Width: 220}, func() {
-			for _, g := range intervalGroups {
-				ui.Text(c, core.Msg(c, g.key)).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted).Margin(u, 0, 0, u)
-				for _, iv := range g.items {
-					if intervalSelectorRow(c, k, u, iv, iv == *value, slices.Contains(*favorites, iv), favorites) {
-						*value, changed, *open = iv, true, false
+		group := input.ToggleGroup(sel, quick, input.ToggleGroupOptions{Label: core.Msg("interval_selector.label")})
+		group.OnChange(func() { choose(sel.Peek()[0]) })
+		open := ui.NewSignal(false)
+		trigger := input.Button("", func() { open.Set(!open.Peek()) }, input.ButtonOptions{
+			Variant: func() input.ButtonVariant { return input.Ghost },
+			Icon:    func() *ui.SVG { return icons.Must("chevron-down") },
+			Label:   core.Msg("interval_selector.all"),
+		})
+		core.CloseBlocked(trigger, open, nil, func() {
+			overlay.Popover(trigger, open, overlay.PopoverOptions{Label: core.Msg("interval_selector.all"), Width: 220}, func() {
+				k := core.Tokens()
+				for _, g := range intervalGroups {
+					ui.Text(core.Msg(g.key)).Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(k.TextMuted), s.Margin(u, 0, 0, u))
+					for _, iv := range g.items {
+						intervalSelectorRow(iv, value, favorites, func() {
+							choose(iv)
+							open.Set(false)
+						})
 					}
 				}
-			}
+			})
 		})
 	})
-	if changed {
-		slog.Debug("mujica: interval_selector changed", "interval", *value)
-	}
-	return core.NewChoiceResult(row, changed)
 }
 
 // intervalSelectorRow shows a selectable period and its favorite toggle.
-func intervalSelectorRow(c *ui.Context, k theme.Tokens, u float32, iv Interval, on, fav bool, favorites *[]Interval) bool {
-	chosen := false
-	ui.Row(c.Key(string(iv))).AlignItems(ui.Center).Gap(u).Children(func() {
-		b := ui.ButtonBase(c).Grow(1).MinHeight(core.Density(c).ControlHeight()).Padding(0, u*2).Justify(ui.Start).Radius(theme.ControlRadius).Gap(u * 2)
-		internal.Ring(b, k.Focus, theme.ControlRadius)
-		if on {
-			b.Background(k.Selection).TextColor(k.AccentText)
-		} else if b.Hovered() {
-			b.Background(k.SurfaceHover)
-		}
+func intervalSelectorRow(iv Interval, value *ui.Signal[Interval], favorites *ui.Signal[[]Interval], choose func()) {
+	k, d := core.Tokens(), core.Density()
+	u := d.Unit()
+	on := func() bool { return value.Get() == iv }
+	fav := func() bool { return slices.Contains(favorites.Get(), iv) }
+	ui.Row().Style(s.Align(s.Center), s.Gap(u)).Children(func() {
+		b := ui.ButtonBase().OnClick(choose)
+		b.Style(s.Grow(1), s.MinHeight(d.ControlHeight()), s.Padding(0, u*2), s.Justify(s.Start), s.Radius(theme.ControlRadius), s.Gap(u*2),
+			s.Dynamic(func() s.Attr {
+				if on() {
+					return s.Of(s.Background(k.Selection), s.TextColor(k.AccentText))
+				}
+				return s.Of(s.TextColor(k.Text), s.Hover(s.Background(k.SurfaceHover)))
+			}))
 		b.Children(func() {
-			ui.Box(c).Size(14, 14).Draw(func(p *ui.Painter, r ui.Rect) {
-				if on {
+			mark := ui.Box().Style(s.Size(14, 14))
+			mark.Draw(func(p *ui.Painter, r ui.Rect) {
+				if value.Peek() == iv {
 					internal.Mark(p, r, "check", k.AccentText)
 				}
 			})
-			ui.Text(c, string(iv)).SingleLine()
+			ui.Effect(func() {
+				value.Get()
+				mark.Repaint()
+			})
+			ui.Text(string(iv)).Style(s.SingleLine(true))
 		})
-		chosen = b.Clicked()
-		name := fmt.Sprintf(core.Msg(c, "interval_selector.favorite"), iv)
-		if fav {
-			name = fmt.Sprintf(core.Msg(c, "interval_selector.unfavorite"), iv)
-		}
-		star := core.IconAction(c, icons.Must("star"), name)
-		if fav {
-			star.TextColor(k.Warning)
-		}
-		if star.Clicked() && !star.IsDisabled() {
-			if fav {
-				*favorites = slices.DeleteFunc(slices.Clone(*favorites), func(x Interval) bool { return x == iv })
-			} else {
-				*favorites = append(slices.Clone(*favorites), iv)
+		name := func() string {
+			if fav() {
+				return fmt.Sprintf(core.Msg("interval_selector.unfavorite"), iv)
 			}
-			slog.Debug("mujica: interval_selector favorite", "interval", iv, "on", !fav)
+			return fmt.Sprintf(core.Msg("interval_selector.favorite"), iv)
 		}
+		star := core.IconAction(icons.Must("star"), name, func() {
+			had := slices.Contains(favorites.Peek(), iv)
+			if had {
+				favorites.Set(slices.DeleteFunc(slices.Clone(favorites.Peek()), func(x Interval) bool { return x == iv }))
+			} else {
+				favorites.Set(append(slices.Clone(favorites.Peek()), iv))
+			}
+			slog.Debug("mujica: interval_selector favorite", "interval", iv, "on", !had)
+		})
+		star.Style(s.Dynamic(func() s.Attr {
+			if fav() {
+				return s.TextColor(k.Warning)
+			}
+			return s.Of()
+		}))
 	})
-	return chosen
 }

@@ -1,12 +1,12 @@
-//go:build mujica_old
-
 package chart
 
 import (
 	"fmt"
 	"log/slog"
 	"math"
+	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -43,62 +43,68 @@ type ChartAnnotationOptions struct {
 
 // ChartAnnotationPart is notes ready to draw, and to drag.
 type ChartAnnotationPart struct {
-	c     *ui.Context
-	notes []ChartNote
+	notes *ui.Signal[[]ChartNote]
 	opts  ChartAnnotationOptions
 	k     theme.Tokens
 	size  float32
 }
 
 // ChartAnnotation draws notes and enables optional movement.
-func ChartAnnotation(c *ui.Context, notes []ChartNote, opts ChartAnnotationOptions) ChartAnnotationPart {
+func ChartAnnotation(notes *ui.Signal[[]ChartNote], opts ChartAnnotationOptions) ChartAnnotationPart {
 	if opts.X == nil || opts.Y == nil {
 		panic("mujica: ChartAnnotation needs X and Y axes")
 	}
-	for _, n := range notes {
-		if n.Kind < NoteHLine || n.Kind > NoteText || math.IsNaN(n.Value) || math.IsInf(n.Value, 0) || math.IsNaN(n.End) || math.IsInf(n.End, 0) || n.Kind == NoteBand && n.End <= n.Value || n.Kind == NoteText && n.Text == "" {
-			panic("mujica: ChartAnnotation note needs a known kind, a band End above Value, and text")
+	if notes == nil {
+		panic("mujica: ChartAnnotation requires non-nil notes")
+	}
+	check := func(list []ChartNote) {
+		for _, n := range list {
+			if n.Kind < NoteHLine || n.Kind > NoteText || math.IsNaN(n.Value) || math.IsInf(n.Value, 0) || math.IsNaN(n.End) || math.IsInf(n.End, 0) || n.Kind == NoteBand && n.End <= n.Value || n.Kind == NoteText && n.Text == "" {
+				panic("mujica: ChartAnnotation note needs a known kind, a band End above Value, and text")
+			}
 		}
 	}
-	return ChartAnnotationPart{c: c, notes: notes, opts: opts, k: core.Tokens(c), size: core.FontSize(c, theme.CaptionSize)}
+	check(notes.Peek())
+	ui.Effect(func() { check(notes.Get()) })
+	return ChartAnnotationPart{notes: notes, opts: opts, k: core.Tokens(), size: core.FontSize(theme.CaptionSize)}
 }
 
 // Draw paints bands first, then lines and text, inside plot.
 func (a ChartAnnotationPart) Draw(p *ui.Painter, plot ui.Rect) {
 	k, x, y := a.k, a.opts.X, a.opts.Y
-	for _, n := range a.notes {
+	for _, n := range a.notes.Peek() {
 		if n.Kind == NoteBand {
 			x0, x1 := x.Map(plot, n.Value), x.Map(plot, n.End)
 			p.Fill(ui.Rect{X: x0, Y: plot.Y, W: x1 - x0, H: plot.H}, k.Info.Alpha(0.12), 0)
 			ChartText(p, n.Text, x0+4, plot.Y+4, a.size, k.Text, 0, 0)
 		}
 	}
-	for _, n := range a.notes {
+	for _, n := range a.notes.Peek() {
 		switch n.Kind {
 		case NoteHLine:
-			at := internal.Snap(p, y.Map(plot, n.Value))
+			at := chartSnap(p, y.Map(plot, n.Value))
 			chartDash(p, plot.X, at, plot.X+plot.W, at, k.Text)
 			ChartText(p, chartNoteLabel(n, y), plot.X+plot.W-4, at-3, a.size, k.Text, 1, 1)
 			if n.Draggable {
-				p.FillPath(internal.Diamond(internal.Snap(p, plot.X+8), at, 11), k.AccentText)
+				p.FillPath(internal.Diamond(chartSnap(p, plot.X+8), at, 11), k.AccentText)
 			}
 		case NoteVLine:
-			at := internal.Snap(p, x.Map(plot, n.Value))
+			at := chartSnap(p, x.Map(plot, n.Value))
 			chartDash(p, at, plot.Y, at, plot.Y+plot.H, k.Text)
 			ChartText(p, chartNoteLabel(n, x), at+4, plot.Y+4, a.size, k.Text, 0, 0)
 			if n.Draggable {
-				p.FillPath(internal.Diamond(at, internal.Snap(p, plot.Y+plot.H-8), 11), k.AccentText)
+				p.FillPath(internal.Diamond(at, chartSnap(p, plot.Y+plot.H-8), 11), k.AccentText)
 			}
 		case NoteText:
 			px, py := x.Map(plot, n.Value), y.Map(plot, n.End)
-			p.FillPath(internal.Diamond(internal.Snap(p, px), internal.Snap(p, py), 8), k.Text)
+			p.FillPath(internal.Diamond(chartSnap(p, px), chartSnap(p, py), 8), k.Text)
 			ChartText(p, n.Text, px+8, py, a.size, k.Text, 0, 0.5)
 		}
 	}
 }
 
 // chartDash draws a dashed horizontal or vertical line.
-func chartDash(p *ui.Painter, x0, y0, x1, y1 float32, col ui.Color) {
+func chartDash(p *ui.Painter, x0, y0, x1, y1 float32, col s.Color) {
 	const on, off = 6, 4
 	if y0 == y1 {
 		for x := x0; x < x1; x += on + off {
@@ -122,52 +128,85 @@ func chartNoteLabel(n ChartNote, a *ChartAxisPart) string {
 type noteDrag struct {
 	on   bool
 	note int
+	x, y float32
 }
 
-// Drag handles movement; plot uses element coordinates.
-func (a ChartAnnotationPart) Drag(plotElement ui.Element, plot ui.Rect) bool {
-	if plotElement.IsDisabled() {
-		return false
+// Drag wires movement to plotElement; plot insets its box to the plot, in element coordinates.
+func (a ChartAnnotationPart) Drag(plotElement ui.Element, plot func(r ui.Rect) ui.Rect) {
+	if plot == nil {
+		panic("mujica: ChartAnnotation requires non-nil plot")
 	}
-	if a.keyboard(plotElement) {
-		return true
-	}
-	st := ui.Local(plotElement, "mujica.notes.drag", func() noteDrag { return noteDrag{} })
-	dx, dy, held := plotElement.Dragged()
-	if !held || plotElement.IsDisabled() {
-		*st = noteDrag{}
-		return false
-	}
-	px, py, _ := plotElement.PointerPosition()
-	x, y := a.opts.X, a.opts.Y
-	if !st.on {
-		*st = noteDrag{on: true, note: -1}
-		for i, n := range a.notes {
-			if !n.Draggable {
-				continue
-			}
-			var d float32 = 1e9
-			switch n.Kind {
-			case NoteHLine:
-				d = core.Abs32(y.Map(plot, n.Value) - (py - dy))
-			case NoteVLine:
-				d = core.Abs32(x.Map(plot, n.Value) - (px - dx))
-			case NoteBand:
-				if x0, x1 := x.Map(plot, n.Value), x.Map(plot, n.End); px-dx >= x0 && px-dx <= x1 {
-					d = 0
-				}
-			case NoteText:
-				d = max(core.Abs32(x.Map(plot, n.Value)-(px-dx)), core.Abs32(y.Map(plot, n.End)-(py-dy)))
-			}
-			if d <= 6 {
-				st.note = i
-			}
+	ui.Effect(func() {
+		a.notes.Get()
+		plotElement.Repaint()
+	})
+	index := 0
+	said := ui.NewSignal("")
+	plotElement.Description(said)
+	// A user's move reports a change on the plot.
+	moved := func(edit func()) {
+		before := a.notes.Peek()
+		edit()
+		if !slices.Equal(before, a.notes.Peek()) {
+			plotElement.SetChanged()
 		}
 	}
-	if st.note < 0 || dx == 0 && dy == 0 {
-		return false
+	plotElement.OnKey(func(ev ui.KeyEvent) (took bool) {
+		moved(func() { took = a.keyboard(ev, &index, said) })
+		return took
+	})
+	st := noteDrag{note: -1}
+	plotElement.OnPointer(func(ev ui.PointerEvent) {
+		size := plotElement.Size().Peek()
+		rect := plot(ui.Rect{W: size.Width, H: size.Height})
+		switch {
+		case ev.Kind == ui.PointerPress && ev.Button == 0:
+			st = noteDrag{on: true, note: a.hit(rect, ev.X, ev.Y), x: ev.X, y: ev.Y}
+		case ev.Kind == ui.PointerMove && st.on:
+			dx, dy := ev.X-st.x, ev.Y-st.y
+			st.x, st.y = ev.X, ev.Y
+			moved(func() { a.drag(rect, st.note, ev.X, ev.Y, dx, dy) })
+		case ev.Kind == ui.PointerRelease || ev.Kind == ui.PointerCancel:
+			st = noteDrag{note: -1}
+		}
+	})
+}
+
+// hit is the draggable note under a press, or -1.
+func (a ChartAnnotationPart) hit(plot ui.Rect, px, py float32) int {
+	x, y := a.opts.X, a.opts.Y
+	found := -1
+	for i, n := range a.notes.Peek() {
+		if !n.Draggable {
+			continue
+		}
+		var d float32 = 1e9
+		switch n.Kind {
+		case NoteHLine:
+			d = core.Abs32(y.Map(plot, n.Value) - py)
+		case NoteVLine:
+			d = core.Abs32(x.Map(plot, n.Value) - px)
+		case NoteBand:
+			if x0, x1 := x.Map(plot, n.Value), x.Map(plot, n.End); px >= x0 && px <= x1 {
+				d = 0
+			}
+		case NoteText:
+			d = max(core.Abs32(x.Map(plot, n.Value)-px), core.Abs32(y.Map(plot, n.End)-py))
+		}
+		if d <= 6 {
+			found = i
+		}
 	}
-	n := &a.notes[st.note]
+	return found
+}
+
+// drag moves note i by a pointer step.
+func (a ChartAnnotationPart) drag(plot ui.Rect, i int, px, py, dx, dy float32) {
+	if i < 0 || i >= len(a.notes.Peek()) || dx == 0 && dy == 0 {
+		return
+	}
+	n := a.notes.Peek()[i]
+	x, y := a.opts.X, a.opts.Y
 	shift := func(ax *ChartAxisPart, v float64, at, d float32) float64 {
 		return v + ax.Invert(plot, at) - ax.Invert(plot, at-d)
 	}
@@ -183,21 +222,47 @@ func (a ChartAnnotationPart) Drag(plotElement ui.Element, plot ui.Rect) bool {
 	case NoteText:
 		n.Value, n.End = shift(x, n.Value, px, dx), shift(y, n.End, py, dy)
 	}
-	slog.Debug("mujica: chart_annotation drag", "note", st.note, "value", n.Value)
+	if a.store(i, n) {
+		slog.Debug("mujica: chart_annotation drag", "note", i, "value", n.Value)
+	}
+}
+
+// store writes a moved note and reports whether it changed.
+func (a ChartAnnotationPart) store(i int, n ChartNote) bool {
+	list := slices.Clone(a.notes.Peek())
+	if list[i] == n {
+		return false
+	}
+	list[i] = n
+	a.notes.Set(list)
 	return true
 }
 
-func (a ChartAnnotationPart) keyboard(e ui.Element) bool {
-	index := ui.Local(e, "mujica.notes.key", func() int { return 0 })
-	dir := 0
-	if e.Shortcut(ui.Alt, ui.KeyPageDown) {
+// keyboard picks a note with Alt and PageUp or PageDown and moves it with Alt and an arrow.
+func (a ChartAnnotationPart) keyboard(ev ui.KeyEvent, index *int, said *ui.Signal[string]) bool {
+	if ev.Mods != ui.Alt {
+		return false
+	}
+	dir, dx, dy := 0, 0.0, 0.0
+	switch ev.Key {
+	case ui.KeyPageDown:
 		dir = 1
-	}
-	if e.Shortcut(ui.Alt, ui.KeyPageUp) {
+	case ui.KeyPageUp:
 		dir = -1
+	case ui.KeyRight:
+		dx = 1
+	case ui.KeyLeft:
+		dx = -1
+	case ui.KeyUp:
+		dy = 1
+	case ui.KeyDown:
+		dy = -1
+	default:
+		return false
 	}
+	list := a.notes.Peek()
 	var editable []int
-	for i, n := range a.notes {
+	for i, n := range list {
 		if n.Draggable {
 			editable = append(editable, i)
 		}
@@ -206,23 +271,10 @@ func (a ChartAnnotationPart) keyboard(e ui.Element) bool {
 		return false
 	}
 	*index = (*index + dir + len(editable)) % len(editable)
-	n := &a.notes[editable[*index]]
-	dx, dy := 0.0, 0.0
-	if e.Shortcut(ui.Alt, ui.KeyRight) {
-		dx = 1
-	}
-	if e.Shortcut(ui.Alt, ui.KeyLeft) {
-		dx = -1
-	}
-	if e.Shortcut(ui.Alt, ui.KeyUp) {
-		dy = 1
-	}
-	if e.Shortcut(ui.Alt, ui.KeyDown) {
-		dy = -1
-	}
+	i := editable[*index]
+	n := list[i]
 	xstep := (a.opts.X.hi - a.opts.X.lo) / 100
 	ystep := (a.opts.Y.hi - a.opts.Y.lo) / 100
-	before := *n
 	switch n.Kind {
 	case NoteHLine:
 		n.Value += dy * ystep
@@ -233,7 +285,7 @@ func (a ChartAnnotationPart) keyboard(e ui.Element) bool {
 	case NoteText:
 		n.Value, n.End = n.Value+dx*xstep, n.End+dy*ystep
 	}
-	if dir != 0 || before != *n {
+	if a.store(i, n) || dir != 0 {
 		key := "chart_annotation.x"
 		value := a.opts.X.Label(n.Value)
 		switch n.Kind {
@@ -242,12 +294,12 @@ func (a ChartAnnotationPart) keyboard(e ui.Element) bool {
 		case NoteBand:
 			value += "–" + a.opts.X.Label(n.End)
 		case NoteText:
-			value += " · " + fmt.Sprintf(core.Msg(a.c, "chart_annotation.y"), a.opts.Y.Label(n.End))
+			value += " · " + fmt.Sprintf(core.Msg("chart_annotation.y"), a.opts.Y.Label(n.End))
 		}
-		text := fmt.Sprintf(core.Msg(a.c, "chart_annotation.readout"), editable[*index]+1, fmt.Sprintf(core.Msg(a.c, key), value))
-		e.Description(text)
-		a.c.Announce(text)
-		slog.Debug("mujica: chart_annotation keyboard", "note", editable[*index], "value", n.Value)
+		text := fmt.Sprintf(core.Msg("chart_annotation.readout"), i+1, fmt.Sprintf(core.Msg(key), value))
+		said.Set(text)
+		ui.Current().Announce(text)
+		slog.Debug("mujica: chart_annotation keyboard", "note", i, "value", n.Value)
 	}
-	return before != *n
+	return true
 }

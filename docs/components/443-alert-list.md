@@ -8,17 +8,13 @@
 
 ```go
 alerts := []devtools.AlertItem{{ID: "cpu", Title: "CPU usage high", Level: devtools.AlertWarning, Source: "worker", At: time.Date(2026, 10, 5, 9, 0, 0, 0, time.UTC)}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := devtools.AlertList(c, alerts, devtools.AlertListOptions{})
-	if r.Ack != "" {
-		fmt.Println("ack", r.Ack)
-	}
-	if r.Silence != "" {
-		fmt.Println("silence", r.Silence)
-	}
+view := func() {
+	devtools.AlertList(alerts, devtools.AlertListOptions{
+		OnAck:     func(id string) { fmt.Println("ack", id) },
+		OnSilence: func(id string) { fmt.Println("silence", id) },
+	})
 }
-ui.Render(view, 720, 480, 1)
+ui.Render(func() { core.Use(nil, view) }, 720, 480, 1)
 ```
 
 ## 参数

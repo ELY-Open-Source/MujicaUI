@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package git
 
 import (
@@ -7,10 +5,8 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
-	"github.com/ELY-Open-Source/MujicaUI/data"
 )
 
 var gitTestTime = time.Date(2026, 10, 5, 9, 30, 0, 0, time.UTC)
@@ -34,41 +30,32 @@ func gitHistory(n int) []Commit {
 func TestCommitListChooseAndOpen(t *testing.T) {
 	commits := gitHistory(5)
 	commits[0].Refs = []string{"main"}
-	var s data.ListState[string]
+	selected := ui.NewSignal("")
 	changes, opens := 0, 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		r := CommitList(c, &s, commits, CommitListOptions{})
-		r.Element.Height(300)
-		if r.Changed() {
-			changes++
-		}
-		if r.Submitted() {
-			opens++
-		}
-	}, 700, 340)
+	tt := show(t, 700, 340, func() {
+		CommitList(selected, commits, CommitListOptions{OnSubmit: func(Commit) { opens++ }}).
+			Style(s.Height(300)).OnChange(func() { changes++ })
+	})
 	if !tt.HasText("main") || !tt.HasText("1715609") || !tt.HasText("2026-10-05 09:30") {
 		t.Fatalf("row parts: %q", tt.Texts())
 	}
 	if err := tt.Click("Commit number 3"); err != nil {
 		t.Fatal(err)
 	}
-	if key, _ := s.Selected(); key != commits[2].Hash || changes != 1 {
+	if key := selected.Peek(); key != commits[2].Hash || changes != 1 {
 		t.Fatalf("selected %q changes %d", key, changes)
 	}
 	tt.Key(0, ui.KeyDown)
 	tt.Key(0, ui.KeyEnter)
-	if key, _ := s.Selected(); key != commits[3].Hash || opens != 1 {
+	if key := selected.Peek(); key != commits[3].Hash || opens != 1 {
 		t.Fatalf("keyboard: %q opens %d", key, opens)
 	}
 }
 
 func TestCommitListEmptyAndInvalid(t *testing.T) {
-	var s data.ListState[string]
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		CommitList(c, &s, nil, CommitListOptions{})
-	}, 400, 200)
+	tt := show(t, 400, 200, func() {
+		CommitList(ui.NewSignal(""), []Commit(nil), CommitListOptions{})
+	})
 	if !tt.HasText("No commits") {
 		t.Fatalf("empty: %q", tt.Texts())
 	}
@@ -77,20 +64,17 @@ func TestCommitListEmptyAndInvalid(t *testing.T) {
 			t.Fatal("hashless commit did not panic")
 		}
 	}()
-	ui.Render(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		var s data.ListState[string]
-		CommitList(c, &s, []Commit{{Subject: "x"}}, CommitListOptions{})
-	}, 300, 100, 1)
+	render(func() {
+		CommitList(ui.NewSignal(""), []Commit{{Subject: "x"}}, CommitListOptions{})
+	})
 }
 
 func TestCommitListSnapshot(t *testing.T) {
 	commits := gitHistory(4)
 	commits[0].Refs = []string{"main", "v1.1"}
-	snapshot(t, "commit_list", 640, 220, func(c *ui.Context) {
-		s := ui.Local(c.Root(), "list", func() *data.ListState[string] { return &data.ListState[string]{} })
-		ui.Column(c).Padding(16).Children(func() {
-			CommitList(c, *s, commits, CommitListOptions{}).Element.Height(180)
+	snapshot(t, "commit_list", 640, 220, func() {
+		ui.Column().Style(s.Padding(16)).Children(func() {
+			CommitList(ui.NewSignal(""), commits, CommitListOptions{}).Style(s.Height(180))
 		})
 	})
 }

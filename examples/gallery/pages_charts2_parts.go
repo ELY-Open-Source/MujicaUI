@@ -1,11 +1,11 @@
-//go:build mujica_old
-
 package main
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/chart"
@@ -14,57 +14,76 @@ import (
 )
 
 type c2PartsState struct {
-	status, kind                          string
-	disabled, crosshair, draggable, fixed bool
-	minor                                 float64
-	notes                                 []chart.ChartNote
+	status, kind                          *ui.Signal[string]
+	disabled, crosshair, draggable, fixed *ui.Signal[bool]
+	minor                                 *ui.Signal[float64]
+	notes                                 *ui.Signal[[]chart.ChartNote]
 }
 
-func c2TooltipDemo(c *ui.Context, log func(string))    { c2PartsDemo(c, log, "122", "ChartTooltip") }
-func c2CrosshairDemo(c *ui.Context, log func(string))  { c2PartsDemo(c, log, "123", "ChartCrosshair") }
-func c2AxisDemo(c *ui.Context, log func(string))       { c2PartsDemo(c, log, "124", "ChartAxis") }
-func c2GridDemo(c *ui.Context, log func(string))       { c2PartsDemo(c, log, "125", "ChartGrid") }
-func c2AnnotationDemo(c *ui.Context, log func(string)) { c2PartsDemo(c, log, "127", "ChartAnnotation") }
+func c2TooltipDemo(log func(string))    { c2PartsDemo(log, "122", "ChartTooltip") }
+func c2CrosshairDemo(log func(string))  { c2PartsDemo(log, "123", "ChartCrosshair") }
+func c2AxisDemo(log func(string))       { c2PartsDemo(log, "124", "ChartAxis") }
+func c2GridDemo(log func(string))       { c2PartsDemo(log, "125", "ChartGrid") }
+func c2AnnotationDemo(log func(string)) { c2PartsDemo(log, "127", "ChartAnnotation") }
 
-func c2PartsDemo(c *ui.Context, log func(string), id, name string) {
-	s := ui.Local(c.Root(), id, func() c2PartsState {
-		return c2PartsState{status: "Ready", kind: "Linear", crosshair: true, minor: 2, draggable: true, notes: []chart.ChartNote{
-			{Kind: chart.NoteHLine, Value: 50, Text: "Goal"},
-			{Kind: chart.NoteVLine, Value: 3, Text: "Advent"},
-			{Kind: chart.NoteBand, Value: 6, End: 8, Text: "Lent"},
-			{Kind: chart.NoteText, Value: 1, End: 90, Text: "Feast"},
-		}}
-	})
-	c1Section(c, name, func() {
-		c2Check(c, &s.disabled, "Disabled", log)
+func c2PartsDemo(log func(string), id, name string) {
+	notes := []chart.ChartNote{}
+	if id == "127" {
+		notes = []chart.ChartNote{
+			{Kind: chart.NoteHLine, Value: 50, Text: "Goal", Draggable: true},
+			{Kind: chart.NoteVLine, Value: 3, Text: "Advent", Draggable: true},
+			{Kind: chart.NoteBand, Value: 6, End: 8, Text: "Lent", Draggable: true},
+			{Kind: chart.NoteText, Value: 1, End: 90, Text: "Feast", Draggable: true},
+		}
+	}
+	st := c2PartsState{status: ui.NewSignal("Ready"), kind: ui.NewSignal("Linear"), disabled: ui.NewSignal(false), crosshair: ui.NewSignal(true),
+		draggable: ui.NewSignal(true), fixed: ui.NewSignal(false), minor: ui.NewSignal(2.0), notes: ui.NewSignalFunc(notes, slices.Equal[[]chart.ChartNote])}
+	c1Section(name, func() {
+		c2Check(st.disabled, "Disabled", log)
 		switch id {
 		case "123":
-			c2Check(c, &s.crosshair, "Crosshair", log)
+			c2Check(st.crosshair, "Crosshair", log)
 		case "124":
-			c2Select(c, &s.kind, "Axis kind", []string{"Linear", "Log", "Time", "Category"}, log)
-			c2Check(c, &s.fixed, "Fixed ticks", log)
+			c2Select(st.kind, "Axis kind", []string{"Linear", "Log", "Time", "Category"}, log)
+			c2Check(st.fixed, "Fixed ticks", log)
 		case "125":
-			c2Number(c, &s.minor, "Minor", 0, 8, 1, log)
+			c2Number(st.minor, "Minor", 0, 8, 1, log)
 		case "127":
-			c2Check(c, &s.draggable, "Draggable", log)
+			c2Check(st.draggable, "Draggable", log).OnChange(func() {
+				next := slices.Clone(st.notes.Peek())
+				for i := range next {
+					next[i].Draggable = st.draggable.Peek()
+				}
+				st.notes.Set(next)
+			})
 		}
 	}, func() {
-		f, show := c2Frame(c, name, &s.status, log)
-		ui.Column(c).Disabled(s.disabled).Children(func() {
-			c1Log(log, name, c2PartsChart(c, f, show, s, id, log))
+		f, show := c2Frame(name, st.status, log)
+		ui.Column().Disabled(st.disabled).Children(func() {
+			type look struct {
+				kind  string
+				fixed bool
+				minor int
+			}
+			ui.DynamicOn(func() look { return look{st.kind.Get(), st.fixed.Get(), int(st.minor.Get())} }, func(l look) {
+				c2PartsChart(c1Log(log, name, f), show, st, id, l.kind, l.fixed, l.minor, log)
+			})
 		})
 		if id == "127" {
-			ui.Text(c, fmt.Sprintf("Goal %.1f · Advent %.1f · Lent %.1f–%.1f · Feast %.1f, %.1f", s.notes[0].Value, s.notes[1].Value, s.notes[2].Value, s.notes[2].End, s.notes[3].Value, s.notes[3].End))
+			ui.Text(func() string {
+				n := st.notes.Get()
+				return fmt.Sprintf("Goal %.1f · Advent %.1f · Lent %.1f–%.1f · Feast %.1f, %.1f", n[0].Value, n[1].Value, n[2].Value, n[2].End, n[3].Value, n[3].End)
+			})
 		}
 	})
 }
 
-func c2PartsChart(c *ui.Context, frame chart.ChartFrame, show bool, s *c2PartsState, id string, log func(string)) chart.ChartResult {
+func c2PartsChart(frame chart.ChartFrame, show func() bool, st c2PartsState, id, kind string, fixed bool, minor int, log func(string)) {
 	xo := chart.ChartAxisOptions{Max: 10}
 	yo := chart.ChartAxisOptions{Side: chart.SideLeft, Max: 100}
 	pts := [][2]float64{{2, 30}, {5, 80}, {8, 55}}
 	if id == "124" {
-		switch s.kind {
+		switch kind {
 		case "Log":
 			yo.Kind, yo.Min = chart.AxisLog, 1
 		case "Time":
@@ -80,21 +99,14 @@ func c2PartsChart(c *ui.Context, frame chart.ChartFrame, show bool, s *c2PartsSt
 				pts[i][0] = float64(i)
 			}
 		}
-		if s.fixed {
+		if fixed {
 			yo.Ticks = []float64{10, 50, 90}
 		}
 	}
-	x, y := chart.ChartAxis(c, xo), chart.ChartAxis(c, yo)
-	grid := chart.ChartGrid(c, chart.ChartGridOptions{Y: &y, Minor: int(s.minor)})
-	hair := chart.ChartCrosshair(c, chart.ChartCrosshairOptions{X: &x, Y: &y})
-	var notes []chart.ChartNote
-	if id == "127" {
-		notes = s.notes
-		for i := range notes {
-			notes[i].Draggable = s.draggable
-		}
-	}
-	annotation := chart.ChartAnnotation(c, notes, chart.ChartAnnotationOptions{X: &x, Y: &y})
+	x, y := chart.ChartAxis(xo), chart.ChartAxis(yo)
+	grid := chart.ChartGrid(chart.ChartGridOptions{Y: &y, Minor: minor})
+	hair := chart.ChartCrosshair(chart.ChartCrosshairOptions{X: &x, Y: &y})
+	annotation := chart.ChartAnnotation(st.notes, chart.ChartAnnotationOptions{X: &x, Y: &y})
 	plotOf := func(r ui.Rect) ui.Rect {
 		return ui.Rect{X: r.X + 64, Y: r.Y + 16, W: max(1, r.W-100), H: max(1, r.H-56)}
 	}
@@ -102,25 +114,24 @@ func c2PartsChart(c *ui.Context, frame chart.ChartFrame, show bool, s *c2PartsSt
 		plot := plotOf(r)
 		return x.Map(plot, pts[i][0]), y.Map(plot, pts[i][1])
 	}
-	marks := len(pts)
-	if !show {
-		marks = 0
-	}
-	colors := internal.Palette(core.Tokens(c))
-	return chart.Chart(c, frame, chart.ChartSpec{
-		Marks: marks,
+	colors := func() []s.Color { return internal.Palette(core.Resolved()) }
+	spec := chart.ChartSpec{
 		Pick: func(r ui.Rect, px, py float32) int {
 			return hair.Snap(len(pts), func(i int) (float32, float32) { return at(r, i) }, px, py)
 		},
 		Anchor:  at,
 		Readout: func(i int) string { return fmt.Sprintf("x %s · y %s", x.Label(pts[i][0]), y.Label(pts[i][1])) },
 		Tooltip: func(i int) []chart.ChartTooltipLine {
-			return []chart.ChartTooltipLine{{Text: x.Label(pts[i][0])}, {Text: "Pews " + y.Label(pts[i][1]), Color: colors[0]}, {Text: "Candles " + y.Label(pts[i][1]/2), Color: colors[1], Shape: 1}}
+			pal := colors()
+			return []chart.ChartTooltipLine{{Text: x.Label(pts[i][0])}, {Text: "Pews " + y.Label(pts[i][1]), Color: pal[0]}, {Text: "Candles " + y.Label(pts[i][1]/2), Color: pal[1], Shape: 1}}
 		},
-		Input: func(el ui.Element, r ui.Rect) {
-			if annotation.Drag(el, plotOf(r)) {
-				log("ChartAnnotation: moved")
-			}
+		Input: func(plot ui.Element) {
+			annotation.Drag(plot, plotOf)
+			plot.OnChange(func() { log("ChartAnnotation: moved") })
+			ui.Effect(func() {
+				st.crosshair.Get()
+				plot.Repaint()
+			})
 		},
 		Draw: func(p *ui.Painter, r ui.Rect, active int) {
 			plot := plotOf(r)
@@ -128,14 +139,22 @@ func c2PartsChart(c *ui.Context, frame chart.ChartFrame, show bool, s *c2PartsSt
 			x.Draw(p, plot)
 			y.Draw(p, plot)
 			annotation.Draw(p, plot)
+			pal := colors()
 			for i := range pts {
 				px, py := at(r, i)
-				internal.Marker(p, i, px, py, 10, colors[i])
+				internal.Marker(p, i, px, py, 10, pal[i])
 			}
-			if id == "123" && s.crosshair && active >= 0 {
+			if id == "123" && st.crosshair.Peek() && active >= 0 {
 				px, py := at(r, active)
 				hair.Draw(p, plot, px, py)
 			}
 		},
+	}
+	chart.Chart(frame, func() chart.ChartSpec {
+		now := spec
+		if show() {
+			now.Marks = len(pts)
+		}
+		return now
 	})
 }

@@ -1,20 +1,19 @@
-//go:build mujica_old
-
 package code
 
 import (
 	"fmt"
 	"hash/fnv"
 	"log/slog"
+	"math"
 	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/data"
 	"github.com/ELY-Open-Source/MujicaUI/input"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
@@ -29,121 +28,198 @@ type FlameNode struct {
 type FlamegraphState struct {
 	Zoom, Focus []int
 	Query       string
-	said        string
 }
 
 // FlamegraphOptions configure a Flamegraph.
 type FlamegraphOptions struct {
 	// Unit follows values in the readout, as "ms".
 	Unit string
-	// Status shows loading or failure in place of the graph.
-	Status   data.DataStatus
-	Error    string
-	Disabled bool
+	// Status follows and shows loading or failure in place of the graph.
+	Status func() data.DataStatus
+	// Error follows and is the failure's text.
+	Error func() string
 }
 
 // flameRow is a frame row's height, a full hit target.
 const flameRow = theme.MinHitSize
 
-// FlamegraphPalette colors frames at 3:1 on Surface.
-func FlamegraphPalette(k theme.Tokens) []ui.Color {
-	// Ornament alone is too faint on ivory.
-	return []ui.Color{k.AccentText, k.Info, k.Success, k.Warning, k.Ornament.Mix(k.Text, 0.2), k.TextMuted}
+// flamePointer is where the pointer is over the graph.
+type flamePointer struct {
+	x, y float32
+	over bool
 }
 
-// Flamegraph draws a zoomable, searchable profile.
-func Flamegraph(c *ui.Context, root *FlameNode, s *FlamegraphState, opts FlamegraphOptions) core.ChoiceResult {
-	if s == nil {
+// FlamegraphPalette colors frames at 3:1 on Surface; k must be resolved colors.
+func FlamegraphPalette(k theme.Tokens) []s.Color {
+	// Ornament alone is too faint on ivory.
+	return []s.Color{k.AccentText, k.Info, k.Success, k.Warning, k.Ornament.Mix(k.Text, 0.2), k.TextMuted}
+}
+
+// Flamegraph draws a zoomable, searchable profile; a nil root shows the empty state.
+func Flamegraph(root func() *FlameNode, state *ui.Signal[FlamegraphState], opts FlamegraphOptions) ui.Element {
+	if root == nil {
+		panic("mujica: Flamegraph requires non-nil root")
+	}
+	if state == nil {
 		panic("mujica: Flamegraph needs a state")
 	}
-	k := core.Tokens(c)
-	d := core.Density(c)
-	var res core.ChoiceResult
-	res.Element = CodePanel(c).Disabled(opts.Disabled)
-	res.Element.Children(func() {
-		CodeHeader(c, func() {
-			input.SearchInput(c, &s.Query, input.SearchInputOptions{Placeholder: core.Msg(c, "flamegraph.search"), Disabled: opts.Disabled}).Element.Grow(1)
-		})
-		if root == nil || opts.Status != data.DataReady {
-			ui.Column(c).Height(flameRow * 6).Children(func() {
-				res = core.NewChoiceResult(res.Element, data.DataPlaceholder(c, opts.Status, opts.Error, core.Msg(c, "flamegraph.empty"), core.Msg(c, "flamegraph.empty")))
+	profile := ui.NewMemoFunc(func() *FlameNode {
+		n := root()
+		if n != nil {
+			flameCheck(n)
+		}
+		return n
+	}, nil)
+	ui.Effect(func() { profile.Get() })
+	status := func() data.DataStatus {
+		if opts.Status == nil {
+			return data.DataReady
+		}
+		return opts.Status()
+	}
+	d := core.Density()
+	panel := CodePanel()
+	query := ui.NewSignal(state.Peek().Query)
+	ui.Watch(func() string { return state.Get().Query }, func(now, _ string) { query.Set(now) })
+	return panel.Children(func() {
+		CodeHeader(func() {
+			search, _ := input.SearchInput(query, input.SearchInputOptions{Placeholder: core.Msg("flamegraph.search")})
+			search.Style(s.Grow(1)).OnChange(func() {
+				st := state.Peek()
+				if st.Query != query.Peek() {
+					st.Query = query.Peek()
+					state.Set(st)
+					panel.SetChanged()
+				}
 			})
-			return
-		}
-		flameCheck(root)
-		if flameAt(root, s.Zoom) == nil {
-			s.Zoom = nil
-		}
-		if flameAt(root, s.Focus) == nil {
-			s.Focus = nil
-		}
-		q := strings.ToLower(strings.TrimSpace(s.Query))
-		depth := flameDepth(root)
-		g := ui.Box(c).Height(float32(depth)*flameRow).Shrink(0).Margin(d.Unit()*2, d.Unit()*3, 0, d.Unit()*3).Focusable().Label(core.Msg(c, "flamegraph.label"))
-		internal.Ring(g, k.Focus, theme.ControlRadius)
-		hover := ui.Local(g, "flamegraph.hover", func() []int { return nil })
-		zoom, focus := s.Zoom, s.Focus
-		if !g.IsDisabled() {
-			if flameInput(c, g, root, s, hover) {
-				res = core.NewChoiceResult(res.Element, true)
-			}
-		}
-		b := g.Bounds()
-		g.Draw(func(p *ui.Painter, r ui.Rect) {
-			if r.W != b.W {
-				c.Invalidate()
-			}
-			flamePaint(p, r, k, root, zoom, focus, q, g.Focused(), core.FontSize(c, theme.CaptionSize))
 		})
-		readout := s.Focus
-		if *hover != nil {
-			readout = *hover
+		ui.Show(func() bool { return profile.Get() == nil || status() != data.DataReady }, func() {
+			ui.Column().Style(s.Height(flameRow * 6)).Children(func() {
+				empty := func() string { return core.Msg("flamegraph.empty") }
+				data.DataPlaceholder(status, opts.Error, empty, empty(), func() {
+					slog.Debug("mujica: flamegraph retry")
+					panel.SetChanged()
+				})
+			})
+		}, func() {
+			flameGraph(panel, profile, state, opts.Unit, d.Unit())
+		})
+	})
+}
+
+// flameGraph is the drawn frames over their readout.
+func flameGraph(panel ui.Element, profile *ui.Memo[*FlameNode], state *ui.Signal[FlamegraphState], unit string, u float32) {
+	c := ui.Current()
+	// Paths that left the profile count as none.
+	view := func() FlamegraphState {
+		st, n := state.Get(), profile.Get()
+		if n == nil || flameAt(n, st.Zoom) == nil {
+			st.Zoom = nil
 		}
-		text := flameReadout(c, root, readout, opts.Unit)
-		ui.Text(c, text).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted).Padding(d.Unit(), d.Unit()*3).
-			Role(ui.RoleStatus).Shrink(0).SingleLine()
-		if g.Focused() && text != s.said {
-			s.said = text
+		if n == nil || flameAt(n, st.Focus) == nil {
+			st.Focus = nil
+		}
+		return st
+	}
+	g := ui.Box().Style(s.NoShrink(true), s.Margin(u*2, u*3, 0, u*3)).Focusable().Label(core.Msg("flamegraph.label"))
+	pointer := ui.NewSignal(flamePointer{})
+	hover := func() []int {
+		at, st, n, w := pointer.Get(), view(), profile.Get(), g.LayoutBounds().W
+		if !at.over || n == nil || w <= 0 {
+			return nil
+		}
+		return flameHit(n, st.Zoom, at.x/w, int(at.y/flameRow))
+	}
+	change := func(to FlamegraphState) {
+		state.Set(to)
+		panel.SetChanged()
+	}
+	zoomTo := func(path []int) {
+		st := view()
+		st.Zoom, st.Focus = slices.Clone(path), slices.Clone(path)
+		change(st)
+		slog.Debug("mujica: flamegraph zoom", "depth", len(path))
+	}
+	focusOn := func(path []int) {
+		st := view()
+		st.Focus = path
+		change(st)
+	}
+	g.OnPointerMove(func(x, y float32) { pointer.Set(flamePointer{x, y, true}) })
+	g.OnHover(func(in bool) {
+		if !in {
+			pointer.Set(flamePointer{})
+		}
+	})
+	// A touch presses without moving first.
+	g.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Kind == ui.PointerPress {
+			pointer.Set(flamePointer{ev.X, ev.Y, true})
+		}
+	})
+	g.OnClick(func() {
+		if path := hover(); path != nil {
+			zoomTo(path)
+		}
+	})
+	g.OnKey(func(ev ui.KeyEvent) bool { return flameKey(ev, profile.Peek(), view(), zoomTo, focusOn) })
+	size := core.FontSize(theme.CaptionSize)
+	g.Draw(func(p *ui.Painter, r ui.Rect) {
+		st, n := ui.Untrack(view), profile.Peek()
+		if n != nil {
+			flamePaint(p, r, n, st.Zoom, st.Focus, strings.ToLower(strings.TrimSpace(st.Query)), g.Focused(), size)
+		}
+	})
+	ui.Effect(func() {
+		if n := profile.Get(); n != nil {
+			g.Style(s.Height(float32(flameDepth(n)) * flameRow))
+		}
+		view()
+		g.Repaint()
+	})
+	format, hint := core.Msg("flamegraph.readout"), core.Msg("flamegraph.hint")
+	readout := func() string {
+		path := hover()
+		if path == nil {
+			path = view().Focus
+		}
+		return flameReadout(profile.Get(), path, format, hint, unit)
+	}
+	ui.Text(readout).Style(s.FontSize(size), s.TextColor(core.Tokens().TextMuted), s.Padding(u, u*3), s.NoShrink(true), s.SingleLine(true)).
+		Role(ui.RoleStatus)
+	said := ""
+	ui.Effect(func() {
+		if text, focused := readout(), g.Focused(); focused && text != said {
+			said = text
 			c.Announce(text)
 		}
 	})
-	return res
 }
 
-// flameInput zooms, moves focus and tracks hover.
-func flameInput(c *ui.Context, g ui.Element, root *FlameNode, s *FlamegraphState, hover *[]int) bool {
-	b := g.Bounds()
-	x, y, over := g.PointerPosition()
-	*hover = nil
-	if over && b.W > 0 {
-		*hover = flameHit(root, s.Zoom, x/b.W, int(y/flameRow))
+// flameKey zooms and moves the focus; it takes only what acts.
+func flameKey(ev ui.KeyEvent, root *FlameNode, st FlamegraphState, zoomTo, focusOn func([]int)) bool {
+	if ev.Mods != 0 || root == nil {
+		return false
 	}
-	changed := false
-	zoomTo := func(path []int) {
-		s.Zoom, s.Focus, changed = slices.Clone(path), slices.Clone(path), true
-		slog.Debug("mujica: flamegraph zoom", "depth", len(path))
-	}
-	if g.Clicked() && *hover != nil {
-		zoomTo(*hover)
-	}
-	f := s.Focus
+	f := st.Focus
+	last := len(f) - 1
 	switch {
-	case g.Shortcut(0, ui.KeyEnter):
+	case ev.Key == ui.KeyEnter:
 		zoomTo(f)
-	case g.Shortcut(0, ui.KeyEscape) && len(s.Zoom) > 0:
-		zoomTo(s.Zoom[:len(s.Zoom)-1])
-	case g.Shortcut(0, ui.KeyUp) && len(f) > 0:
-		s.Focus, changed = f[:len(f)-1], true
-	case g.Shortcut(0, ui.KeyDown):
-		if n := flameAt(root, f); len(n.Children) > 0 {
-			s.Focus, changed = append(slices.Clone(f), 0), true
-		}
-	case g.Shortcut(0, ui.KeyLeft) && len(f) > 0 && f[len(f)-1] > 0:
-		s.Focus, changed = append(slices.Clone(f[:len(f)-1]), f[len(f)-1]-1), true
-	case g.Shortcut(0, ui.KeyRight) && len(f) > 0 && f[len(f)-1] < len(flameAt(root, f[:len(f)-1]).Children)-1:
-		s.Focus, changed = append(slices.Clone(f[:len(f)-1]), f[len(f)-1]+1), true
+	case ev.Key == ui.KeyEscape && len(st.Zoom) > 0:
+		zoomTo(st.Zoom[:len(st.Zoom)-1])
+	case ev.Key == ui.KeyUp && len(f) > 0:
+		focusOn(f[:last])
+	case ev.Key == ui.KeyDown && len(flameAt(root, f).Children) > 0:
+		focusOn(append(slices.Clone(f), 0))
+	case ev.Key == ui.KeyLeft && len(f) > 0 && f[last] > 0:
+		focusOn(append(slices.Clone(f[:last]), f[last]-1))
+	case ev.Key == ui.KeyRight && len(f) > 0 && f[last] < len(flameAt(root, f[:last]).Children)-1:
+		focusOn(append(slices.Clone(f[:last]), f[last]+1))
+	default:
+		return false
 	}
-	return changed
+	return true
 }
 
 // flameCheck panics on impossible values.
@@ -221,15 +297,21 @@ func flameHit(root *FlameNode, zoom []int, fx float32, row int) []int {
 	return path
 }
 
-func flameColor(k theme.Tokens, name string) ui.Color {
+func flameColor(k theme.Tokens, name string) s.Color {
 	h := fnv.New32a()
 	h.Write([]byte(name))
 	pal := FlamegraphPalette(k)
 	return pal[h.Sum32()%uint32(len(pal))]
 }
 
+// flameSnap rounds v to a device pixel.
+func flameSnap(p *ui.Painter, v float32) float32 {
+	return float32(math.Round(float64(v*p.Scale()))) / p.Scale()
+}
+
 // flamePaint draws visible frames with search and focus marks.
-func flamePaint(p *ui.Painter, r ui.Rect, k theme.Tokens, root *FlameNode, zoom, focus []int, q string, focused bool, size float32) {
+func flamePaint(p *ui.Painter, r ui.Rect, root *FlameNode, zoom, focus []int, q string, focused bool, size float32) {
+	k := core.Resolved()
 	var walk func(n *FlameNode, path []int)
 	walk = func(n *FlameNode, path []int) {
 		fx, fw := flameSpan(root, zoom, path)
@@ -237,7 +319,7 @@ func flamePaint(p *ui.Painter, r ui.Rect, k theme.Tokens, root *FlameNode, zoom,
 		if w < 1 {
 			return
 		}
-		box := ui.Rect{X: internal.Snap(p, r.X+float32(fx)*r.W), Y: r.Y + float32(len(path))*flameRow, W: internal.Snap(p, w) - 1, H: flameRow - 2}
+		box := ui.Rect{X: flameSnap(p, r.X+float32(fx)*r.W), Y: r.Y + float32(len(path))*flameRow, W: flameSnap(p, w) - 1, H: flameRow - 2}
 		col := flameColor(k, n.Name)
 		face := col.Mix(k.Surface, 0.78)
 		match := q != "" && strings.Contains(strings.ToLower(n.Name), q)
@@ -246,19 +328,20 @@ func flamePaint(p *ui.Painter, r ui.Rect, k theme.Tokens, root *FlameNode, zoom,
 			face, col = k.Surface, k.Border
 		}
 		p.Fill(box, face, 2)
-		p.Stroke(box, col, 2, 1)
+		p.Border(box, col, 1, 2)
 		if match {
-			p.Stroke(box, k.AccentText, 2, 2)
+			p.Border(box, k.AccentText, 2, 2)
 		}
 		if focused && slices.Equal(path, focus) {
-			internal.FocusRing(p, box, 2, k.Focus)
+			p.FocusRing(box, 2)
 		}
 		if box.W > 24 {
 			fg := k.Text
 			if above || q != "" && !match {
 				fg = k.TextMuted
 			}
-			p.Clip(box, 2, func() { p.Text(box.X+6, box.Y+(box.H-size*1.3)/2, n.Name, size, fg) })
+			label := ui.ShapeText(n.Name, s.Of(s.FontSize(size)), 0)
+			p.Clip(box, 2, func() { p.Text(label, box.X+6, box.Y+(box.H-size*1.3)/2, fg) })
 		}
 		for i := range n.Children {
 			if len(path) < len(zoom) && i != zoom[len(path)] {
@@ -271,11 +354,14 @@ func flamePaint(p *ui.Painter, r ui.Rect, k theme.Tokens, root *FlameNode, zoom,
 }
 
 // flameReadout names a frame's time and share.
-func flameReadout(c *ui.Context, root *FlameNode, path []int, unit string) string {
+func flameReadout(root *FlameNode, path []int, format, hint, unit string) string {
+	if root == nil {
+		return hint
+	}
 	n := flameAt(root, path)
 	if n == nil {
-		return core.Msg(c, "flamegraph.hint")
+		return hint
 	}
 	share := 100 * n.Value / max(root.Value, 1e-12)
-	return fmt.Sprintf(core.Msg(c, "flamegraph.readout"), n.Name, n.Value, unit, share)
+	return fmt.Sprintf(format, n.Name, n.Value, unit, share)
 }

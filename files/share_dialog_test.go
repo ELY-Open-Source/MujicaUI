@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package files
 
 import (
@@ -8,13 +6,11 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 type shareProbe struct {
-	open     bool
-	members  []ShareMember
+	open     *ui.Signal[bool]
+	members  *ui.Signal[[]ShareMember]
 	disabled bool
 	invites  []ShareInvite
 	changed  []string
@@ -22,33 +18,28 @@ type shareProbe struct {
 	copied   int
 }
 
+func shareMembersSignal(m ...ShareMember) *ui.Signal[[]ShareMember] { return ui.NewSignalFunc(m, nil) }
+
 func newShareProbe() *shareProbe {
-	return &shareProbe{open: true, members: []ShareMember{
-		{ID: "o", Name: "Ada Lovelace", Email: "ada@court.org", Permission: PermissionEdit, Owner: true},
-		{ID: "b", Name: "Blaise Pascal", Email: "blaise@court.org", Permission: PermissionView},
-	}}
+	return &shareProbe{open: ui.NewSignal(true), members: shareMembersSignal(
+		ShareMember{ID: "o", Name: "Ada Lovelace", Email: "ada@court.org", Permission: PermissionEdit, Owner: true},
+		ShareMember{ID: "b", Name: "Blaise Pascal", Email: "blaise@court.org", Permission: PermissionView},
+	)}
 }
 
-func (p *shareProbe) view(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := ShareDialog(c, &p.open, &p.members, ShareDialogOptions{Title: "Ledger", Link: "https://court.org/ledger", Disabled: p.disabled})
-	if r.Invited != nil {
-		p.invites = append(p.invites, *r.Invited)
-	}
-	if r.Changed != "" {
-		p.changed = append(p.changed, r.Changed)
-	}
-	if r.Removed != "" {
-		p.removed = append(p.removed, r.Removed)
-	}
-	if r.Copied {
-		p.copied++
-	}
+func (p *shareProbe) view() {
+	ShareDialog(p.open, p.members, ShareDialogOptions{Title: "Ledger", Link: "https://court.org/ledger",
+		Disabled:     func() bool { return p.disabled },
+		OnInvite:     func(i ShareInvite) { p.invites = append(p.invites, i) },
+		OnPermission: func(id string) { p.changed = append(p.changed, id) },
+		OnRemove:     func(id string) { p.removed = append(p.removed, id) },
+		OnCopied:     func() { p.copied++ },
+	})
 }
 
 func TestShareDialogInvite(t *testing.T) {
 	p := newShareProbe()
-	tt := ui.NewTester(p.view, 640, 520)
+	tt := show(t, 640, 520, p.view)
 	if !tt.HasText("Share “Ledger”") || !tt.HasText("Owner") {
 		t.Fatalf("texts %q", tt.Texts())
 	}
@@ -64,7 +55,7 @@ func TestShareDialogInvite(t *testing.T) {
 
 func TestShareDialogChangeRemoveCopy(t *testing.T) {
 	p := newShareProbe()
-	tt := ui.NewTester(p.view, 640, 520)
+	tt := show(t, 640, 520, p.view)
 	if err := tt.Click("Copy link"); err != nil {
 		t.Fatal(err)
 	}
@@ -74,8 +65,8 @@ func TestShareDialogChangeRemoveCopy(t *testing.T) {
 	if err := tt.Click("Remove Blaise Pascal"); err != nil {
 		t.Fatal(err)
 	}
-	if len(p.removed) != 1 || len(p.members) != 1 || tt.HasText("Blaise Pascal") {
-		t.Fatalf("removed %v members %v", p.removed, p.members)
+	if len(p.removed) != 1 || len(p.members.Peek()) != 1 || tt.HasText("Blaise Pascal") {
+		t.Fatalf("removed %v members %v", p.removed, p.members.Peek())
 	}
 	if tt.HasText("Remove Ada Lovelace") {
 		t.Fatal("owner can be removed")
@@ -84,61 +75,56 @@ func TestShareDialogChangeRemoveCopy(t *testing.T) {
 
 func TestShareDialogPermissionChange(t *testing.T) {
 	p := newShareProbe()
-	tt := ui.NewTester(p.view, 640, 520)
+	tt := show(t, 640, 520, p.view)
 	// Two "Can view" selects show: the invite's, then Blaise's.
 	inv, _ := tt.Find("Permission for the invite")
 	r, _ := tt.Find("Blaise Pascal")
-	tt.ClickAt(inv.X+inv.W/2, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: inv.X + inv.W/2, Y: r.Y + r.H/2})
 	if err := tt.Click("Can comment"); err != nil {
 		t.Fatal(err)
 	}
-	if p.members[1].Permission != PermissionComment || len(p.changed) != 1 || p.changed[0] != "b" {
-		t.Fatalf("permission %d changed %v", p.members[1].Permission, p.changed)
+	if p.members.Peek()[1].Permission != PermissionComment || len(p.changed) != 1 || p.changed[0] != "b" {
+		t.Fatalf("permission %d changed %v", p.members.Peek()[1].Permission, p.changed)
 	}
 }
 
 func TestShareDialogDisabled(t *testing.T) {
 	p := newShareProbe()
 	p.disabled = true
-	tt := ui.NewTester(p.view, 640, 520)
+	tt := show(t, 640, 520, p.view)
 	_ = tt.Click("Remove Blaise Pascal")
 	_ = tt.Click("Copy link")
-	if len(p.members) != 2 || p.copied != 0 {
+	if len(p.members.Peek()) != 2 || p.copied != 0 {
 		t.Fatal("disabled dialog acted")
 	}
 }
 
 func TestShareDialogSnapshot(t *testing.T) {
-	snapshot(t, "share_dialog", 560, 440, func(c *ui.Context) {
-		p := ui.Local(c.Root(), "snap", newShareProbe)
-		ShareDialog(c, &(*p).open, &(*p).members, ShareDialogOptions{Title: "Ledger", Link: "https://court.org/ledger"})
-	})
+	snapshot(t, "share_dialog", 560, 440, func() { newShareProbe().view() })
 }
 
 func TestShareDialogAncestorDisabledCloses(t *testing.T) {
-	open, disabled := true, false
-	members := []ShareMember{{ID: "a", Name: "Ada"}}
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Disabled(disabled).Children(func() {
-			ShareDialog(c, &open, &members, ShareDialogOptions{Title: "Decree"})
+	open, disabled := ui.NewSignal(true), ui.NewSignal(false)
+	members := shareMembersSignal(ShareMember{ID: "a", Name: "Ada"})
+	tt := show(t, 600, 400, func() {
+		ui.Column().Disabled(disabled.Get).Children(func() {
+			ShareDialog(open, members, ShareDialogOptions{Title: "Decree"})
 		})
-	}, 600, 400)
-	disabled = true
+	})
+	disabled.Set(true)
 	tt.Frame()
-	if open || tt.HasText("Share “Decree”") {
+	tt.Frame()
+	if open.Peek() || tt.HasText("Share “Decree”") {
 		t.Fatal("disabled dialog stayed open")
 	}
 }
 
 func TestShareDialogCopyCallback(t *testing.T) {
-	open := true
-	members := []ShareMember{}
+	open := ui.NewSignal(true)
 	var copied []string
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ShareDialog(c, &open, &members, ShareDialogOptions{Title: "Ledger", Link: "https://court.org/ledger", OnCopy: func(s string) { copied = append(copied, s) }})
-	}, 600, 400)
+	tt := show(t, 600, 400, func() {
+		ShareDialog(open, shareMembersSignal(), ShareDialogOptions{Title: "Ledger", Link: "https://court.org/ledger", OnCopy: func(s string) { copied = append(copied, s) }})
+	})
 	if err := tt.Click("Copy link"); err != nil {
 		t.Fatal(err)
 	}
@@ -147,15 +133,13 @@ func TestShareDialogCopyCallback(t *testing.T) {
 	}
 }
 func TestShareDialogLargeList(t *testing.T) {
-	open := true
 	members := make([]ShareMember, 100000)
 	for i := range members {
 		members[i] = ShareMember{ID: fmt.Sprint(i), Name: fmt.Sprintf("Member %d", i)}
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ShareDialog(c, &open, &members, ShareDialogOptions{Title: "Roster"})
-	}, 640, 520)
+	tt := show(t, 640, 520, func() {
+		ShareDialog(ui.NewSignal(true), ui.NewSignalFunc(members, nil), ShareDialogOptions{Title: "Roster"})
+	})
 	n := 0
 	for _, text := range tt.Texts() {
 		if strings.HasPrefix(text, "Member ") {
@@ -168,29 +152,25 @@ func TestShareDialogLargeList(t *testing.T) {
 }
 
 func TestShareDialogSameTitleIndependent(t *testing.T) {
-	openA, openB := true, false
-	membersA, membersB := []ShareMember{}, []ShareMember{}
-	var invited *ShareInvite
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Children(func() {
-			ShareDialog(c, &openA, &membersA, ShareDialogOptions{Title: "Ledger"})
-			r := ShareDialog(c, &openB, &membersB, ShareDialogOptions{Title: "Ledger"})
-			if r.Invited != nil {
-				invited = r.Invited
-			}
+	openA, openB := ui.NewSignal(true), ui.NewSignal(false)
+	var invited []ShareInvite
+	tt := show(t, 640, 520, func() {
+		ui.Column().Children(func() {
+			ShareDialog(openA, shareMembersSignal(), ShareDialogOptions{Title: "Ledger"})
+			ShareDialog(openB, shareMembersSignal(), ShareDialogOptions{Title: "Ledger", OnInvite: func(i ShareInvite) { invited = append(invited, i) }})
 		})
-	}, 640, 520)
+	})
 	for i := 0; i < 10 && !tt.Focused("Email to invite"); i++ {
 		tt.Key(0, ui.KeyTab)
 	}
 	tt.Type("ada@court.org")
-	openA, openB = false, true
+	openA.Set(false)
+	openB.Set(true)
 	tt.Frame()
 	if err := tt.Click("Invite"); err != nil {
 		t.Fatal(err)
 	}
-	if invited != nil {
+	if len(invited) != 0 {
 		t.Fatal("second instance inherited invitation draft")
 	}
 }

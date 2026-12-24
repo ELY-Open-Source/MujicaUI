@@ -7,15 +7,14 @@
 ## 最小示例
 
 ```go
-pos := 30 * time.Second
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	media.VideoScrubber(c, &pos, media.VideoScrubberOptions{
-		Duration: 2 * time.Minute,
-		Buffered: []media.MediaRange{{Start: 0, End: time.Minute}},
+pos := ui.NewSignal(30 * time.Second)
+view := func() {
+	media.VideoScrubber(pos, media.VideoScrubberOptions{
+		Duration: func() time.Duration { return 2 * time.Minute },
+		Buffered: func() []media.MediaRange { return []media.MediaRange{{Start: 0, End: time.Minute}} },
 	})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

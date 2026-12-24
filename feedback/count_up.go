@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package feedback
 
 import (
@@ -8,6 +6,7 @@ import (
 	"strconv"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -24,19 +23,23 @@ type CountUpOptions struct {
 	Format func(v float64) string
 }
 
-type countUpState struct {
-	from, to float64
-	start    time.Time
-}
-
 // CountUp counts from the last value to the new one.
-func CountUp(c *ui.Context, value float64, opts CountUpOptions) ui.Element {
-	if math.IsNaN(value) || math.IsInf(value, 0) {
-		panic("mujica: CountUp value must be finite")
+func CountUp[V ui.FloatValue](value V, opts CountUpOptions) ui.Element {
+	const infinite = "mujica: CountUp value must be finite"
+	if core.IsNil(value) {
+		panic(infinite)
 	}
 	if opts.Duration < 0 || opts.Decimals < 0 {
 		panic("mujica: CountUp Duration and Decimals must not be negative")
 	}
+	read := core.Num(value)
+	target := ui.NewMemo(func() float64 {
+		v := read()
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			panic(infinite)
+		}
+		return v
+	})
 	d := opts.Duration
 	if d == 0 {
 		d = theme.StateDuration
@@ -45,29 +48,40 @@ func CountUp(c *ui.Context, value float64, opts CountUpOptions) ui.Element {
 	if format == nil {
 		format = func(v float64) string { return strconv.FormatFloat(v, 'f', opts.Decimals, 64) }
 	}
-	dur := core.Motion(c, d)
-	now := c.Now()
-	row := ui.Row(c).Shrink(0).Label(format(value))
-	st := ui.Local(row, "count", func() countUpState { return countUpState{from: value, to: value} })
+	c := ui.Current()
+	from, to := ui.Untrack(target.Get), ui.Untrack(target.Get)
+	var start time.Time
+	shown := ui.NewSignal(format(to))
+	stop := func() {}
+	ui.OnCleanup(func() { stop() })
 	at := func() float64 {
-		if dur == 0 {
-			return st.to
+		if c.Preferences().ReduceMotion || start.IsZero() {
+			return to
 		}
-		p := min(1, float64(now.Sub(st.start))/float64(dur))
+		p := min(1, float64(c.Now().Sub(start))/float64(d))
 		eased := float64(ui.EaseOut(float32(p)))
-		return st.from*(1-eased) + st.to*eased
+		return from*(1-eased) + to*eased
 	}
-	if value != st.to {
-		from := at()
-		slog.Debug("mujica: count up", "from", from, "to", value)
-		st.from, st.to, st.start = from, value, now
+	var step func()
+	step = func() {
+		stop()
+		v := at()
+		shown.Set(format(v))
+		if v != to {
+			stop = c.After(time.Second/60, step)
+		}
 	}
-	if dur == 0 {
-		st.from, st.start = st.to, now
-	}
-	shown := at()
-	if shown != st.to {
-		row.DrawOver(func(*ui.Painter, ui.Rect) { c.AnimationFrame() })
-	}
-	return row.Children(func() { ui.Text(c, format(shown)).FontFeatures("tnum").SingleLine() })
+	follow(value, target.Get, func(v, _ float64) {
+		if v == to {
+			return
+		}
+		was := at()
+		slog.Debug("mujica: count up", "from", was, "to", v)
+		from, to, start = was, v, c.Now()
+		step()
+	})
+	row := ui.Row().Style(s.Shrink(0)).Label(func() string { return format(target.Get()) })
+	return row.Children(func() {
+		ui.Text(shown).Style(s.FontFeatures("tnum"), s.SingleLine(true))
+	})
 }

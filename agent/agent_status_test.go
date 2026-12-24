@@ -1,25 +1,21 @@
-//go:build mujica_old
-
 package agent
 
 import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 func TestAgentStatusWords(t *testing.T) {
 	states := []AgentState{AgentPlanning, AgentRunning, AgentWaiting, AgentDone, AgentFailed}
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
+	tt := ui.NewTester(view(func() {
 		for _, s := range states {
-			AgentStatus(c, s, AgentStatusOptions{Still: true})
+			AgentStatus(func() AgentState { return s }, AgentStatusOptions{Still: true})
 		}
-		AgentStatus(c, AgentRunning, AgentStatusOptions{Label: "Writing the report", Still: true})
-	}, 400, 400)
+		AgentStatus(func() AgentState { return AgentRunning }, AgentStatusOptions{Label: "Writing the report", Still: true})
+	}), 400, 400)
 	for _, w := range []string{"Planning", "Running", "Waiting", "Done", "Failed", "Writing the report"} {
 		if !tt.HasText(w) {
 			t.Fatalf("missing %q in %q", w, tt.Texts())
@@ -28,23 +24,31 @@ func TestAgentStatusWords(t *testing.T) {
 }
 
 func TestAgentStatusAnimationStopsWhenStill(t *testing.T) {
-	still := false
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		AgentStatus(c, AgentRunning, AgentStatusOptions{Still: still})
-	}, 300, 100)
-	tt.Frame()
-	moving := string(tt.Image().Pix)
-	tt.Advance(80 * time.Millisecond)
-	if moving == string(tt.Image().Pix) {
+	running := func() AgentState { return AgentRunning }
+	shot := func(still bool) (string, string) {
+		tt := ui.NewTester(view(func() {
+			AgentStatus(running, AgentStatusOptions{Still: still})
+		}), 300, 100)
+		tt.Frame()
+		a := string(tt.Image().Pix)
+		tt.Advance(80 * time.Millisecond)
+		return a, string(tt.Image().Pix)
+	}
+	if a, b := shot(false); a == b {
 		t.Fatal("running status did not animate")
 	}
-	still = true
-	tt.Frame()
-	a := string(tt.Image().Pix)
-	tt.Advance(80 * time.Millisecond)
-	if a != string(tt.Image().Pix) {
+	if a, b := shot(true); a != b {
 		t.Fatal("still status kept moving")
+	}
+}
+
+func TestAgentStatusFollowsState(t *testing.T) {
+	state := ui.NewSignal(AgentPlanning)
+	tt := ui.NewTester(view(func() { AgentStatus(state.Get, AgentStatusOptions{Still: true}) }), 300, 100)
+	state.Set(AgentDone)
+	tt.Frame()
+	if !tt.HasText("Done") || tt.HasText("Planning") {
+		t.Fatalf("texts %q", tt.Texts())
 	}
 }
 
@@ -54,17 +58,16 @@ func TestAgentStatusRejectsUnknownState(t *testing.T) {
 			t.Fatal("no panic")
 		}
 	}()
-	ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		AgentStatus(c, AgentState(42), AgentStatusOptions{})
-	}, 200, 100)
+	ui.NewTester(view(func() {
+		AgentStatus(func() AgentState { return AgentState(42) }, AgentStatusOptions{})
+	}), 200, 100)
 }
 
 func TestAgentStatusSnapshot(t *testing.T) {
-	snapshot(t, "agent_status", 480, 120, func(c *ui.Context) {
-		ui.Row(c).Padding(16).Gap(8).Wrap().Children(func() {
+	snapshot(t, "agent_status", 480, 120, func() {
+		ui.Row().Style(s.Padding(16), s.Gap(8), s.Wrap(true)).Children(func() {
 			for _, s := range []AgentState{AgentPlanning, AgentRunning, AgentWaiting, AgentDone, AgentFailed} {
-				AgentStatus(c, s, AgentStatusOptions{})
+				AgentStatus(func() AgentState { return s }, AgentStatusOptions{})
 			}
 		})
 	})

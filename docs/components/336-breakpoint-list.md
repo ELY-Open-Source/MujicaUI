@@ -7,16 +7,12 @@
 ## 最小示例
 
 ```go
-bps := []code.Breakpoint{{ID: "a", File: "court/seal.go", Line: 12, Enabled: true}, {ID: "b", File: "main.go", Line: 9, Condition: "n > 3"}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := code.BreakpointList(c, &bps, code.BreakpointListOptions{})
-	r.Element.Height(200)
-	if r.Toggled != "" || r.Edited != "" {
-		fmt.Println("sync breakpoints with the debugger")
-	}
+bps := ui.NewSignalFunc([]code.Breakpoint{{ID: "a", File: "court/seal.go", Line: 12, Enabled: true}, {ID: "b", File: "main.go", Line: 9, Condition: "n > 3"}}, nil)
+view := func() {
+	sync := func(string) { fmt.Println("sync breakpoints with the debugger") }
+	code.BreakpointList(bps, code.BreakpointListOptions{OnToggle: sync, OnEdit: sync}).Style(s.Height(200))
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

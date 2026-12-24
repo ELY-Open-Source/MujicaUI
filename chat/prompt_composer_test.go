@@ -1,28 +1,25 @@
-//go:build mujica_old
-
 package chat
 
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/icons"
 )
 
-func promptTester(text *string, sends *int, opts PromptComposerOptions) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if PromptComposer(c, text, opts).Submitted() {
-			*sends++
-		}
-	}, 500, 400)
+func promptTester(t *testing.T, text *ui.Signal[string], sends *int, off bool, opts PromptComposerOptions) *ui.Tester {
+	return open(t, 500, 400, func() {
+		root, _ := PromptComposer(text, func() { *sends++ }, opts)
+		root.Disabled(off)
+	})
 }
 
 func TestPromptComposerEnterSendsShiftEnterBreaks(t *testing.T) {
-	text, sends := "", 0
-	tt := promptTester(&text, &sends, PromptComposerOptions{Label: "Prompt"})
+	text, sends := ui.NewSignal(""), 0
+	tt := promptTester(t, text, &sends, false, PromptComposerOptions{Label: "Prompt"})
 	_ = tt.Click("Prompt")
 	tt.Key(0, ui.KeyEnter)
 	if sends != 0 {
@@ -32,83 +29,97 @@ func TestPromptComposerEnterSendsShiftEnterBreaks(t *testing.T) {
 	tt.Key(ui.Shift, ui.KeyEnter)
 	tt.Type("Madame")
 	tt.Key(0, ui.KeyEnter)
-	if sends != 1 || text != "Bonjour\nMadame" {
-		t.Fatalf("sends %d text %q", sends, text)
+	if sends != 1 || text.Peek() != "Bonjour\nMadame" {
+		t.Fatalf("sends %d text %q", sends, text.Peek())
 	}
 }
 
 func TestPromptComposerCmdEnterMode(t *testing.T) {
-	text, sends := "", 0
-	tt := promptTester(&text, &sends, PromptComposerOptions{Label: "Prompt", CmdEnterSends: true})
+	text, sends := ui.NewSignal(""), 0
+	tt := promptTester(t, text, &sends, false, PromptComposerOptions{Label: "Prompt", CmdEnterSends: true})
 	_ = tt.Click("Prompt")
 	tt.Type("a")
 	tt.Key(0, ui.KeyEnter)
 	tt.Type("b")
 	tt.Key(ui.Cmd, ui.KeyEnter)
-	if sends != 1 || text != "a\nb" {
-		t.Fatalf("sends %d text %q", sends, text)
+	if sends != 1 || text.Peek() != "a\nb" {
+		t.Fatalf("sends %d text %q", sends, text.Peek())
 	}
 }
 
 func TestPromptComposerSlotsAndDisabled(t *testing.T) {
-	text, sends := "hello", 0
-	tt := promptTester(&text, &sends, PromptComposerOptions{Label: "Prompt", Disabled: true})
+	text, sends := ui.NewSignal("hello"), 0
+	tt := promptTester(t, text, &sends, true, PromptComposerOptions{Label: "Prompt"})
 	_ = tt.Click("Prompt")
 	tt.Type("x")
 	tt.Key(0, ui.KeyEnter)
-	if sends != 0 || text != "hello" {
-		t.Fatalf("disabled composer: sends %d text %q", sends, text)
+	if sends != 0 || text.Peek() != "hello" {
+		t.Fatalf("disabled composer: sends %d text %q", sends, text.Peek())
 	}
-	tt = ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		PromptComposer(c, &text, PromptComposerOptions{
-			Attachments: func() { ui.Text(c, "report.pdf") },
-			Tools:       func() { ui.Text(c, "Web search") },
-			Actions:     func() { ui.Text(c, "Send it") },
+	tt = open(t, 500, 400, func() {
+		PromptComposer(text, func() {}, PromptComposerOptions{
+			Attachments: func() { ui.Text("report.pdf") },
+			Tools:       func() { ui.Text("Web search") },
+			Actions:     func() { ui.Text("Send it") },
 		})
-	}, 500, 400)
-	for _, s := range []string{"report.pdf", "Web search", "Send it", "Message"} {
-		if _, ok := tt.Find(s); !ok {
-			t.Errorf("missing %q", s)
+	})
+	for _, want := range []string{"report.pdf", "Web search", "Send it", "Message"} {
+		if _, ok := tt.Find(want); !ok {
+			t.Errorf("missing %q", want)
 		}
 	}
 }
 
 func TestPromptComposerSnapshot(t *testing.T) {
-	text := "Draft the invitation for the spring ball,\nin the style of the court."
-	snapshot(t, "prompt_composer", 520, 220, func(c *ui.Context) {
-		ui.Column(c).Padding(16).Children(func() {
-			PromptComposer(c, &text, PromptComposerOptions{
-				Attachments: func() { AttachmentChip(c, Attachment{Name: "guests.csv", Size: 4096}) },
-				Tools:       func() { core.IconAction(c, icons.Must("paperclip"), "Attach") },
-				Actions:     func() { SendButton(c, SendButtonOptions{Shortcut: "Enter"}) },
+	text := ui.NewSignal("Draft the invitation for the spring ball,\nin the style of the court.")
+	snapshot(t, "prompt_composer", 520, 220, func() {
+		ui.Column().Style(s.Padding(16)).Children(func() {
+			PromptComposer(text, func() {}, PromptComposerOptions{
+				Attachments: func() {
+					AttachmentChip(func() Attachment { return Attachment{Name: "guests.csv", Size: 4096} }, AttachmentChipOptions{})
+				},
+				Tools:   func() { core.IconAction(icons.Must("paperclip"), "Attach", func() {}) },
+				Actions: func() { SendButton(func() {}, SendButtonOptions{Shortcut: "Enter"}) },
 			})
 		})
 	})
 }
 
 func TestPromptComposerCompositionDoesNotSend(t *testing.T) {
-	text, sends := "draft", 0
+	text, sends := ui.NewSignal("draft"), 0
 	composing := false
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if PromptComposer(c, &text, PromptComposerOptions{Label: "Prompt", Composing: composing}).Submitted() {
-			sends++
-		}
-	}, 500, 400)
+	tt := promptTester(t, text, &sends, false, PromptComposerOptions{Label: "Prompt", Composing: func() bool { return composing }})
 	_ = tt.Click("Prompt")
 	composing = true
 	tt.Frame()
 	tt.Compose("邀请", 2)
 	tt.Key(0, ui.KeyEnter)
-	if sends != 0 || text != "draft" {
-		t.Fatalf("composition submitted: sends %d text %q", sends, text)
+	if sends != 0 || text.Peek() != "draft" {
+		t.Fatalf("composition submitted: sends %d text %q", sends, text.Peek())
 	}
 	tt.Type("邀请")
 	composing = false
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
-	if sends != 1 || text != "draft邀请" {
-		t.Fatalf("committed input: sends %d text %q", sends, text)
+	if sends != 1 || text.Peek() != "draft邀请" {
+		t.Fatalf("committed input: sends %d text %q", sends, text.Peek())
+	}
+}
+
+func TestPromptComposerOnChangeAndOutsideSet(t *testing.T) {
+	text, changes := ui.NewSignal(""), 0
+	tt := open(t, 500, 400, func() {
+		root, _ := PromptComposer(text, func() {}, PromptComposerOptions{Label: "Prompt"})
+		root.OnChange(func() { changes++ })
+	})
+	_ = tt.Click("Prompt")
+	tt.Type("a")
+	if changes != 1 {
+		t.Fatalf("changes %d", changes)
+	}
+	text.Set("from the app")
+	tt.Frame()
+	if !tt.HasText("from the app") || changes != 1 {
+		t.Fatalf("outside set: texts %q changes %d", tt.Texts(), changes)
 	}
 }

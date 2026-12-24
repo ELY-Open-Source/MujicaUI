@@ -1,14 +1,11 @@
-//go:build mujica_old
-
 package git
 
 import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 // commitGraphSample is main with a feature branch merged back.
@@ -52,18 +49,17 @@ func TestCommitGraphLayoutLanes(t *testing.T) {
 
 func TestCommitGraphVirtualized(t *testing.T) {
 	commits := gitHistory(100000)
-	var s CommitGraphState
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		CommitGraph(c, &s, commits, CommitGraphOptions{}).Element.Height(400)
-	}, 700, 440)
+	selected := ui.NewSignal("")
+	layouts := countLogs(t, "mujica: commit graph layout")
+	tt := show(t, 700, 440, func() {
+		CommitGraph(selected, commits, CommitGraphOptions{}).Style(s.Height(400))
+	})
 	if n := len(tt.Texts()); n > 400 {
 		t.Fatalf("%d texts built for 100,000 commits", n)
 	}
-	rows := &s.rows[0]
-	tt.Scroll(300, 200, 0, 50000)
+	tt.Scroll(ui.Point{X: 300, Y: 200}, 0, 50000)
 	tt.Frame()
-	if &s.rows[0] != rows {
+	if *layouts != 1 {
 		t.Fatal("layout recomputed without a data change")
 	}
 	if tt.HasText("Commit number 100000") {
@@ -72,31 +68,25 @@ func TestCommitGraphVirtualized(t *testing.T) {
 }
 
 func TestCommitGraphChooseAndKeys(t *testing.T) {
-	var s CommitGraphState
+	selected := ui.NewSignal("")
 	changes := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		r := CommitGraph(c, &s, commitGraphSample(), CommitGraphOptions{})
-		r.Element.Height(300)
-		if r.Changed() {
-			changes++
-		}
-	}, 700, 400)
+	tt := show(t, 700, 400, func() {
+		CommitGraph(selected, commitGraphSample(), CommitGraphOptions{}).Style(s.Height(300)).OnChange(func() { changes++ })
+	})
 	if err := tt.Click("Fix on main"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Key(0, ui.KeyDown)
-	if key, _ := s.List.Selected(); key != "f1" || changes != 2 {
+	if key := selected.Peek(); key != "f1" || changes != 2 {
 		t.Fatalf("selected %q changes %d", key, changes)
 	}
 }
 
 func TestCommitGraphSnapshot(t *testing.T) {
 	commits := commitGraphSample()
-	snapshot(t, "commit_graph", 640, 240, func(c *ui.Context) {
-		s := ui.Local(c.Root(), "graph", func() *CommitGraphState { return &CommitGraphState{} })
-		ui.Column(c).Padding(16).Children(func() {
-			CommitGraph(c, *s, commits, CommitGraphOptions{}).Element.Height(200)
+	snapshot(t, "commit_graph", 640, 240, func() {
+		ui.Column().Style(s.Padding(16)).Children(func() {
+			CommitGraph(ui.NewSignal(""), commits, CommitGraphOptions{}).Style(s.Height(200))
 		})
 	})
 }

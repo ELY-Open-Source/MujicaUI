@@ -1,10 +1,9 @@
-//go:build mujica_old
-
 package finance
 
 import (
 	"fmt"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -27,33 +26,44 @@ type RiskMeterOptions struct {
 }
 
 // RiskMeter shows level, from 1, on a named graded scale.
-func RiskMeter(c *ui.Context, level int, opts RiskMeterOptions) ui.Element {
+func RiskMeter(level func() int, opts RiskMeterOptions) ui.Element {
+	if level == nil {
+		panic("mujica: RiskMeter requires non-nil level")
+	}
 	levels := opts.Levels
 	if levels == nil {
 		for i := range 5 {
-			levels = append(levels, RiskLevel{Label: core.Msg(c, fmt.Sprintf("risk_meter.level%d", i+1))})
+			levels = append(levels, RiskLevel{Label: core.Msg(fmt.Sprintf("risk_meter.level%d", i+1))})
 		}
 	}
-	if len(levels) < 2 || level < 1 || level > len(levels) {
-		panic(fmt.Sprintf("mujica: RiskMeter level %d outside 1..%d", level, len(levels)))
-	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
+	at := ui.NewMemo(func() int {
+		n := level()
+		if len(levels) < 2 || n < 1 || n > len(levels) {
+			panic(fmt.Sprintf("mujica: RiskMeter level %d outside 1..%d", n, len(levels)))
+		}
+		return n
+	})
+	at.Peek()
+	k, u := core.Tokens(), core.Density().Unit()
 	label := opts.Label
 	if label == "" {
-		label = core.Msg(c, "risk_meter.label")
+		label = core.Msg("risk_meter.label")
 	}
-	cur := levels[level-1]
-	spoken := fmt.Sprintf(core.Msg(c, "risk_meter.value"), level, len(levels), cur.Label)
-	col := riskMeterColor(k, level, len(levels))
-	e := ui.Column(c).Gap(u * 2).MinWidth(200).Role(ui.RoleMeter).Label(label).Description(spoken + " " + cur.Description)
-	e.Children(func() {
-		ui.Row(c).Gap(u * 2).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, cur.Label).TextColor(col).FontWeight(600).SingleLine()
-			ui.Text(c, fmt.Sprintf("%d / %d", level, len(levels))).TextColor(k.TextMuted).FontSize(core.FontSize(c, theme.CaptionSize)).FontFeatures("tnum")
+	spokenForm := core.Msg("risk_meter.value")
+	cur := func() RiskLevel { return levels[at.Get()-1] }
+	root := ui.Column().Style(s.Gap(u*2), s.MinWidth(200)).Role(ui.RoleMeter).Label(label).Description(func() string {
+		return fmt.Sprintf(spokenForm, at.Get(), len(levels), cur().Label) + " " + cur().Description
+	})
+	return root.Children(func() {
+		ui.Row().Style(s.Gap(u*2), s.Align(s.Center)).Children(func() {
+			ui.Text(func() string { return cur().Label }).Style(s.TextColor(func() s.Color { return riskMeterColor(k, at.Get(), len(levels)) }),
+				s.FontWeight(600), s.SingleLine(true))
+			ui.Text(func() string { return fmt.Sprintf("%d / %d", at.Get(), len(levels)) }).Style(s.TextColor(k.TextMuted),
+				s.FontSize(core.FontSize(theme.CaptionSize)), s.FontFeatures("tnum"))
 		})
-		ui.Box(c).Height(18).FillWidth().Draw(func(p *ui.Painter, r ui.Rect) {
-			n := len(levels)
+		bar := ui.Box().Style(s.Height(18), s.Width(s.Fill))
+		bar.Draw(func(p *ui.Painter, r ui.Rect) {
+			n, level := len(levels), at.Peek()
 			const gap = 3
 			w := (r.W - gap*float32(n-1)) / float32(n)
 			for i := range n {
@@ -61,22 +71,25 @@ func RiskMeter(c *ui.Context, level int, opts RiskMeterOptions) ui.Element {
 				if i < level {
 					p.Fill(seg, riskMeterColor(k, i+1, n), theme.ControlRadius)
 				} else {
-					p.Stroke(seg, k.ControlBorder, theme.ControlRadius, theme.BorderWidth)
+					p.Border(seg, k.ControlBorder, theme.BorderWidth, theme.ControlRadius)
 				}
 				if i == level-1 {
 					p.FillPath(internal.Diamond(seg.X+seg.W/2, r.Y+3, 7), k.Text)
 				}
 			}
 		})
-		if cur.Description != "" {
-			ui.Text(c, cur.Description).TextColor(k.TextMuted).FontSize(core.FontSize(c, theme.CaptionSize))
-		}
+		ui.Effect(func() {
+			at.Get()
+			bar.Repaint()
+		})
+		ui.Show(func() bool { return cur().Description != "" }, func() {
+			ui.Text(func() string { return cur().Description }).Style(s.TextColor(k.TextMuted), s.FontSize(core.FontSize(theme.CaptionSize)))
+		})
 	})
-	return e
 }
 
 // riskMeterColor grades from success through warning to danger.
-func riskMeterColor(k theme.Tokens, level, n int) ui.Color {
+func riskMeterColor(k theme.Tokens, level, n int) s.Color {
 	switch f := float64(level-1) / float64(n-1); {
 	case f < 0.34:
 		return k.Success

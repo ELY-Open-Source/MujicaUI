@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package finance
 
 import (
@@ -9,6 +7,7 @@ import (
 	"math"
 	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -42,33 +41,177 @@ type OptionChainState struct {
 	Strike float64
 	Side   OptionSide
 	Chosen bool
-	rows   ui.ListState
-	cursor int
-	center string
 }
 
 // OptionChainOptions configure an OptionChain.
 type OptionChainOptions struct {
-	Spot     float64
+	// Spot follows; zero marks none.
+	Spot     func() float64
 	Decimals int
-	Disabled bool
+	// OnExpiry asks the caller for the strikes of the chosen expiry.
+	OnExpiry func(expiry string)
+	// OnSubmit runs on Enter or a double click on a contract.
+	OnSubmit func()
 }
 
-// OptionChainView is a built OptionChain and this frame's events.
-type OptionChainView struct {
-	Element ui.Element
-	// ExpiryChanged asks the caller for the strikes of State.Expiry.
-	ExpiryChanged      bool
-	Changed, Submitted bool
-}
+var optionChainCols = [3]string{"option_chain.bid", "option_chain.ask", "option_chain.last"}
 
-func OptionChain(c *ui.Context, s *OptionChainState, expiries []string, strikes []OptionStrike, opts OptionChainOptions) OptionChainView {
-	if s == nil || len(expiries) == 0 {
+// OptionChain lists calls and puts by strike for the chosen expiry.
+func OptionChain[E ui.ListValue[string], V ui.ListValue[OptionStrike]](state *ui.Signal[OptionChainState], expiries E, strikes V, opts OptionChainOptions) ui.Element {
+	if state == nil {
 		panic("mujica: OptionChain needs a state and an expiry")
 	}
-	if opts.Spot < 0 || math.IsNaN(opts.Spot) || math.IsInf(opts.Spot, 0) || s.Side < OptionCall || s.Side > OptionPut {
-		panic("mujica: OptionChain price or side is invalid")
+	readExpiries, readStrikes := core.List[string](expiries), core.List[OptionStrike](strikes)
+	if fixed, ok := any(expiries).([]string); readExpiries == nil || ok && len(fixed) == 0 {
+		panic("mujica: OptionChain needs a state and an expiry")
 	}
+	dec := core.PriceDecimals("OptionChain", opts.Decimals)
+	spot := func() float64 {
+		if opts.Spot == nil {
+			return 0
+		}
+		v := opts.Spot()
+		if v < 0 || math.IsNaN(v) || math.IsInf(v, 0) {
+			panic("mujica: OptionChain price or side is invalid")
+		}
+		return v
+	}
+	all := ui.NewMemoFunc(func() []OptionStrike {
+		var list []OptionStrike
+		if readStrikes != nil {
+			list = readStrikes()
+		}
+		optionChainCheck(list)
+		return list
+	}, nil)
+	byStrike := ui.NewMemoFunc(func() map[float64]OptionStrike {
+		m := map[float64]OptionStrike{}
+		for _, o := range all.Get() {
+			m[o.Strike] = o
+		}
+		return m
+	}, nil)
+	keys := ui.NewMemoFunc(func() []float64 {
+		var out []float64
+		for _, o := range all.Get() {
+			out = append(out, o.Strike)
+		}
+		return out
+	}, nil)
+	atm := func() float64 {
+		list, v := all.Get(), spot()
+		if len(list) == 0 || v <= 0 {
+			return -1
+		}
+		i, _ := slices.BinarySearchFunc(list, v, func(o OptionStrike, v float64) int { return cmp.Compare(o.Strike, v) })
+		if i == len(list) || i > 0 && v-list[i-1].Strike < list[i].Strike-v {
+			i--
+		}
+		return list[i].Strike
+	}
+	k := core.Tokens()
+	d := core.Density()
+	u := d.Unit()
+	selected := ui.NewSignal(-1.0)
+	root := ui.Column().Style(s.Gap(u*2), s.Grow(1), s.MinHeight(0))
+	choose := func(strike float64, side OptionSide) {
+		next := state.Peek()
+		next.Strike, next.Side, next.Chosen = strike, side, true
+		if next != state.Peek() {
+			state.Set(next)
+			slog.Debug("mujica: option_chain choose", "strike", strike, "side", side)
+			root.SetChanged()
+		}
+	}
+	submit := func() {
+		if state.Peek().Chosen && opts.OnSubmit != nil {
+			opts.OnSubmit()
+		}
+	}
+	type listed struct {
+		st   OptionChainState
+		list []string
+	}
+	ui.WatchFunc(func() listed { return listed{state.Get(), readExpiries()} }, func(now, _ listed) {
+		st := now.st
+		if st.Side < OptionCall || st.Side > OptionPut {
+			panic("mujica: OptionChain price or side is invalid")
+		}
+		if len(now.list) == 0 {
+			return
+		}
+		if st.Expiry == "" {
+			st.Expiry = now.list[0]
+			state.Set(st)
+		} else if !slices.Contains(now.list, st.Expiry) {
+			panic("mujica: OptionChain expiry is not listed")
+		}
+	}, nil)
+	ui.Watch(func() float64 {
+		if st := state.Get(); st.Chosen {
+			return st.Strike
+		}
+		return -1
+	}, func(v, _ float64) { selected.Set(v) })
+	expiry := ui.NewSignal(state.Peek().Expiry)
+	ui.Watch(func() string { return state.Get().Expiry }, func(v, _ string) { expiry.Set(v) })
+	spotText, empty := core.Msg("option_chain.spot"), core.Msg("option_chain.empty")
+	return root.Children(func() {
+		ui.Row().Style(s.Gap(u*3), s.Align(s.Center)).Children(func() {
+			items := func() []input.SelectOption[string] {
+				var out []input.SelectOption[string]
+				for _, e := range readExpiries() {
+					out = append(out, input.SelectOption[string]{Value: e, Label: e})
+				}
+				return out
+			}
+			input.Select(expiry, items, input.SelectOptions{Label: core.Msg("option_chain.expiry")}).OnChange(func() {
+				next := state.Peek()
+				next.Expiry = expiry.Peek()
+				state.Set(next)
+				root.SetChanged()
+				if opts.OnExpiry != nil {
+					opts.OnExpiry(next.Expiry)
+				}
+			})
+			ui.Show(func() bool { return spot() > 0 }, func() {
+				ui.Text(func() string { return fmt.Sprintf(spotText, data.StatisticFormat(spot(), dec)) }).Style(s.TextColor(k.TextMuted))
+			})
+		})
+		optionChainHeader()
+		ui.Show(func() bool { return len(all.Get()) == 0 }, func() {
+			ui.Text(empty).Style(s.TextColor(k.TextMuted), s.Padding(u*3))
+		}, func() {
+			l := ui.List(keys.Get, func(v float64) float64 { return v }, func(strike float64, _ ui.ListRow) {
+				optionChainRow(strike, func() OptionStrike { return byStrike.Get()[strike] }, state, spot, atm, dec, choose, submit)
+			}).Select(selected).RowLabel(func(v float64) string { return data.StatisticFormat(v, dec) })
+			l.Style(s.Grow(1), s.MinHeight(0), s.Padding(u), s.Background(k.Surface), s.BorderWidth(theme.BorderWidth), s.BorderColor(k.Border), s.Radius(theme.ControlRadius))
+			// The keyboard keeps the side; arrows left and right change it.
+			side := func(v OptionSide) func() {
+				return func() {
+					if st := state.Peek(); st.Chosen {
+						choose(st.Strike, v)
+						return
+					}
+					next := state.Peek()
+					next.Side = v
+					state.Set(next)
+				}
+			}
+			l.OnShortcut(0, ui.KeyLeft, side(OptionCall))
+			l.OnShortcut(0, ui.KeyRight, side(OptionPut))
+			l.OnChange(func() { choose(selected.Peek(), state.Peek().Side) })
+			l.OnActivate(func(float64) { submit() })
+			ui.Watch(func() string { return fmt.Sprint(state.Get().Expiry, len(keys.Get())) }, func(string, string) {
+				if i := slices.Index(keys.Peek(), ui.Untrack(atm)); i >= 0 {
+					l.ScrollTo(i, s.Center)
+				}
+			})
+		})
+	})
+}
+
+func optionChainCheck(strikes []OptionStrike) {
 	for i, o := range strikes {
 		if i > 0 && o.Strike == strikes[i-1].Strike {
 			panic("mujica: OptionChain strikes must be unique")
@@ -82,179 +225,109 @@ func OptionChain(c *ui.Context, s *OptionChainState, expiries []string, strikes 
 	if !slices.IsSortedFunc(strikes, func(a, b OptionStrike) int { return cmp.Compare(a.Strike, b.Strike) }) {
 		panic("mujica: OptionChain strikes must ascend")
 	}
-
-	dec := core.PriceDecimals("OptionChain", opts.Decimals)
-	k := core.Tokens(c)
-	d := core.Density(c)
-	var v OptionChainView
-	v.Element = ui.Column(c).Gap(d.Unit() * 2).Grow(1).MinHeight(0).Disabled(opts.Disabled)
-	opts.Disabled = v.Element.IsDisabled()
-	if opts.Disabled {
-		copy := *s
-		s = &copy
-	}
-	if s.Expiry == "" {
-		s.Expiry = expiries[0]
-	} else if !slices.Contains(expiries, s.Expiry) {
-		panic("mujica: OptionChain expiry is not listed")
-	}
-	v.Element.Children(func() {
-		ui.Row(c).Gap(d.Unit() * 3).AlignItems(ui.Center).Children(func() {
-			items := make([]input.SelectOption[string], len(expiries))
-			for i, e := range expiries {
-				items[i] = input.SelectOption[string]{Value: e, Label: e}
-			}
-			v.ExpiryChanged = input.Select(c, &s.Expiry, items, input.SelectOptions{Label: core.Msg(c, "option_chain.expiry"), Disabled: opts.Disabled}).Changed()
-			if opts.Spot > 0 {
-				ui.Text(c, fmt.Sprintf(core.Msg(c, "option_chain.spot"), data.StatisticFormat(opts.Spot, dec))).TextColor(k.TextMuted)
-			}
-		})
-		optionChainHeader(c)
-		v.Changed, v.Submitted = optionChainRows(c, s, strikes, opts, dec)
-	})
-	if v.Element.IsDisabled() {
-		v.ExpiryChanged, v.Changed, v.Submitted = false, false, false
-	}
-	if v.Changed {
-		slog.Debug("mujica: option_chain choose", "strike", s.Strike, "side", s.Side)
-	}
-	return v
 }
 
-var optionChainCols = [3]string{"option_chain.bid", "option_chain.ask", "option_chain.last"}
-
-func optionChainHeader(c *ui.Context) {
-	t := core.Tokens(c)
-	d := core.Density(c)
-	size := core.FontSize(c, theme.CaptionSize)
-	ui.Row(c).Padding(0, d.Unit()*3).Children(func() {
-		ui.Text(c, core.Msg(c, "option_chain.calls")).Grow(1).Basis(0).TextAlign(ui.Center).FontSize(size).TextColor(t.TextMuted)
-		ui.Box(c).Width(90)
-		ui.Text(c, core.Msg(c, "option_chain.puts")).Grow(1).Basis(0).TextAlign(ui.Center).FontSize(size).TextColor(t.TextMuted)
+func optionChainHeader() {
+	t := core.Tokens()
+	u := core.Density().Unit()
+	caption := s.Of(s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(t.TextMuted))
+	half := s.Of(s.Grow(1), s.Basis(s.Length(0)))
+	ui.Row().Style(s.Padding(0, u*3)).Children(func() {
+		ui.Text(core.Msg("option_chain.calls")).Style(caption, half, s.TextAlign(s.Center))
+		ui.Box().Style(s.Width(s.Length(90)))
+		ui.Text(core.Msg("option_chain.puts")).Style(caption, half, s.TextAlign(s.Center))
 	})
-	ui.Row(c).Padding(0, d.Unit()*3).Children(func() {
+	ui.Row().Style(s.Padding(0, u*3)).Children(func() {
 		for side, title := range []string{"option_chain.calls", "option_chain.puts"} {
 			if side == 1 {
-				ui.Text(c, core.Msg(c, "option_chain.strike")).Width(90).TextAlign(ui.Center).FontSize(size).TextColor(t.TextMuted)
+				ui.Text(core.Msg("option_chain.strike")).Style(caption, s.Width(s.Length(90)), s.TextAlign(s.Center))
 			}
-			ui.Row(c).Grow(1).Basis(0).Children(func() {
+			ui.Row().Style(half).Label(core.Msg(title)).Children(func() {
 				for _, col := range optionChainCols {
-					ui.Text(c, core.Msg(c, col)).Grow(1).Basis(0).TextAlign(ui.End).FontSize(size).TextColor(t.TextMuted)
+					ui.Text(core.Msg(col)).Style(caption, half, s.TextAlign(s.End))
 				}
-			}).Label(core.Msg(c, title))
+			})
 		}
 	})
 }
 
-func optionChainRows(c *ui.Context, s *OptionChainState, strikes []OptionStrike, opts OptionChainOptions, dec int) (changed, submitted bool) {
-	k := core.Tokens(c)
-	d := core.Density(c)
-	if len(strikes) == 0 {
-		ui.Text(c, core.Msg(c, "option_chain.empty")).TextColor(k.TextMuted).Padding(d.Unit() * 3)
-		return false, false
-	}
-	s.cursor = -1
-	if s.Chosen {
-		s.cursor = slices.IndexFunc(strikes, func(o OptionStrike) bool { return o.Strike == s.Strike })
-	}
-	before, side := s.cursor, s.Side
-	cursor := &s.cursor
-	if opts.Disabled {
-		cp := s.cursor
-		cursor = &cp
-	}
-	atm, _ := slices.BinarySearchFunc(strikes, opts.Spot, func(o OptionStrike, v float64) int { return cmp.Compare(o.Strike, v) })
-	if atm == len(strikes) || atm > 0 && opts.Spot-strikes[atm-1].Strike < strikes[atm].Strike-opts.Spot {
-		atm--
-	}
-	if key := fmt.Sprint(s.Expiry, len(strikes)); key != s.center {
-		s.center = key
-		s.rows.ScrollTo(min(atm, len(strikes)-1), ui.Center)
-	}
-	s.rows.Key = func(i int) any { return strikes[i].Strike }
-	s.rows.Label = func(i int) string { return data.StatisticFormat(strikes[i].Strike, dec) }
-	s.rows.Selected = cursor
-	clickedRow, clickedSide := -1, OptionCall
-	double := false
-	restore := data.DataSelectTheme(c, 0)
-	list := ui.List(c, &s.rows, len(strikes), func(i int) {
-		o := strikes[i]
-		chosen := s.Chosen && i == s.cursor
-		ui.Row(c).MinHeight(d.ControlHeight()).Padding(0, d.Unit()*2).AlignItems(ui.Stretch).Children(func() {
-			for sd, q := range []OptionQuote{o.Call, o.Put} {
-				if sd == 1 {
-					optionChainStrike(c, o.Strike, dec, i == atm && opts.Spot > 0)
-				}
-				itm := opts.Spot > 0 && (sd == 0 && o.Strike < opts.Spot || sd == 1 && o.Strike > opts.Spot)
-				half := ui.Row(c).Grow(1).Basis(0).AlignItems(ui.Center).Radius(theme.ControlRadius).
-					Label(optionChainName(c, o.Strike, OptionSide(sd), q, dec, itm))
-				if half.Clicked() && !half.IsDisabled() {
-					clickedRow, clickedSide, double = i, OptionSide(sd), half.DoubleClicked()
-				}
-				if itm {
-					half.Background(k.Selection)
-				}
-				half.DrawOver(func(p *ui.Painter, r ui.Rect) {
-					if itm {
-						p.FillPath(internal.Diamond(internal.Snap(p, r.X+5), internal.Snap(p, r.Y+r.H/2), 6), k.AccentText)
-					}
-					if chosen && OptionSide(sd) == s.Side {
-						internal.Frame(p, r, 1, 5, k.AccentText)
-					}
-				})
-				half.Children(func() {
-					for _, v := range []float64{q.Bid, q.Ask, q.Last} {
-						ui.Text(c, data.StatisticFormat(v, dec)).Grow(1).Basis(0).TextAlign(ui.End).FontFeatures("tnum").SingleLine()
-					}
-				})
+func optionChainRow(strike float64, row func() OptionStrike, state *ui.Signal[OptionChainState], spot, atm func() float64, dec int, choose func(float64, OptionSide), submit func()) {
+	k := core.Tokens()
+	d := core.Density()
+	names := [2]string{core.Msg("option_chain.call_name"), core.Msg("option_chain.put_name")}
+	inMoney := core.Msg("option_chain.itm")
+	ui.Row().Style(s.MinHeight(d.ControlHeight()), s.Padding(0, d.Unit()*2), s.Align(s.Stretch)).Children(func() {
+		for _, side := range []OptionSide{OptionCall, OptionPut} {
+			if side == OptionPut {
+				optionChainStrike(strike, dec, func() bool { return atm() == strike })
 			}
-		})
-	}).Grow(1).MinHeight(0).Padding(d.Unit()).Background(k.Surface).Border(theme.BorderWidth, k.Border).Radius(theme.ControlRadius)
-	restore()
-	internal.Ring(list, k.Focus, theme.ControlRadius)
-	pointed := OptionSide(-1)
-	if x, _, over := list.PointerPosition(); over {
-		pointed = OptionCall
-		if x > list.Bounds().W/2 {
-			pointed = OptionPut
+			quote := func() OptionQuote {
+				if side == OptionPut {
+					return row().Put
+				}
+				return row().Call
+			}
+			itm := func() bool {
+				v := spot()
+				return v > 0 && (side == OptionCall && strike < v || side == OptionPut && strike > v)
+			}
+			chosen := func() bool {
+				st := state.Get()
+				return st.Chosen && st.Strike == strike && st.Side == side
+			}
+			half := ui.Row().Style(s.Grow(1), s.Basis(s.Length(0)), s.Align(s.Center), s.Radius(theme.ControlRadius),
+				s.Background(func() s.Color {
+					if itm() {
+						return k.Selection
+					}
+					return s.Transparent
+				})).
+				Label(func() string {
+					q := quote()
+					text := fmt.Sprintf(names[side], data.StatisticFormat(strike, dec), data.StatisticFormat(q.Bid, dec), data.StatisticFormat(q.Ask, dec), data.StatisticFormat(q.Last, dec))
+					if itm() {
+						text += ", " + inMoney
+					}
+					return text
+				})
+			half.OnClick(func() { choose(strike, side) })
+			half.OnPointer(func(ev ui.PointerEvent) {
+				if ev.Kind == ui.PointerPress && ev.Button == 0 && ev.Clicks == 2 {
+					choose(strike, side)
+					submit()
+				}
+			})
+			ui.Effect(func() {
+				itm()
+				chosen()
+				half.Repaint()
+			})
+			half.DrawOver(func(p *ui.Painter, r ui.Rect) {
+				if ui.Untrack(itm) {
+					p.FillPath(internal.Diamond(r.X+5, r.Y+r.H/2, 6), k.AccentText)
+				}
+				if ui.Untrack(chosen) {
+					internal.Frame(p, r, 1, 5, k.AccentText)
+				}
+			})
+			half.Children(func() {
+				for i := range 3 {
+					ui.Text(func() string {
+						q := quote()
+						return data.StatisticFormat([3]float64{q.Bid, q.Ask, q.Last}[i], dec)
+					}).Style(s.Grow(1), s.Basis(s.Length(0)), s.TextAlign(s.End), s.FontFeatures("tnum"), s.SingleLine(true))
+				}
+			})
 		}
-	}
-	if !list.IsDisabled() {
-		if clickedRow >= 0 {
-			s.cursor, s.Side = clickedRow, clickedSide
-			list.Focus()
-		}
-		switch {
-		case clickedRow < 0 && s.cursor != before && pointed >= 0:
-			s.Side = pointed
-		case list.Shortcut(0, ui.KeyLeft):
-			s.Side = OptionCall
-		case list.Shortcut(0, ui.KeyRight):
-			s.Side = OptionPut
-		}
-		if s.cursor >= 0 && (s.cursor != before || s.Side != side) {
-			s.Strike, s.Chosen, changed = strikes[s.cursor].Strike, true, true
-		}
-		submitted = (list.Submitted() || double) && s.Chosen
-	}
-	return changed, submitted
-}
-
-func optionChainStrike(c *ui.Context, strike float64, dec int, atm bool) {
-	k := core.Tokens(c)
-	ui.Row(c).Width(90).Gap(4).Justify(ui.Center).AlignItems(ui.Center).Background(k.Background).Children(func() {
-		if atm {
-			ui.Box(c).Size(8, 8).Draw(func(p *ui.Painter, r ui.Rect) { p.FillPath(internal.Diamond(r.X+4, r.Y+4, 8), k.AccentText) })
-		}
-		ui.Text(c, data.StatisticFormat(strike, dec)).FontWeight(700).FontFeatures("tnum")
 	})
 }
 
-func optionChainName(c *ui.Context, strike float64, side OptionSide, q OptionQuote, dec int, itm bool) string {
-	s := fmt.Sprintf(core.Msg(c, []string{"option_chain.call_name", "option_chain.put_name"}[side]), data.StatisticFormat(strike, dec),
-		data.StatisticFormat(q.Bid, dec), data.StatisticFormat(q.Ask, dec), data.StatisticFormat(q.Last, dec))
-	if itm {
-		s += ", " + core.Msg(c, "option_chain.itm")
-	}
-	return s
+func optionChainStrike(strike float64, dec int, atm func() bool) {
+	k := core.Tokens()
+	ui.Row().Style(s.Width(s.Length(90)), s.Gap(4), s.Justify(s.Center), s.Align(s.Center), s.Background(k.Background)).Children(func() {
+		ui.Show(atm, func() {
+			ui.Box().Style(s.Size(s.Length(8), s.Length(8))).Draw(func(p *ui.Painter, r ui.Rect) { p.FillPath(internal.Diamond(r.X+4, r.Y+4, 8), k.AccentText) })
+		})
+		ui.Text(data.StatisticFormat(strike, dec)).Style(s.FontWeight(700), s.FontFeatures("tnum"))
+	})
 }

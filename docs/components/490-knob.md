@@ -7,10 +7,9 @@
 ## 最小示例
 
 ```go
-gain := 35.0
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	input.Knob(c, &gain, input.KnobOptions{Label: "Gain", Ticks: 11})
+gain := ui.NewSignal(35.0)
+view := func() {
+	input.Knob(gain, input.KnobOptions{Label: "Gain", Ticks: 11})
 }
 ```
 

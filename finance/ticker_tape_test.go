@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package finance
 
 import (
@@ -7,15 +5,14 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 func tickerTapeItems(n int) []TickerItem {
 	var items []TickerItem
 	for i := range n {
-		items = append(items, TickerItem{Symbol: fmt.Sprintf("SYM%d", i), Price: 100 + float64(i), ChangePercent: float64(i%3 - 1)})
+		items = append(items, TickerItem{ID: fmt.Sprint(i), Symbol: fmt.Sprintf("SYM%d", i), Price: 100 + float64(i), ChangePercent: float64(i%3 - 1)})
 	}
 	return items
 }
@@ -29,17 +26,24 @@ func tickerTapeX(t *testing.T, tt *ui.Tester) float32 {
 	return r.X
 }
 
-func TestTickerTapeScrollsAndPausesOnHover(t *testing.T) {
-	tt := tradingTester(core.GreenUp, 400, 80, func(c *ui.Context) {
-		ui.Box(c).Width(380).Children(func() { TickerTape(c, tickerTapeItems(6), TickerTapeOptions{Speed: 200}) })
+func tickerTapeOpen(t *testing.T) *ui.Tester {
+	t.Helper()
+	return finOpen(t, 400, 80, func() {
+		ui.Box().Style(s.Width(380)).Children(func() {
+			TickerTape(tickerTapeItems(6), TickerTapeOptions{Speed: 200}).Style(s.Width(s.Fill))
+		})
 	})
+}
+
+func TestTickerTapeScrollsAndPausesOnHover(t *testing.T) {
+	tt := tickerTapeOpen(t)
 	x0 := tickerTapeX(t, tt)
 	tt.Advance(60 * time.Millisecond)
 	x1 := tickerTapeX(t, tt)
 	if x1 >= x0 {
 		t.Fatalf("did not scroll: %v -> %v", x0, x1)
 	}
-	tt.Move(100, 25)
+	tt.MoveTo(ui.Point{X: 100, Y: 25})
 	tt.Frame()
 	x2 := tickerTapeX(t, tt)
 	tt.Advance(60 * time.Millisecond)
@@ -49,13 +53,12 @@ func TestTickerTapeScrollsAndPausesOnHover(t *testing.T) {
 }
 
 func TestTickerTapePausesOnFocus(t *testing.T) {
-	tt := tradingTester(core.GreenUp, 400, 80, func(c *ui.Context) {
-		ui.Box(c).Width(380).Children(func() { TickerTape(c, tickerTapeItems(6), TickerTapeOptions{Speed: 200}) })
-	})
+	tt := tickerTapeOpen(t)
 	tt.Key(0, ui.KeyTab)
 	if !tt.Focused("Market ticker") {
 		t.Fatal("tape not focusable")
 	}
+	tt.Frame()
 	x0 := tickerTapeX(t, tt)
 	tt.Advance(60 * time.Millisecond)
 	if x1 := tickerTapeX(t, tt); x1 != x0 {
@@ -64,8 +67,8 @@ func TestTickerTapePausesOnFocus(t *testing.T) {
 }
 
 func TestTickerTapePagesUnderReducedMotion(t *testing.T) {
-	tt := tradingTester(core.GreenUp, 500, 80, func(c *ui.Context) {
-		TickerTape(c, tickerTapeItems(5), TickerTapeOptions{PerPage: 2})
+	tt := finOpen(t, 500, 80, func() {
+		TickerTape(tickerTapeItems(5), TickerTapeOptions{PerPage: 2}).Style(s.Width(480))
 	})
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
 	if !tt.HasText("SYM0") || tt.HasText("SYM2") || !tt.HasText("1 / 3") || !tt.HasText("−1.00%") {
@@ -86,9 +89,8 @@ func TestTickerTapePagesUnderReducedMotion(t *testing.T) {
 }
 
 func TestTickerTapeSnapshot(t *testing.T) {
-	snapshot(t, "ticker_tape", 520, 60, func(c *ui.Context) {
-		ui.Column(c).Padding(10).Children(func() {
-			TickerTape(c, []TickerItem{{"MUJC", 412.08, -1.35}, {"AVE", 88.2, 2.1}, {"OBLV", 1204.5, 0}}, TickerTapeOptions{})
-		})
+	items := []TickerItem{{ID: "m", Symbol: "MUJC", Price: 412.08, ChangePercent: -1.35}, {ID: "a", Symbol: "AVE", Price: 88.2, ChangePercent: 2.1}, {ID: "o", Symbol: "OBLV", Price: 1204.5}}
+	snapshot(t, "ticker_tape", 520, 60, func() {
+		ui.Column().Style(s.Padding(10)).Children(func() { TickerTape(items, TickerTapeOptions{}) })
 	})
 }

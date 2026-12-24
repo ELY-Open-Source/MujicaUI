@@ -1,15 +1,12 @@
-//go:build mujica_old
-
 package feedback
 
 import (
+	"slices"
 	"strconv"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
-	"github.com/ELY-Open-Source/MujicaUI/data"
 )
 
 func toolSample() []AgentTool {
@@ -23,23 +20,21 @@ func toolSample() []AgentTool {
 }
 
 func TestToolRegistryPanelToggleAndPreview(t *testing.T) {
-	var s data.ListState[string]
+	selected, version, disabled := ui.NewSignal(""), ui.NewSignal(0), ui.NewSignal(false)
 	tools := toolSample()
-	disabled := false
 	var toggled []string
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Height(400).Children(func() {
-			r := ToolRegistryPanel(c, &s, tools, ToolRegistryPanelOptions{Disabled: disabled})
-			r.Element.Grow(1)
-			if name, on, ok := r.Toggled(); ok {
+	changes := 0
+	tt := motionFrames(t, func() {
+		ui.Column().Style(s.Height(400)).Children(func() {
+			ToolRegistryPanel(selected, tools, ToolRegistryPanelOptions{Version: version.Get, OnToggle: func(name string, on bool) {
 				toggled = append(toggled, name)
 				for i := range tools {
 					if tools[i].Name == name {
 						tools[i].Enabled = on
 					}
 				}
-			}
+				version.Set(version.Peek() + 1)
+			}}).Disabled(disabled.Get).Style(s.Grow(1)).OnChange(func() { changes++ })
 		})
 	}, 800, 420)
 	if !tt.HasText("Choose a tool to see its parameters") {
@@ -48,9 +43,16 @@ func TestToolRegistryPanelToggleAndPreview(t *testing.T) {
 	if err := tt.Click("Search the web"); err != nil {
 		t.Fatal(err)
 	}
-	if !tt.HasText("query") || !tt.HasText("required") || !tt.HasText("integer") {
-		t.Fatalf("schema: %q", tt.Texts())
+	if !tt.HasText("query") || !tt.HasText("required") || !tt.HasText("integer") || changes != 1 {
+		t.Fatalf("schema: %d %q", changes, tt.Texts())
 	}
+	selected.Set("read_file")
+	tt.Frame()
+	if !tt.HasText("No parameters") || changes != 1 {
+		t.Fatalf("app's set: %d %q", changes, tt.Texts())
+	}
+	selected.Set("web_search")
+	tt.Frame()
 	if err := tt.Click("read_file"); err != nil {
 		t.Fatal(err)
 	}
@@ -60,10 +62,10 @@ func TestToolRegistryPanelToggleAndPreview(t *testing.T) {
 	if err := tt.Click("Enable read_file"); err != nil {
 		t.Fatal(err)
 	}
-	if len(toggled) != 1 || toggled[0] != "read_file" || !tools[1].Enabled {
+	if !slices.Equal(toggled, []string{"read_file"}) || !tools[1].Enabled {
 		t.Fatalf("toggle %q enabled %v", toggled, tools[1].Enabled)
 	}
-	disabled = true
+	disabled.Set(true)
 	tt.Frame()
 	_ = tt.Click("Enable read_file")
 	if len(toggled) != 1 {
@@ -72,24 +74,17 @@ func TestToolRegistryPanelToggleAndPreview(t *testing.T) {
 }
 
 func TestToolRegistryPanelInvalid(t *testing.T) {
-	defer func() {
-		if recover() == nil {
-			t.Fatal("no panic")
-		}
-	}()
-	ui.Render(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		var s data.ListState[string]
-		ToolRegistryPanel(c, &s, []AgentTool{{Name: "a"}, {Name: "a"}}, ToolRegistryPanelOptions{})
-	}, 300, 200, 1)
+	mustPanic(t, "duplicate name", func() {
+		ToolRegistryPanel(ui.NewSignal(""), []AgentTool{{Name: "a"}, {Name: "a"}}, ToolRegistryPanelOptions{})
+	})
 }
 
 func TestToolRegistryPanelSnapshot(t *testing.T) {
 	tools := toolSample()
-	snapshotAfter(t, "tool_registry_panel", 760, 300, func(c *ui.Context) {
-		s := ui.Local(c.Root(), "s", func() *data.ListState[string] { return &data.ListState[string]{} })
-		ui.Column(c).Padding(16).Height(300).Children(func() {
-			ToolRegistryPanel(c, *s, tools, ToolRegistryPanelOptions{}).Element.Grow(1)
+	selected := ui.NewSignal("")
+	snapshotAfter(t, "tool_registry_panel", 760, 300, func() {
+		ui.Column().Style(s.Padding(16), s.Height(300)).Children(func() {
+			ToolRegistryPanel(selected, tools, ToolRegistryPanelOptions{}).Style(s.Grow(1))
 		})
 	}, func(tt *ui.Tester) { _ = tt.Click("Search the web") })
 }
@@ -99,26 +94,25 @@ func TestToolRegistryPanelLargeDataKeyboardAndAncestorDisabled(t *testing.T) {
 	for i := range tools {
 		tools[i] = AgentTool{Name: strconv.Itoa(i)}
 	}
-	var s data.ListState[string]
-	disabled := false
+	selected, disabled := ui.NewSignal(""), ui.NewSignal(false)
 	toggles := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Disabled(disabled).Children(func() {
-			r := ToolRegistryPanel(c, &s, tools, ToolRegistryPanelOptions{})
-			r.Element.Height(300)
-			if _, _, ok := r.Toggled(); ok {
-				toggles++
-			}
+	tt := motionFrames(t, func() {
+		ui.Column().Disabled(disabled.Get).Children(func() {
+			ToolRegistryPanel(selected, tools, ToolRegistryPanelOptions{OnToggle: func(string, bool) { toggles++ }}).Style(s.Height(300))
 		})
 	}, 700, 400)
-	a, b := s.Rows.Visible()
-	if b-a > 30 || len(tt.Texts()) > 150 {
-		t.Fatalf("built %d rows", b-a)
+	rows := 0
+	for _, x := range tt.Texts() {
+		if _, err := strconv.Atoi(x); err == nil {
+			rows++
+		}
+	}
+	if rows > 30 || len(tt.Texts()) > 150 {
+		t.Fatalf("built %d rows", rows)
 	}
 	_ = tt.Click("0")
 	tt.Key(0, ui.KeyDown)
-	if id, _ := s.Selected(); id != "1" {
+	if id := selected.Peek(); id != "1" {
 		t.Fatalf("keyboard selected %q", id)
 	}
 	tt.Key(0, ui.KeyTab)
@@ -126,7 +120,8 @@ func TestToolRegistryPanelLargeDataKeyboardAndAncestorDisabled(t *testing.T) {
 	if toggles != 1 {
 		t.Fatalf("keyboard toggles %d", toggles)
 	}
-	disabled = true
+	disabled.Set(true)
+	tt.Frame()
 	tt.Key(0, ui.KeySpace)
 	if toggles != 1 {
 		t.Fatal("ancestor disabled toggled")
@@ -138,14 +133,14 @@ func TestToolRegistryPanelLargeParameterPreview(t *testing.T) {
 	for i := range tools[0].Params {
 		tools[0].Params[i] = ToolParam{Name: "Param " + strconv.Itoa(i), Type: "string"}
 	}
-	var s data.ListState[string]
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ToolRegistryPanel(c, &s, tools, ToolRegistryPanelOptions{}).Element.Height(300)
+	selected := ui.NewSignal("")
+	tt := motionFrames(t, func() {
+		ToolRegistryPanel(selected, tools, ToolRegistryPanelOptions{}).Style(s.Height(300))
 	}, 700, 400)
 	if err := tt.Click("Tool"); err != nil {
 		t.Fatal(err)
 	}
+	tt.Frame()
 	if !tt.HasText("Param 0") || len(tt.Texts()) > 150 {
 		t.Fatalf("parameter preview built %d texts", len(tt.Texts()))
 	}

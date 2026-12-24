@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package files
 
 import (
@@ -23,35 +21,31 @@ const (
 // PermissionSelectOptions configure a PermissionSelect.
 type PermissionSelectOptions struct {
 	// Label names the select, as the person it is for.
-	Label    string
-	Disabled bool
+	Label string
 }
 
 // permissionName is a permission's built-in name.
-func permissionName(c *ui.Context, p Permission) string {
+func permissionName(p Permission) string {
 	if p < PermissionView || p > PermissionEdit {
 		panic("mujica: Permission out of range")
 	}
-	return core.Msg(c, [...]string{"permission_select.view", "permission_select.comment", "permission_select.edit"}[p])
+	return core.Msg([...]string{"permission_select.view", "permission_select.comment", "permission_select.edit"}[p])
 }
 
 // PermissionSelect chooses can view, can comment or can edit.
-func PermissionSelect(c *ui.Context, value *Permission, opts PermissionSelectOptions) core.ChoiceResult {
+func PermissionSelect(value *ui.Signal[Permission], opts PermissionSelectOptions) ui.Element {
 	if value == nil {
 		panic("mujica: PermissionSelect needs a value")
 	}
-	permissionName(c, *value)
+	ui.Effect(func() { permissionName(value.Get()) })
 	options := make([]input.SelectOption[Permission], 3)
 	for p := PermissionView; p <= PermissionEdit; p++ {
-		options[p] = input.SelectOption[Permission]{Value: p, Label: permissionName(c, p)}
+		options[p] = input.SelectOption[Permission]{Value: p, Label: permissionName(p)}
 	}
 	label := opts.Label
 	if label == "" {
-		label = core.Msg(c, "permission_select.label")
+		label = core.Msg("permission_select.label")
 	}
-	r := input.Select(c, value, options, input.SelectOptions{Label: label, Disabled: opts.Disabled})
-	if r.Changed() {
-		slog.Debug("mujica: permission_select change", "permission", *value)
-	}
-	return r
+	root := input.Select(value, options, input.SelectOptions{Label: label})
+	return root.OnChange(func() { slog.Debug("mujica: permission_select change", "permission", value.Peek()) })
 }

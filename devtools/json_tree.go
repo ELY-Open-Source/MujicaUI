@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package devtools
 
 import (

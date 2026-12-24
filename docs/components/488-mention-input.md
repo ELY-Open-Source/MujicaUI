@@ -7,11 +7,10 @@
 ## 最小示例
 
 ```go
-text, mentions := "", []input.Mention(nil)
+text, mentions := ui.NewSignal(""), ui.NewSignalFunc[[]input.Mention](nil, nil)
 people := []input.MentionCandidate{{ID: "u1", Name: "Alice"}, {ID: "u2", Name: "Bob"}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	input.MentionInput(c, &text, &mentions, input.MentionInputOptions{
+view := func() {
+	input.MentionInput(text, mentions, input.MentionInputOptions{
 		Label: "Comment",
 		Candidates: func(q string) []input.MentionCandidate {
 			var out []input.MentionCandidate

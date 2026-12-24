@@ -9,13 +9,15 @@
 ```go
 var state git.ThreeWayMergeState
 base, local, remote := "a\nb\nc", "a\nB1\nc", "a\nB2\nc"
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := git.ThreeWayMerge(c, &state, base, local, remote, git.ThreeWayMergeOptions{})
-	r.Element.Height(280)
-	if done, total := state.Resolved(); r.Changed() && done == total {
-		_ = state.Result() // write the merged file
-	}
+view := func() {
+	core.Use(nil, func() {
+		merge := git.ThreeWayMerge(&state, base, local, remote).Style(s.Height(280))
+		merge.OnChange(func() {
+			if done, total := state.Resolved(); done == total {
+				_ = state.Result() // write the merged file
+			}
+		})
+	})
 }
 ui.Render(view, 400, 300, 1)
 ```

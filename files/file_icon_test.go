@@ -1,13 +1,11 @@
-//go:build mujica_old
-
 package files
 
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
@@ -21,14 +19,13 @@ func TestFileKindOf(t *testing.T) {
 }
 
 func TestFileIconLabels(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Row(c).Children(func() {
-			FileIcon(c, "main.go", FileIconOptions{})
-			FileIcon(c, "src", FileIconOptions{Folder: true})
-			FileIcon(c, "lib", FileIconOptions{Folder: true, Open: true, Size: 32})
+	tt := ui.NewTester(used(func() {
+		ui.Row().Children(func() {
+			FileIcon("main.go", FileIconOptions{})
+			FileIcon("src", FileIconOptions{Folder: true})
+			FileIcon("lib", FileIconOptions{Folder: true, Open: func() bool { return true }, Size: 32})
 		})
-	}, 300, 100)
+	}), 300, 100)
 	for _, s := range []string{"GO file", "Folder", "Open folder"} {
 		if _, ok := tt.Find(s); !ok {
 			t.Fatalf("no icon named %q", s)
@@ -55,19 +52,18 @@ func TestFileIconBadOptionsPanic(t *testing.T) {
 			t.Fatal("Open without Folder did not panic")
 		}
 	}()
-	ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		FileIcon(c, "a", FileIconOptions{Open: true})
-	}, 100, 100)
+	ui.NewTester(used(func() {
+		FileIcon("a", FileIconOptions{Open: func() bool { return true }})
+	}), 100, 100)
 }
 
 func TestFileIconSnapshot(t *testing.T) {
-	snapshot(t, "file_icon", 500, 70, func(c *ui.Context) {
-		ui.Row(c).Padding(16).Gap(14).Children(func() {
-			FileIcon(c, "src", FileIconOptions{Folder: true, Size: 32})
-			FileIcon(c, "src", FileIconOptions{Folder: true, Open: true, Size: 32})
+	snapshot(t, "file_icon", 500, 70, func() {
+		ui.Row().Style(s.Padding(16), s.Gap(14)).Children(func() {
+			FileIcon("src", FileIconOptions{Folder: true, Size: 32})
+			FileIcon("src", FileIconOptions{Folder: true, Open: func() bool { return true }, Size: 32})
 			for _, n := range []string{"seal.go", "notes.md", "crest.png", "deed.pdf", "ledger.zip", "hymn.mp3", "rite.mov", "blob"} {
-				FileIcon(c, n, FileIconOptions{Size: 32})
+				FileIcon(n, FileIconOptions{Size: 32})
 			}
 		})
 	})

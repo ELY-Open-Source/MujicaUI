@@ -7,11 +7,12 @@
 ## 最小示例
 
 ```go
-year := 2026
+year := ui.NewSignal(2026)
 values := map[core.Date]float64{{Year: 2026, Month: time.March, Day: 4}: 5}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	chart.CalendarHeatmap(c, &year, values, chart.CalendarHeatmapOptions{Frame: chart.ChartFrame{Label: "Prayers"}})
+view := func() {
+	core.Use(func() core.Settings { return core.Settings{} }, func() {
+		chart.CalendarHeatmap(year, func() map[core.Date]float64 { return values }, chart.CalendarHeatmapOptions{Frame: chart.ChartFrame{Label: "Prayers"}})
+	})
 }
 ui.Render(view, 400, 300, 1)
 ```

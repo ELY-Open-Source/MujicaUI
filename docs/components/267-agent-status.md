@@ -7,11 +7,11 @@
 ## 最小示例
 
 ```go
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	agent.AgentStatus(c, agent.AgentWaiting, agent.AgentStatusOptions{})
+state := ui.NewSignal(agent.AgentWaiting)
+view := func() {
+	agent.AgentStatus(state.Get, agent.AgentStatusOptions{})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 签名：`func AgentStatus(c *ui.Context, state AgentState, opts AgentStatusOptions) ui.Element`。未知状态 panic。

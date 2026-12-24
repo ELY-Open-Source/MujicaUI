@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package chat
 
 import (
@@ -7,10 +5,10 @@ import (
 	"log/slog"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/overlay"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
@@ -24,137 +22,105 @@ type Source struct {
 	Published  time.Time
 }
 
-// CitationState links citations and sources through caller-owned state.
+// CitationState links citations and sources through caller-owned state; the zero value is ready, and it must not be copied once used.
 type CitationState struct {
 	// Active selects a 1-based source; zero clears selection.
-	Active int
-	hover  int
+	Active ui.Signal[int]
+	hover  ui.Signal[int]
 	owner  uint64
-	// owned marks the hover owner built in this pass; painted, a paint since the last build.
-	owned, painted bool
-	locate         uint64
+	// locate counts the badge clicks, so that the sources scroll again to the same one.
+	locate ui.Signal[uint64]
 }
 
 // lit reports whether source n is chosen or hovered anywhere.
-func (s *CitationState) lit(n int) bool { return n > 0 && (s.Active == n || s.hover == n) }
-
-// track refreshes pointer ownership for the current frame.
-func (s *CitationState) track(c *ui.Context, e ui.Element, n int) {
-	if s.painted { // the first build after a paint starts a pass
-		s.painted, s.owned = false, false
-	}
-	switch over := e.Hovered() && !e.IsDisabled(); {
-	case over && s.hover != n:
-		s.hover, s.owner = n, e.ID()
-		c.Invalidate()
-	case !over && s.owner == e.ID() && s.hover != 0:
-		s.hover, s.owner = 0, 0
-		c.Invalidate()
-	}
-	if s.owner == e.ID() {
-		s.owned = true
-	}
+func (st *CitationState) lit(n int) bool {
+	active, hover := st.Active.Get(), st.hover.Get()
+	return n > 0 && (active == n || hover == n)
 }
 
-// expire drops a hover whose owner this pass did not build; it runs while painting.
-func (s *CitationState) expire(c *ui.Context) {
-	s.painted = true
-	if s.hover != 0 && !s.owned {
-		s.hover, s.owner = 0, 0
-		c.Invalidate()
+// track makes e light source n while the pointer is on it; it takes e's OnHover.
+func (st *CitationState) track(e ui.Element, n int) {
+	id := e.ID()
+	leave := func() {
+		if st.owner == id {
+			st.owner = 0
+			st.hover.Set(0)
+		}
 	}
-}
-
-// CitationBadge previews and locates a numbered source.
-func CitationBadge(c *ui.Context, n int, src Source, st *CitationState) core.ChoiceResult {
-	if n < 1 || st == nil || src.Title == "" || src.URL == "" {
-		panic("mujica: CitationBadge needs n >= 1, a state and a Source with Title and URL")
-	}
-	k := core.Tokens(c)
-	label := fmt.Sprintf(core.Msg(c, "citation_badge.label"), n, src.Title)
-	size := core.FontSize(c, theme.CaptionSize-1)
-	b := ui.ButtonBase(c).MinWidth(theme.MinHitSize).MinHeight(theme.MinHitSize).Padding(0, 4).Radius(theme.ControlRadius).Label(label).Transition(core.ColorFade)
-	internal.Ring(b, k.Focus, theme.ControlRadius)
-	st.track(c, b, n)
-	if st.lit(n) {
-		b.Background(k.Selection).Border(theme.BorderWidth, k.AccentText).TextColor(k.AccentText)
-	} else {
-		b.Background(k.SurfaceHover).Border(theme.BorderWidth, k.Border).TextColor(k.TextMuted)
-	}
-	b.Draw(func(p *ui.Painter, r ui.Rect) {
-		st.expire(c)
-		if st.lit(n) {
-			p.Fill(ui.Rect{X: r.X + 4, Y: r.Y + r.H - 4, W: r.W - 8, H: 2}, k.AccentText, 0)
+	off := core.Disabled(e)
+	e.OnHover(func(in bool) {
+		if in && !off() {
+			st.owner = id
+			st.hover.Set(n)
+		} else {
+			leave()
 		}
 	})
-	b.Children(func() { ui.Text(c, fmt.Sprint(n)).FontSize(size).FontFeatures("tnum").FontWeight(600).SingleLine() })
-	r := core.ChoiceResult{Element: b}
-	if b.Clicked() && !b.IsDisabled() {
-		st.Active, r = n, core.NewChoiceResult(r.Element, true)
-		st.locate++
-		slog.Debug("mujica: citation_badge activate", "n", n)
-	}
-	citationPreview(c, b, n, src)
-	return r
+	ui.OnCleanup(leave)
 }
 
 // citationPreviewDelay sets the hover and focus wait.
 const citationPreviewDelay = 500 * time.Millisecond
 
-// citationPreview displays a source after resting hover or focus. Pass-through preserves badge clicks; Escape dismisses the preview.
-func citationPreview(c *ui.Context, b ui.Element, n int, src Source) {
-	st := ui.Local(b, "mujica.citation", func() overlay.TooltipState { return overlay.TooltipState{} })
-	size := ui.Local(b, "mujica.citation.size", func() ui.Rect { return ui.Rect{} })
-	if b.IsDisabled() || !b.Hovered() && !b.FocusVisible() {
-		*st = overlay.TooltipState{}
-		return
+// CitationBadge previews and locates a numbered source.
+func CitationBadge(n int, src Source, st *CitationState) ui.Element {
+	if n < 1 || st == nil || src.Title == "" || src.URL == "" {
+		panic("mujica: CitationBadge needs n >= 1, a state and a Source with Title and URL")
 	}
-	if st.Dismissed {
-		return
-	}
-	if st.Since.IsZero() {
-		st.Since = c.Now()
-	}
-	if wait := citationPreviewDelay - c.Now().Sub(st.Since); wait > 0 {
-		c.After(wait)
-		return
-	}
-	if core.OverlayEscape(c, st) {
-		st.Dismissed = true
-		return
-	}
-	u := core.Density(c).Unit()
-	ww, wh := c.Size()
-	w, h := min(float32(300), max(0, ww-8)), max(0, wh-8)
-	x, y := core.PlaceOverlay(c, b.Bounds(), w, min(size.H, h), 6)
-	ui.Overlay(c, func() {
-		panel := ui.Column(c).Absolute().Left(x).Top(y).Width(w).MaxHeight(h).Padding(u * 3).PassThrough().Role(ui.RoleTooltip).Label(core.Msg(c, "citation_badge.preview"))
-		core.OverlayStyle(c, panel, overlay.OverlayAnchored(c, panel, *size))
-		*size = panel.Bounds()
-		panel.Children(func() { ui.Scroll(c).Shrink(1).Children(func() { sourceSummary(c, n, src) }) })
+	k := core.Tokens()
+	label := fmt.Sprintf(core.Msg("citation_badge.label"), n, src.Title)
+	lit := func() bool { return st.lit(n) }
+	b := ui.ButtonBase().Style(s.MinWidth(theme.MinHitSize), s.MinHeight(theme.MinHitSize), s.Padding(0, 4), s.Radius(theme.ControlRadius),
+		s.Background(k.SurfaceHover), s.BorderWidth(theme.BorderWidth), s.BorderColor(k.Border), s.TextColor(k.TextMuted), core.ColorFade,
+		s.When(lit, s.Background(k.Selection), s.BorderColor(k.AccentText), s.TextColor(k.AccentText))).Label(label)
+	st.track(b, n)
+	b.Draw(func(p *ui.Painter, r ui.Rect) {
+		if ui.Untrack(lit) {
+			p.Fill(ui.Rect{X: r.X + 4, Y: r.Y + r.H - 4, W: r.W - 8, H: 2}, k.AccentText, 0)
+		}
 	})
+	ui.Effect(func() {
+		lit()
+		b.Repaint()
+	})
+	b.OnClick(func() {
+		changed := st.Active.Peek() != n
+		st.Active.Set(n)
+		st.locate.Set(st.locate.Peek() + 1)
+		slog.Debug("mujica: citation_badge activate", "n", n)
+		if changed {
+			b.SetChanged()
+		}
+	})
+	b.Children(func() {
+		ui.Text(fmt.Sprint(n)).Style(s.FontSize(core.FontSize(theme.CaptionSize-1)), s.FontFeatures("tnum"), s.FontWeight(600), s.SingleLine(true))
+	})
+	overlay.HoverCard(b, overlay.HoverCardOptions{OpenDelay: citationPreviewDelay, CloseDelay: time.Millisecond, Width: 300,
+		Label: core.Msg("citation_badge.preview")}, func() { sourceSummary(n, src) })
+	return b
 }
 
 // sourceSummary shows a source's number, site, title, time and snippet.
-func sourceSummary(c *ui.Context, n int, src Source) {
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	small := core.FontSize(c, theme.CaptionSize)
-	ui.Column(c).Gap(u).MinWidth(0).Grow(1).Children(func() {
-		ui.Row(c).Gap(u * 2).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, fmt.Sprintf("[%d]", n)).FontSize(small).FontFeatures("tnum").TextColor(k.AccentText).SingleLine()
+func sourceSummary(n int, src Source) {
+	k := core.Tokens()
+	u := core.Density().Unit()
+	small := core.FontSize(theme.CaptionSize)
+	muted := s.Of(s.FontSize(small), s.TextColor(k.TextMuted))
+	ui.Column().Style(s.Gap(u), s.MinWidth(0), s.Grow(1)).Children(func() {
+		ui.Row().Style(s.Gap(u*2), s.Align(s.Center)).Children(func() {
+			ui.Text(fmt.Sprintf("[%d]", n)).Style(s.FontSize(small), s.FontFeatures("tnum"), s.TextColor(k.AccentText), s.SingleLine(true))
 			site := src.Site
 			if site == "" {
 				site = src.URL
 			}
-			ui.Text(c, site).FontSize(small).TextColor(k.TextMuted).SingleLine().Shrink(1).MinWidth(0)
+			ui.Text(site).Style(muted, s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 			if !src.Published.IsZero() {
-				ui.Text(c, src.Published.Format("2006-01-02")).FontSize(small).TextColor(k.TextMuted).FontFeatures("tnum").SingleLine()
+				ui.Text(src.Published.Format("2006-01-02")).Style(muted, s.FontFeatures("tnum"), s.SingleLine(true))
 			}
 		})
-		ui.Text(c, src.Title).FontWeight(600).MaxLines(2)
+		ui.Text(src.Title).Style(s.FontWeight(600), s.MaxLines(2))
 		if src.Snippet != "" {
-			ui.Text(c, src.Snippet).FontSize(small).TextColor(k.TextMuted).MaxLines(3)
+			ui.Text(src.Snippet).Style(muted, s.MaxLines(3))
 		}
 	})
 }

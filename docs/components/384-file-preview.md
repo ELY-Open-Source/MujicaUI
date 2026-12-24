@@ -8,9 +8,10 @@
 
 ```go
 file := files.PreviewFile{Name: "seal.go", Text: "package court\nfunc Seal() {}"}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	files.FilePreview(c, file, files.FilePreviewOptions{}).Element.Height(240)
+view := func() {
+	core.Use(nil, func() {
+		files.FilePreview(func() files.PreviewFile { return file }, files.FilePreviewOptions{}).Style(s.Height(240))
+	})
 }
 ui.Render(view, 500, 300, 1)
 ```

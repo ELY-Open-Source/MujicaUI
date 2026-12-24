@@ -1,12 +1,12 @@
-//go:build mujica_old
-
 package chart
 
 import (
 	"fmt"
 	"log/slog"
 	"math"
+	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -31,7 +31,7 @@ type CompareSymbol struct {
 
 // compareLines normalizes prices and compared symbols into percentages.
 func (m *mktCore) compareLines() {
-	if m.opts.Compare == nil || len(*m.opts.Compare) == 0 || m.to <= m.from {
+	if m.opts.Compare == nil || len(m.opts.Compare.Get()) == 0 || m.to <= m.from {
 		return
 	}
 	m.base = m.candles[m.from].Close
@@ -51,7 +51,7 @@ func (m *mktCore) compareLines() {
 			return out
 		})
 	}
-	for i, s := range *m.opts.Compare {
+	for i, s := range m.opts.Compare.Get() {
 		if s.Name == "" || len(s.Closes) != len(m.candles) {
 			panic(fmt.Sprintf("mujica: CompareSymbol %q needs a Name and one close per candle", s.Name))
 		}
@@ -80,39 +80,58 @@ func (m *mktCore) compareLines() {
 }
 
 // CompareLegend shows series markers and removal actions.
-func CompareLegend(c *ui.Context, symbols *[]CompareSymbol) core.ChoiceResult {
+func CompareLegend(symbols *ui.Signal[[]CompareSymbol]) ui.Element {
 	if symbols == nil {
 		panic("mujica: CompareLegend needs symbols")
 	}
-	k := core.Tokens(c)
-	pal := internal.Palette(k)
-	u := core.Density(c).Unit()
-	removed := -1
-	row := ui.Row(c).Wrap().Gap(u * 2).Role(ui.RoleList).Label(core.Msg(c, "compare_symbol.label"))
-	row.Children(func() {
-		for i, s := range *symbols {
-			ui.Row(c.Key(s.Name)).AlignItems(ui.Center).Gap(u).Padding(0, 0, 0, u*2).Radius(6).Border(1, k.Border).Role(ui.RoleListItem).Label(s.Name).Children(func() {
-				col := pal[(i+1)%len(pal)]
-				ui.Box(c).Size(10, 10).Draw(func(p *ui.Painter, r ui.Rect) { internal.Marker(p, i+1, r.X+5, r.Y+5, 9, col) })
-				ui.Text(c, s.Name).SingleLine()
-				if core.IconAction(c, icons.Must("x"), fmt.Sprintf(core.Msg(c, "compare_symbol.remove"), s.Name)).Clicked() && !row.IsDisabled() {
-					removed = i
-				}
-			})
-		}
-	})
-	if removed >= 0 {
-		slog.Debug("mujica: compare_symbol removed", "name", (*symbols)[removed].Name)
-		*symbols = append((*symbols)[:removed:removed], (*symbols)[removed+1:]...)
+	k, u := core.Tokens(), core.Density().Unit()
+	name := func(v CompareSymbol) string { return v.Name }
+	listed := func() []CompareSymbol {
+		list := symbols.Get()
+		core.Unique(list, name, "mujica: CompareLegend")
+		return list
 	}
-	return core.NewChoiceResult(row, removed >= 0)
+	remove := core.Msg("compare_symbol.remove")
+	row := ui.Row().Style(s.Wrap(true), s.Gap(u*2)).Role(ui.RoleList).Label(core.Msg("compare_symbol.label"))
+	return row.Children(func() {
+		ui.For(listed, name, func(v CompareSymbol) {
+			symbol := v.Name
+			index := func() int {
+				return slices.IndexFunc(symbols.Get(), func(o CompareSymbol) bool { return o.Name == symbol })
+			}
+			item := ui.Row().Style(s.Align(s.Center), s.Gap(u), s.Padding(0, 0, 0, u*2), s.Radius(6), s.BorderWidth(1), s.BorderColor(k.Border))
+			item.Role(ui.RoleListItem).Label(symbol).Children(func() {
+				mark := ui.Box().Style(s.Size(10, 10))
+				at := 0
+				var col s.Color
+				mark.Draw(func(p *ui.Painter, r ui.Rect) { internal.Marker(p, at+1, r.X+5, r.Y+5, 9, col) })
+				ui.Effect(func() {
+					pal := internal.Palette(core.Resolved())
+					at = max(index(), 0)
+					col = pal[(at+1)%len(pal)]
+					mark.Repaint()
+				})
+				ui.Text(symbol).Style(s.SingleLine(true))
+				core.IconAction(icons.Must("x"), fmt.Sprintf(remove, symbol), func() {
+					list := symbols.Peek()
+					i := slices.IndexFunc(list, func(o CompareSymbol) bool { return o.Name == symbol })
+					if i < 0 {
+						return
+					}
+					slog.Debug("mujica: compare_symbol removed", "name", symbol)
+					symbols.Set(append(list[:i:i], list[i+1:]...))
+					row.SetChanged()
+				})
+			})
+		})
+	})
 }
 
 // alertsCheck fires callbacks when the latest close crosses thresholds.
-func (m *mktCore) alertsCheck() {
+func (m *mktCore) alertsCheck(off bool) {
 	if m.opts.Alerts != nil {
 		seen := map[string]bool{}
-		for _, a := range *m.opts.Alerts {
+		for _, a := range m.opts.Alerts.Peek() {
 			if a.ID == "" || seen[a.ID] || math.IsNaN(a.Price) || math.IsInf(a.Price, 0) {
 				panic("mujica: alerts need unique IDs and finite prices")
 			}
@@ -123,8 +142,8 @@ func (m *mktCore) alertsCheck() {
 		return
 	}
 	last := m.candles[len(m.candles)-1]
-	if !m.ch.Res.Element.IsDisabled() && m.st.alertSeen && last.Close != m.st.lastClose && m.opts.OnAlert != nil {
-		for _, a := range *m.opts.Alerts {
+	if !off && m.st.alertSeen && last.Close != m.st.lastClose && m.opts.OnAlert != nil {
+		for _, a := range m.opts.Alerts.Peek() {
 			if (m.st.lastClose-a.Price)*(last.Close-a.Price) <= 0 && m.st.lastClose != a.Price {
 				slog.Debug("mujica: price_alert_line crossed", "id", a.ID)
 				m.opts.OnAlert(a, last)
@@ -134,30 +153,27 @@ func (m *mktCore) alertsCheck() {
 	m.st.lastClose, m.st.alertSeen = last.Close, true
 }
 
-// alertsInput drags the threshold captured by the initial press.
-func (m *mktCore) alertsInput(g mktGeom, x, y float32, held bool, dy float32) bool {
+// alertAt is the threshold under a press, or -1.
+func (m *mktCore) alertAt(g mktGeom, x, y float32) int {
+	found := -1
 	if m.opts.Alerts == nil || m.base != 0 {
-		return false
+		return found
 	}
-	alerts := *m.opts.Alerts
-	if !held {
-		m.st.grab = -1
-		return false
-	}
-	if m.st.grab < 0 {
-		for i, a := range alerts {
-			if g.plot.Contains(x, y-dy) && math.Abs(float64(g.ys.Map(a.Price)-(y-dy))) <= 14 {
-				m.st.grab = i
-			}
+	for i, a := range m.opts.Alerts.Peek() {
+		if g.plot.Contains(ui.Point{X: x, Y: y}) && math.Abs(float64(g.ys.Map(a.Price)-y)) <= 14 {
+			found = i
 		}
 	}
-	if m.st.grab < 0 || m.st.grab >= len(alerts) {
-		return false
+	return found
+}
+
+// alertDrag moves the threshold captured by the initial press.
+func (m *mktCore) alertDrag(g mktGeom, i int, y float32) {
+	if m.base != 0 || i >= len(m.opts.Alerts.Peek()) {
+		return
 	}
 	spec := input.NumberInputResolve(input.NumberInputOptions{Step: math.Pow10(-m.dec), Precision: m.dec})
-	alerts[m.st.grab].Price = spec.Round(g.ys.Invert(y))
-	slog.Debug("mujica: price_alert_line moved", "id", alerts[m.st.grab].ID)
-	return true
+	m.alertSet(i, spec.Round(g.ys.Invert(y)))
 }
 
 // paintAlerts draws dashed thresholds and price labels.
@@ -165,10 +181,10 @@ func (m *mktCore) paintAlerts(p *ui.Painter, g mktGeom, size float32) {
 	if m.opts.Alerts == nil || m.base != 0 {
 		return
 	}
-	for i, a := range *m.opts.Alerts {
-		y := internal.Snap(p, g.ys.Map(a.Price))
+	for i, a := range m.opts.Alerts.Peek() {
+		y := chartSnap(p, g.ys.Map(a.Price))
 		if i == m.st.alertFocus {
-			p.FillPath(internal.Diamond(internal.Snap(p, g.plot.X+8), y, 9), m.k.Warning)
+			p.FillPath(internal.Diamond(chartSnap(p, g.plot.X+8), y, 9), m.k.Warning)
 		}
 		for x := g.plot.X; x < g.plot.X+g.plot.W; x += 8 {
 			p.Line(x, y, min(x+4, g.plot.X+g.plot.W), y, 1, m.k.Warning)
@@ -177,6 +193,6 @@ func (m *mktCore) paintAlerts(p *ui.Painter, g mktGeom, size float32) {
 		if a.Label != "" {
 			text = a.Label + " " + text
 		}
-		mktTag(p, g.plot.X+g.plot.W, y, fmt.Sprintf(core.Msg(m.c, "price_alert_line.tag"), text), size, m.k.Warning, m.k.Surface)
+		mktTag(p, g.plot.X+g.plot.W, y, fmt.Sprintf(core.Msg("price_alert_line.tag"), text), size, m.k.Warning, m.k.Surface)
 	}
 }

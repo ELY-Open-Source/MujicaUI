@@ -1,13 +1,11 @@
-//go:build mujica_old
-
 package account
 
 import (
 	"fmt"
 	"log/slog"
-	"slices"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -25,106 +23,108 @@ type Session struct {
 	Current bool
 }
 
-// SessionListOptions configure a SessionList.
-type SessionListOptions struct {
-	Disabled bool
-}
-
-// SessionListResult reports individual and bulk sign-out requests.
-type SessionListResult struct {
-	Element ui.Element
-	revoke  string
-	others  bool
-}
-
-// Revoked returns the ID of a session to sign out.
-func (r SessionListResult) Revoked() (string, bool) { return r.revoke, r.revoke != "" }
-
-// OthersRevoked reports confirmed bulk sign-out.
-func (r SessionListResult) OthersRevoked() bool { return r.others }
-
-type sessionListState struct {
-	confirm bool
-	source  []Session
-	others  int
-	ready   bool
-}
-
-// SessionList displays devices and requests sign-out through events.
-func SessionList(c *ui.Context, sessions []Session, opts SessionListOptions) SessionListResult {
-	k := core.Tokens(c)
-	d := core.Density(c)
-	var r SessionListResult
-	r.Element = ui.Column(c).Gap(d.Unit() * 3).MinWidth(420).Disabled(opts.Disabled)
-	st := ui.Local(r.Element, "sessions", func() sessionListState { return sessionListState{} })
-	disabled := r.Element.IsDisabled()
-	if !st.ready || !slices.Equal(st.source, sessions) {
-		st.source, st.others, st.ready = slices.Clone(sessions), 0, true
-		ids := map[string]bool{}
-		for _, s := range sessions {
-			if s.ID == "" || s.Device == "" || ids[s.ID] {
+// SessionList displays devices; onRevoke signs one out, onRevokeOthers all but the current one.
+func SessionList[V ui.ListValue[Session]](sessions V, onRevoke func(id string), onRevokeOthers func()) ui.Element {
+	if onRevoke == nil {
+		panic(fmt.Sprintf("mujica: %s requires non-nil %s", "SessionList", "onRevoke"))
+	}
+	if onRevokeOthers == nil {
+		panic(fmt.Sprintf("mujica: %s requires non-nil %s", "SessionList", "onRevokeOthers"))
+	}
+	var read func() []Session
+	if !core.IsNil(sessions) {
+		read = core.List[Session](sessions)
+	}
+	items := ui.NewMemoFunc(func() []Session {
+		if read == nil {
+			return nil
+		}
+		all, ids := read(), map[string]bool{}
+		for _, it := range all {
+			if it.ID == "" || it.Device == "" || ids[it.ID] {
 				panic("mujica: Session needs a unique ID and a Device")
 			}
-			ids[s.ID] = true
-			if !s.Current {
-				st.others++
+			ids[it.ID] = true
+		}
+		return all
+	}, nil)
+	others := ui.NewMemo(func() int {
+		n := 0
+		for _, it := range items.Get() {
+			if !it.Current {
+				n++
 			}
 		}
-	}
-	others := st.others
-	r.Element.Children(func() {
-		ui.Column(c).Role(ui.RoleList).Label(core.Msg(c, "session_list.label")).Children(func() {
-			accountRows(c, len(sessions), func(i int) any { return sessions[i].ID }, func(i int) {
-				s := sessions[i]
-				ui.Row(c.Key(s.ID)).MinHeight(d.ControlHeight()+d.Unit()*4).Gap(d.Unit()*3).AlignItems(ui.Center).
-					BorderWidth(0, 0, theme.BorderWidth, 0).BorderColor(k.Border).Role(ui.RoleListItem).Children(func() {
-					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-						ui.Row(c).Gap(d.Unit() * 2).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, s.Device).FontWeight(600).SingleLine()
-							if s.Current {
-								display.Badge(c, display.BadgeOptions{Text: core.Msg(c, "session_list.current")}, nil)
+		return n
+	})
+	k, d := core.Tokens(), core.Density()
+	confirm := ui.NewSignal(false)
+	root := ui.Column().Style(s.Gap(d.Unit()*3), s.MinWidth(420), s.Align(s.Stretch))
+	return root.Children(func() {
+		ui.Column().Role(ui.RoleList).Label(core.Msg("session_list.label")).Style(s.Align(s.Stretch)).Children(func() {
+			accountRows(items.Get, func(it Session) string { return it.ID }, func(it Session) {
+				ui.Row().Style(s.MinHeight(d.ControlHeight()+d.Unit()*4), s.Gap(d.Unit()*3), s.Align(s.Center),
+					s.BorderWidth(0, 0, theme.BorderWidth, 0), s.BorderColor(k.Border)).Role(ui.RoleListItem).Children(func() {
+					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+						ui.Row().Style(s.Gap(d.Unit()*2), s.Align(s.Center)).Children(func() {
+							ui.Text(it.Device).Style(s.FontWeight(600), s.SingleLine(true))
+							if it.Current {
+								current := core.Msg("session_list.current")
+								display.Badge(display.BadgeOptions{Text: func() string { return current }}, nil)
 							}
 						})
-						ui.Text(c, sessionListDetail(c, s)).TextColor(k.TextMuted).FontSize(core.FontSize(c, theme.CaptionSize)).SingleLine()
+						ui.Text(sessionListDetail(it)).Style(s.TextColor(k.TextMuted), s.FontSize(core.FontSize(theme.CaptionSize)), s.SingleLine(true))
 					})
-					if !s.Current {
-						b := input.Button(c, core.Msg(c, "session_list.sign_out"), input.ButtonOptions{Variant: input.Secondary, Disabled: disabled}).
-							Label(fmt.Sprintf(core.Msg(c, "session_list.sign_out_of"), s.Device))
-						if b.Clicked() && !disabled {
-							r.revoke = s.ID
-						}
+					if !it.Current {
+						input.Button(core.Msg("session_list.sign_out"), func() {
+							slog.Debug("mujica: session_list sign out", "others", false)
+							onRevoke(it.ID)
+						}, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Secondary },
+							Label: fmt.Sprintf(core.Msg("session_list.sign_out_of"), it.Device)})
 					}
 				})
 			})
 		})
-		ui.Row(c).Children(func() {
-			if input.Button(c, core.Msg(c, "session_list.sign_out_others"), input.ButtonOptions{Variant: input.Danger, Disabled: disabled || others == 0}).Clicked() && !disabled {
-				st.confirm = true
-			}
+		ui.Row().Children(func() {
+			input.Button(core.Msg("session_list.sign_out_others"), func() { confirm.Set(true) },
+				input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Danger }}).
+				Disabled(func() bool { return others.Get() == 0 })
+		})
+		title, text, label := core.Msg("session_list.confirm_title"), core.Msg("session_list.confirm_text"), core.Msg("session_list.sign_out_others")
+		core.CloseBlocked(root, confirm, func() bool { return others.Get() == 0 }, func() {
+			overlay.AlertDialog(confirm, overlay.AlertDialogOptions{
+				Title:        func() string { return title },
+				Description:  func() string { return fmt.Sprintf(text, others.Get()) },
+				ConfirmLabel: func() string { return label },
+				OnAction: func(string) {
+					slog.Debug("mujica: session_list sign out", "others", true)
+					onRevokeOthers()
+				},
+			})
 		})
 	})
-	if disabled || others == 0 {
-		st.confirm = false
-	}
-	res := overlay.AlertDialog(c, &st.confirm, overlay.AlertDialogOptions{Title: core.Msg(c, "session_list.confirm_title"),
-		Description: fmt.Sprintf(core.Msg(c, "session_list.confirm_text"), others), ConfirmLabel: core.Msg(c, "session_list.sign_out_others")})
-	r.others = res.Confirmed && !disabled
-	if r.revoke != "" || r.others {
-		slog.Debug("mujica: session_list sign out", "others", r.others)
-	}
-	return r
 }
 
-// sessionListDetail formats the location and last active time.
-func sessionListDetail(c *ui.Context, s Session) string {
-	when := core.Msg(c, "session_list.now")
-	if ago := c.Now().Sub(s.LastActive); s.LastActive.IsZero() {
-		when = core.Msg(c, "session_list.unknown")
-	} else if ago >= time.Minute {
-		when = s.LastActive.Format("2006-01-02 15:04")
+// sessionListDetail formats the location and last active time, and follows the first minute.
+func sessionListDetail(it Session) func() string {
+	c := ui.Current()
+	now, unknown := core.Msg("session_list.now"), core.Msg("session_list.unknown")
+	aged := ui.NewSignal(false)
+	if left := time.Minute - c.Now().Sub(it.LastActive); !it.LastActive.IsZero() && left > 0 {
+		stop := c.After(left, func() { aged.Set(true) })
+		ui.OnCleanup(stop)
 	}
-	if s.Location == "" {
-		return when
+	return func() string {
+		aged.Get()
+		when := now
+		if ago := c.Now().Sub(it.LastActive); it.LastActive.IsZero() {
+			when = unknown
+		} else if ago >= time.Minute {
+			when = it.LastActive.Format("2006-01-02 15:04")
+		}
+		if it.Location == "" {
+			return when
+		}
+		return it.Location + " · " + when
 	}
-	return s.Location + " · " + when
 }

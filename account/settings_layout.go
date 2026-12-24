@@ -1,11 +1,11 @@
-//go:build mujica_old
-
 package account
 
 import (
+	"fmt"
 	"log/slog"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -26,57 +26,69 @@ type SettingsLayoutOptions struct {
 }
 
 // SettingsLayout builds section navigation and independently scrolling content.
-func SettingsLayout(c *ui.Context, page *string, pages []SettingsPage, opts SettingsLayoutOptions, content func(id string)) core.ChoiceResult {
+func SettingsLayout(page *ui.Signal[string], pages []SettingsPage, opts SettingsLayoutOptions, content func(id string)) ui.Element {
+	if page == nil {
+		panic(fmt.Sprintf("mujica: %s requires non-nil %s", "SettingsLayout", "page signal"))
+	}
 	if len(pages) == 0 || content == nil {
 		panic("mujica: SettingsLayout needs pages and content")
 	}
-	found := false
 	items := make([]navigation.SidebarItem, len(pages))
 	for i, p := range pages {
 		if p.ID == "" || p.Label == "" {
 			panic("mujica: SettingsLayout page needs an ID and a Label")
 		}
-		found = found || p.ID == *page
 		items[i] = navigation.SidebarItem{ID: p.ID, Label: p.Label, Icon: p.Icon}
 	}
-	if *page == "" {
-		*page, found = pages[0].ID, true
+	c := ui.Current()
+	if page.Peek() == "" {
+		c.Post(func() { page.Set(pages[0].ID) })
 	}
-	if !found {
-		panic("mujica: SettingsLayout page " + *page + " is not one of pages")
-	}
+	shown := ui.NewMemo(func() string {
+		id := page.Get()
+		if id == "" {
+			return pages[0].ID
+		}
+		for _, p := range pages {
+			if p.ID == id {
+				return id
+			}
+		}
+		panic("mujica: SettingsLayout page " + id + " is not one of pages")
+	})
 	title := opts.Title
 	if title == "" {
-		title = core.Msg(c, "settings_layout.title")
+		title = core.Msg("settings_layout.title")
 	}
-	k := core.Tokens(c)
-	d := core.Density(c)
-	var r core.ChoiceResult
-	r.Element = ui.Row(c).Fill().AlignItems(ui.Stretch).Background(k.Background)
-	r.Element.Children(func() {
-		nav := navigation.Sidebar(c, page, []navigation.SidebarSection{{Title: title, Items: items}}, navigation.SidebarOptions{Width: 220})
-		if nav.Changed() {
-			r = core.NewChoiceResult(r.Element, true)
-			slog.Debug("mujica: settings_layout page", "page", *page)
-		}
-		ui.Scroll(c).Grow(1).MinWidth(0).Padding(d.Unit()*6, d.Unit()*8).Children(func() {
-			ui.Column(c.Key(*page)).MaxWidth(720).Gap(d.Unit() * 8).Children(func() { content(*page) })
+	k, d := core.Tokens(), core.Density()
+	root := ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch), s.Background(k.Background))
+	return root.Children(func() {
+		ui.Effect(func() { shown.Get() })
+		nav := navigation.Sidebar(page, []navigation.SidebarSection{{ID: "settings", Title: title, Items: items}}, navigation.SidebarOptions{Width: 220})
+		nav.OnChange(func() {
+			root.SetChanged()
+			slog.Debug("mujica: settings_layout page", "page", page.Peek())
+		})
+		ui.ScrollView().Style(s.Grow(1), s.MinWidth(0), s.Padding(d.Unit()*6, d.Unit()*8)).Children(func() {
+			ui.DynamicOn(shown.Get, func(id string) {
+				ui.Column().Style(s.MaxWidth(720), s.Gap(d.Unit()*8), s.Align(s.Stretch)).Children(func() { content(id) })
+			})
 		})
 	})
-	return r
 }
 
 // SettingsSection groups rows under a serif heading.
-func SettingsSection(c *ui.Context, title string, rows func()) ui.Element {
-	k := core.Tokens(c)
-	d := core.Density(c)
-	e := ui.Column(c).Gap(d.Unit() * 2).Role(ui.RoleGroup).Label(title)
-	e.Children(func() {
-		ui.Text(c, title).Font(theme.SerifFont).FontSize(core.FontSize(c, theme.H3Size)).FontWeight(600).Role(ui.RoleNone)
-		ui.Column(c).Radius(theme.CardRadius).Background(k.Surface).Border(theme.BorderWidth, k.Border).Padding(0, d.Unit()*4).
-			Dividers(theme.BorderWidth, k.Border).Children(rows)
+func SettingsSection(title string, rows func()) ui.Element {
+	if rows == nil {
+		panic(fmt.Sprintf("mujica: %s %q requires non-nil %s", "SettingsSection", title, "rows"))
+	}
+	k, d := core.Tokens(), core.Density()
+	e := ui.Column().Style(s.Gap(d.Unit()*2), s.Align(s.Stretch)).Role(ui.RoleGroup).Label(title)
+	return e.Children(func() {
+		ui.Text(title).Style(s.Font(theme.SerifFont), s.FontSize(core.FontSize(theme.H3Size)), s.FontWeight(600)).Role(ui.RoleNone)
+		ui.Column().Style(s.Radius(theme.CardRadius), s.Background(k.Surface), s.BorderWidth(theme.BorderWidth), s.BorderColor(k.Border),
+			s.Padding(0, d.Unit()*4), s.Align(s.Stretch)).Dividers(s.Rule{Width: theme.BorderWidth, Color: k.Border}).Children(rows)
 	})
-	return e
 }
 
 // SettingsRowOptions configure a SettingsRow.
@@ -86,58 +98,82 @@ type SettingsRowOptions struct {
 	ID string
 }
 
-type settingsRevealKey struct{}
-
-// settingsReveal queues focus and scrolling for the matching row.
-func settingsReveal(c *ui.Context, id string) {
-	*ui.Local(c.Root(), settingsRevealKey{}, func() string { return "" }) = id
+type settingsRevealState struct {
+	id    ui.Signal[string]
+	users int
 }
 
-type settingsRowState struct{ at time.Time }
+// settingsReveals holds the row asked for in each window that has a row or a search.
+var settingsReveals = map[*ui.Context]*settingsRevealState{}
+
+func settingsRevealUse() *settingsRevealState {
+	c := ui.Current()
+	st := settingsReveals[c]
+	if st == nil {
+		st = &settingsRevealState{}
+		settingsReveals[c] = st
+	}
+	st.users++
+	ui.OnCleanup(func() {
+		if st.users--; st.users == 0 {
+			delete(settingsReveals, c)
+		}
+	})
+	return st
+}
 
 // SettingsRow associates a label and description with its control.
-func SettingsRow(c *ui.Context, label string, opts SettingsRowOptions, control func() ui.Element) ui.Element {
+func SettingsRow(label string, opts SettingsRowOptions, control func() ui.Element) ui.Element {
 	if label == "" || control == nil {
 		panic("mujica: SettingsRow needs a label and a control")
 	}
-	k := core.Tokens(c)
-	d := core.Density(c)
-	row := ui.Row(c).MinHeight(d.ControlHeight()+d.Unit()*4).Gap(d.Unit()*4).AlignItems(ui.Center).Padding(d.Unit()*3, 0)
-	if opts.ID != "" {
-		row.Key(opts.ID)
-	}
-	st := ui.Local(row, "reveal", func() settingsRowState { return settingsRowState{} })
-	reveal := ui.Local(c.Root(), settingsRevealKey{}, func() string { return "" })
+	c, k, d := ui.Current(), core.Tokens(), core.Density()
+	row := ui.Row().Style(s.MinHeight(d.ControlHeight()+d.Unit()*4), s.Gap(d.Unit()*4), s.Align(s.Center), s.Padding(d.Unit()*3, 0))
 	var ctrl, text ui.Element
 	row.Children(func() {
-		text = ui.Column(c).Grow(1).MinWidth(0).Gap(d.Unit())
+		text = ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(d.Unit()))
 		text.Children(func() {
-			ui.Text(c, label).FontWeight(500).Role(ui.RoleNone)
+			ui.Text(label).Style(s.FontWeight(500)).Role(ui.RoleNone)
 			if opts.Description != "" {
-				ui.Text(c, opts.Description).TextColor(k.TextMuted).FontSize(core.FontSize(c, theme.CaptionSize)).Role(ui.RoleNone)
+				ui.Text(opts.Description).Style(s.TextColor(k.TextMuted), s.FontSize(core.FontSize(theme.CaptionSize))).Role(ui.RoleNone)
 			}
 		})
-		ui.Row(c).Shrink(0).Children(func() { ctrl = control() })
+		ui.Row().Style(s.NoShrink(true)).Children(func() { ctrl = control() })
 	})
 	if !ctrl.Valid() {
 		panic("mujica: SettingsRow " + label + ": control returned nil")
 	}
 	ctrl.Label(label).Description(opts.Description)
-	if text.Clicked() && !ctrl.IsDisabled() {
-		ctrl.Focus()
+	text.OnClick(func() { ctrl.Focus() }).FocusRing(false).TabStop(false)
+	if opts.ID == "" {
+		return row
 	}
-	if opts.ID != "" && *reveal == opts.ID {
-		*reveal = ""
-		st.at = c.Now()
-		ctrl.Focus().ScrollIntoView()
+	reveal := settingsRevealUse()
+	var at time.Time
+	claim := func() {
+		if reveal.id.Peek() != opts.ID {
+			return
+		}
+		reveal.id.Set("")
+		at = c.Now()
+		ctrl.Focus()
+		ctrl.ScrollIntoView(ui.ScrollIntoViewOptions{})
+		row.Repaint()
 		slog.Debug("mujica: settings_layout reveal", "row", opts.ID)
 	}
-	// A revealed row's face fades from the selection color.
-	if dur := core.Motion(c, theme.StateDuration); !st.at.IsZero() && dur > 0 {
-		if t := c.Now().Sub(st.at); t < dur {
-			row.Background(k.Selection.Alpha(1 - float32(t)/float32(dur)))
-			c.AnimationFrame()
-		}
+	ui.Watch(reveal.id.Get, func(string, string) { claim() })
+	if reveal.id.Peek() == opts.ID {
+		c.Post(claim)
 	}
+	// A revealed row's face fades from the selection color.
+	row.Draw(func(p *ui.Painter, r ui.Rect) {
+		if at.IsZero() || p.ReduceMotion() {
+			return
+		}
+		if t := p.Now().Sub(at); t < theme.StateDuration {
+			p.Fill(r, k.Selection.Alpha(1-float32(t)/float32(theme.StateDuration)), 0)
+			p.AnimationFrame()
+		}
+	})
 	return row
 }

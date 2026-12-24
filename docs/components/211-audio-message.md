@@ -7,9 +7,11 @@
 ## 最小示例
 
 ```go
-r := chat.AudioMessage(c, chat.AudioMessageOptions{Duration: time.Minute, Position: pos})
-if d, ok := r.Seek(); ok {
-	pos = d
+pos := ui.NewSignal(5 * time.Second)
+view := func() {
+	chat.AudioMessage(pos, chat.AudioMessageOptions{Duration: time.Minute}).OnChange(func() {
+		fmt.Println("seek", pos.Peek())
+	})
 }
 ```
 

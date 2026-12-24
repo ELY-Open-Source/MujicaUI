@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package diagram
 
 import (
@@ -8,18 +6,18 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 )
 
 // palette holds Pele's theme tokens.
 type palette struct {
-	bg, fg, muted, line, surface, alt, border, accent, critical ui.Color
-	series                                                      [8]ui.Color
+	bg, fg, muted, line, surface, alt, border, accent, critical s.Color
+	series                                                      [8]s.Color
 	radius                                                      float32
 }
 
 // token resolves a custom property Pele names.
-func (pal *palette) token(name string) (ui.Color, bool) {
+func (pal *palette) token(name string) (s.Color, bool) {
 	switch name {
 	case "--_bg", "--pele-bg":
 		return pal.bg, true
@@ -43,7 +41,7 @@ func (pal *palette) token(name string) (ui.Color, bool) {
 	if n, ok := strings.CutPrefix(name, "--pele-series-"); ok && len(n) == 1 && n[0] >= '1' && n[0] <= '8' {
 		return pal.series[n[0]-'1'], true
 	}
-	return ui.Color{}, false
+	return s.Color{}, false
 }
 
 // weights are Pele's weight tokens; the theme has one bold.
@@ -96,11 +94,11 @@ func (w *walker) plain(v string) (string, error) {
 }
 
 // color reads a CSS color; ok is false when dropped.
-func (pal *palette) color(v string, current ui.Color) (c ui.Color, ok bool, err error) {
+func (pal *palette) color(v string, current s.Color) (c s.Color, ok bool, err error) {
 	v = strings.ToLower(strings.TrimSpace(v))
 	switch {
 	case v == "none" || v == "transparent":
-		return ui.Transparent, true, nil
+		return s.Transparent, true, nil
 	case v == "currentcolor":
 		return current, true, nil
 	case strings.HasPrefix(v, "#"):
@@ -141,10 +139,10 @@ func (pal *palette) color(v string, current ui.Color) (c ui.Color, ok bool, err 
 }
 
 // mix reads color-mix(in srgb, a p%, b q%).
-func (pal *palette) mix(body string, current ui.Color) (ui.Color, bool, error) {
+func (pal *palette) mix(body string, current s.Color) (s.Color, bool, error) {
 	parts := split(body)
 	if len(parts) != 3 || strings.TrimSpace(parts[0]) != "in srgb" {
-		return ui.Color{}, false, nil
+		return s.Color{}, false, nil
 	}
 	first, p, hasP, okP := share(parts[1])
 	second, q, hasQ, okQ := share(parts[2])
@@ -157,7 +155,7 @@ func (pal *palette) mix(body string, current ui.Color) (ui.Color, bool, error) {
 		p = 1 - q
 	}
 	if !okP || !okQ || p+q <= 0 {
-		return ui.Color{}, false, nil
+		return s.Color{}, false, nil
 	}
 	a, ok, err := pal.color(first, current)
 	if !ok || err != nil {
@@ -184,15 +182,22 @@ func share(side string) (color string, p float32, has, ok bool) {
 }
 
 // blend mixes premultiplied, as CSS; shares under 1 fade.
-func blend(a, b ui.Color, p, q float32) ui.Color {
+func blend(a, b s.Color, p, q float32) s.Color {
 	sum := p + q
 	wa, wb := float32(a.A)/255*p/sum, float32(b.A)/255*q/sum
 	alpha := wa + wb
 	if alpha == 0 {
-		return ui.Transparent
+		return s.Transparent
 	}
 	ch := func(x, y uint8) uint8 { return uint8((float32(x)*wa+float32(y)*wb)/alpha + 0.5) }
-	return ui.Color{R: ch(a.R, b.R), G: ch(a.G, b.G), B: ch(a.B, b.B), A: uint8(alpha*min(sum, 1)*255 + 0.5)}
+	return tint(ch(a.R, b.R), ch(a.G, b.G), ch(a.B, b.B), uint8(alpha*min(sum, 1)*255+0.5))
+}
+
+// tint is a set color with its alpha as a byte.
+func tint(r, g, b, a uint8) s.Color {
+	c := s.RGB(r, g, b)
+	c.A = a
+	return c
 }
 
 // split cuts s at commas outside parentheses.
@@ -214,15 +219,15 @@ func split(s string) []string {
 	return append(out, s[from:])
 }
 
-func hex(h string) (ui.Color, bool) {
+func hex(h string) (s.Color, bool) {
 	var v [8]uint8
 	if n := len(h); n != 3 && n != 4 && n != 6 && n != 8 {
-		return ui.Color{}, false
+		return s.Color{}, false
 	}
 	for i := range len(h) {
 		d, err := strconv.ParseUint(h[i:i+1], 16, 8)
 		if err != nil {
-			return ui.Color{}, false
+			return s.Color{}, false
 		}
 		v[i] = uint8(d)
 	}
@@ -231,13 +236,13 @@ func hex(h string) (ui.Color, bool) {
 		if len(h) == 4 {
 			a = v[3]
 		}
-		return ui.Color{R: v[0] * 17, G: v[1] * 17, B: v[2] * 17, A: a * 17}, true
+		return tint(v[0]*17, v[1]*17, v[2]*17, a*17), true
 	}
 	a := uint8(255)
 	if len(h) == 8 {
 		a = v[6]<<4 | v[7]
 	}
-	return ui.Color{R: v[0]<<4 | v[1], G: v[2]<<4 | v[3], B: v[4]<<4 | v[5], A: a}, true
+	return tint(v[0]<<4|v[1], v[2]<<4|v[3], v[4]<<4|v[5], a), true
 }
 
 // numbers reads a color function's arguments; percent scales to 1.
@@ -266,9 +271,9 @@ func alpha(vs []float64) uint8 {
 	return 255
 }
 
-func rgb(vs []float64, pct []bool) (ui.Color, bool) {
+func rgb(vs []float64, pct []bool) (s.Color, bool) {
 	if len(vs) != 3 && len(vs) != 4 {
-		return ui.Color{}, false
+		return s.Color{}, false
 	}
 	var ch [3]uint8
 	for i := range ch {
@@ -278,20 +283,20 @@ func rgb(vs []float64, pct []bool) (ui.Color, bool) {
 			ch[i] = unit(vs[i] / 255)
 		}
 	}
-	return ui.Color{R: ch[0], G: ch[1], B: ch[2], A: alpha(vs)}, true
+	return tint(ch[0], ch[1], ch[2], alpha(vs)), true
 }
 
-func hsl(vs []float64, pct []bool) (ui.Color, bool) {
+func hsl(vs []float64, pct []bool) (s.Color, bool) {
 	if len(vs) != 3 && len(vs) != 4 || pct[0] || !pct[1] || !pct[2] {
-		return ui.Color{}, false
+		return s.Color{}, false
 	}
-	h, s, l := math.Mod(math.Mod(vs[0], 360)+360, 360)/30, max(0, min(vs[1], 1)), max(0, min(vs[2], 1))
-	a := s * min(l, 1-l)
+	h, sat, l := math.Mod(math.Mod(vs[0], 360)+360, 360)/30, max(0, min(vs[1], 1)), max(0, min(vs[2], 1))
+	a := sat * min(l, 1-l)
 	f := func(n float64) uint8 {
 		k := math.Mod(n+h, 12)
 		return unit(l - a*max(-1, min(k-3, 9-k, 1)))
 	}
-	return ui.Color{R: f(0), G: f(8), B: f(4), A: alpha(vs)}, true
+	return tint(f(0), f(8), f(4), alpha(vs)), true
 }
 
 // number reads a finite CSS number.

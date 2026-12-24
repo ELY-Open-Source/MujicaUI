@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package chart
 
 import (
@@ -7,13 +5,15 @@ import (
 	"math"
 
 	"github.com/egoist/mygo/ui"
+
+	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 // DensityPlotOptions configure a DensityPlot.
 type DensityPlotOptions struct {
 	Frame ChartFrame
-	// Bandwidth defaults to the per-group Gaussian estimate.
-	Bandwidth float64
+	// Bandwidth follows; nil or 0 is the per-group Gaussian estimate.
+	Bandwidth func() float64
 	// Points defaults to 128 samples per curve.
 	Points int
 	Format func(v float64) string
@@ -103,52 +103,65 @@ func densityCurves(groups []BoxGroup, bandwidth float64, points int) (xs []float
 }
 
 // DensityPlot overlays groups on a shared density axis.
-func DensityPlot(c *ui.Context, groups []BoxGroup, opts DensityPlotOptions) ChartResult {
-	if opts.Bandwidth < 0 || math.IsNaN(opts.Bandwidth) || math.IsInf(opts.Bandwidth, 0) || opts.Points < 0 || opts.Points == 1 {
-		panic("mujica: DensityPlot needs Bandwidth ≥ 0 and Points of 0 or 2 or more")
+func DensityPlot[V ui.ListValue[BoxGroup]](groups V, opts DensityPlotOptions) ui.Element {
+	const bad = "mujica: DensityPlot needs Bandwidth ≥ 0 and Points of 0 or 2 or more"
+	if opts.Points < 0 || opts.Points == 1 {
+		panic(bad)
 	}
+	statsNeed(groups, "DensityPlot", opts.Frame.Label, "groups")
 	points := opts.Points
 	if points == 0 {
 		points = 128
 	}
-	ch := NewChart(c, opts.Frame)
-	ids := ""
-	seen := map[string]bool{}
-	for _, g := range groups {
-		if g.Name == "" || seen[g.Name] {
-			panic("mujica: DensityPlot groups need unique names")
-		}
-		seen[g.Name] = true
-		ids += g.Name + ChartID(g.Values) + ";"
+	ch := NewChart(opts.Frame)
+	list := core.List[BoxGroup](groups)
+	format := opts.Format
+	if format == nil {
+		format = func(v float64) string { return fmt.Sprintf("%.3g", v) }
 	}
 	type curves struct {
 		xs     []float64
 		series []ChartSeries
 	}
-	cv := ChartMemo(ch, "kde", fmt.Sprint(ids, opts.Bandwidth, points), func() curves {
-		xs, s := densityCurves(groups, opts.Bandwidth, points)
-		return curves{xs, s}
+	return chartLines(ch, func() chartLineData {
+		groups := list()
+		bandwidth := 0.0
+		if opts.Bandwidth != nil {
+			bandwidth = opts.Bandwidth()
+		}
+		if bandwidth < 0 || math.IsNaN(bandwidth) || math.IsInf(bandwidth, 0) {
+			panic(bad)
+		}
+		ids := ""
+		seen := map[string]bool{}
+		for _, g := range groups {
+			if g.Name == "" || seen[g.Name] {
+				panic("mujica: DensityPlot groups need unique names")
+			}
+			seen[g.Name] = true
+			ids += g.Name + ChartID(g.Values) + ";"
+		}
+		cv := ChartMemo(ch, "kde", fmt.Sprint(ids, bandwidth, points), func() curves {
+			xs, s := densityCurves(groups, bandwidth, points)
+			return curves{xs, s}
+		})
+		n := len(cv.xs)
+		series := cv.series
+		if n == 0 {
+			series = nil
+		}
+		tops, bases := make([][]float64, len(series)), make([][]float64, len(series))
+		for i, s := range series {
+			tops[i], bases[i] = s.Values, make([]float64, n)
+		}
+		var ax ChartX
+		if n > 0 {
+			ax = ChartMemo(ch, "x", ids+fmt.Sprint(bandwidth, points), func() ChartX { return NewChartX(n, cv.xs, nil) })
+		}
+		lo, hi, ok := ChartYRange(ch, series, true, nil)
+		if !ok {
+			n = 0
+		}
+		return chartLineData{series: series, tops: tops, bases: bases, ax: ax, lo: lo, hi: hi, n: n, format: format}
 	})
-	n := len(cv.xs)
-	series := cv.series
-	if n == 0 {
-		series = nil
-	}
-	tops, bases := make([][]float64, len(series)), make([][]float64, len(series))
-	for i, s := range series {
-		tops[i], bases[i] = s.Values, make([]float64, n)
-	}
-	var ax ChartX
-	if n > 0 {
-		ax = ChartMemo(ch, "x", ids+fmt.Sprint(opts.Bandwidth, points), func() ChartX { return NewChartX(n, cv.xs, nil) })
-	}
-	lo, hi, ok := ChartYRange(ch, series, true, nil)
-	if !ok {
-		n = 0
-	}
-	format := opts.Format
-	if format == nil {
-		format = func(v float64) string { return fmt.Sprintf("%.3g", v) }
-	}
-	return chartLines(ch, chartLineData{series: series, tops: tops, bases: bases, ax: ax, lo: lo, hi: hi, n: n, format: format})
 }

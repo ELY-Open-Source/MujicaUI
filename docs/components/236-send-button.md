@@ -7,15 +7,13 @@
 ## 最小示例
 
 ```go
-streaming := false
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := chat.SendButton(c, chat.SendButtonOptions{Streaming: streaming, Shortcut: "Enter"})
-	if r.Sent() || r.Stopped() {
-		streaming = r.Sent()
-	}
+streaming := ui.NewSignal(false)
+view := func() {
+	chat.SendButton(func() { streaming.Set(true) }, chat.SendButtonOptions{
+		Streaming: streaming.Get, Shortcut: "Enter", OnStop: func() { streaming.Set(false) },
+	})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

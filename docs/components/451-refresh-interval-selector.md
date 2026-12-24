@@ -7,16 +7,12 @@
 ## 最小示例
 
 ```go
-interval := 30 * time.Second
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := devtools.RefreshIntervalSelector(c, &interval, devtools.RefreshIntervalSelectorOptions{})
-	if r.Refresh {
-		fmt.Println("refresh")
-	}
-	if r.Changed {
-		fmt.Println("interval", interval)
-	}
+interval := ui.NewSignal(30 * time.Second)
+view := func() {
+	core.Use(nil, func() {
+		devtools.RefreshIntervalSelector(interval, func() { fmt.Println("refresh") }, devtools.RefreshIntervalSelectorOptions{}).
+			OnChange(func() { fmt.Println("interval", interval.Peek()) })
+	})
 }
 ui.Render(view, 720, 480, 1)
 ```

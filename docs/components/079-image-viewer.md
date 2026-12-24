@@ -8,12 +8,10 @@
 
 ```go
 picture := ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="240" height="160"><rect width="240" height="160" fill="#AD9164"/><path d="M120 20 L200 80 L120 140 L40 80 Z" fill="#7D2034"/></svg>`))
-open, index := true, 0
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	data.ImageViewer(c, &open, &index, []data.ViewerImage{{Source: picture, Alt: "Rose window"}})
+open, index := ui.NewSignal(true), ui.NewSignal(0)
+view := func() {
+	data.ImageViewer(open, index, []data.ViewerImage{{ID: "rose", Source: picture, Alt: "Rose window"}}, data.ImageViewerOptions{})
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

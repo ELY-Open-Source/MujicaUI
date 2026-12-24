@@ -7,13 +7,11 @@
 ## 最小示例
 
 ```go
-r := feedback.LoadingOverlay(c, loading, feedback.LoadingOverlayOptions{Cancel: "Cancel"}, func() {
-	ui.Text(c, "Quarterly report")
-	input.Button(c, "Export", input.ButtonOptions{})
+loading := ui.NewSignal(true)
+feedback.LoadingOverlay(loading, feedback.LoadingOverlayOptions{Cancel: "Cancel", OnCancel: func() { loading.Set(false) }}, func() {
+	ui.Text("Quarterly report")
+	input.Button("Export", func() {}, input.ButtonOptions{})
 })
-if r.Canceled {
-	loading = false
-}
 ```
 
 签名：`func LoadingOverlay(c *ui.Context, loading bool, opts LoadingOverlayOptions, content func()) LoadingOverlayResult`

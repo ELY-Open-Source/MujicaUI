@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package finance
 
 import (
@@ -8,76 +6,82 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
-	"github.com/ELY-Open-Source/MujicaUI/overlay"
+	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
-
-func orderConfirmTester(open *bool, opts OrderConfirmDialogOptions, res *overlay.AlertDialogResult) *ui.Tester {
-	return tradingTester(core.GreenUp, 600, 500, func(c *ui.Context) {
-		if r := OrderConfirmDialog(c, open, opts); r.Confirmed || r.Canceled {
-			*res = r
-		}
-	})
-}
 
 var orderConfirmLines = []OrderSummaryLine{{"Symbol", "MUJC"}, {"Side", "Buy"}, {"Quantity", "100"}, {"Est. amount", "10,020.00"}}
 
+type orderConfirmProbe struct {
+	open                *ui.Signal[bool]
+	confirmed, canceled int
+}
+
+func (p *orderConfirmProbe) tester(t *testing.T, risk, ack string) *ui.Tester {
+	t.Helper()
+	return tradingTester(t, core.GreenUp, 600, 500, func() {
+		OrderConfirmDialog(p.open, OrderConfirmDialogOptions{
+			Lines:       func() []OrderSummaryLine { return orderConfirmLines },
+			Risk:        func() string { return risk },
+			Acknowledge: func() string { return ack },
+			OnAction:    func(string) { p.confirmed++ },
+			OnClose:     func() { p.canceled++ },
+		})
+	})
+}
+
 func TestOrderConfirmDialogFocusesCancel(t *testing.T) {
-	open := true
-	var res overlay.AlertDialogResult
-	tt := orderConfirmTester(&open, OrderConfirmDialogOptions{Lines: orderConfirmLines, Risk: "Leveraged products can lose more than the deposit."}, &res)
+	p := &orderConfirmProbe{open: ui.NewSignal(true)}
+	tt := p.tester(t, "Leveraged products can lose more than the deposit.", "")
+	tt.Frame()
 	if !tt.Focused("Cancel") || !tt.HasText("10,020.00") || !tt.HasText("Leveraged products can lose more than the deposit.") {
 		t.Fatalf("texts %q", tt.Texts())
 	}
 	tt.Key(0, ui.KeyEnter)
-	if !res.Canceled || open {
-		t.Fatalf("Enter on Cancel: %+v open %v", res, open)
+	if p.canceled != 1 || p.confirmed != 0 || p.open.Peek() {
+		t.Fatalf("Enter on Cancel: %+v", p)
 	}
-	open, res = true, overlay.AlertDialogResult{}
+	p.open.Set(true)
 	tt.Frame()
 	if err := tt.Click("Place order"); err != nil {
 		t.Fatal(err)
 	}
-	if !res.Confirmed || open {
-		t.Fatalf("confirm: %+v", res)
+	if p.confirmed != 1 || p.canceled != 1 || p.open.Peek() {
+		t.Fatalf("confirm: %+v", p)
 	}
 }
 
 func TestOrderConfirmDialogAcknowledgeAndEscape(t *testing.T) {
-	open := true
-	var res overlay.AlertDialogResult
-	tt := orderConfirmTester(&open, OrderConfirmDialogOptions{Lines: orderConfirmLines, Acknowledge: "I understand the risk"}, &res)
+	p := &orderConfirmProbe{open: ui.NewSignal(true)}
+	tt := p.tester(t, "", "I understand the risk")
+	tt.Frame()
 	_ = tt.Click("Place order")
-	if res.Confirmed || !open {
+	if p.confirmed != 0 || !p.open.Peek() {
 		t.Fatal("confirmed before acknowledging")
 	}
 	_ = tt.Click("I understand the risk")
 	_ = tt.Click("Place order")
-	if !res.Confirmed {
+	if p.confirmed != 1 {
 		t.Fatal("acknowledged confirm refused")
 	}
-	open, res = true, overlay.AlertDialogResult{}
+	tt.Advance(theme.PopupDuration * 2)
+	p.open.Set(true)
 	tt.Frame()
 	_ = tt.Click("Place order")
-	if res.Confirmed {
+	if p.confirmed != 1 {
 		t.Fatal("acknowledgement survived reopening")
 	}
 	tt.Key(0, ui.KeyEscape)
-	if !res.Canceled || open {
-		t.Fatalf("escape: %+v", res)
+	if p.canceled != 1 || p.open.Peek() {
+		t.Fatalf("escape: %+v", p)
 	}
-	defer func() {
-		if recover() == nil {
-			t.Fatal("empty summary accepted")
-		}
-	}()
-	open = true
-	orderConfirmTester(&open, OrderConfirmDialogOptions{}, &res)
+	marketsPanic(t, func() { OrderConfirmDialog(ui.NewSignal(true), OrderConfirmDialogOptions{}) })
 }
 
 func TestOrderConfirmDialogSnapshot(t *testing.T) {
-	open := true
-	snapshot(t, "order_confirm_dialog", 560, 480, func(c *ui.Context) {
-		OrderConfirmDialog(c, &open, OrderConfirmDialogOptions{Lines: orderConfirmLines,
-			Risk: "Leveraged products can lose more than the deposit.", Acknowledge: "I understand the risk"})
+	open := ui.NewSignal(true)
+	snapshot(t, "order_confirm_dialog", 560, 480, func() {
+		OrderConfirmDialog(open, OrderConfirmDialogOptions{Lines: func() []OrderSummaryLine { return orderConfirmLines },
+			Risk:        func() string { return "Leveraged products can lose more than the deposit." },
+			Acknowledge: func() string { return "I understand the risk" }})
 	})
 }

@@ -7,10 +7,13 @@
 ## 最小示例
 
 ```go
-chat.ChatContainer(c, &thread, len(msgs), chat.ChatContainerOptions{
-	List:  chat.MessageListOptions{ID: func(i int) string { return msgs[i] }},
-	Input: func() { ui.Text(c, "Composer goes here") },
-}, func(i int) { ui.Text(c, msgs[i]) })
+var thread chat.MessageListState
+msgs := []string{"Hello", "Bonjour"}
+view := func() {
+	chat.ChatContainer(&thread, msgs, func(m string) string { return m }, chat.ChatContainerOptions[string]{
+		Input: func() { ui.Text("Composer goes here") },
+	}, func(m string) { ui.Text(m) })
+}
 ```
 
 签名：`func ChatContainer(c *ui.Context, s *MessageListState, n int, opts ChatContainerOptions, row func(i int)) MessageListResult`

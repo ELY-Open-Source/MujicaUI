@@ -7,16 +7,14 @@
 ## 最小示例
 
 ```go
-task := project.Task{ID: "ENG-1", Title: "Plan the release", Status: "todo", Priority: project.PriorityHigh}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := project.TaskItem(c, &task, project.TaskItemOptions{})
-	if id, ok := r.Changed(); ok {
-		log.Println("edit", id)
-	}
-	if id, ok := r.Opened(); ok {
-		log.Println("open", id)
-	}
+task := ui.NewSignalFunc(project.Task{ID: "ENG-1", Title: "Plan the release", Status: "todo", Priority: project.PriorityHigh}, nil)
+view := func() {
+	core.Use(nil, func() {
+		item := project.TaskItem(task, project.TaskItemOptions{
+			OnOpen: func() { log.Println("open", task.Peek().ID) },
+		})
+		item.OnChange(func() { log.Println("edit", task.Peek().ID) })
+	})
 }
 ui.Render(view, 1000, 700, 1)
 ```

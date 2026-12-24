@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package chat
 
 import (
@@ -7,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -23,191 +22,243 @@ type ChatProject struct {
 
 // ProjectListOptions configure a ProjectList.
 type ProjectListOptions struct {
-	Label    string
-	Disabled bool
+	Label string
+	// OnOpen takes a conversation the user opened.
+	OnOpen func(conversationID string)
+	// OnMove asks the caller to move a conversation into a project.
+	OnMove func(conversationID, projectID string)
 }
 
 // ProjectListState is the chosen project and open folders and projects.
 type ProjectListState struct {
-	// Selected is the chosen project's ID; empty for none.
-	Selected string
-	closed   map[string]bool
-	open     map[string]bool
+	// Selected is the chosen project's ID, empty for none; a nil signal is made at the first build.
+	Selected *ui.Signal[string]
+	folders  map[string]*ui.Signal[bool]
+	open     map[string]*ui.Signal[bool]
 }
 
-// ProjectListView is a built ProjectList and this frame's events.
-type ProjectListView struct {
-	Element ui.Element
-	// Changed reports a newly chosen project, in State.Selected.
-	Changed bool
-	// Opened is a conversation the user opened, empty for none.
-	Opened string
-	// Moved asks the caller to move MoveID into MoveTo.
-	Moved          bool
-	MoveID, MoveTo string
+func projectListFlag(m map[string]*ui.Signal[bool], id string, v bool) *ui.Signal[bool] {
+	if m[id] == nil {
+		m[id] = ui.NewSignal(v)
+	}
+	return m[id]
 }
 
-// ProjectList shows project folders and conversations; drops move them.
-func ProjectList(c *ui.Context, s *ProjectListState, projects []ChatProject, conversations func(projectID string) []ChatConversation, opts ProjectListOptions) ProjectListView {
-	if s == nil || conversations == nil {
+// projectListRow is a folder heading, a project or one of its conversations.
+type projectListRow struct {
+	key, folder string
+	project     ChatProject
+	conv        ChatConversation
+	indent      float32
+}
+
+// ProjectList shows project folders and conversations; drops move them. It reports a newly chosen project through OnChange.
+func ProjectList[V ui.ListValue[ChatProject]](st *ProjectListState, projects V, conversations func(projectID string) []ChatConversation, opts ProjectListOptions) ui.Element {
+	if st == nil || conversations == nil {
 		panic("mujica: ProjectList needs a state and conversations")
 	}
-	if s.closed == nil {
-		s.closed, s.open = map[string]bool{}, map[string]bool{}
+	if core.IsNil(projects) {
+		panic(chatName("ProjectList", opts.Label) + " requires non-nil projects")
 	}
-	d := core.Density(c)
-	col := ui.Column(c).Gap(2).FocusGroup(ui.Vertical).Role(ui.RoleTree).Label(opts.Label).Disabled(opts.Disabled)
-	v := ProjectListView{Element: col}
-	col.Children(func() {
+	if st.Selected == nil {
+		st.Selected = ui.NewSignal("")
+	}
+	if st.folders == nil {
+		st.folders, st.open = map[string]*ui.Signal[bool]{}, map[string]*ui.Signal[bool]{}
+	}
+	read := core.List[ChatProject](projects)
+	all := func() []ChatProject {
+		list := read()
+		core.Unique(list, func(p ChatProject) string { return p.ID }, chatName("ProjectList", opts.Label))
+		return list
+	}
+	d := core.Density()
+	rows := ui.NewMemoFunc(func() []projectListRow {
+		var out []projectListRow
+		list := all()
+		add := func(p ChatProject, indent float32) {
+			out = append(out, projectListRow{key: "project:" + p.ID, project: p, indent: indent})
+			if !projectListFlag(st.open, p.ID, false).Get() {
+				return
+			}
+			convs := conversations(p.ID)
+			core.Unique(convs, func(c ChatConversation) string { return c.ID }, chatName("ProjectList", opts.Label))
+			for _, conv := range convs {
+				out = append(out, projectListRow{key: "conv:" + conv.ID, project: p, conv: conv, indent: indent + d.Unit()*6})
+			}
+		}
 		seen := map[string]bool{}
-		for _, p := range projects {
+		for _, p := range list {
 			if p.Folder == "" || seen[p.Folder] {
 				continue
 			}
 			seen[p.Folder] = true
-			open := !s.closed[p.Folder]
-			ui.Column(c.Key("folder:" + p.Folder)).Children(func() { projectListFolder(c, p.Folder, &open) })
-			s.closed[p.Folder] = !open
-			if !open {
+			out = append(out, projectListRow{key: "folder:" + p.Folder, folder: p.Folder})
+			if !projectListFlag(st.folders, p.Folder, true).Get() {
 				continue
 			}
-			for _, q := range projects {
+			for _, q := range list {
 				if q.Folder == p.Folder {
-					projectListProject(c, s, q, projects, conversations, d.Unit()*6, &v)
+					add(q, d.Unit()*6)
 				}
 			}
 		}
-		for _, p := range projects {
+		for _, p := range list {
 			if p.Folder == "" {
-				projectListProject(c, s, p, projects, conversations, 0, &v)
+				add(p, 0)
 			}
 		}
+		return out
+	}, func(_, _ []projectListRow) bool { return false })
+	root := ui.Column().Style(s.Gap(2)).FocusGroup(ui.Vertical).Role(ui.RoleTree).Label(opts.Label)
+	return root.Children(func() {
+		ui.For(rows, func(r projectListRow) string { return r.key }, func(r projectListRow) {
+			switch {
+			case r.folder != "":
+				projectListFolder(r.folder, st.folders[r.folder])
+			case r.conv.ID != "":
+				projectListConversation(r.conv, r.project, all, r.indent, opts)
+			default:
+				projectListProject(root, st, r.project, conversations, r.indent, opts)
+			}
+		})
 	})
-	if col.IsDisabled() {
-		v.Changed, v.Opened, v.Moved = false, "", false
-	}
-	switch {
-	case v.Moved:
-		slog.Debug("mujica: project_list move", "conversation", v.MoveID, "project", v.MoveTo)
-	case v.Changed:
-		slog.Debug("mujica: project_list select", "project", s.Selected)
-	}
-	return v
 }
 
 // projectListFolder is a folder heading on a CollapsibleBase trigger.
-func projectListFolder(c *ui.Context, title string, open *bool) ui.Element {
-	k := core.Tokens(c)
-	d := core.Density(c)
-	parts := ui.CollapsibleBase(c, open)
-	tr := parts.Trigger.MinHeight(d.ControlHeight()).Padding(0, d.Unit()*2).Gap(d.Unit() * 2).AlignItems(ui.Center).
-		Radius(theme.ControlRadius).Label(title)
-	internal.Ring(tr, k.Focus, theme.ControlRadius)
-	if tr.Hovered() {
-		tr.Background(k.SurfaceHover)
-	}
-	chevron := "chevron-right"
-	if *open {
-		chevron = "chevron-down"
-	}
+func projectListFolder(title string, open *ui.Signal[bool]) {
+	k := core.Tokens()
+	d := core.Density()
+	tr := ui.CollapsibleBase(open).Trigger.Label(title)
+	tr.Style(s.MinHeight(d.ControlHeight()), s.Padding(0, d.Unit()*2), s.Gap(d.Unit()*2), s.Align(s.Center), s.Radius(theme.ControlRadius),
+		s.Hover(s.Background(k.SurfaceHover)))
 	tr.Children(func() {
-		ui.Icon(c, icons.Must(chevron)).Size(14, 14).TextColor(k.TextMuted)
-		ui.Icon(c, icons.Must("folder")).Size(16, 16).TextColor(k.Ornament.Mix(k.Text, 0.3))
-		ui.Text(c, title).Font(theme.SerifFont).SingleLine()
+		ui.Icon(func() *ui.SVG {
+			if open.Get() {
+				return icons.Must("chevron-down")
+			}
+			return icons.Must("chevron-right")
+		}).Style(s.Size(14, 14), s.TextColor(k.TextMuted))
+		ui.Icon(icons.Must("folder")).Style(s.Size(16, 16), s.TextColor(func() s.Color {
+			t := core.Resolved()
+			return t.Ornament.Mix(t.Text, 0.3)
+		}))
+		ui.Text(title).Style(s.Font(theme.SerifFont), s.SingleLine(true))
 	})
-	return tr
 }
 
-func projectListProject(c *ui.Context, s *ProjectListState, p ChatProject, all []ChatProject, conversations func(string) []ChatConversation, indent float32, v *ProjectListView) {
-	k := core.Tokens(c)
-	d := core.Density(c)
-	convs := conversations(p.ID)
-	chosen := s.Selected == p.ID
-	var b ui.Element
-	line := ui.Row(c.Key("project:" + p.ID)).AlignItems(ui.Center)
-	line.Children(func() { b = ui.ButtonBase(c).Grow(1).MinWidth(0).MinHeight(d.ControlHeight()) })
-	b.Padding(0, d.Unit()*2, 0, d.Unit()*2+indent).Padding(0, d.Unit()*2, 0, d.Unit()*2+indent).
-		Gap(d.Unit() * 2).Justify(ui.Start).Radius(theme.ControlRadius).Role(ui.RoleTreeItem).Label(p.Name).Selected(chosen)
-	b.Background(ui.Transparent).TextColor(k.Text)
-	internal.Ring(b, k.Focus, theme.ControlRadius)
-	_, over := ui.DragOver[ConversationDrag](b)
-	switch {
-	case chosen:
-		b.Background(k.Selection).TextColor(k.AccentText)
-	case b.Hovered():
-		b.Background(k.SurfaceHover)
-	}
-	if over {
-		b.DrawOver(func(pt *ui.Painter, r ui.Rect) { internal.Frame(pt, r, 1, 5, k.AccentText) })
-	}
-	if drop, ok := ui.Drop[ConversationDrag](b); ok && !b.IsDisabled() {
-		v.Moved, v.MoveID, v.MoveTo = true, drop.ID, p.ID
-	}
-	if b.Clicked() && !chosen {
-		s.Selected, v.Changed = p.ID, true
-	}
-	open := s.open[p.ID]
-	if !b.IsDisabled() && len(convs) > 0 {
-		switch {
-		case b.Shortcut(0, ui.KeyRight):
-			s.open[p.ID] = true
-		case b.Shortcut(0, ui.KeyLeft):
-			s.open[p.ID] = false
-		}
-	}
-	if len(convs) > 0 {
-		b.Description(core.Msg(c, map[bool]string{true: "project_list.expanded", false: "project_list.collapsed"}[open]))
-	}
-	b.Children(func() {
-		ui.Box(c).Size(8, 8).Shrink(0).Draw(func(pt *ui.Painter, r ui.Rect) {
-			if chosen {
-				pt.FillPath(internal.Diamond(r.X+4, r.Y+4, 8), k.AccentText)
+func projectListProject(root ui.Element, st *ProjectListState, p ChatProject, conversations func(string) []ChatConversation, indent float32, opts ProjectListOptions) {
+	k := core.Tokens()
+	d := core.Density()
+	count := ui.NewMemo(func() int { return len(conversations(p.ID)) })
+	open := projectListFlag(st.open, p.ID, false)
+	chosen := func() bool { return st.Selected.Get() == p.ID }
+	line := ui.Row().Style(s.Align(s.Center))
+	line.Children(func() {
+		b := ui.ButtonBase().Role(ui.RoleTreeItem).Label(p.Name).Selected(chosen)
+		b.Style(s.Grow(1), s.MinWidth(0), s.MinHeight(d.ControlHeight()), s.Padding(0, d.Unit()*2, 0, d.Unit()*2+indent),
+			s.Gap(d.Unit()*2), s.Justify(s.Start), s.Radius(theme.ControlRadius), s.TextColor(k.Text),
+			s.Hover(s.Background(k.SurfaceHover)), s.Checked(s.Background(k.Selection), s.TextColor(k.AccentText)))
+		b.Description(func() string {
+			switch {
+			case count.Get() == 0:
+				return ""
+			case open.Get():
+				return core.Msg("project_list.expanded")
+			}
+			return core.Msg("project_list.collapsed")
+		})
+		over := ui.NewSignal(false)
+		b.OnDragOver(func(_ ConversationDrag, on bool) { over.Set(on) })
+		b.OnDrop(func(drag ConversationDrag, _ ui.Point) {
+			projectListMove(drag.ID, p.ID, opts)
+		})
+		b.DrawOver(func(pt *ui.Painter, r ui.Rect) {
+			if over.Peek() {
+				internal.Frame(pt, r, 1, 5, k.AccentText)
 			}
 		})
-		ui.Text(c, p.Name).SingleLine().Grow(1).MinWidth(0)
-		ui.Text(c, fmt.Sprint(len(convs))).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted)
-	})
-	if len(convs) > 0 {
-		chevron := map[bool]string{true: "chevron-down", false: "chevron-right"}[open]
-		line.Children(func() {
-			t := core.IconAction(c, icons.Must(chevron), fmt.Sprintf(core.Msg(c, map[bool]string{true: "project_list.collapse", false: "project_list.expand"}[open]), p.Name))
-			if t.Clicked() && !t.IsDisabled() {
-				s.open[p.ID] = !open
-			}
+		ui.Effect(func() {
+			over.Get()
+			chosen()
+			b.Repaint()
 		})
-	}
-	if !open {
-		return
-	}
-	for _, conv := range convs {
-		projectListConversation(c, conv, p, all, indent+d.Unit()*6, v)
-	}
-}
-
-func projectListConversation(c *ui.Context, conv ChatConversation, home ChatProject, all []ChatProject, indent float32, v *ProjectListView) {
-	k := core.Tokens(c)
-	d := core.Density(c)
-	ui.Row(c.Key("conv:" + conv.ID)).AlignItems(ui.Center).Children(func() {
-		b := ui.ButtonBase(c).Grow(1).MinWidth(0).MinHeight(d.ControlHeight()).Padding(0, d.Unit()*2, 0, d.Unit()*2+indent).
-			Justify(ui.Start).Radius(theme.ControlRadius).Label(conv.Title).Drag(ConversationDrag{ID: conv.ID})
-		internal.Ring(b, k.Focus, theme.ControlRadius)
-		if b.Dragging() {
-			b.Opacity(0.4)
-		}
-		if b.Hovered() {
-			b.Background(k.SurfaceHover)
-		}
+		b.OnClick(func() {
+			if ui.Untrack(chosen) {
+				return
+			}
+			st.Selected.Set(p.ID)
+			slog.Debug("mujica: project_list select", "project", p.ID)
+			root.SetChanged()
+		})
+		b.OnKey(func(e ui.KeyEvent) bool {
+			if e.Mods != 0 || e.Key != ui.KeyRight && e.Key != ui.KeyLeft || ui.Untrack(count.Get) == 0 {
+				return false
+			}
+			open.Set(e.Key == ui.KeyRight)
+			return true
+		})
 		b.Children(func() {
-			ui.Text(c, cmp.Or(conv.Title, core.Msg(c, "conversation_list.untitled"))).SingleLine().TextColor(k.TextMuted)
+			mark := ui.Box().Style(s.Size(8, 8), s.NoShrink(true))
+			mark.Draw(func(pt *ui.Painter, r ui.Rect) {
+				if ui.Untrack(chosen) {
+					pt.FillPath(internal.Diamond(r.X+4, r.Y+4, 8), k.AccentText)
+				}
+			})
+			ui.Effect(func() {
+				chosen()
+				mark.Repaint()
+			})
+			ui.Text(p.Name).Style(s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+			ui.Text(func() string { return fmt.Sprint(count.Get()) }).Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(k.TextMuted))
 		})
-		if b.Clicked() {
-			v.Opened = conv.ID
-		}
-		conversationItemMenu(c, fmt.Sprintf(core.Msg(c, "project_list.move_to"), conv.Title), func(m *overlay.PopupMenu) {
-			m.Group(core.Msg(c, "project_list.move_group"), func() {
-				for _, p := range all {
-					if p.ID != home.ID && m.Item(p.Name, overlay.PopupMenuItemOptions{}) {
-						v.Moved, v.MoveID, v.MoveTo = true, conv.ID, p.ID
+		ui.Show(func() bool { return count.Get() > 0 }, func() {
+			verb := func() string {
+				if open.Get() {
+					return "project_list.collapse"
+				}
+				return "project_list.expand"
+			}
+			core.IconAction(func() *ui.SVG {
+				if open.Get() {
+					return icons.Must("chevron-down")
+				}
+				return icons.Must("chevron-right")
+			}, func() string { return fmt.Sprintf(core.Msg(verb()), p.Name) }, func() { open.Set(!open.Peek()) })
+		})
+	})
+}
+
+func projectListMove(conversationID, projectID string, opts ProjectListOptions) {
+	slog.Debug("mujica: project_list move", "conversation", conversationID, "project", projectID)
+	if opts.OnMove != nil {
+		opts.OnMove(conversationID, projectID)
+	}
+}
+
+func projectListConversation(conv ChatConversation, home ChatProject, all func() []ChatProject, indent float32, opts ProjectListOptions) {
+	k := core.Tokens()
+	d := core.Density()
+	ui.Row().Style(s.Align(s.Center)).Children(func() {
+		b := ui.ButtonBase().Label(conv.Title).Drag(ConversationDrag{ID: conv.ID})
+		b.Style(s.Grow(1), s.MinWidth(0), s.MinHeight(d.ControlHeight()), s.Padding(0, d.Unit()*2, 0, d.Unit()*2+indent),
+			s.Justify(s.Start), s.Radius(theme.ControlRadius), s.Hover(s.Background(k.SurfaceHover)))
+		dragged := ui.NewSignal(false)
+		b.OnDragging(dragged.Set)
+		b.Style(s.When(dragged.Get, s.Opacity(0.4)))
+		b.OnClick(func() {
+			if opts.OnOpen != nil {
+				opts.OnOpen(conv.ID)
+			}
+		})
+		b.Children(func() {
+			ui.Text(cmp.Or(conv.Title, core.Msg("conversation_list.untitled"))).Style(s.SingleLine(true), s.TextColor(k.TextMuted))
+		})
+		conversationItemMenu(fmt.Sprintf(core.Msg("project_list.move_to"), conv.Title), func(m *overlay.PopupMenu) {
+			m.Group(core.Msg("project_list.move_group"), func() {
+				for _, p := range all() {
+					if p.ID != home.ID {
+						m.Item(p.Name, overlay.PopupMenuItemOptions{}, func() { projectListMove(conv.ID, p.ID, opts) })
 					}
 				}
 			})

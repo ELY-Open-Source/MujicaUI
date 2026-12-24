@@ -7,17 +7,18 @@
 ## 最小示例
 
 ```go
-state := code.DebugPaused
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	switch code.DebugToolbar(c, state, code.DebugToolbarOptions{}).Action {
-	case code.DebugContinue:
-		state = code.DebugRunning
-	case code.DebugStop:
-		state = code.DebugStopped
-	}
+state := ui.NewSignal(code.DebugPaused)
+view := func() {
+	code.DebugToolbar(state.Get, func(a code.DebugAction) {
+		switch a {
+		case code.DebugContinue:
+			state.Set(code.DebugRunning)
+		case code.DebugStop:
+			state.Set(code.DebugStopped)
+		}
+	})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

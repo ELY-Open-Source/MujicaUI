@@ -12,12 +12,11 @@ start := time.Date(2026, 10, 5, 9, 0, 0, 0, time.UTC)
 for i := range 60 {
 	buf.Append(start.Add(time.Duration(i)*time.Second), float64(i%7))
 }
-var state chart.RealtimeChartState
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	chart.RealtimeChart(c, &state, buf, chart.RealtimeChartOptions{Frame: chart.ChartFrame{Label: "Sound"}, Window: 30 * time.Second})
+state := ui.NewSignal(chart.RealtimeChartState{})
+view := func() {
+	chart.RealtimeChart(state, buf, chart.RealtimeChartOptions{Frame: chart.ChartFrame{Label: "Sound"}, Window: 30 * time.Second})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

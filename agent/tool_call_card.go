@@ -1,11 +1,10 @@
-//go:build mujica_old
-
 package agent
 
 import (
 	"log/slog"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -34,50 +33,64 @@ type ToolCallCardOptions struct {
 	Still bool
 }
 
-type toolCallCardState struct{ args, result bool }
-
 // ToolCallCard shows a tool call with foldable arguments and result.
-func ToolCallCard(c *ui.Context, call ToolCall, opts ToolCallCardOptions) core.ChoiceResult {
-	if call.Name == "" {
-		panic("mujica: ToolCallCard needs a Name")
+func ToolCallCard(call func() ToolCall, opts ToolCallCardOptions) ui.Element {
+	if call == nil {
+		panic("mujica: ToolCallCard requires non-nil call")
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	var r core.ChoiceResult
-	r.Element = AgentCard(c).Role(ui.RoleGroup).Label(call.Name + ", " + agentWord(c, call.State))
-	st := ui.Local(r.Element, "mujica.toolcall", func() toolCallCardState {
-		return toolCallCardState{opts.OpenArgs, opts.OpenResult}
+	now := ui.NewMemo(func() ToolCall {
+		v := call()
+		if v.Name == "" {
+			panic("mujica: ToolCallCard needs a Name")
+		}
+		return v
 	})
-	r.Element.Children(func() {
-		ui.Row(c).Gap(u * 2).AlignItems(ui.Center).MinHeight(theme.MinHitSize).Children(func() {
-			agentMark(c, call.State, 16, opts.Still)
-			ui.Text(c, call.Name).Font(theme.MonoFont).FontWeight(600).SingleLine().Grow(1).Shrink(1)
-			AgentCaption(c, agentWord(c, call.State))
-			if call.State == AgentDone || call.State == AgentFailed {
-				AgentCaption(c, AgentDuration(call.Duration))
-			}
+	k := core.Tokens()
+	u := core.Density().Unit()
+	state := func() AgentState { return now.Get().State }
+	name := func() string { return now.Get().Name }
+	body := func() string {
+		if v := now.Get(); v.Error != "" {
+			return v.Error
+		}
+		return now.Get().Result
+	}
+	failed := func() bool { return now.Get().Error != "" }
+	args, result := ui.NewSignal(opts.OpenArgs), ui.NewSignal(opts.OpenResult)
+	argsTitle, resultTitle, errorTitle := core.Msg("tool_call_card.args"), core.Msg("tool_call_card.result"), core.Msg("tool_call_card.error")
+	root := AgentCard().Role(ui.RoleGroup).Label(func() string { return name() + ", " + agentWord(state()) })
+	fold := func() {
+		slog.Debug("mujica: tool_call_card toggle", "tool", now.Peek().Name, "args", args.Peek(), "result", result.Peek())
+		root.SetChanged()
+	}
+	return root.Children(func() {
+		ui.Row().Style(s.Gap(u*2), s.Align(s.Center), s.MinHeight(theme.MinHitSize)).Children(func() {
+			agentMark(state, 16, opts.Still)
+			ui.Text(name).Style(s.Font(theme.MonoFont), s.FontWeight(600), s.SingleLine(true), s.Grow(1), s.Shrink(1))
+			AgentCaption(func() string { return agentWord(state()) })
+			ui.Show(func() bool { return state() == AgentDone || state() == AgentFailed }, func() {
+				AgentCaption(func() string { return AgentDuration(now.Get().Duration) })
+			})
 		})
-		if call.Args != "" {
-			r = core.NewChoiceResult(r.Element, data.Collapsible(c, &st.args, data.CollapsibleOptions{Title: core.Msg(c, "tool_call_card.args")}, func() {
-				AgentCode(c, "json", agentPrettyJSON(call.Args), 240)
-			}).Changed() || r.Changed())
-		}
-		body, title := call.Result, core.Msg(c, "tool_call_card.result")
-		if call.Error != "" {
-			body, title = call.Error, core.Msg(c, "tool_call_card.error")
-		}
-		if body != "" {
-			r = core.NewChoiceResult(r.Element, data.Collapsible(c, &st.result, data.CollapsibleOptions{Title: title}, func() {
-				if call.Error != "" {
-					ui.Text(c, call.Error).TextColor(k.Danger).Selectable()
-					return
+		ui.Show(func() bool { return now.Get().Args != "" }, func() {
+			data.Collapsible(args, data.CollapsibleOptions{Title: func() string { return argsTitle }}, func() {
+				AgentCode("json", func() string { return agentPrettyJSON(now.Get().Args) }, 240)
+			}).OnChange(fold)
+		})
+		ui.Show(func() bool { return body() != "" }, func() {
+			title := func() string {
+				if failed() {
+					return errorTitle
 				}
-				AgentCode(c, "json", agentPrettyJSON(body), 320)
-			}).Changed() || r.Changed())
-		}
+				return resultTitle
+			}
+			data.Collapsible(result, data.CollapsibleOptions{Title: title}, func() {
+				ui.Show(failed, func() {
+					ui.Text(body).Style(s.TextColor(k.Danger)).Selectable()
+				}, func() {
+					AgentCode("json", func() string { return agentPrettyJSON(body()) }, 320)
+				})
+			}).OnChange(fold)
+		})
 	})
-	if r.Changed() {
-		slog.Debug("mujica: tool_call_card toggle", "tool", call.Name, "args", st.args, "result", st.result)
-	}
-	return r
 }

@@ -1,19 +1,16 @@
-//go:build mujica_old
-
 package chart
 
 import (
 	"math"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 func TestViolinPlotReadout(t *testing.T) {
-	h := &chartHarness{build: func(c *ui.Context) ChartResult {
-		return ViolinPlot(c, append(densityGroups(), boxGroups[0]), ViolinPlotOptions{Frame: ChartFrame{Label: "Hymns"}})
+	h := &chartHarness{build: func(on func(int)) ui.Element {
+		return ViolinPlot(append(densityGroups(), boxGroups[0]), ViolinPlotOptions{Frame: ChartFrame{Label: "Hymns", OnPoint: on}})
 	}}
 	tt := ui.NewTester(h.view, 520, 420)
 	tabTo(t, tt, "Hymns")
@@ -23,35 +20,29 @@ func TestViolinPlotReadout(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEscape)
 	b := h.box(tt)
-	tt.Move(b.X+52+(b.W-64)/6, b.Y+120)
-	if h.res.Point != 0 {
-		t.Fatalf("hover %d", h.res.Point)
+	tt.MoveTo(ui.Point{X: b.X + 52 + (b.W-64)/6, Y: b.Y + 120})
+	if h.point() != 0 {
+		t.Fatalf("hover %d", h.point())
 	}
 }
 
 func TestViolinPlotBad(t *testing.T) {
-	defer func() {
-		if recover() == nil {
-			t.Fatal("no panic for an unnamed group")
-		}
-	}()
-	ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ViolinPlot(c, []BoxGroup{{Values: []float64{1}}}, ViolinPlotOptions{Frame: ChartFrame{Label: "x"}})
-	}, 300, 300)
+	marketsPanic(t, func() {
+		ViolinPlot([]BoxGroup{{Values: []float64{1}}}, ViolinPlotOptions{Frame: ChartFrame{Label: "x"}})
+	})
 }
 
 func TestViolinPlotSnapshot(t *testing.T) {
-	snapshot(t, "violin_plot", 520, 320, func(c *ui.Context) {
-		ui.Column(c).Padding(16).Children(func() {
-			ViolinPlot(c, densityGroups(), ViolinPlotOptions{Frame: ChartFrame{Label: "Hymns"}})
+	snapshot(t, "violin_plot", 520, 320, func() {
+		ui.Column().Style(s.Padding(16)).Children(func() {
+			ViolinPlot(densityGroups(), ViolinPlotOptions{Frame: ChartFrame{Label: "Hymns"}})
 		})
 	})
 }
 
 func TestViolinPlotFiniteBandwidthAndFlatShape(t *testing.T) {
-	charts2MustPanic(t, func(c *ui.Context) {
-		ViolinPlot(c, []BoxGroup{{Name: "Flat", Values: []float64{4, 4}}}, ViolinPlotOptions{Frame: ChartFrame{Label: "Flat"}, Bandwidth: math.NaN()})
+	marketsPanic(t, func() {
+		ViolinPlot([]BoxGroup{{Name: "Flat", Values: []float64{4, 4}}}, ViolinPlotOptions{Frame: ChartFrame{Label: "Flat"}, Bandwidth: func() float64 { return math.NaN() }})
 	})
 }
 
@@ -61,23 +52,24 @@ func TestViolinPlotLargeDataAndDisabled(t *testing.T) {
 		values[i] = float64(i % 100)
 	}
 	groups := []BoxGroup{{Name: "Sample", Values: values}}
-	h := &chartHarness{build: func(c *ui.Context) ChartResult {
-		return ViolinPlot(c, groups, ViolinPlotOptions{Frame: ChartFrame{Label: "Large violin"}})
+	disabled := ui.NewSignal(false)
+	h := &chartHarness{build: func(on func(int)) ui.Element {
+		return ui.Column().Disabled(disabled.Get).Children(func() {
+			ViolinPlot(groups, ViolinPlotOptions{Frame: ChartFrame{Label: "Large violin", OnPoint: on}})
+		})
 	}}
-	var shown *[]int
-	h.built = func(r ChartResult) { shown = ui.Local(r.Element, "mujica.violin.visible", func() []int { return nil }) }
 	tt := ui.NewTester(h.view, 520, 420)
 	tabTo(t, tt, "Large violin")
 	tt.Key(0, ui.KeyRight)
 	if chartReadout(tt) != "Sample · median 49.5 · quartiles 24.75–74.25 · 100000 values" {
 		t.Fatalf("large readout %q", chartReadout(tt))
 	}
-	if len(*shown) != 1 {
-		t.Fatalf("built %d violins", len(*shown))
+	if got := violinShapes(groups, 0); len(got) != 1 || len(got[0].ys) != violinPoints || len(got[0].dens) != violinPoints {
+		t.Fatalf("built %d violins", len(got))
 	}
-	h.disabled = true
+	disabled.Set(true)
 	tt.Frame()
-	if h.res.Point != -1 {
-		t.Fatalf("disabled violin %d", h.res.Point)
+	if h.point() != -1 {
+		t.Fatalf("disabled violin %d", h.point())
 	}
 }

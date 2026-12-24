@@ -1,15 +1,13 @@
-//go:build mujica_old
-
 package media
 
 import (
 	"image"
 	"log/slog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
@@ -24,60 +22,65 @@ type CameraFrame struct {
 // CameraPreviewOptions configure a CameraPreview.
 type CameraPreviewOptions struct {
 	// Label names the camera for assistive technology.
-	Label    string
-	Disabled bool
+	Label string
 }
 
-type cameraCache struct {
-	img    image.Image
-	seq    uint64
-	mirror bool
-	bmp    *ui.Bitmap
-}
-
-type cameraKey struct{}
-
-// CameraPreview shows frame at 16:9, mirrored while *mirror.
-func CameraPreview(c *ui.Context, frame CameraFrame, mirror *bool, opts CameraPreviewOptions) core.ChoiceResult {
-	k := core.Tokens(c)
-	old := *mirror
+// CameraPreview shows the frame at 16:9, mirrored while mirrored is set.
+func CameraPreview(frame func() CameraFrame, mirrored *ui.Signal[bool], opts CameraPreviewOptions) ui.Element {
+	need(frame, "mujica: CameraPreview requires non-nil frame")
+	need(mirrored, "mujica: CameraPreview requires non-nil value signal")
 	label := opts.Label
 	if label == "" {
-		label = core.Msg(c, "camera_preview.label")
+		label = core.Msg("camera_preview.label")
 	}
-	box := ui.Box(c).FillWidth().AspectRatio(16.0 / 9).Background(VideoBlack).Radius(theme.CardRadius).Clip().
-		Center().Focusable().Role(ui.RoleImage).Label(label).Disabled(opts.Disabled)
-	internal.Ring(box, k.Focus, theme.CardRadius)
-	cache := ui.Local(box, cameraKey{}, func() cameraCache { return cameraCache{} })
-	box.Children(func() {
-		if frame.Image == nil {
-			box.Description(core.Msg(c, "camera_preview.noSignal"))
-			ui.Column(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, core.MediaCamera).Size(28, 28).TextColor(ui.Hex("#BCAEAA"))
-				ui.Text(c, core.Msg(c, "camera_preview.noSignal")).TextColor(ui.Hex("#BCAEAA"))
-			})
-		} else {
-			// Copies are made once per frame number, not per paint.
-			if cache.img != frame.Image || cache.seq != frame.Seq || cache.mirror != *mirror || cache.bmp == nil {
-				*cache = cameraCache{frame.Image, frame.Seq, *mirror, cameraBitmap(frame.Image, *mirror)}
-			}
-			ui.Image(c, cache.bmp).Fit(ui.Contain).Fill()
+	// Copies are made once per frame number, not per paint.
+	type shot struct {
+		frame  CameraFrame
+		mirror bool
+	}
+	now := ui.NewMemoFunc(func() shot { return shot{frame(), mirrored.Get()} }, func(a, b shot) bool { return a == b })
+	bmp := ui.NewMemo(func() *ui.Bitmap {
+		v := now.Get()
+		if v.frame.Image == nil {
+			return nil
 		}
-		ui.Box(c).Absolute().Top(8).Right(8).Background(ui.RGBA(0, 0, 0, 0.5)).Radius(theme.ControlRadius).Children(func() {
-			b := MediaToggleAction(c, core.MediaMirror, core.Msg(c, "camera_preview.mirror"), *mirror)
-			if b.Clicked() && !b.IsDisabled() {
-				*mirror = !*mirror
-			}
+		return cameraBitmap(v.frame.Image, v.mirror)
+	})
+	empty := func() bool { return frame().Image == nil }
+	noSignal := core.Msg("camera_preview.noSignal")
+	box := ui.Box().Focusable().Role(ui.RoleImage).Label(label).Description(func() string {
+		if empty() {
+			return noSignal
+		}
+		return ""
+	})
+	box.Style(s.Width(s.Fill), s.AspectRatio(16.0/9), s.Background(VideoBlack), s.Radius(theme.CardRadius), s.Overflow(s.Clip),
+		s.Align(s.Center), s.Justify(s.Center))
+	flip := func() {
+		mirrored.Set(!mirrored.Peek())
+		slog.Debug("mujica: camera_preview mirror", "on", mirrored.Peek())
+		box.SetChanged()
+	}
+	box.OnShortcut(0, ui.KeyM, flip)
+	grey := s.Hex("#BCAEAA")
+	return box.Children(func() {
+		ui.Show(empty, func() {
+			ui.Column().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+				ui.Icon(core.MediaCamera).Style(s.Size(28, 28), s.TextColor(grey))
+				ui.Text(noSignal).Style(s.TextColor(grey))
+			})
+		}, func() {
+			ui.Image(func() ui.ImageSource {
+				if b := bmp.Get(); b != nil {
+					return b
+				}
+				return nil
+			}).Fit(ui.Contain).Style(s.Size(s.Fill, s.Fill))
+		})
+		ui.Box().Style(s.Position(s.Absolute), s.Top(8), s.Right(8), s.Background(s.RGBA(0, 0, 0, 0.5)), s.Radius(theme.ControlRadius)).Children(func() {
+			MediaToggleAction(core.MediaMirror, core.Msg("camera_preview.mirror"), mirrored.Get, flip)
 		})
 	})
-	if !box.IsDisabled() && box.Shortcut(0, ui.KeyM) {
-		*mirror = !*mirror
-	}
-	changed := *mirror != old
-	if changed {
-		slog.Debug("mujica: camera_preview mirror", "on", *mirror)
-	}
-	return core.NewChoiceResult(box, changed)
 }
 
 // cameraBitmap copies img into a bitmap, flipped when mirror.

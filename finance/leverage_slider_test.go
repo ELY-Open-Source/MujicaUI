@@ -1,43 +1,42 @@
-//go:build mujica_old
-
 package finance
 
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
+	"github.com/ELY-Open-Source/MujicaUI/internal/snaptest"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
 type leverageProbe struct {
-	value   float64
-	opts    LeverageSliderOptions
-	applied int
+	value    *ui.Signal[float64]
+	applied  int
+	opts     LeverageSliderOptions
+	disabled bool
 }
 
-func (p *leverageProbe) tester(density theme.Density) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{Density: density})
-		ui.Column(c).Padding(10).Children(func() {
-			if LeverageSlider(c, &p.value, p.opts).Changed() {
-				p.applied++
-			}
+func (p *leverageProbe) tester(t *testing.T, density theme.Density) *ui.Tester {
+	t.Helper()
+	return snaptest.Open(t, 420, 200, core.Settings{Density: density}, ui.TesterOptions{}, func() {
+		ui.Column().Style(s.Padding(10)).Children(func() {
+			LeverageSlider(p.value, p.opts).Disabled(p.disabled).OnChange(func() { p.applied++ })
 		})
-	}, 420, 200)
+	})
 }
 
 func TestLeverageSliderAppliesOnlyOnConfirm(t *testing.T) {
-	p := &leverageProbe{value: 5, opts: LeverageSliderOptions{Warning: 10, Danger: 50}}
-	tt := p.tester(theme.Default)
+	p := &leverageProbe{value: ui.NewSignal(5.0), opts: LeverageSliderOptions{Warning: 10, Danger: 50}}
+	tt := p.tester(t, theme.Default)
 	tt.Key(0, ui.KeyTab)
 	if !tt.Focused("Leverage") {
 		t.Fatal("slider not focusable")
 	}
 	tt.Key(0, ui.KeyRight)
-	if p.value != 5 || !tt.HasText("10×") || !tt.HasText("High risk") {
-		t.Fatalf("draft: value %v texts %q", p.value, tt.Texts())
+	if p.value.Peek() != 5 || !tt.HasText("10×") || !tt.HasText("High risk") {
+		t.Fatalf("draft: value %v texts %q", p.value.Peek(), tt.Texts())
 	}
 	tt.Key(0, ui.KeyEnd)
 	if !tt.HasText("Very high risk") {
@@ -46,52 +45,52 @@ func TestLeverageSliderAppliesOnlyOnConfirm(t *testing.T) {
 	if err := tt.Click("Apply"); err != nil {
 		t.Fatal(err)
 	}
-	if p.value != 100 || p.applied != 1 {
-		t.Fatalf("apply: %v %d", p.value, p.applied)
+	if p.value.Peek() != 100 || p.applied != 1 {
+		t.Fatalf("apply: %v %d", p.value.Peek(), p.applied)
 	}
 	tt.Key(ui.Shift, ui.KeyTab)
 	tt.Key(0, ui.KeyHome)
-	if p.value != 100 || !tt.HasText("1×") {
-		t.Fatalf("home moved value: %v", p.value)
+	if p.value.Peek() != 100 || !tt.HasText("1×") {
+		t.Fatalf("home moved value: %v", p.value.Peek())
+	}
+	p.value.Set(3)
+	tt.Frame()
+	if !tt.HasText("3×") || tt.HasText("High risk") || p.applied != 1 {
+		t.Fatalf("set from outside: %q", tt.Texts())
 	}
 }
 
 func TestLeverageSliderPointerAndHitArea(t *testing.T) {
-	p := &leverageProbe{value: 1, opts: LeverageSliderOptions{Levels: []float64{1, 2, 3}}}
-	tt := p.tester(theme.Compact)
+	p := &leverageProbe{value: ui.NewSignal(1.0), opts: LeverageSliderOptions{Levels: []float64{1, 2, 3}}}
+	tt := p.tester(t, theme.Compact)
 	// The track is at least 28 DIPs tall, even Compact.
-	tt.ClickAt(10+400-10, 70)
+	tt.ClickAt(ui.Point{X: 10 + 400 - 10, Y: 70})
 	if !tt.HasText("3×") {
 		t.Fatalf("pointer: %q", tt.Texts())
 	}
-	tt.ClickAt(30, 70)
+	tt.ClickAt(ui.Point{X: 30, Y: 70})
 	if !tt.HasText("1×") || p.applied != 0 {
 		t.Fatalf("pointer back: %q", tt.Texts())
 	}
 }
 
 func TestLeverageSliderDisabledAndBadValue(t *testing.T) {
-	p := &leverageProbe{value: 2, opts: LeverageSliderOptions{Disabled: true}}
-	tt := p.tester(theme.Default)
+	p := &leverageProbe{value: ui.NewSignal(2.0), disabled: true}
+	tt := p.tester(t, theme.Default)
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyRight)
 	_ = tt.Click("Apply")
-	if p.value != 2 || tt.HasText("3×") || !tt.HasText("2×") {
+	if p.value.Peek() != 2 || tt.HasText("3×") || !tt.HasText("2×") {
 		t.Fatal("disabled slider moved")
 	}
-	defer func() {
-		if recover() == nil {
-			t.Fatal("value outside Levels accepted")
-		}
-	}()
-	(&leverageProbe{value: 4}).tester(theme.Default)
+	marketsPanic(t, func() { LeverageSlider(ui.NewSignal(4.0), LeverageSliderOptions{}) })
 }
 
 func TestLeverageSliderSnapshot(t *testing.T) {
-	v := 20.0
-	snapshot(t, "leverage_slider", 360, 160, func(c *ui.Context) {
-		ui.Column(c).Padding(20).Children(func() {
-			LeverageSlider(c, &v, LeverageSliderOptions{Warning: 10, Danger: 50})
+	v := ui.NewSignal(20.0)
+	snapshot(t, "leverage_slider", 360, 160, func() {
+		ui.Column().Style(s.Padding(20)).Children(func() {
+			LeverageSlider(v, LeverageSliderOptions{Warning: 10, Danger: 50})
 		})
 	})
 }

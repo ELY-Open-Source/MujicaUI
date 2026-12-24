@@ -7,16 +7,13 @@
 ## 最小示例
 
 ```go
-data := `{"server":{"port":8080},"ready":true}`
-var state devtools.JsonViewerState
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := devtools.JsonViewer(c, data, &state, devtools.JsonViewerOptions{})
-	if r.Copied != "" {
-		fmt.Println("path copied")
-	}
+view := func() {
+	state := ui.NewSignalFunc(devtools.JsonViewerState{}, nil)
+	devtools.JsonViewer(`{"server":{"port":8080},"ready":true}`, state, devtools.JsonViewerOptions{
+		OnCopy: func(string) { fmt.Println("path copied") },
+	})
 }
-ui.Render(view, 720, 480, 1)
+ui.Render(func() { core.Use(nil, view) }, 720, 480, 1)
 ```
 
 ## 参数

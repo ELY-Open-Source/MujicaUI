@@ -7,16 +7,16 @@
 ## 最小示例
 
 ```go
-var sizes []float32
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := input.ResizablePanelGroup(c, &sizes, []input.ResizablePanel{
-		{Label: "Files", Collapsible: true, Build: func() { ui.Text(c, "Files") }},
-		{Label: "Editor", Build: func() { ui.Text(c, "Editor") }},
-	}, input.ResizablePanelGroupOptions{})
-	if r.Committed {
-		// save sizes
-	}
+sizes := ui.NewSignalFunc(nil, slices.Equal[[]float32])
+view := func() {
+	core.Use(nil, func() {
+		input.ResizablePanelGroup(sizes, []input.ResizablePanel{
+			{ID: "files", Label: "Files", Collapsible: true, Build: func() { ui.Text("Files") }},
+			{ID: "editor", Label: "Editor", Build: func() { ui.Text("Editor") }},
+		}, input.ResizablePanelGroupOptions{
+			OnCommit: func() { log.Println("save", sizes.Peek()) },
+		})
+	})
 }
 ```
 

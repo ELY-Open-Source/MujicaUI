@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package feedback
 
 import (
@@ -8,27 +6,18 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
-	"github.com/ELY-Open-Source/MujicaUI/input"
 )
 
-func undoTester(open *bool, life time.Duration, undos *int, last *UndoToastResult) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if input.Button(c, "Delete", input.ButtonOptions{}).Clicked() {
-			*open = true
-		}
-		if r := UndoToast(c, open, "File deleted", UndoToastOptions{Duration: life, OnUndo: func() { *undos++ }}); r.Undone || r.Expired {
-			*last = r
-		}
+func undoTester(t *testing.T, open *ui.Signal[bool], life time.Duration, undos, expired *int) *ui.Tester {
+	return motionFrames(t, func() {
+		ui.Button("Delete").OnClick(func() { open.Set(true) })
+		UndoToast(open, "File deleted", UndoToastOptions{Duration: life, OnUndo: func() { *undos++ }, OnExpire: func() { *expired++ }})
 	}, 600, 400)
 }
 
 func TestUndoToastUndoAndFocus(t *testing.T) {
-	open, undos := false, 0
-	var last UndoToastResult
-	tt := undoTester(&open, 0, &undos, &last)
+	open, undos, expired := ui.NewSignal(false), 0, 0
+	tt := undoTester(t, open, 0, &undos, &expired)
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyEnter)
 	if !tt.HasText("File deleted") || !tt.HasText("Undo (5)") || !tt.Focused("Delete") {
@@ -40,55 +29,51 @@ func TestUndoToastUndoAndFocus(t *testing.T) {
 	if err := tt.Click("Undo (5)"); err != nil {
 		t.Fatal(err)
 	}
-	if undos != 1 || open || !last.Undone || tt.HasText("File deleted") {
-		t.Fatalf("undo: %d %v %+v", undos, open, last)
+	tt.Advance(time.Second)
+	if undos != 1 || open.Peek() || expired != 0 || tt.HasText("File deleted") {
+		t.Fatalf("undo: %d %v %d", undos, open.Peek(), expired)
 	}
 }
 
 func TestUndoToastCountdownPauseAndClose(t *testing.T) {
-	open, undos := false, 0
-	var last UndoToastResult
-	tt := undoTester(&open, 60*time.Millisecond, &undos, &last)
+	open, undos, expired := ui.NewSignal(false), 0, 0
+	tt := undoTester(t, open, 60*time.Millisecond, &undos, &expired)
 	_ = tt.Click("Delete")
 	r, _ := tt.Find("File deleted")
-	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
+	tt.Frame()
 	tt.Advance(90 * time.Millisecond)
-	if !open {
+	if !open.Peek() {
 		t.Fatal("hovered countdown ran out")
 	}
-	tt.Move(5, 5)
+	tt.MoveTo(ui.Point{X: 5, Y: 5})
+	tt.Frame()
 	tt.Advance(90 * time.Millisecond)
-	if open || !last.Expired || undos != 0 {
-		t.Fatalf("expiry: %v %+v %d", open, last, undos)
+	if open.Peek() || expired != 1 || undos != 0 {
+		t.Fatalf("expiry: %v %d %d", open.Peek(), expired, undos)
 	}
-	last = UndoToastResult{}
+	tt.Advance(time.Second)
 	_ = tt.Click("Delete")
 	_ = tt.Click("Dismiss notification")
-	if open || !last.Expired || undos != 0 {
-		t.Fatalf("close: %v %+v", open, last)
+	if open.Peek() || expired != 2 || undos != 0 {
+		t.Fatalf("close: %v %d", open.Peek(), expired)
 	}
 }
 
 func TestUndoToastRejects(t *testing.T) {
-	open := true
-	for name, f := range map[string]func(c *ui.Context){
-		"no undo":  func(c *ui.Context) { UndoToast(c, &open, "x", UndoToastOptions{}) },
-		"negative": func(c *ui.Context) { UndoToast(c, &open, "x", UndoToastOptions{OnUndo: func() {}, Duration: -1}) },
+	open := ui.NewSignal(true)
+	for name, f := range map[string]func(){
+		"no undo":  func() { UndoToast(open, "x", UndoToastOptions{}) },
+		"negative": func() { UndoToast(open, "x", UndoToastOptions{OnUndo: func() {}, Duration: -1}) },
+		"nil open": func() { UndoToast(nil, "x", UndoToastOptions{OnUndo: func() {}}) },
 	} {
-		func() {
-			defer func() {
-				if recover() == nil {
-					t.Errorf("%s: no panic", name)
-				}
-			}()
-			ui.NewTester(func(c *ui.Context) { core.Use(c, core.Settings{}); f(c) }, 300, 200)
-		}()
+		mustPanic(t, name, f)
 	}
 }
 
 func TestUndoToastSnapshot(t *testing.T) {
-	open := true
-	snapshot(t, "undo_toast", 520, 160, func(c *ui.Context) {
-		UndoToast(c, &open, "3 messages archived", UndoToastOptions{OnUndo: func() {}, Duration: time.Hour})
+	open := ui.NewSignal(true)
+	snapshot(t, "undo_toast", 520, 160, func() {
+		UndoToast(open, "3 messages archived", UndoToastOptions{OnUndo: func() {}, Duration: time.Hour})
 	})
 }

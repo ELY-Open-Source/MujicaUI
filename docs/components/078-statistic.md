@@ -7,15 +7,13 @@
 ## 最小示例
 
 ```go
-change := 12.5
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	data.Statistic(c, 12840, data.StatisticOptions{
+value, change := ui.NewSignal(12840.0), ui.NewSignal(12.5)
+view := func() {
+	data.Statistic(value, data.StatisticOptions{
 		Title: "Pilgrims", Unit: "souls", Precision: 0,
-		Change: &change, ChangeUnit: "%", ChangeNote: "vs last feast",
+		Change: change.Get, ChangeUnit: "%", ChangeNote: "vs last feast",
 	})
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

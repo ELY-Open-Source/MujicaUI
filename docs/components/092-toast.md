@@ -7,13 +7,15 @@
 ## 最小示例
 
 ```go
-if input.Button(c, "Delete note", input.ButtonOptions{Variant: input.Danger}).Clicked() {
-	feedback.ShowToast(c, feedback.ToastMessage{ID: "note-1", Message: "Note deleted", Action: "Undo"})
-}
+input.Button("Delete note", func() {
+	feedback.ShowToast(feedback.ToastMessage{ID: "note-1", Message: "Note deleted", Action: "Undo"})
+}, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Danger }})
 // Last in the view:
-if r := feedback.Toaster(c); r.Action == "note-1" {
-	// restore the note
-}
+feedback.Toaster(feedback.ToasterOptions{OnAction: func(id string) {
+	if id == "note-1" {
+		// restore the note
+	}
+}})
 ```
 
 接口：

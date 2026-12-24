@@ -7,16 +7,15 @@
 ## 最小示例
 
 ```go
-open := true
+open := ui.NewSignal(true)
 root := messaging.ChatEntry{ID: "r", Author: "Sakiko", Text: "Set list for Friday?"}
-var replies []messaging.ChatEntry
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if r := messaging.ThreadPanel(c, &open, root, replies, messaging.ThreadPanelOptions{}); r.Sent != "" {
-		replies = append(replies, messaging.ChatEntry{ID: r.Sent, Author: "Me", Text: r.Sent, Own: true})
-	}
+replies := ui.NewSignalFunc([]messaging.ChatEntry(nil), nil)
+view := func() {
+	messaging.ThreadPanel(open, root, replies, func(text string) {
+		replies.Set(append(replies.Peek(), messaging.ChatEntry{ID: text, Author: "Me", Text: text, Own: true}))
+	}, messaging.ThreadPanelOptions{})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

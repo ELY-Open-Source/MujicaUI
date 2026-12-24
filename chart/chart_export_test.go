@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package chart
 
 import (
@@ -8,6 +6,7 @@ import (
 	"image/png"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -17,18 +16,16 @@ import (
 func TestChartExportPNGInTheme(t *testing.T) {
 	for _, mode := range []core.Mode{core.Light, core.Dark} {
 		var out []byte
-		ui.NewTester(func(c *ui.Context) {
-			core.Use(c, core.Settings{Mode: mode})
-			if out != nil {
-				return
-			}
-			b, err := ChartExport(c, func(c *ui.Context) {
-				BarChart(c, barCats, barSeries(), BarChartOptions{Frame: ChartFrame{Label: "Tithes", Height: 160}})
-			}, ChartExportOptions{Width: 300, Height: 220, Scale: 1.5})
-			if err != nil {
-				t.Fatal(err)
-			}
-			out = b
+		ui.NewTester(func() {
+			core.Use(func() core.Settings { return core.Settings{Mode: mode} }, func() {
+				b, err := ChartExport(func() {
+					BarChart(barCats, barSeries(), BarChartOptions{Frame: ChartFrame{Label: "Tithes", Height: 160}})
+				}, ChartExportOptions{Width: 300, Height: 220, Scale: 1.5})
+				if err != nil {
+					t.Fatal(err)
+				}
+				out = b
+			})
 		}, 100, 100)
 		img, err := png.Decode(bytes.NewReader(out))
 		if err != nil {
@@ -53,17 +50,19 @@ func TestChartExportBad(t *testing.T) {
 			t.Fatal("no panic for a zero size")
 		}
 	}()
-	ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		_, _ = ChartExport(c, func(*ui.Context) {}, ChartExportOptions{})
-	}, 100, 100)
+	ui.NewTester(used(func() { _, _ = ChartExport(func() {}, ChartExportOptions{}) }), 100, 100)
 }
 
 func TestChartExportSnapshot(t *testing.T) {
-	snapshot(t, "chart_export", 340, 300, func(c *ui.Context) {
-		b, err := ChartExport(c, func(c *ui.Context) {
-			PieChart(c, pieSlices, PieChartOptions{Frame: ChartFrame{Label: "Stores", Height: 150}, Donut: true, MinAngle: 20})
-		}, ChartExportOptions{Width: 300, Height: 260, Scale: 1})
+	snapshot(t, "chart_export", 340, 300, func() {
+		// The export reads the window once, outside its handlers here.
+		var err error
+		b := ui.Untrack(func() (out []byte) {
+			out, err = ChartExport(func() {
+				PieChart(pieSlices, PieChartOptions{Frame: ChartFrame{Label: "Stores", Height: 150}, Donut: true, MinAngle: func() float64 { return 20 }})
+			}, ChartExportOptions{Width: 300, Height: 260, Scale: 1})
+			return out
+		})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -71,27 +70,29 @@ func TestChartExportSnapshot(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ui.Column(c).Padding(20).Children(func() { ui.Image(c, bmp).Size(300, 260) })
+		ui.Column().Style(s.Padding(20)).Children(func() { ui.Image(bmp).Style(s.Size(300, 260)) })
 	})
 }
 
 func TestChartExportPreservesPreferences(t *testing.T) {
-	var data []byte
 	var got ui.Preferences
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{Mode: core.Dark, Locale: core.ZhCN})
-		if data != nil {
-			return
-		}
-		var err error
-		data, err = ChartExport(c, func(c *ui.Context) { got = c.Preferences(); ui.Text(c, "Scale") }, ChartExportOptions{Width: 100, Height: 80, Scale: 1})
-		if err != nil {
-			t.Fatal(err)
-		}
+	export := false
+	var button ui.Element
+	tt := ui.NewTester(func() {
+		core.Use(func() core.Settings { return core.Settings{Mode: core.Dark, Locale: core.ZhCN} }, func() {
+			button = ui.ButtonBase().Label("export").Style(s.Size(40, 20)).OnClick(func() {
+				_, err := ChartExport(func() { got = ui.Current().Preferences(); ui.Text("Scale") }, ChartExportOptions{Width: 100, Height: 80, Scale: 1})
+				if err != nil {
+					t.Fatal(err)
+				}
+				export = true
+			})
+		})
 	}, 100, 80)
-	data = nil
 	tt.SetPreferences(ui.Preferences{TextScale: 2, ReduceMotion: true, HighContrast: true})
-	if got.TextScale != 2 || !got.ReduceMotion || !got.HighContrast {
+	b := button.Bounds()
+	tt.ClickAt(ui.Point{X: b.X + b.W/2, Y: b.Y + b.H/2})
+	if !export || got.TextScale != 2 || !got.ReduceMotion || !got.HighContrast {
 		t.Fatalf("export preferences %+v", got)
 	}
 }

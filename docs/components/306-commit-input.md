@@ -7,14 +7,13 @@
 ## 最小示例
 
 ```go
-msg := git.CommitMessage{}
-busy := false
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := git.CommitInput(c, &msg, git.CommitInputOptions{Busy: busy})
-	if r.Committed() || r.Amended() {
-		busy = true // run git commit, then clear busy
-	}
+msg := ui.NewSignal(git.CommitMessage{})
+busy := ui.NewSignal(false)
+run := func() { busy.Set(true) } // run git commit, then clear busy
+view := func() {
+	core.Use(nil, func() {
+		git.CommitInput(msg, run, git.CommitInputOptions{Busy: busy.Get, OnAmend: run})
+	})
 }
 ui.Render(view, 400, 300, 1)
 ```

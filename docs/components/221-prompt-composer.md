@@ -7,16 +7,14 @@
 ## 最小示例
 
 ```go
-var prompt string
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := chat.PromptComposer(c, &prompt, chat.PromptComposerOptions{Placeholder: "Ask the herald"})
-	if r.Submitted() {
-		fmt.Println("send", prompt)
-		prompt = ""
-	}
+prompt := ui.NewSignal("")
+view := func() {
+	chat.PromptComposer(prompt, func() {
+		fmt.Println("send", prompt.Get())
+		prompt.Set("")
+	}, chat.PromptComposerOptions{Placeholder: "Ask the herald"})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

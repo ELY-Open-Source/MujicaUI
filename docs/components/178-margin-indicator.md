@@ -9,11 +9,12 @@
 ## 最小示例
 
 ```go
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	finance.MarginIndicator(c, 0.86, finance.MarginIndicatorOptions{})
+view := func() {
+	core.Use(nil, func() {
+		finance.MarginIndicator(0.62, finance.MarginIndicatorOptions{})
+	})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(view, 960, 440, 1)
 ```
 
 ## 参数

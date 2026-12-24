@@ -8,9 +8,10 @@
 
 ```go
 target := 250.0
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	chart.BulletChart(c, 270, chart.BulletChartOptions{Frame: chart.ChartFrame{Label: "Alms"}, Target: &target, Bands: []float64{150, 225, 300}})
+view := func() {
+	core.Use(func() core.Settings { return core.Settings{} }, func() {
+		chart.BulletChart(270.0, chart.BulletChartOptions{Frame: chart.ChartFrame{Label: "Alms"}, Target: &target, Bands: []float64{150, 225, 300}})
+	})
 }
 ui.Render(view, 400, 300, 1)
 ```

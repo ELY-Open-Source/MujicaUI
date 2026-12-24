@@ -7,14 +7,11 @@
 ## 最小示例
 
 ```go
-day := core.Date{Year: 2026, Month: time.October, Day: 5}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if datetime.Calendar(c, &day, datetime.CalendarOptions{WeekStart: datetime.WeekStartMonday}).Changed() {
-		fmt.Println("chosen", day)
-	}
+day := ui.NewSignal(core.Date{Year: 2026, Month: time.October, Day: 5})
+view := func() {
+	datetime.Calendar(day, datetime.CalendarOptions{WeekStart: datetime.WeekStartMonday}).
+		OnChange(func() { fmt.Println("chosen", day.Peek()) })
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

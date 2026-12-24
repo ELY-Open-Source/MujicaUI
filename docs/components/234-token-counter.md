@@ -7,11 +7,11 @@
 ## 最小示例
 
 ```go
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	chat.TokenCounter(c, 1234, 8000)
+used := ui.NewSignal(1234)
+view := func() {
+	chat.TokenCounter(used.Get, func() int { return 8000 })
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

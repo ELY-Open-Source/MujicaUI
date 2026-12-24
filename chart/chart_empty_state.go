@@ -1,8 +1,7 @@
-//go:build mujica_old
-
 package chart
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -14,13 +13,15 @@ type ChartEmptyStateOptions struct {
 	// Height keeps the chart's size; 0 means 240.
 	Height float32
 	// Error describes a DataFailed status; empty uses the built-in text.
-	Error string
+	Error func() string
 	// Empty replaces the built-in "No data" text.
-	Empty string
+	Empty func() string
+	// OnRetry runs on a click on a failed load's retry.
+	OnRetry func()
 }
 
-// ChartEmptyState preserves plot size and reports retry clicks.
-func ChartEmptyState(c *ui.Context, status data.DataStatus, opts ChartEmptyStateOptions) core.ChoiceResult {
+// ChartEmptyState preserves plot size; status follows and nil is DataReady.
+func ChartEmptyState(status func() data.DataStatus, opts ChartEmptyStateOptions) ui.Element {
 	if opts.Height < 0 {
 		panic("mujica: ChartEmptyState Height must be ≥ 0")
 	}
@@ -28,10 +29,7 @@ func ChartEmptyState(c *ui.Context, status data.DataStatus, opts ChartEmptyState
 	if h == 0 {
 		h = 240
 	}
-	var res core.ChoiceResult
-	res.Element = ui.Column(c).Height(h).FillWidth().MinWidth(0)
-	res.Element.Children(func() {
-		res = core.NewChoiceResult(res.Element, data.DataPlaceholder(c, status, opts.Error, opts.Empty, core.Msg(c, "chart_empty_state.empty")) && !res.Element.IsDisabled())
+	return ui.Column().Style(s.Height(h), s.Width(s.Fill), s.MinWidth(0)).Children(func() {
+		data.DataPlaceholder(status, opts.Error, opts.Empty, core.Msg("chart_empty_state.empty"), opts.OnRetry)
 	})
-	return res
 }

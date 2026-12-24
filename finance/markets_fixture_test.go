@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package finance
 
 import (
@@ -66,12 +64,13 @@ func mktWatch() []WatchGroup {
 	}
 }
 
-func marketsPanic(t *testing.T, view func(*ui.Context)) {
+func marketsPanic(t *testing.T, view func()) {
 	t.Helper()
 	defer func() {
+		t.Helper()
 		if recover() == nil {
 			t.Fatal("expected panic")
 		}
 	}()
-	ui.Render(func(c *ui.Context) { core.Use(c, core.Settings{}); view(c) }, 960, 500, 1)
+	ui.NewTester(func() { core.Use(nil, view) }, 960, 500)
 }

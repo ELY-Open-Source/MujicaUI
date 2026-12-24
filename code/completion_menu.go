@@ -1,20 +1,20 @@
-//go:build mujica_old
-
 package code
 
 import (
 	"log/slog"
+	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
-	"github.com/ELY-Open-Source/MujicaUI/data"
 	"github.com/ELY-Open-Source/MujicaUI/overlay"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
 // Completion is one candidate of a CompletionMenu.
 type Completion struct {
+	ID     string
 	Label  string
 	Kind   SymbolKind
 	Detail string
@@ -22,114 +22,125 @@ type Completion struct {
 	Doc string
 }
 
-// CompletionMenuState is the highlighted candidate and place of a CompletionMenu.
-type CompletionMenuState struct {
-	Selected int
-	rows     ui.ListState
-	pending  ui.Key
-}
-
 // CompletionMenuOptions configure a CompletionMenu.
 type CompletionMenuOptions struct {
-	Disabled bool
-}
-
-// CompletionMenuResult carries the accepted candidate.
-type CompletionMenuResult struct {
-	Element  ui.Element
-	Accepted *Completion
+	// Disabled follows and keeps the menu closed.
+	Disabled func() bool
 }
 
 // completionRows is how many candidates show before the list scrolls.
 const completionRows = 8
 
-// CompletionMenu shows candidates under the editor anchor.
-func CompletionMenu(c *ui.Context, anchor ui.Element, open *bool, items []Completion, s *CompletionMenuState, opts CompletionMenuOptions) CompletionMenuResult {
-	if !anchor.Valid() || open == nil || s == nil {
+// CompletionMenu shows candidates under the editor anchor; chosen is the highlighted ID and onAccept gets the accepted one.
+func CompletionMenu[V ui.ListValue[Completion]](anchor ui.Element, open *ui.Signal[bool], items V, chosen *ui.Signal[string], onAccept func(Completion), opts CompletionMenuOptions) {
+	if !anchor.Valid() || open == nil || chosen == nil {
 		panic("mujica: CompletionMenu needs an anchor, open and a state")
 	}
-	for _, it := range items {
-		if it.Kind < SymbolFunction || it.Kind > SymbolModule {
-			panic("mujica: Completion kind out of range")
+	read := core.List[Completion](items)
+	if read == nil {
+		panic("mujica: CompletionMenu requires non-nil items")
+	}
+	if onAccept == nil {
+		panic("mujica: CompletionMenu requires non-nil onAccept")
+	}
+	id := func(it Completion) string { return it.ID }
+	all := ui.NewMemoFunc(func() []Completion {
+		list := read()
+		for _, it := range list {
+			if it.Kind < SymbolFunction || it.Kind > SymbolModule {
+				panic("mujica: Completion kind out of range")
+			}
 		}
+		core.Unique(list, id, "mujica: CompletionMenu")
+		return list
+	}, nil)
+	at := func(list []Completion, key string) int {
+		return slices.IndexFunc(list, func(it Completion) bool { return it.ID == key })
 	}
-	var res CompletionMenuResult
-	if opts.Disabled || anchor.IsDisabled() || len(items) == 0 {
-		*open = false
+	// A highlight no candidate has goes to the first.
+	fit := func() [2]string {
+		list, have := all.Get(), chosen.Get()
+		if len(list) > 0 && at(list, have) < 0 {
+			return [2]string{list[0].ID, have}
+		}
+		return [2]string{have, have}
 	}
-	if !*open {
-		return res
+	ui.Watch(fit, func(now, _ [2]string) {
+		if now[0] != now[1] {
+			chosen.Set(now[0])
+		}
+	})
+	if start := ui.Untrack(fit); start[0] != start[1] {
+		// A body writes no signal.
+		ui.Current().Post(func() { chosen.Set(start[0]) })
 	}
-	s.Selected = max(0, min(s.Selected, len(items)-1))
-	accept := func(i int) {
-		it := items[i]
-		res.Accepted = &it
-		*open = false
+	accept := func() {
+		list := all.Peek()
+		i := at(list, chosen.Peek())
+		if i < 0 {
+			return
+		}
+		open.Set(false)
 		slog.Debug("mujica: completion_menu accept", "index", i)
+		onAccept(list[i])
 	}
-	move := func(d int) {
-		s.Selected = (s.Selected + d + len(items)) % len(items)
-		s.rows.ScrollIntoView(s.Selected)
-	}
+	blocked := func() bool { return opts.Disabled != nil && opts.Disabled() || len(all.Get()) == 0 }
 	// Take the menu keys before the editor does.
-	disabled := anchor.IsDisabled()
-	anchor.HandleInput(func(ev ui.InputEvent) bool {
-		if ev.Kind != ui.InputKeyDown || ev.Mods != 0 || !*open || disabled {
+	anchor.OnKey(func(ev ui.KeyEvent) bool {
+		list := all.Peek()
+		if ev.Mods != 0 || !open.Peek() || len(list) == 0 {
 			return false
 		}
 		switch ev.Key {
-		case ui.KeyDown, ui.KeyUp, ui.KeyTab, ui.KeyEnter, ui.KeyEscape:
-			s.pending = ev.Key
-			return true
+		case ui.KeyDown, ui.KeyUp:
+			by := 1
+			if ev.Key == ui.KeyUp {
+				by = len(list) - 1
+			}
+			chosen.Set(list[(max(at(list, chosen.Peek()), 0)+by)%len(list)].ID)
+		case ui.KeyTab, ui.KeyEnter:
+			accept()
+		case ui.KeyEscape:
+			open.Set(false)
+			slog.Debug("mujica: completion_menu close")
+		default:
+			return false
 		}
-		return false
+		return true
 	})
-	key := s.pending
-	s.pending = 0
-	switch key {
-	case ui.KeyDown:
-		move(1)
-	case ui.KeyUp:
-		move(-1)
-	case ui.KeyTab, ui.KeyEnter:
-		accept(s.Selected)
-		return res
-	case ui.KeyEscape:
-		*open = false
-		slog.Debug("mujica: completion_menu close")
-		return res
-	}
-	k := core.Tokens(c)
-	d := core.Density(c)
-	b := anchor.Bounds()
-	core.OverlayLayer(c, open)
-	res.Element = ui.PopoverBase(c, anchor, open, func(panel ui.Element) {
-		core.OverlayStyle(c, panel, overlay.OverlayAnchored(c, panel, b))
-		panel.Margin(4, 0, 0, 0).Padding(d.Unit()).Width(overlay.PopoverWide(c, 360)).MaxHeight(overlay.PopoverRoom(c, b)).
-			Label(core.Msg(c, "completion_menu.label")).Role(ui.RoleList)
-		chosen := s.Selected
-		s.rows.Selected = &chosen
-		s.rows.Label = func(i int) string { return items[i].Label }
-		restore := data.DataSelectTheme(c, 0)
-		list := ui.List(c, &s.rows, len(items), func(i int) {
-			it := items[i]
-			ui.Row(c).MinHeight(d.ControlHeight()).Padding(0, d.Unit()*2).Gap(d.Unit() * 2).AlignItems(ui.Center).Children(func() {
-				CodeSelectMark(c, i == s.Selected)
-				CodeBadge(c, symbolBadges[it.Kind], k.AccentText)
-				CodeMono(c, it.Label).Grow(1).MinWidth(0)
-				if it.Detail != "" {
-					CodeCaption(c, it.Detail).MinWidth(0).Shrink(1)
+	k, d := core.Tokens(), core.Density()
+	core.CloseBlocked(anchor, open, blocked, func() {
+		ui.PopoverBase(anchor, open, func(panel ui.Element) {
+			panel.Style(core.OverlayStyle(), s.Padding(d.Unit()), s.Width(overlay.PopoverWide(360)), s.MaxHeight(overlay.PopoverRoom(anchor))).
+				Label(core.Msg("completion_menu.label")).Role(ui.RoleList)
+			panel.Children(func() {
+				list := ui.List(all, id, func(it Completion, _ ui.ListRow) {
+					ui.Row().Style(s.MinHeight(d.ControlHeight()), s.Padding(0, d.Unit()*2), s.Gap(d.Unit()*2), s.Align(s.Center)).Children(func() {
+						CodeSelectMark(func() bool { return chosen.Get() == it.ID })
+						CodeBadge(symbolBadges[it.Kind], k.AccentText)
+						CodeMono(it.Label).Style(s.Grow(1), s.MinWidth(0))
+						if it.Detail != "" {
+							CodeCaption(it.Detail).Style(s.MinWidth(0), s.Shrink(1))
+						}
+					})
+				})
+				list.Select(chosen).KeepFocus().KeepAccent().SelectionColor(k.Selection).SelectionTextColor(s.Palette.Text).
+					RowLabel(func(it Completion) string { return it.Label }).
+					Style(s.MaxHeight(d.ControlHeight()*completionRows), s.Shrink(1))
+				list.OnChange(accept)
+				ui.Watch(chosen.Get, func(now, _ string) { list.ScrollTo(at(all.Peek(), now), 0) })
+				list.ScrollTo(at(all.Peek(), chosen.Peek()), 0)
+				doc := func() string {
+					rows := all.Get()
+					if i := at(rows, chosen.Get()); i >= 0 {
+						return rows[i].Doc
+					}
+					return ""
 				}
+				ui.Text(doc).Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(k.TextMuted), s.Padding(d.Unit()*2),
+					s.BorderWidth(theme.BorderWidth, 0, 0, 0), s.BorderColor(k.Border), s.NoShrink(true)).
+					Hidden(func() bool { return doc() == "" })
 			})
-		}).MaxHeight(d.ControlHeight() * completionRows).Shrink(1)
-		restore()
-		if list.Changed() && chosen >= 0 {
-			accept(chosen)
-		}
-		if doc := items[s.Selected].Doc; doc != "" {
-			ui.Text(c, doc).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted).Padding(d.Unit()*2).
-				BorderWidth(theme.BorderWidth, 0, 0, 0).BorderColor(k.Border).Shrink(0)
-		}
+		}, ui.Placement{Offset: 4})
 	})
-	return res
 }

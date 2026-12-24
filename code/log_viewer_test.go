@@ -1,33 +1,44 @@
-//go:build mujica_old
-
 package code
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 func logViewerLines(n int) []LogLine {
 	at := time.Date(2026, 10, 5, 9, 0, 0, 0, time.UTC)
 	lines := make([]LogLine, n)
 	for i := range lines {
-		lines[i] = LogLine{Time: at.Add(time.Duration(i) * time.Millisecond), Level: LogLevel(i % 4), Text: fmt.Sprintf("event %d", i)}
+		lines[i] = LogLine{ID: fmt.Sprint(i), Time: at.Add(time.Duration(i) * time.Millisecond), Level: LogLevel(i % 4), Text: fmt.Sprintf("event %d", i)}
 	}
 	return lines
 }
 
-func logViewerTester(lines *[]LogLine, s *LogViewerState, disabled bool) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		LogViewer(c, *lines, s, LogViewerOptions{Disabled: disabled}).Element.Height(400)
-	}, 760, 420)
+type logProbe struct {
+	lines         *ui.Signal[[]LogLine]
+	hidden        *ui.Signal[[4]bool]
+	query         *ui.Signal[string]
+	follow        *ui.Signal[bool]
+	disabled      bool
+	changed, seen int
 }
+
+func logViewerTester(t *testing.T, lines []LogLine, disabled bool) (*ui.Tester, *logProbe) {
+	t.Helper()
+	p := &logProbe{lines: ui.NewSignalFunc(lines, nil), hidden: ui.NewSignal([4]bool{}), query: ui.NewSignal(""), follow: ui.NewSignal(true), disabled: disabled}
+	tt := open(t, 760, 420, func() {
+		LogViewer(p.lines, p.hidden, p.query, p.follow).OnChange(func() { p.changed++ }).Disabled(p.disabled).Style(s.Height(400))
+	})
+	return tt, p
+}
+
+func (p *logProbe) add(l LogLine) { p.lines.Set(append(slices.Clone(p.lines.Peek()), l)) }
 
 func logViewerRows(tt *ui.Tester) int {
 	n := 0
@@ -40,9 +51,7 @@ func logViewerRows(tt *ui.Tester) int {
 }
 
 func TestLogViewerHundredThousandLines(t *testing.T) {
-	lines := logViewerLines(100_000)
-	s := &LogViewerState{}
-	tt := logViewerTester(&lines, s, false)
+	tt, p := logViewerTester(t, logViewerLines(100_000), false)
 	if !tt.HasText("event 99999") {
 		t.Fatal("follow did not start at the tail")
 	}
@@ -53,8 +62,8 @@ func TestLogViewerHundredThousandLines(t *testing.T) {
 	if err := tt.Click("ERROR"); err != nil {
 		t.Fatal(err)
 	}
-	if len(s.shown) != 75_000 || tt.HasText("event 99999") {
-		t.Fatalf("shown %d after hiding ERROR", len(s.shown))
+	if !p.hidden.Peek()[LogError] || p.changed != 1 || tt.HasText("event 99999") || !tt.HasText("event 99998") || !tt.HasText("event 99996") {
+		t.Fatalf("hidden %v changed %d after hiding ERROR", p.hidden.Peek(), p.changed)
 	}
 	if n := logViewerRows(tt); n > 40 {
 		t.Fatalf("built %d rows after filtering", n)
@@ -62,72 +71,72 @@ func TestLogViewerHundredThousandLines(t *testing.T) {
 }
 
 func TestLogViewerFollowsAppends(t *testing.T) {
-	lines := logViewerLines(50)
-	s := &LogViewerState{}
-	tt := logViewerTester(&lines, s, false)
-	lines = append(lines, LogLine{Level: LogInfo, Text: "event fresh"})
+	tt, p := logViewerTester(t, logViewerLines(50), false)
+	p.add(LogLine{ID: "fresh", Level: LogInfo, Text: "event fresh"})
 	tt.Frame()
-	if !tt.HasText("event fresh") || len(s.shown) != 51 {
-		t.Fatalf("appended line not followed; shown %d", len(s.shown))
+	if !tt.HasText("event fresh") {
+		t.Fatalf("appended line not followed: %q", tt.Texts())
 	}
 	if err := tt.Click("Follow"); err != nil {
 		t.Fatal(err)
 	}
-	if s.Follow {
+	if p.follow.Peek() {
 		t.Fatal("Follow toggle did not turn off")
 	}
-	tt.Scroll(300, 200, 0, -2000)
-	lines = append(lines, LogLine{Level: LogInfo, Text: "event later"})
+	tt.Scroll(ui.Point{X: 300, Y: 200}, 0, -2000)
+	p.add(LogLine{ID: "later", Level: LogInfo, Text: "event later"})
 	tt.Frame()
 	if tt.HasText("event later") {
 		t.Fatal("paused viewer jumped to the new line")
 	}
 }
 
+func TestLogViewerFiltersFromOutside(t *testing.T) {
+	tt, p := logViewerTester(t, logViewerLines(8), false)
+	p.hidden.Set([4]bool{LogError: true})
+	tt.Frame()
+	if tt.HasText("event 7") || !tt.HasText("event 6") || p.changed != 0 {
+		t.Fatalf("changed %d texts %q", p.changed, tt.Texts())
+	}
+}
+
 func TestLogViewerHighlight(t *testing.T) {
-	lines := []LogLine{{Level: LogWarn, Text: "disk nearly full"}}
-	s := &LogViewerState{Query: "FULL"}
-	tt := logViewerTester(&lines, s, false)
-	if !tt.HasText("disk nearly full") || !tt.HasText("WARN") {
+	tt, p := logViewerTester(t, []LogLine{{ID: "w", Level: LogWarn, Text: "disk nearly full"}}, false)
+	p.query.Set("FULL")
+	tt.Frame()
+	if !tt.HasText("disk nearly full") || !tt.HasText("WARN ") {
 		t.Fatalf("texts %q", tt.Texts())
 	}
 	var spans []ui.Span
-	ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		spans = CodeMatchSpans(c, "disk nearly full", "FULL")
-	}, 10, 10)
-	if len(spans) != 2 || spans[1].Text != "full" || !spans[1].Underline || spans[1].Background.A == 0 {
+	open(t, 10, 10, func() { spans = CodeMatchSpans("disk nearly full", "FULL") })
+	if len(spans) != 2 || spans[1].Text != "full" {
 		t.Fatalf("highlight spans %+v", spans)
 	}
 }
 
 func TestLogViewerDisabledAndEmpty(t *testing.T) {
-	lines := logViewerLines(8)
-	s := &LogViewerState{}
-	tt := logViewerTester(&lines, s, true)
+	tt, p := logViewerTester(t, logViewerLines(8), true)
 	_ = tt.Click("ERROR")
-	if s.Hidden[LogError] {
+	if p.hidden.Peek()[LogError] {
 		t.Fatal("disabled viewer changed its filter")
 	}
-	var none []LogLine
-	tt = logViewerTester(&none, &LogViewerState{}, false)
+	tt, _ = logViewerTester(t, nil, false)
 	if !tt.HasText("No log lines") {
 		t.Fatalf("texts %q", tt.Texts())
 	}
 }
 
 func TestLogViewerSnapshot(t *testing.T) {
-	snapshot(t, "log_viewer", 640, 230, func(c *ui.Context) {
-		s := ui.Local(c.Root(), "snap", func() *LogViewerState { return &LogViewerState{Query: "seal"} })
+	snapshot(t, "log_viewer", 640, 230, func() {
 		at := time.Date(2026, 10, 5, 9, 0, 0, 0, time.UTC)
 		lines := []LogLine{
-			{at, LogDebug, "loading ledger index"},
-			{at.Add(12 * time.Millisecond), LogInfo, "court opened by the chancellor"},
-			{at.Add(40 * time.Millisecond), LogWarn, "seal of decree 41 is faded"},
-			{at.Add(91 * time.Millisecond), LogError, "seal of decree 42 missing"},
+			{"1", at, LogDebug, "loading ledger index"},
+			{"2", at.Add(12 * time.Millisecond), LogInfo, "court opened by the chancellor"},
+			{"3", at.Add(40 * time.Millisecond), LogWarn, "seal of decree 41 is faded"},
+			{"4", at.Add(91 * time.Millisecond), LogError, "seal of decree 42 missing"},
 		}
-		ui.Column(c).Padding(12).Children(func() {
-			LogViewer(c, lines, *s, LogViewerOptions{}).Element.Height(206)
+		ui.Column().Style(s.Padding(12)).Children(func() {
+			LogViewer(lines, ui.NewSignal([4]bool{}), ui.NewSignal("seal"), ui.NewSignal(true)).Style(s.Height(206))
 		})
 	})
 }

@@ -1,10 +1,10 @@
-//go:build mujica_old
-
 package main
 
 import (
 	"fmt"
+	"maps"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/chart"
@@ -13,186 +13,183 @@ import (
 	"github.com/ELY-Open-Source/MujicaUI/internal"
 )
 
-func c2LegendDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		hidden             map[string]bool
-		vertical, disabled bool
-		max                float64
-	}
-	s := ui.Local(c.Root(), "121", func() state { return state{hidden: map[string]bool{}, max: 3} })
-	c1Section(c, "ChartLegend", func() {
-		c2Check(c, &s.vertical, "Vertical", log)
-		c2Check(c, &s.disabled, "Disabled", log)
-		c2Number(c, &s.max, "Max items", 0, 6, 1, log)
+func c2LegendDemo(log func(string)) {
+	hidden := ui.NewSignalFunc(map[string]bool{}, maps.Equal[map[string]bool])
+	vertical, disabled, most := ui.NewSignal(false), ui.NewSignal(false), ui.NewSignal(3.0)
+	c1Section("ChartLegend", func() {
+		c2Check(vertical, "Vertical", log)
+		c2Check(disabled, "Disabled", log)
+		c2Number(most, "Max items", 0, 6, 1, log)
 	}, func() {
-		pal := internal.Palette(core.Tokens(c))
 		names := []string{"Matins", "Lauds", "Prime", "Terce", "Sext", "None"}
-		items := make([]chart.ChartLegendItem, len(names))
-		for i, n := range names {
-			items[i] = chart.ChartLegendItem{Name: n, Color: pal[i], Shape: i % 5}
+		items := func() []chart.ChartLegendItem {
+			pal := internal.Palette(core.Resolved())
+			out := make([]chart.ChartLegendItem, len(names))
+			for i, n := range names {
+				out[i] = chart.ChartLegendItem{Name: n, Color: pal[i], Shape: i % 5}
+			}
+			return out
 		}
-		ui.Column(c).Disabled(s.disabled).Children(func() {
-			r := chart.ChartLegend(c, &s.hidden, items, chart.ChartLegendOptions{Vertical: s.vertical, MaxItems: int(s.max)})
-			if expanded, ok := r.Expanded(); ok {
-				log(fmt.Sprintf("ChartLegend: expanded %v", expanded))
+		ui.Column().Disabled(disabled).Children(func() {
+			type look struct {
+				vertical bool
+				most     int
 			}
-			if n, ok := r.Toggled(); ok {
-				log("ChartLegend: toggled " + n)
-			}
+			ui.DynamicOn(func() look { return look{vertical.Get(), int(most.Get())} }, func(l look) {
+				chart.ChartLegend(hidden, items, chart.ChartLegendOptions{Vertical: l.vertical, MaxItems: l.most,
+					OnExpand: func(open bool) { log(fmt.Sprintf("ChartLegend: expanded %v", open)) },
+					OnToggle: func(n string) { log("ChartLegend: toggled " + n) }})
+			})
 		})
-		ui.Text(c, fmt.Sprintf("Hidden: %v", s.hidden))
+		ui.Text(func() string { return fmt.Sprintf("Hidden: %v", hidden.Get()) })
 	})
 }
 
-func c2BrushDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		value    [2]float64
-		disabled bool
-		step     float64
-	}
-	s := ui.Local(c.Root(), "126", func() state { return state{value: [2]float64{20, 60}, step: 1} })
-	c1Section(c, "ChartBrush", func() {
-		c2Check(c, &s.disabled, "Disabled", log)
-		c2Number(c, &s.step, "Step", 1, 10, 1, log)
+func c2BrushDemo(log func(string)) {
+	value, disabled, step := ui.NewSignal([2]float64{20, 60}), ui.NewSignal(false), ui.NewSignal(1.0)
+	c1Section("ChartBrush", func() {
+		c2Check(disabled, "Disabled", log)
+		c2Number(step, "Step", 1, 10, 1, log)
 	}, func() {
 		vals := []float64{1, 4, 2, 7, 3, 8, 4, 9}
-		r := chart.ChartBrush(c, &s.value, chart.ChartBrushOptions{Label: "Months", Max: 100, Step: s.step, Values: vals, Disabled: s.disabled})
-		if r.Changed() {
-			log(fmt.Sprintf("ChartBrush: range %g–%g", s.value[0], s.value[1]))
-		}
-		x := chart.ChartAxis(c, chart.ChartAxisOptions{Min: s.value[0], Max: s.value[1]})
-		y := chart.ChartAxis(c, chart.ChartAxisOptions{Side: chart.SideLeft, Max: 10})
-		xs := []float64{0, 15, 30, 45, 60, 75, 90, 100}
-		var visible []int
-		for i, v := range xs {
-			if v >= s.value[0] && v <= s.value[1] {
-				visible = append(visible, i)
-			}
-		}
-		plotOf := func(r ui.Rect) ui.Rect { return ui.Rect{X: r.X + 40, Y: r.Y + 8, W: max(1, r.W-60), H: max(1, r.H-40)} }
-		at := func(r ui.Rect, i int) (float32, float32) {
-			plot := plotOf(r)
-			return x.Map(plot, xs[visible[i]]), y.Map(plot, vals[visible[i]])
-		}
-		c1Log(log, "Zoom preview", chart.Chart(c, chart.ChartFrame{Label: "Zoom preview", Height: 140}, chart.ChartSpec{
-			Marks: len(visible), Anchor: at,
-			Pick: func(r ui.Rect, px, py float32) int {
-				return internal.Nearest(len(visible), func(i int) (float32, float32) { return at(r, i) }, px, py, 24, false)
-			},
-			Readout: func(i int) string { return fmt.Sprintf("x %g · y %g", xs[visible[i]], vals[visible[i]]) },
-			Draw: func(p *ui.Painter, r ui.Rect, active int) {
-				plot := plotOf(r)
-				x.Draw(p, plot)
-				y.Draw(p, plot)
-				for i := range visible {
-					px, py := at(r, i)
-					internal.Marker(p, 0, px, py, 8, core.Tokens(c).AccentText)
-				}
-			},
-		}))
+		ui.DynamicOn(step.Get, func(step float64) {
+			el := chart.ChartBrush(value, chart.ChartBrushOptions{Label: "Months", Max: 100, Step: step, Values: vals}).Disabled(disabled)
+			el.OnChange(func() { log(fmt.Sprintf("ChartBrush: range %g–%g", value.Peek()[0], value.Peek()[1])) })
+		})
+		ui.DynamicOn(value.Get, func(v [2]float64) { c2BrushPreview(v, vals, log) })
 	})
 }
 
-func c2ExportDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		width, height, scale float64
-		disabled             bool
-		bitmap               *ui.Bitmap
-		bytes                int
-		error                string
+// c2BrushPreview charts the points inside the brushed range.
+func c2BrushPreview(value [2]float64, vals []float64, log func(string)) {
+	x := chart.ChartAxis(chart.ChartAxisOptions{Min: value[0], Max: value[1]})
+	y := chart.ChartAxis(chart.ChartAxisOptions{Side: chart.SideLeft, Max: 10})
+	xs := []float64{0, 15, 30, 45, 60, 75, 90, 100}
+	var visible []int
+	for i, v := range xs {
+		if v >= value[0] && v <= value[1] {
+			visible = append(visible, i)
+		}
 	}
-	s := ui.Local(c.Root(), "128", func() state { return state{width: 400, height: 240, scale: 2} })
-	c1Section(c, "ChartExport", func() {
-		c2Number(c, &s.width, "Width", 200, 600, 50, log)
-		c2Number(c, &s.height, "Height", 160, 400, 40, log)
-		c2Number(c, &s.scale, "Scale", 1, 3, 0.5, log)
-		c2Check(c, &s.disabled, "Disabled", log)
+	plotOf := func(r ui.Rect) ui.Rect { return ui.Rect{X: r.X + 40, Y: r.Y + 8, W: max(1, r.W-60), H: max(1, r.H-40)} }
+	at := func(r ui.Rect, i int) (float32, float32) {
+		plot := plotOf(r)
+		return x.Map(plot, xs[visible[i]]), y.Map(plot, vals[visible[i]])
+	}
+	mark := core.Tokens().AccentText
+	spec := chart.ChartSpec{
+		Marks: len(visible), Anchor: at,
+		Pick: func(r ui.Rect, px, py float32) int {
+			return internal.Nearest(len(visible), func(i int) (float32, float32) { return at(r, i) }, px, py, 24, false)
+		},
+		Readout: func(i int) string { return fmt.Sprintf("x %g · y %g", xs[visible[i]], vals[visible[i]]) },
+		Draw: func(p *ui.Painter, r ui.Rect, active int) {
+			plot := plotOf(r)
+			x.Draw(p, plot)
+			y.Draw(p, plot)
+			for i := range visible {
+				px, py := at(r, i)
+				internal.Marker(p, 0, px, py, 8, mark)
+			}
+		},
+	}
+	chart.Chart(c1Log(log, "Zoom preview", chart.ChartFrame{Label: "Zoom preview", Height: 140}), func() chart.ChartSpec { return spec })
+}
+
+func c2ExportDemo(log func(string)) {
+	width, height, scale := ui.NewSignal(400.0), ui.NewSignal(240.0), ui.NewSignal(2.0)
+	disabled := ui.NewSignal(false)
+	bitmap := ui.NewSignal[*ui.Bitmap](nil)
+	size, failure := ui.NewSignal(0), ui.NewSignal("")
+	c1Section("ChartExport", func() {
+		c2Number(width, "Width", 200, 600, 50, log)
+		c2Number(height, "Height", 160, 400, 40, log)
+		c2Number(scale, "Scale", 1, 3, 0.5, log)
+		c2Check(disabled, "Disabled", log)
 	}, func() {
-		if input.Button(c, "Export PNG", input.ButtonOptions{Disabled: s.disabled}).Clicked() {
-			data, err := chart.ChartExport(c, func(c *ui.Context) {
-				chart.BarChart(c, []string{"Nave", "Choir", "Crypt"}, []chart.ChartSeries{{Name: "Pews", Values: []float64{3, 5, 2}}}, chart.BarChartOptions{Frame: chart.ChartFrame{Label: "Exported chart", Height: float32(s.height) - 80}})
-			}, chart.ChartExportOptions{Width: int(s.width), Height: int(s.height), Scale: float32(s.scale)})
+		input.Button("Export PNG", func() {
+			tall := float32(height.Peek()) - 80
+			data, err := chart.ChartExport(func() {
+				chart.BarChart([]string{"Nave", "Choir", "Crypt"}, []chart.ChartSeries{{Name: "Pews", Values: []float64{3, 5, 2}}}, chart.BarChartOptions{Frame: chart.ChartFrame{Label: "Exported chart", Height: tall}})
+			}, chart.ChartExportOptions{Width: int(width.Peek()), Height: int(height.Peek()), Scale: float32(scale.Peek())})
+			var decoded *ui.Bitmap
 			if err == nil {
-				s.bitmap, err = ui.DecodeBitmap(data)
+				decoded, err = ui.DecodeBitmap(data)
 			}
 			if err != nil {
-				s.error = err.Error()
-				log("ChartExport: " + s.error)
-			} else {
-				s.error = ""
-				s.bytes = len(data)
-				log(fmt.Sprintf("ChartExport: %d bytes", s.bytes))
+				failure.Set(err.Error())
+				log("ChartExport: " + err.Error())
+				return
 			}
-		}
-		if s.error != "" {
-			ui.Text(c, s.error).TextColor(core.Tokens(c).Danger).Role(ui.RoleStatus)
-		}
-		if s.bitmap != nil {
-			ui.Image(c, s.bitmap).Size(float32(s.width), float32(s.height))
-			ui.Text(c, fmt.Sprintf("PNG: %d bytes", s.bytes))
-		}
+			failure.Set("")
+			bitmap.Set(decoded)
+			size.Set(len(data))
+			log(fmt.Sprintf("ChartExport: %d bytes", len(data)))
+		}, input.ButtonOptions{}).Disabled(disabled)
+		ui.Show(func() bool { return failure.Get() != "" }, func() {
+			ui.Text(failure).Style(s.TextColor(core.Tokens().Danger)).Role(ui.RoleStatus)
+		})
+		ui.Show(func() bool { return bitmap.Get() != nil }, func() {
+			ui.DynamicOn(bitmap.Get, func(b *ui.Bitmap) {
+				ui.Image(b).Style(s.Width(func() float32 { return float32(width.Get()) }), s.Height(func() float32 { return float32(height.Get()) }))
+			})
+			ui.Text(func() string { return fmt.Sprintf("PNG: %d bytes", size.Get()) })
+		})
 	})
 }
 
-func c2SparkBarDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		status   string
-		width    float64
-		disabled bool
-	}
-	s := ui.Local(c.Root(), "132", func() state { return state{status: "Ready", width: 10} })
-	c1Section(c, "SparkBar", func() {
-		c2Number(c, &s.width, "Bar width", 2, 20, 1, log)
-		c2Check(c, &s.disabled, "Disabled", log)
+func c2SparkBarDemo(log func(string)) {
+	status, width, disabled := ui.NewSignal("Ready"), ui.NewSignal(10.0), ui.NewSignal(false)
+	c1Section("SparkBar", func() {
+		c2Number(width, "Bar width", 2, 20, 1, log)
+		c2Check(disabled, "Disabled", log)
 	}, func() {
-		f, show := c2Frame(c, "Alms", &s.status, log)
+		f, show := c2Frame("Alms", status, log)
 		vals := []float64{3, -2, 4, 1, -3}
-		if !show {
-			vals = nil
+		ui.Column().Disabled(disabled).Children(func() {
+			ui.DynamicOn(width.Get, func(width float64) {
+				chart.SparkBar(c1Fixed(show, vals), chart.SparkBarOptions{Frame: c1Log(log, "SparkBar", f), BarWidth: float32(width)})
+			})
+		})
+	})
+}
+
+func c2TrendDemo(log func(string)) {
+	change, precision, invert := ui.NewSignal(12.5), ui.NewSignal(1.0), ui.NewSignal(false)
+	c1Section("TrendIndicator", func() {
+		c2Number(change, "Change", -100, 100, 0.5, log)
+		c2Number(precision, "Precision", 0, 3, 1, log)
+		c2Check(invert, "Invert", log)
+	}, func() {
+		type look struct {
+			precision int
+			invert    bool
 		}
-		ui.Column(c).Disabled(s.disabled).Children(func() {
-			c1Log(log, "SparkBar", chart.SparkBar(c, vals, chart.SparkBarOptions{Frame: f, BarWidth: float32(s.width)}))
+		ui.DynamicOn(func() look { return look{int(precision.Get()), invert.Get()} }, func(l look) {
+			chart.TrendIndicator(change, chart.TrendIndicatorOptions{Precision: l.precision, Unit: "%", Note: "vs Lent", Invert: l.invert})
+		})
+		ui.Row().Style(s.Gap(24)).Children(func() {
+			chart.TrendIndicator(3.0, chart.TrendIndicatorOptions{})
+			chart.TrendIndicator(-3.0, chart.TrendIndicatorOptions{})
+			chart.TrendIndicator(0.0, chart.TrendIndicatorOptions{})
 		})
 	})
 }
 
-func c2TrendDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		change, precision float64
-		invert            bool
-	}
-	s := ui.Local(c.Root(), "133", func() state { return state{change: 12.5, precision: 1} })
-	c1Section(c, "TrendIndicator", func() {
-		c2Number(c, &s.change, "Change", -100, 100, 0.5, log)
-		c2Number(c, &s.precision, "Precision", 0, 3, 1, log)
-		c2Check(c, &s.invert, "Invert", log)
+func c2EmptyDemo(log func(string)) {
+	status, height, disabled := ui.NewSignal("Failed"), ui.NewSignal(180.0), ui.NewSignal(false)
+	c1Section("ChartEmptyState", func() {
+		c2Number(height, "Height", 160, 320, 40, log)
+		c2Check(disabled, "Disabled", log)
 	}, func() {
-		chart.TrendIndicator(c, s.change, chart.TrendIndicatorOptions{Precision: int(s.precision), Unit: "%", Note: "vs Lent", Invert: s.invert})
-		ui.Row(c).Gap(24).Children(func() {
-			chart.TrendIndicator(c, 3, chart.TrendIndicatorOptions{})
-			chart.TrendIndicator(c, -3, chart.TrendIndicatorOptions{})
-			chart.TrendIndicator(c, 0, chart.TrendIndicatorOptions{})
-		})
-	})
-}
-
-func c2EmptyDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		status   string
-		height   float64
-		disabled bool
-	}
-	s := ui.Local(c.Root(), "140", func() state { return state{status: "Failed", height: 180} })
-	c1Section(c, "ChartEmptyState", func() {
-		c2Number(c, &s.height, "Height", 160, 320, 40, log)
-		c2Check(c, &s.disabled, "Disabled", log)
-	}, func() {
-		f, _ := c2Frame(c, "ChartEmptyState", &s.status, log)
-		ui.Column(c).Disabled(s.disabled).Border(1, core.Tokens(c).Border).Children(func() {
-			if chart.ChartEmptyState(c, f.Status, chart.ChartEmptyStateOptions{Height: float32(s.height), Error: f.Error}).Changed() {
-				log("ChartEmptyState: retry")
-				s.status = "Loading"
-			}
+		f, _ := c2Frame("ChartEmptyState", status, log)
+		ui.Column().Style(s.BorderWidth(1), s.BorderColor(core.Tokens().Border)).Disabled(disabled).Children(func() {
+			ui.DynamicOn(height.Get, func(height float64) {
+				chart.ChartEmptyState(f.Status, chart.ChartEmptyStateOptions{Height: float32(height), Error: f.Error, OnRetry: func() {
+					log("ChartEmptyState: retry")
+					status.Set("Loading")
+				}})
+			})
 		})
 	})
 }

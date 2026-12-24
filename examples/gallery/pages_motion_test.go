@@ -1,11 +1,10 @@
-//go:build mujica_old
-
 package main
 
 import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -22,9 +21,10 @@ func TestMotionPagesControlsAndEvents(t *testing.T) {
 				t.Fatal("incomplete page metadata")
 			}
 			var events []string
-			tt := ui.NewTester(func(c *ui.Context) {
-				core.Use(c, core.Settings{})
-				ui.Column(c).Padding(16).Children(func() { p.Demo(c, func(s string) { events = append(events, s) }) })
+			tt := ui.NewTester(func() {
+				core.Use(nil, func() {
+					ui.Column().Style(s.Padding(16)).Children(func() { p.Demo(func(e string) { events = append(events, e) }) })
+				})
 			}, 1000, 700)
 			tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
 			tt.SetDark(true)
@@ -44,12 +44,13 @@ func TestMotionPagesControlsAndEvents(t *testing.T) {
 
 func TestMotionTypewriterRestartReplays(t *testing.T) {
 	finished := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		motionTypewriterDemo(c, func(s string) {
-			if s == "Finished" {
-				finished++
-			}
+	tt := ui.NewTester(func() {
+		core.Use(nil, func() {
+			motionTypewriterDemo(func(e string) {
+				if e == "Finished" {
+					finished++
+				}
+			})
 		})
 	}, 1000, 700)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})

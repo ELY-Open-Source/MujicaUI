@@ -7,14 +7,13 @@
 ## 最小示例
 
 ```go
-show := true
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	feedback.Presence(c, show, feedback.PresenceOptions{Kind: feedback.PresenceSlide}, func() {
-		ui.Text(c, "Saved")
+show := ui.NewSignal(true)
+view := func() {
+	feedback.Presence(show, feedback.PresenceOptions{Kind: feedback.PresenceSlide}, func() {
+		ui.Text("Saved")
 	})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 签名：`func Presence(c *ui.Context, show bool, opts PresenceOptions, content func()) ui.Element`

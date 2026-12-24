@@ -1,22 +1,21 @@
-//go:build mujica_old
-
 package chart
 
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 var gaugeSegments = []GaugeSegment{{60, "Calm", GaugeGood}, {85, "Busy", GaugeWarning}, {100, "Crowded", GaugeDanger}}
 
 func TestGaugeReadoutNamesSegment(t *testing.T) {
-	full := false
-	h := &chartHarness{build: func(c *ui.Context) ChartResult {
-		return Gauge(c, 72, GaugeOptions{Frame: ChartFrame{Label: "Nave"}, Max: 100, Unit: "%", Segments: gaugeSegments, Full: full})
-	}}
+	gauge := func(full bool) *chartHarness {
+		return &chartHarness{build: func(on func(int)) ui.Element {
+			return Gauge(72, GaugeOptions{Frame: ChartFrame{Label: "Nave", OnPoint: on}, Max: 100, Unit: "%", Segments: gaugeSegments, Full: full})
+		}}
+	}
+	h := gauge(false)
 	tt := ui.NewTester(h.view, 520, 420)
 	tabTo(t, tt, "Nave")
 	tt.Key(0, ui.KeyRight)
@@ -28,8 +27,9 @@ func TestGaugeReadoutNamesSegment(t *testing.T) {
 		t.Fatalf("last segment %q", got)
 	}
 	tt.Key(0, ui.KeyEscape)
-	for _, full = range []bool{false, true} {
-		tt.Frame()
+	for _, full := range []bool{false, true} {
+		h := gauge(full)
+		tt := ui.NewTester(h.view, 520, 420)
 		b := h.box(tt)
 		cx := b.X + b.W/2
 		var cy, rad float32
@@ -40,7 +40,7 @@ func TestGaugeReadoutNamesSegment(t *testing.T) {
 			rad = min(b.W/2-12, 200-36)
 			cy = b.Y + 8 + rad
 		}
-		tt.Move(cx-rad*0.7, cy-rad*0.6) // the left of the dial: the first segment
+		tt.MoveTo(ui.Point{X: cx - rad*0.7, Y: cy - rad*0.6}) // the left of the dial: the first segment
 		if got := chartReadout(tt); got != "Calm: 0–60" {
 			t.Fatalf("full=%v hover %q", full, got)
 		}
@@ -48,31 +48,40 @@ func TestGaugeReadoutNamesSegment(t *testing.T) {
 }
 
 func TestGaugeBad(t *testing.T) {
-	for name, o := range map[string]GaugeOptions{
-		"range":    {Max: 0},
-		"segments": {Max: 100, Segments: []GaugeSegment{{50, "a", 0}, {40, "b", 0}}},
-		"end":      {Max: 100, Segments: []GaugeSegment{{50, "a", 0}}},
+	for _, o := range []GaugeOptions{
+		{Max: 0},
+		{Max: 100, Segments: []GaugeSegment{{50, "a", 0}, {40, "b", 0}}},
+		{Max: 100, Segments: []GaugeSegment{{50, "a", 0}}},
 	} {
-		func() {
-			defer func() {
-				if recover() == nil {
-					t.Errorf("%s: no panic", name)
-				}
-			}()
-			o.Frame.Label = "x"
-			ui.NewTester(func(c *ui.Context) { core.Use(c, core.Settings{}); Gauge(c, 0, o) }, 300, 300)
-		}()
+		o.Frame.Label = "x"
+		marketsPanic(t, func() { Gauge(0.0, o) })
+	}
+	marketsPanic(t, func() { Gauge(101.0, GaugeOptions{Frame: ChartFrame{Label: "x"}, Max: 100}) })
+}
+
+func TestGaugeFollowsValue(t *testing.T) {
+	value := ui.NewSignal(72.0)
+	h := &chartHarness{build: func(on func(int)) ui.Element {
+		return Gauge(value, GaugeOptions{Frame: ChartFrame{Label: "Nave", OnPoint: on}, Max: 100, Unit: "%", Segments: gaugeSegments})
+	}}
+	tt := ui.NewTester(h.view, 520, 420)
+	tabTo(t, tt, "Nave")
+	tt.Key(0, ui.KeyRight)
+	value.Set(90)
+	tt.Frame()
+	if got := chartReadout(tt); got != "90 % · Crowded" {
+		t.Fatalf("readout %q", got)
 	}
 }
 
 func TestGaugeSnapshot(t *testing.T) {
-	snapshot(t, "gauge", 560, 300, func(c *ui.Context) {
-		ui.Row(c).Padding(16).Gap(16).Children(func() {
-			ui.Column(c).Width(256).Children(func() {
-				Gauge(c, 72, GaugeOptions{Frame: ChartFrame{Label: "Half"}, Max: 100, Unit: "%", Segments: gaugeSegments})
+	snapshot(t, "gauge", 560, 300, func() {
+		ui.Row().Style(s.Padding(16), s.Gap(16)).Children(func() {
+			ui.Column().Style(s.Width(256)).Children(func() {
+				Gauge(72, GaugeOptions{Frame: ChartFrame{Label: "Half"}, Max: 100, Unit: "%", Segments: gaugeSegments})
 			})
-			ui.Column(c).Width(256).Children(func() {
-				Gauge(c, 30, GaugeOptions{Frame: ChartFrame{Label: "Full"}, Max: 100, Unit: "%", Segments: gaugeSegments, Full: true})
+			ui.Column().Style(s.Width(256)).Children(func() {
+				Gauge(30, GaugeOptions{Frame: ChartFrame{Label: "Full"}, Max: 100, Unit: "%", Segments: gaugeSegments, Full: true})
 			})
 		})
 	})

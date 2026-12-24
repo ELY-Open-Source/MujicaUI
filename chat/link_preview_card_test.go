@@ -1,13 +1,10 @@
-//go:build mujica_old
-
 package chat
 
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 var linkPreviewSample = LinkPreview{
@@ -19,12 +16,7 @@ func TestLinkPreviewCardShowsMetadataAndOpens(t *testing.T) {
 	opened := 0
 	p := linkPreviewSample
 	p.Thumbnail = imageGridPicture("#7D2034")
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if LinkPreviewCard(c, p).Clicked() {
-			opened++
-		}
-	}, 500, 200)
+	tt := open(t, 500, 200, func() { LinkPreviewCard(p, func() { opened++ }) })
 	for _, s := range []string{"example.com", "The Palace of Versailles", "A royal château"} {
 		if !tt.HasText(s) {
 			t.Errorf("missing %q in %q", s, tt.Texts())
@@ -39,28 +31,19 @@ func TestLinkPreviewCardShowsMetadataAndOpens(t *testing.T) {
 }
 
 func TestLinkPreviewCardSiteFallsBackToURL(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		LinkPreviewCard(c, LinkPreview{URL: "https://a.io/x", Title: "X"})
-	}, 400, 200)
+	tt := open(t, 400, 200, func() { LinkPreviewCard(LinkPreview{URL: "https://a.io/x", Title: "X"}, func() {}) })
 	if !tt.HasText("https://a.io/x") {
 		t.Fatalf("texts %q", tt.Texts())
 	}
-	defer func() {
-		if recover() == nil {
-			t.Fatal("no panic without a title")
-		}
-	}()
-	ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		LinkPreviewCard(c, LinkPreview{URL: "https://a.io"})
-	}, 100, 100)
+	mustPanic(t, "mujica: LinkPreviewCard needs URL and Title", func() {
+		render(func() { LinkPreviewCard(LinkPreview{URL: "https://a.io"}, func() {}) })
+	})
 }
 
 func TestLinkPreviewCardSnapshot(t *testing.T) {
 	p := linkPreviewSample
 	p.Thumbnail = imageGridPicture("#AD9164")
-	snapshot(t, "link_preview_card", 460, 130, func(c *ui.Context) {
-		ui.Column(c).Padding(16).Children(func() { LinkPreviewCard(c, p) })
+	snapshot(t, "link_preview_card", 460, 130, func() {
+		ui.Column().Style(s.Padding(16)).Children(func() { LinkPreviewCard(p, func() {}) })
 	})
 }

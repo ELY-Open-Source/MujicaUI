@@ -1,10 +1,9 @@
-//go:build mujica_old
-
 package main
 
 import (
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/icons"
@@ -88,53 +87,50 @@ func (g *gallery) pageName(p page) string { return g.t(p.Name, p.ZhName) }
 
 // sections groups the pages that match the query by category, in PRD order.
 func (g *gallery) sections() []navigation.SidebarSection {
-	out := []navigation.SidebarSection{{Title: g.t("Overture", "序章"), Items: []navigation.SidebarItem{
+	out := []navigation.SidebarSection{{ID: overtureID, Title: g.t("Overture", "序章"), Items: []navigation.SidebarItem{
 		{ID: overtureID, Label: g.t("Overture", "序章"), Icon: icons.Must("house")},
 	}}}
 	var comps []navigation.SidebarItem
-	q := strings.ToLower(strings.TrimSpace(g.query))
+	query := g.query.Get()
+	q := strings.ToLower(strings.TrimSpace(query))
 	for _, cp := range compositions {
 		if q == "" || strings.Contains(strings.ToLower(cp.ID+" "+cp.Name+" "+cp.ZhName), q) {
 			comps = append(comps, navigation.SidebarItem{ID: cp.ID, Label: g.t(cp.Name, cp.ZhName), Icon: icons.Must(cp.Icon)})
 		}
 	}
 	if len(comps) > 0 {
-		out = append(out, navigation.SidebarSection{Title: g.t("Compositions", "组合示例"), Items: comps})
+		out = append(out, navigation.SidebarSection{ID: "compositions", Title: g.t("Compositions", "组合示例"), Items: comps})
 	}
 	index := map[string]int{}
 	for _, p := range g.pages {
-		if !matches(p, g.query) {
+		if !matches(p, query) {
 			continue
 		}
 		i, ok := index[p.Category]
 		if !ok {
 			i = len(out)
 			index[p.Category] = i
-			out = append(out, navigation.SidebarSection{Title: g.categoryName(p.Category)})
+			out = append(out, navigation.SidebarSection{ID: p.Category, Title: g.categoryName(p.Category)})
 		}
 		out[i].Items = append(out[i].Items, navigation.SidebarItem{ID: p.ID, Label: p.ID + "  " + g.pageName(p)})
 	}
 	return out
 }
 
-func (g *gallery) sidebar(c *ui.Context) {
-	ui.Column(c).FillWidth().Gap(8).Padding(8, 8, 0, 8).Children(func() {
-		before := g.query
-		input.SearchInput(c, &g.query, input.SearchInputOptions{Placeholder: g.t("Search · 搜索", "搜索 · Search")})
-		if g.query != before {
-			g.logFor("shell")("search " + g.query)
-		}
+func (g *gallery) sidebar() {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(8), s.Padding(8, 8, 0, 8)).Children(func() {
+		root, _ := input.SearchInput(g.query, input.SearchInputOptions{Placeholder: g.t("Search · 搜索", "搜索 · Search")})
+		root.OnChange(func() { g.logFor("shell")("search " + g.query.Peek()) })
 	})
-	sections := g.sections()
-	if len(sections) == 1 && g.query != "" {
-		ui.Text(c, g.t("No component matches.", "没有匹配的组件。")).Padding(8, 16)
-	}
-	if navigation.Sidebar(c, &g.selected, sections, navigation.SidebarOptions{}).Changed() {
-		g.logFor("shell")("open " + g.selected)
-	}
+	ui.Show(func() bool { return g.query.Get() != "" && len(g.sections()) == 1 }, func() {
+		ui.Text(g.t("No component matches.", "没有匹配的组件。")).Style(s.Padding(8, 16))
+	})
+	navigation.Sidebar(g.selected, g.sections, navigation.SidebarOptions{}).OnChange(func() {
+		g.logFor("shell")("open " + g.selected.Peek())
+	})
 }
 
-func (g *gallery) commandPalette(c *ui.Context) {
+func (g *gallery) commandPalette() {
 	cmds := []navigation.Command{
 		{ID: overtureID, Label: g.t("Overture", "序章"), Group: g.t("Go to", "前往")},
 		{ID: "theme", Label: g.t("Cycle theme", "切换主题"), Group: g.t("Window", "窗口"), Keywords: []string{"dark", "light", "深色", "浅色"}},
@@ -149,24 +145,22 @@ func (g *gallery) commandPalette(c *ui.Context) {
 		cmds = append(cmds, navigation.Command{ID: "page:" + p.ID, Label: p.ID + " " + g.pageName(p), Group: g.categoryName(p.Category),
 			Keywords: []string{p.Name, p.ZhName, p.Category, categoryZh[p.Category]}})
 	}
-	id, ok := navigation.CommandPalette(c, &g.palette, cmds, navigation.CommandPaletteOptions{}).Chosen()
-	if !ok {
-		return
-	}
+	navigation.CommandPalette(g.palette, cmds, navigation.CommandPaletteOptions{OnAction: g.runCommand})
+}
+
+func (g *gallery) runCommand(id string) {
 	g.logFor("shell")("command " + id)
 	switch {
 	case id == overtureID:
-		g.selected = overtureID
+		g.selected.Set(overtureID)
 	case id == "theme":
-		g.mode = (g.mode + 1) % 3
-		g.overture.switches++
+		g.cycleTheme()
 	case id == "density":
-		g.density = (g.density + 1) % len(densities)
-		g.overture.switches++
+		g.cycleDensity()
 	case id == "locale":
-		g.zh = !g.zh
+		g.zh.Set(!g.zh.Peek())
 	case strings.HasPrefix(id, "page:"):
-		g.selected = strings.TrimPrefix(id, "page:")
+		g.selected.Set(strings.TrimPrefix(id, "page:"))
 	default:
 		panic("gallery: unknown command " + id)
 	}

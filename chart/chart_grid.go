@@ -1,10 +1,9 @@
-//go:build mujica_old
-
 package chart
 
 import (
 	"math"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -22,11 +21,11 @@ type ChartGridOptions struct {
 // ChartGridPart is a grid ready to draw in a plot.
 type ChartGridPart struct {
 	opts         ChartGridOptions
-	major, minor ui.Color
+	major, minor s.Color
 }
 
 // ChartGrid draws pixel-aligned major and minor lines.
-func ChartGrid(c *ui.Context, opts ChartGridOptions) ChartGridPart {
+func ChartGrid(opts ChartGridOptions) ChartGridPart {
 	if opts.Minor < 0 || opts.X == nil && opts.Y == nil {
 		panic("mujica: ChartGrid needs an axis and Minor ≥ 0")
 	}
@@ -35,8 +34,7 @@ func ChartGrid(c *ui.Context, opts ChartGridOptions) ChartGridPart {
 			panic("mujica: ChartGrid has no minor lines on a category axis")
 		}
 	}
-	k := core.Tokens(c)
-	return ChartGridPart{opts: opts, major: k.Border, minor: k.Border.Mix(k.Surface, 0.55)}
+	return ChartGridPart{opts: opts, major: core.Tokens().Border, minor: core.Tokens().Border.Alpha(0.45)}
 }
 
 // Draw paints minor lines, then major ones, inside plot.
@@ -45,7 +43,7 @@ func (g ChartGridPart) Draw(p *ui.Painter, plot ui.Rect) {
 		if a == nil {
 			continue
 		}
-		line := func(v float64, col ui.Color) {
+		line := func(v float64, col s.Color) {
 			at := a.Map(plot, v)
 			if a.horizontal() {
 				internal.RuleV(p, at, plot.Y, plot.Y+plot.H, col)

@@ -9,13 +9,12 @@
 ## 最小示例
 
 ```go
-open, step := true, 0
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	compose := input.Button(c, "Compose", input.ButtonOptions{})
-	account.Coachmark(c, &open, &step, []account.CoachmarkStep{{Anchor: compose, Title: "Write here", Body: "Start a new letter."}})
-}
-ui.Render(view, 400, 300, 1)
+open, step := ui.NewSignal(true), ui.NewSignal(0)
+render(func() {
+	compose := input.Button("Compose", func() {}, input.ButtonOptions{})
+	account.Coachmark(open, step, []account.CoachmarkStep{{Anchor: compose, Title: "Write here", Body: "Start a new letter."}},
+		account.CoachmarkOptions{})
+})
 ```
 
 ## 参数

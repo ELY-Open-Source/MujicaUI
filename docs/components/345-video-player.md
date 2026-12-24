@@ -7,17 +7,17 @@
 ## 最小示例
 
 ```go
-st := media.VideoState{Duration: 4 * time.Minute, Rate: 1}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	media.VideoPlayer(c, st, media.VideoPlayerOptions{
-		OnPlay:  func() { st.Playing = true },  // start your decoder
-		OnPause: func() { st.Playing = false }, // pause it
-		OnSeek:  func(d time.Duration) { st.Position = d },
-		OnRate:  func(r float64) { st.Rate = r },
+st := ui.NewSignalFunc(media.VideoState{Duration: 4 * time.Minute, Rate: 1}, nil)
+set := func(change func(*media.VideoState)) { v := st.Peek(); change(&v); st.Set(v) }
+view := func() {
+	media.VideoPlayer(st.Get, media.VideoPlayerOptions{
+		OnPlay:  func() { set(func(v *media.VideoState) { v.Playing = true }) },  // start your decoder
+		OnPause: func() { set(func(v *media.VideoState) { v.Playing = false }) }, // pause it
+		OnSeek:  func(d time.Duration) { set(func(v *media.VideoState) { v.Position = d }) },
+		OnRate:  func(r float64) { set(func(v *media.VideoState) { v.Rate = r }) },
 	})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

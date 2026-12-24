@@ -7,13 +7,14 @@
 ## 最小示例
 
 ```go
-labels := []project.TaskLabel{{ID: "ui", Name: "UI", Color: datetime.EventInfo}}
-selected := []string{}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if project.LabelManager(c, &labels, &selected, project.LabelManagerOptions{}).Changed() {
-		log.Println("labels changed", len(labels), selected)
-	}
+labels := ui.NewSignalFunc([]project.TaskLabel{{ID: "ui", Name: "UI", Color: datetime.EventInfo}}, nil)
+selected := ui.NewSignalFunc([]string{}, nil)
+view := func() {
+	core.Use(nil, func() {
+		project.LabelManager(labels, selected, project.LabelManagerOptions{}).OnChange(func() {
+			log.Println("labels changed", len(labels.Peek()), selected.Peek())
+		})
+	})
 }
 ui.Render(view, 1000, 700, 1)
 ```

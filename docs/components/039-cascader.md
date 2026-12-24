@@ -7,18 +7,16 @@
 ## 最小示例
 
 ```go
-var path []string
+path := ui.NewSignalFunc([]string(nil), slices.Equal)
 level := func(p []string) input.CascaderLevel {
 	if len(p) == 0 {
 		return input.CascaderLevel{Nodes: []input.CascaderNode{{Value: "fr", Label: "France"}}}
 	}
 	return input.CascaderLevel{Nodes: []input.CascaderNode{{Value: "paris", Label: "Paris", Leaf: true}}}
 }
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	input.Cascader(c, &path, input.CascaderOptions{Level: level, Label: "City"})
+view := func() {
+	input.Cascader(path, input.CascaderOptions{Level: level, Label: "City"})
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

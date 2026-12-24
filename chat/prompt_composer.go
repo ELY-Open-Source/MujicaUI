@@ -1,11 +1,12 @@
-//go:build mujica_old
-
 package chat
 
 import (
+	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -19,72 +20,85 @@ type PromptComposerOptions struct {
 	Label string
 	// CmdEnterSends sends with Cmd+Enter (Ctrl+Enter) and makes Enter a newline.
 	CmdEnterSends bool
-	// Composing blocks submission while the caller's input method composes.
-	Composing bool
+	// Composing follows and blocks submission while the caller's input method composes.
+	Composing func() bool
 	// MaxHeight caps input height; zero means 200 DIPs.
 	MaxHeight float32
 	// Attachments builds the row above the field, as AttachmentChips.
 	Attachments func()
 	// Tools and Actions build opposite ends of the toolbar.
 	Tools, Actions func()
-	Disabled       bool
 }
 
-// promptHooks hold menu handlers for the current frame.
-type promptHooks struct{ list []func(ui.InputEvent) bool }
+// chatName is a panic's component name with the caller's label, if any.
+func chatName(component, label string) string {
+	if label == "" {
+		return "mujica: " + component
+	}
+	return fmt.Sprintf("mujica: %s %q", component, label)
+}
 
-type promptHooksKey struct{}
+// promptHooks holds the menu handlers of each built composer, by its root.
+var promptHooks = map[ui.Element]*promptHookList{}
 
-// PromptComposer edits prompts with configurable send shortcuts. Submitted never fires for blank text.
-func PromptComposer(c *ui.Context, value *string, opts PromptComposerOptions) input.InputResult {
+type promptHookList struct{ list []*func(ui.TextKey) bool }
+
+// PromptComposer edits prompts with configurable send shortcuts; onSubmit never runs for blank text. in is the field inside root.
+func PromptComposer(value *ui.Signal[string], onSubmit func(), opts PromptComposerOptions) (root, in ui.Element) {
 	if value == nil {
 		panic("mujica: PromptComposer needs a value")
+	}
+	if onSubmit == nil {
+		panic(chatName("PromptComposer", opts.Label) + " requires non-nil onSubmit")
 	}
 	if opts.MaxHeight < 0 {
 		panic("mujica: PromptComposer MaxHeight must not be negative")
 	}
-	u := core.Density(c).Unit()
+	u := core.Density().Unit()
 	maxH := opts.MaxHeight
 	if maxH == 0 {
 		maxH = 200
 	}
 	label := opts.Label
 	if label == "" {
-		label = core.Msg(c, "prompt_composer.label")
+		label = core.Msg("prompt_composer.label")
 	}
-	var r input.InputResult
-	r.Element = ui.Column(c).Gap(u * 2).MinWidth(0).Disabled(opts.Disabled)
-	disabled := r.Element.IsDisabled()
-	hooks := ui.Local(r.Element, promptHooksKey{}, func() *promptHooks { return &promptHooks{} })
-	h := *hooks
-	h.list = h.list[:0]
-	r.Element.Children(func() {
+	composing := func() bool { return opts.Composing != nil && opts.Composing() }
+	root = ui.Column().Style(s.Gap(u*2), s.MinWidth(0))
+	hooks := &promptHookList{}
+	promptHooks[root] = hooks
+	ui.OnCleanup(func() { delete(promptHooks, root) })
+	root.Children(func() {
 		if opts.Attachments != nil {
-			ui.Row(c).Gap(u * 2).Wrap().Children(opts.Attachments)
+			ui.Row().Style(s.Gap(u*2), s.Wrap(true)).Children(opts.Attachments)
 		}
 		ta := input.TextAreaOptions{Label: label, Placeholder: opts.Placeholder, MaxHeight: maxH,
-			Keys: func(ev ui.InputEvent) bool {
-				if disabled {
-					return true
-				}
-				if opts.Composing && ev.Kind == ui.InputKeyDown {
+			Keys: func(ev ui.TextKey) bool {
+				if ui.Untrack(composing) {
 					return ev.Key == ui.KeyEnter
 				}
-				for _, f := range h.list {
-					if f(ev) {
+				for _, f := range slices.Clone(hooks.list) {
+					if (*f)(ev) {
 						return true
 					}
 				}
 				return false
+			},
+			OnSubmit: func() {
+				if ui.Untrack(composing) || strings.TrimSpace(value.Peek()) == "" {
+					return
+				}
+				slog.Debug("mujica: prompt_composer submit", "chars", len(value.Peek()))
+				onSubmit()
 			}}
 		if !opts.CmdEnterSends {
 			ta.SubmitKey = ui.KeyEnter
 		}
-		area := input.TextArea(c, value, ta)
-		r = input.NewInputResult(r.Element, area.Input, area.Changed(), area.Submitted() && !opts.Composing && strings.TrimSpace(*value) != "")
+		_, in = input.TextArea(value, ta)
+		in.OnChange(func() { root.SetChanged() })
 		if opts.Tools != nil || opts.Actions != nil {
-			ui.Row(c).Gap(u * 2).AlignItems(ui.Center).Children(func() {
-				ui.Row(c).Gap(u).AlignItems(ui.Center).Grow(1).Children(func() {
+			ui.Row().Style(s.Gap(u*2), s.Align(s.Center)).Children(func() {
+				ui.Row().Style(s.Gap(u), s.Align(s.Center), s.Grow(1)).Children(func() {
 					if opts.Tools != nil {
 						opts.Tools()
 					}
@@ -95,17 +109,18 @@ func PromptComposer(c *ui.Context, value *string, opts PromptComposerOptions) in
 			})
 		}
 	})
-	if r.Submitted() {
-		slog.Debug("mujica: prompt_composer submit", "chars", len(*value))
-	}
-	return r
+	return root, in
 }
 
-// promptComposerHook registers a handler before editor input.
-func promptComposerHook(composer input.InputResult, f func(ui.InputEvent) bool) {
-	if !composer.Element.Valid() {
+// promptComposerHook registers a handler before editor input until the caller's scope ends.
+func promptComposerHook(composer ui.Element, f func(ui.TextKey) bool) {
+	hooks, ok := promptHooks[composer]
+	if !composer.Valid() || !ok {
 		panic("mujica: menus need a built PromptComposer")
 	}
-	h := *ui.Local(composer.Element, promptHooksKey{}, func() *promptHooks { return &promptHooks{} })
-	h.list = append(h.list, f)
+	p := &f
+	hooks.list = append(hooks.list, p)
+	ui.OnCleanup(func() {
+		hooks.list = slices.DeleteFunc(hooks.list, func(q *func(ui.TextKey) bool) bool { return q == p })
+	})
 }

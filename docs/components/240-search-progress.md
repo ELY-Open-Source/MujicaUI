@@ -7,12 +7,16 @@
 ## 最小示例
 
 ```go
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	stages := []chat.SearchStage{{Label: "Searching the web", Done: true}, {Label: "Reading sources"}}
-	chat.SearchProgress(c, chat.SearchProgressOptions{Query: "Versailles", Read: 3, Total: 8, Stages: stages})
+stages := []chat.SearchStage{{ID: "web", Label: "Searching the web", Done: true}, {ID: "read", Label: "Reading sources"}}
+view := func() {
+	chat.SearchProgress(chat.SearchProgressOptions{
+		Query:  func() string { return "Versailles" },
+		Read:   func() int { return 3 },
+		Total:  func() int { return 8 },
+		Stages: func() []chat.SearchStage { return stages },
+	})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

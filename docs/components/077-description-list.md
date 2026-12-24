@@ -7,15 +7,13 @@
 ## 最小示例
 
 ```go
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	data.DescriptionList(c, []data.DescriptionItem{
-		{Label: "Archivist", Value: "Sister Agnès", Copyable: true},
-		{Label: "Shelf", Value: "North vault, row 7"},
-		{Label: "Seal", Value: "Wine-red wax", Span: -1},
+view := func() {
+	data.DescriptionList([]data.DescriptionItem{
+		{ID: "archivist", Label: "Archivist", Value: "Sister Agnès", Copyable: true},
+		{ID: "shelf", Label: "Shelf", Value: "North vault, row 7"},
+		{ID: "seal", Label: "Seal", Value: "Wine-red wax", Span: -1},
 	}, data.DescriptionListOptions{})
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

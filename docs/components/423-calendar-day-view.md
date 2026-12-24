@@ -8,15 +8,11 @@
 
 ```go
 loc := time.Local
-events := exampleEvents(loc)
-day := core.Date{Year: 2026, Month: time.October, Day: 14}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if id, ok := datetime.CalendarDayView(c, &day, events, datetime.CalendarDayViewOptions{Location: loc}).Opened(); ok {
-		fmt.Println("open", id)
-	}
+events := ui.NewSignalFunc(exampleEvents(loc), nil)
+day := ui.NewSignal(core.Date{Year: 2026, Month: time.October, Day: 14})
+view := func() {
+	datetime.CalendarDayView(day, events, datetime.CalendarDayViewOptions{Location: loc, OnOpen: func(id string) { fmt.Println("open", id) }})
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

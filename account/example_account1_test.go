@@ -1,11 +1,10 @@
-//go:build mujica_old
-
 package account_test
 
 import (
 	"fmt"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/account"
@@ -13,119 +12,99 @@ import (
 	"github.com/ELY-Open-Source/MujicaUI/input"
 )
 
+func render(view func()) { ui.Render(func() { core.Use(nil, view) }, 400, 300, 1) }
+
 func ExampleSettingsLayout() {
-	page := ""
-	sound := true
+	page, sound := ui.NewSignal(""), ui.NewSignal(true)
 	pages := []account.SettingsPage{{ID: "general", Label: "General"}, {ID: "privacy", Label: "Privacy"}}
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		account.SettingsLayout(c, &page, pages, account.SettingsLayoutOptions{}, func(id string) {
-			account.SettingsSection(c, "Notifications", func() {
-				account.SettingsRow(c, "Sound", account.SettingsRowOptions{ID: "sound"}, func() ui.Element {
-					return input.Switch(c, &sound, "", input.SwitchOptions{})
+	render(func() {
+		account.SettingsLayout(page, pages, account.SettingsLayoutOptions{}, func(id string) {
+			account.SettingsSection("Notifications", func() {
+				account.SettingsRow("Sound", account.SettingsRowOptions{ID: "sound"}, func() ui.Element {
+					return input.Switch(sound, "", input.SwitchOptions{})
 				})
 			})
 		})
-	}
-	ui.Render(view, 400, 300, 1)
+	})
 }
 
 func ExampleSettingsSearch() {
-	query, page := "", "general"
+	query, page := ui.NewSignal(""), ui.NewSignal("general")
 	entries := []account.SettingEntry{{ID: "sound", Page: "general", Label: "Sound", Keywords: []string{"audio"}}}
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if e, ok := account.SettingsSearch(c, &query, entries, account.SettingsSearchOptions{}).Chosen(); ok {
-			page = e.Page
-		}
-		fmt.Println("page", page)
-	}
-	ui.Render(view, 400, 300, 1)
+	render(func() {
+		account.SettingsSearch(query, entries, account.SettingsSearchOptions{OnChoose: func(e account.SettingEntry) {
+			page.Set(e.Page)
+		}})
+		fmt.Println("page", page.Peek())
+	})
 }
 
 func ExampleThemeSelector() {
-	mode := core.System
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{Mode: mode})
-		account.ThemeSelector(c, &mode, account.ThemeSelectorOptions{})
-	}
-	ui.Render(view, 400, 300, 1)
+	mode := ui.NewSignal(core.System)
+	ui.Render(func() {
+		core.Use(func() core.Settings { return core.Settings{Mode: mode.Get()} }, func() {
+			account.ThemeSelector(mode)
+		})
+	}, 400, 300, 1)
 }
 
 func ExampleAccentColorPicker() {
-	accent := ui.Hex("#7D2034")
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		account.AccentColorPicker(c, &accent, account.AccentColorPickerOptions{})
-	}
-	ui.Render(view, 400, 300, 1)
+	accent := ui.NewSignal(s.Hex("#7D2034"))
+	render(func() { account.AccentColorPicker(accent, account.AccentColorPickerOptions{}) })
 }
 
 func ExampleShortcutRecorder() {
-	palette := account.Shortcut{Mods: ui.Cmd | ui.Shift, Key: ui.KeyP}
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		account.ShortcutRecorder(c, &palette, account.ShortcutRecorderOptions{
+	palette := ui.NewSignal(account.Shortcut{Mods: ui.Cmd | ui.Shift, Key: ui.KeyP})
+	taken := []account.ShortcutBinding{{ID: "save", Action: "Save", Shortcut: account.Shortcut{Mods: ui.Cmd, Key: ui.KeyS}}}
+	render(func() {
+		account.ShortcutRecorder(palette, account.ShortcutRecorderOptions{
 			Label: "Command palette",
-			Taken: []account.ShortcutBinding{{Action: "Save", Shortcut: account.Shortcut{Mods: ui.Cmd, Key: ui.KeyS}}},
+			Taken: func() []account.ShortcutBinding { return taken },
 		})
-	}
-	ui.Render(view, 400, 300, 1)
+	})
 }
 
 func ExampleKeyboardShortcutsList() {
-	query := ""
-	groups := []account.ShortcutGroup{{Title: "General", Bindings: []account.ShortcutBinding{
-		{Action: "Command palette", Shortcut: account.Shortcut{Mods: ui.Cmd | ui.Shift, Key: ui.KeyP}},
+	query := ui.NewSignal("")
+	groups := []account.ShortcutGroup{{ID: "general", Title: "General", Bindings: []account.ShortcutBinding{
+		{ID: "palette", Action: "Command palette", Shortcut: account.Shortcut{Mods: ui.Cmd | ui.Shift, Key: ui.KeyP}},
 	}}}
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		account.KeyboardShortcutsList(c, &query, groups, account.KeyboardShortcutsListOptions{})
-	}
-	ui.Render(view, 400, 300, 1)
+	render(func() { account.KeyboardShortcutsList(query, groups, account.KeyboardShortcutsListOptions{}) })
 }
 
 func ExampleTwoFactorInput() {
-	code := ""
-	resendAt := time.Now().Add(30 * time.Second)
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		r := account.TwoFactorInput(c, &code, account.TwoFactorInputOptions{ResendAt: resendAt})
-		if r.Completed() {
-			fmt.Println("verify the code")
+	code := ui.NewSignal("")
+	var resendAt time.Time
+	render(func() {
+		if resendAt.IsZero() {
+			resendAt = ui.Current().Now().Add(30 * time.Second)
 		}
-	}
-	ui.Render(view, 400, 300, 1)
+		account.TwoFactorInput(code, account.TwoFactorInputOptions{
+			ResendAt:   func() time.Time { return resendAt },
+			OnComplete: func() { fmt.Println("verify the code") },
+		})
+	})
 }
 
 func ExampleUserMenu() {
-	status := account.UserStatusOnline
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if account.UserMenu(c, &status, account.UserMenuOptions{Name: "Sakiko Togawa"}).SignOut() {
-			fmt.Println("sign out")
-		}
-	}
-	ui.Render(view, 400, 300, 1)
+	status := ui.NewSignal(account.UserStatusOnline)
+	render(func() {
+		account.UserMenu(status, account.UserMenuOptions{Name: "Sakiko Togawa", OnSignOut: func() { fmt.Println("sign out") }})
+	})
 }
 
 func ExampleSessionList() {
 	sessions := []account.Session{{ID: "s1", Device: "MacBook Pro", Current: true}, {ID: "s2", Device: "iPhone", Location: "Osaka"}}
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if id, ok := account.SessionList(c, sessions, account.SessionListOptions{}).Revoked(); ok {
-			fmt.Println("sign out", id)
-		}
-	}
-	ui.Render(view, 400, 300, 1)
+	render(func() {
+		account.SessionList(sessions, func(id string) { fmt.Println("sign out", id) }, func() { fmt.Println("sign out others") })
+	})
 }
 
 func ExampleCoachmark() {
-	open, step := true, 0
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		compose := input.Button(c, "Compose", input.ButtonOptions{})
-		account.Coachmark(c, &open, &step, []account.CoachmarkStep{{Anchor: compose, Title: "Write here", Body: "Start a new letter."}})
-	}
-	ui.Render(view, 400, 300, 1)
+	open, step := ui.NewSignal(true), ui.NewSignal(0)
+	render(func() {
+		compose := input.Button("Compose", func() {}, input.ButtonOptions{})
+		account.Coachmark(open, step, []account.CoachmarkStep{{Anchor: compose, Title: "Write here", Body: "Start a new letter."}},
+			account.CoachmarkOptions{})
+	})
 }

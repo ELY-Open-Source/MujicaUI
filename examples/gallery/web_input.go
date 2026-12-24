@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package main
 
 import (
@@ -56,39 +54,43 @@ func (m *mirror) serveInput(w http.ResponseWriter, r *http.Request) {
 // apply sends one event to the tester; the caller holds mu.
 func (m *mirror) apply(in webEvent) error {
 	mods := modifiers(in.Mods)
+	at := ui.Point{X: in.X, Y: in.Y}
 	switch in.Type {
 	case "down":
 		switch {
 		case in.Button == 2:
-			m.tt.RightClickAt(in.X, in.Y)
+			m.tt.RightClickAt(at)
 		case mods != 0:
 			m.down = &in
 		default:
-			m.tt.Press(in.X, in.Y)
+			m.tt.Press(at, 0)
 		}
 	case "up":
 		if d := m.down; d != nil {
 			m.down = nil
 			if dx, dy := in.X-d.X, in.Y-d.Y; dx*dx+dy*dy <= 16 {
 				// The click lands where it is released, as a real press and release would.
-				m.tt.ClickAtWith(modifiers(d.Mods), in.X, in.Y)
+				m.tt.Press(at, modifiers(d.Mods))
+				m.tt.Release(at)
 			} else {
 				slog.Info("gallery: modified drag ignored; tester clicks only", "mods", modifiers(d.Mods))
 			}
 		} else if in.Button == 0 {
-			m.tt.Release(in.X, in.Y)
+			m.tt.Release(at)
 		}
 	case "move":
-		m.tt.Move(in.X, in.Y)
+		m.tt.MoveTo(at)
 	case "wheel":
-		m.tt.Scroll(in.X, in.Y, in.DX, in.DY)
+		m.tt.Scroll(at, in.DX, in.DY)
 	case "key":
 		k, ok := keyCodes[in.Code]
 		if !ok {
 			return fmt.Errorf("unmapped key code %q", in.Code)
 		}
 		if in.Text != "" && mods&^(ui.Shift|ui.Alt) == 0 {
-			m.tt.TypeKey(mods, k, in.Text)
+			m.tt.KeyPress(mods, k)
+			m.tt.Type(in.Text)
+			m.tt.KeyRelease(mods, k)
 		} else {
 			m.tt.Key(mods, k)
 		}
@@ -107,7 +109,7 @@ func (m *mirror) apply(in webEvent) error {
 		if in.W < 320 || in.H < 240 || in.Scale <= 0 {
 			return fmt.Errorf("bad size %dx%d@%v", in.W, in.H, in.Scale)
 		}
-		m.tt.SetSize(in.W, in.H)
+		m.tt.Resize(float32(in.W), float32(in.H))
 		m.tt.SetScale(in.Scale)
 		m.tt.SetDark(in.Dark)
 		m.tt.SetPreferences(ui.Preferences{ReduceMotion: in.Motion, HighContrast: in.More, TextScale: 1})

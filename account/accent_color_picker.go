@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package account
 
 import (
@@ -7,35 +5,37 @@ import (
 	"log/slog"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/icons"
 	"github.com/ELY-Open-Source/MujicaUI/input"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
 // AccentColorPickerOptions configure an AccentColorPicker.
 type AccentColorPickerOptions struct {
-	// Candidates defaults to the built-in court palette.
-	Candidates []ui.Color
-	Disabled   bool
+	// Candidates defaults to the built-in court palette; read once.
+	Candidates []s.Color
 }
 
 // accentPickerColors offers readable accents and marked low-contrast examples.
-var accentPickerColors = []ui.Color{
-	ui.Hex("#7D2034"), ui.Hex("#355E80"), ui.Hex("#326247"), ui.Hex("#4B3A5A"),
-	ui.Hex("#805714"), ui.Hex("#211C1D"), ui.Hex("#AD9164"), ui.Hex("#D9A5B3"),
+var accentPickerColors = []s.Color{
+	s.Hex("#7D2034"), s.Hex("#355E80"), s.Hex("#326247"), s.Hex("#4B3A5A"),
+	s.Hex("#805714"), s.Hex("#211C1D"), s.Hex("#AD9164"), s.Hex("#D9A5B3"),
 }
 
 // accentPickerReadable reports whether accent carries OnAccent text at 4.5:1.
-func accentPickerReadable(k theme.Tokens, accent ui.Color) bool {
+func accentPickerReadable(k theme.Tokens, accent s.Color) bool {
 	return theme.Contrast(k.OnAccent, accent) >= 4.5
 }
 
 // AccentColorPicker selects an accent and marks insufficient contrast.
-func AccentColorPicker(c *ui.Context, color *ui.Color, opts AccentColorPickerOptions) core.ChoiceResult {
+func AccentColorPicker(color *ui.Signal[s.Color], opts AccentColorPickerOptions) ui.Element {
+	if color == nil {
+		panic(fmt.Sprintf("mujica: %s requires non-nil %s", "AccentColorPicker", "color signal"))
+	}
 	cands := opts.Candidates
 	if cands == nil {
 		cands = accentPickerColors
@@ -43,68 +43,75 @@ func AccentColorPicker(c *ui.Context, color *ui.Color, opts AccentColorPickerOpt
 	if len(cands) == 0 {
 		panic("mujica: AccentColorPicker needs candidates")
 	}
-	k := core.Tokens(c)
-	d := core.Density(c)
-	var r core.ChoiceResult
-	r.Element = ui.Column(c).Gap(d.Unit() * 2)
-	r.Element.Children(func() {
-		low := false
-		ui.Row(c).Gap(d.Unit() * 2).Wrap().Role(ui.RoleRadioGroup).Label(core.Msg(c, "accent_color_picker.label")).
-			FocusGroup(ui.Horizontal).Disabled(opts.Disabled).Children(func() {
-			selected := color
-			if r.Element.IsDisabled() || opts.Disabled {
-				copy := *color
-				selected = &copy
-			}
+	k, d := core.Tokens(), core.Density()
+	root := ui.Column().Style(s.Gap(d.Unit() * 2))
+	return root.Children(func() {
+		ui.Row().Style(s.Gap(d.Unit()*2), s.Wrap(true)).Role(ui.RoleRadioGroup).Label(core.Msg("accent_color_picker.label")).
+			FocusGroup(ui.Horizontal).Children(func() {
 			for _, col := range cands {
-				ok := accentPickerReadable(k, col)
-				low = low || !ok
-				hex := strings.ToUpper(input.ColorPickerHex(col))
-				sw := ui.RadioBase(c, selected, col).Size(36, 36).Center().Radius(theme.CardRadius).Label(hex)
-				if !ok {
-					sw.Description(core.Msg(c, "accent_color_picker.low"))
-				}
-				if sw.Changed() && !sw.IsDisabled() {
-					r = core.NewChoiceResult(r.Element, true)
-					slog.Debug("mujica: accent_color_picker chose", "color", hex)
-				}
-				internal.Ring(sw, k.Focus, theme.CardRadius)
-				on := *color == col
-				sw.Draw(func(p *ui.Painter, rect ui.Rect) {
-					p.Fill(rect, col, theme.CardRadius)
-					p.Stroke(rect, k.Border, theme.CardRadius, 1)
-					if on {
-						p.Stroke(ui.Rect{X: rect.X - 3, Y: rect.Y - 3, W: rect.W + 6, H: rect.H + 6}, k.Text, theme.CardRadius+3, 1.5)
-					}
-				})
-				sw.Children(func() {
-					switch {
-					case on:
-						ui.Icon(c, icons.Must("check")).Size(16, 16).TextColor(accentPickerMark(col))
-					case !ok:
-						ui.Icon(c, icons.Must("triangle-alert")).Size(14, 14).TextColor(accentPickerMark(col))
-					}
-				})
+				accentPickerSwatch(root, color, col)
 			}
 		})
-		if low {
-			ui.Row(c).Gap(d.Unit()).AlignItems(ui.Center).TextColor(k.TextMuted).Children(func() {
-				ui.Icon(c, icons.Must("triangle-alert")).Size(12, 12)
-				ui.Text(c, core.Msg(c, "accent_color_picker.low_note")).FontSize(core.FontSize(c, theme.CaptionSize))
+		ui.Show(func() bool {
+			for _, col := range cands {
+				if !accentPickerReadable(core.Resolved(), col) {
+					return true
+				}
+			}
+			return false
+		}, func() {
+			ui.Row().Style(s.Gap(d.Unit()), s.Align(s.Center), s.TextColor(k.TextMuted)).Children(func() {
+				ui.Icon(icons.Must("triangle-alert")).Style(s.Size(12, 12))
+				ui.Text(core.Msg("accent_color_picker.low_note")).Style(s.FontSize(core.FontSize(theme.CaptionSize)))
 			})
-		}
-		if !accentPickerReadable(k, *color) {
-			ui.Text(c, fmt.Sprintf(core.Msg(c, "accent_color_picker.chosen_low"), strings.ToUpper(input.ColorPickerHex(*color)))).
-				TextColor(k.Warning).FontSize(core.FontSize(c, theme.CaptionSize)).Role(ui.RoleStatus)
+		})
+		ui.Show(func() bool { return !accentPickerReadable(core.Resolved(), color.Get()) }, func() {
+			note := core.Msg("accent_color_picker.chosen_low")
+			ui.Text(func() string { return fmt.Sprintf(note, strings.ToUpper(input.ColorPickerHex(color.Get()))) }).
+				Style(s.TextColor(k.Warning), s.FontSize(core.FontSize(theme.CaptionSize))).Role(ui.RoleStatus)
+		})
+	})
+}
+
+func accentPickerSwatch(root ui.Element, color *ui.Signal[s.Color], col s.Color) {
+	k := core.Tokens()
+	low := func() bool { return !accentPickerReadable(core.Resolved(), col) }
+	on := func() bool { return color.Get() == col }
+	hex := strings.ToUpper(input.ColorPickerHex(col))
+	note := core.Msg("accent_color_picker.low")
+	sw := ui.RadioBase(color, col).Style(s.Size(36, 36), s.Align(s.Center), s.Justify(s.Center), s.Radius(theme.CardRadius)).Label(hex).
+		Description(func() string {
+			if low() {
+				return note
+			}
+			return ""
+		})
+	sw.OnChange(func() {
+		root.SetChanged()
+		slog.Debug("mujica: accent_color_picker chose", "color", hex)
+	})
+	sw.Draw(func(p *ui.Painter, rect ui.Rect) {
+		p.Fill(rect, col, theme.CardRadius)
+		p.Border(rect, k.Border, 1, theme.CardRadius)
+		if color.Peek() == col {
+			p.Border(ui.Rect{X: rect.X - 3, Y: rect.Y - 3, W: rect.W + 6, H: rect.H + 6}, k.Text, 1.5, theme.CardRadius+3)
 		}
 	})
-	return r
+	ui.Effect(func() { color.Get(); sw.Repaint() })
+	sw.Children(func() {
+		mark := accentPickerMark(col)
+		ui.Show(on, func() {
+			ui.Icon(icons.Must("check")).Style(s.Size(16, 16), s.TextColor(mark))
+		}, func() {
+			ui.Show(low, func() { ui.Icon(icons.Must("triangle-alert")).Style(s.Size(14, 14), s.TextColor(mark)) })
+		})
+	})
 }
 
 // accentPickerMark is black or white, whichever reads on col.
-func accentPickerMark(col ui.Color) ui.Color {
-	if theme.Contrast(col, ui.RGB(255, 255, 255)) >= theme.Contrast(col, ui.RGB(0, 0, 0)) {
-		return ui.RGB(255, 255, 255)
+func accentPickerMark(col s.Color) s.Color {
+	if theme.Contrast(col, s.RGB(255, 255, 255)) >= theme.Contrast(col, s.RGB(0, 0, 0)) {
+		return s.RGB(255, 255, 255)
 	}
-	return ui.RGB(0, 0, 0)
+	return s.RGB(0, 0, 0)
 }

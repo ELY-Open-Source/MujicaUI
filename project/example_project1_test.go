@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package project_test
 
 import (
@@ -15,108 +13,114 @@ import (
 
 func ExampleKanbanBoard() {
 	statuses := []project.WorkflowStatus{{ID: "todo", Name: "To do", Group: project.StatusUnstarted}, {ID: "done", Name: "Done", Group: project.StatusCompleted}}
-	tasks := []project.Task{{ID: "ENG-1", Title: "Plan the release", Status: "todo"}}
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		r := project.KanbanBoard(c, &tasks, project.KanbanBoardOptions{Columns: []project.KanbanColumn{{Status: "todo"}, {Status: "done", WIP: 2}}, Statuses: statuses})
-		if move, ok := r.Moved(); ok {
-			log.Println("move", move.ID, move.To, move.Index)
-		}
-		if id, ok := r.Opened(); ok {
-			log.Println("open", id)
-		}
+	tasks := ui.NewSignalFunc([]project.Task{{ID: "ENG-1", Title: "Plan the release", Status: "todo"}}, nil)
+	view := func() {
+		core.Use(nil, func() {
+			project.KanbanBoard(tasks, project.KanbanBoardOptions{
+				Columns: func() []project.KanbanColumn {
+					return []project.KanbanColumn{{Status: "todo"}, {Status: "done", WIP: 2}}
+				}, Statuses: statuses,
+				OnMove: func(move project.KanbanMove) { log.Println("move", move.ID, move.To, move.Index) },
+				OnOpen: func(id string) { log.Println("open", id) },
+			})
+		})
 	}
 	ui.Render(view, 1000, 700, 1)
 }
 
 func ExampleSprintBoard() {
 	statuses := []project.WorkflowStatus{{ID: "todo", Name: "To do", Group: project.StatusUnstarted}, {ID: "done", Name: "Done", Group: project.StatusCompleted}}
-	tasks := []project.Task{{ID: "ENG-1", Title: "Plan the release", Status: "todo"}}
+	tasks := ui.NewSignalFunc([]project.Task{{ID: "ENG-1", Title: "Plan the release", Status: "todo"}}, nil)
 	sprint := project.Sprint{Name: "Release sprint", Goal: "Ship", Start: core.Date{Year: 2026, Month: 10, Day: 1}, End: core.Date{Year: 2026, Month: 10, Day: 14}}
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		r := project.SprintBoard(c, sprint, &tasks, project.SprintBoardOptions{Board: project.KanbanBoardOptions{Columns: []project.KanbanColumn{{Status: "todo"}, {Status: "done", WIP: 2}}, Statuses: statuses}})
-		if move, ok := r.Moved(); ok {
-			log.Println("move", move.ID, move.To)
-		}
-		if id, ok := r.Opened(); ok {
-			log.Println("open", id)
-		}
+	view := func() {
+		core.Use(nil, func() {
+			project.SprintBoard(sprint, tasks, project.SprintBoardOptions{Board: project.KanbanBoardOptions{
+				Columns: func() []project.KanbanColumn {
+					return []project.KanbanColumn{{Status: "todo"}, {Status: "done", WIP: 2}}
+				}, Statuses: statuses,
+				OnMove: func(move project.KanbanMove) { log.Println("move", move.ID, move.To) },
+				OnOpen: func(id string) { log.Println("open", id) },
+			}})
+		})
 	}
 	ui.Render(view, 1000, 700, 1)
 }
 
 func ExampleBurndownChart() {
 	remaining := []float64{40, 32, 25, 18}
-	opts := project.BurndownChartOptions{Frame: chart.ChartFrame{Label: "Release burndown"}, Start: core.Date{Year: 2026, Month: 10, Day: 1}, End: core.Date{Year: 2026, Month: 10, Day: 14}, Total: 40}
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		r := project.BurndownChart(c, remaining, opts)
-		if r.Changed() {
-			log.Println("point", r.Point)
-		}
-		if name, ok := r.Toggled(); ok {
-			log.Println("series", name)
-		}
-		if r.Retried() {
-			log.Println("retry")
-		}
+	opts := project.BurndownChartOptions{Frame: chart.ChartFrame{
+		Label:    "Release burndown",
+		OnPoint:  func(i int) { log.Println("point", i) },
+		OnToggle: func(name string) { log.Println("series", name) },
+		OnRetry:  func() { log.Println("retry") },
+	}, Start: core.Date{Year: 2026, Month: 10, Day: 1}, End: core.Date{Year: 2026, Month: 10, Day: 14}, Total: 40}
+	view := func() {
+		core.Use(nil, func() {
+			project.BurndownChart(remaining, opts)
+		})
 	}
 	ui.Render(view, 1000, 700, 1)
 }
 
 func ExamplePriorityIndicator() {
-	priority := project.PriorityHigh
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		project.PriorityIndicator(c, priority, project.PriorityIndicatorOptions{})
+	priority := ui.NewSignal(project.PriorityHigh)
+	view := func() {
+		core.Use(nil, func() {
+			project.PriorityIndicator(priority.Get, project.PriorityIndicatorOptions{})
+		})
 	}
 	ui.Render(view, 1000, 700, 1)
 }
 
 func ExampleStatusSelect() {
 	statuses := []project.WorkflowStatus{{ID: "todo", Name: "To do", Group: project.StatusUnstarted}, {ID: "done", Name: "Done", Group: project.StatusCompleted}}
-	value := "todo"
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if project.StatusSelect(c, &value, statuses, project.StatusSelectOptions{}).Changed() {
-			log.Println("status", value)
-		}
+	value := ui.NewSignal("todo")
+	view := func() {
+		core.Use(nil, func() {
+			project.StatusSelect(value, statuses, project.StatusSelectOptions{}).OnChange(func() {
+				log.Println("status", value.Peek())
+			})
+		})
 	}
 	ui.Render(view, 1000, 700, 1)
 }
 
 func ExampleLabelManager() {
-	labels := []project.TaskLabel{{ID: "ui", Name: "UI", Color: datetime.EventInfo}}
-	selected := []string{}
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if project.LabelManager(c, &labels, &selected, project.LabelManagerOptions{}).Changed() {
-			log.Println("labels changed", len(labels), selected)
-		}
+	labels := ui.NewSignalFunc([]project.TaskLabel{{ID: "ui", Name: "UI", Color: datetime.EventInfo}}, nil)
+	selected := ui.NewSignalFunc([]string{}, nil)
+	view := func() {
+		core.Use(nil, func() {
+			project.LabelManager(labels, selected, project.LabelManagerOptions{}).OnChange(func() {
+				log.Println("labels changed", len(labels.Peek()), selected.Peek())
+			})
+		})
 	}
 	ui.Render(view, 1000, 700, 1)
 }
 
 func ExampleIssueCard() {
 	statuses := []project.WorkflowStatus{{ID: "todo", Name: "To do", Group: project.StatusUnstarted}, {ID: "done", Name: "Done", Group: project.StatusCompleted}}
-	task := project.Task{ID: "ENG-1", Title: "Plan the release", Status: "todo", Priority: project.PriorityHigh}
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if project.IssueCard(c, task, project.IssueCardOptions{Statuses: statuses}).Clicked() {
-			log.Println("open", task.ID)
-		}
+	task := ui.NewSignalFunc(project.Task{ID: "ENG-1", Title: "Plan the release", Status: "todo", Priority: project.PriorityHigh}, nil)
+	view := func() {
+		core.Use(nil, func() {
+			project.IssueCard(task.Get, project.IssueCardOptions{
+				Statuses: statuses,
+				OnOpen:   func() { log.Println("open", task.Peek().ID) },
+			})
+		})
 	}
 	ui.Render(view, 1000, 700, 1)
 }
 
 func ExampleTimeTracker() {
-	var state project.TimeTrackerState
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if project.TimeTracker(c, &state, project.TimeTrackerOptions{}).Changed() {
-			log.Println("tracked", state.Total(c.Now()))
-		}
+	state := ui.NewSignalFunc(project.TimeTrackerState{}, nil)
+	view := func() {
+		core.Use(nil, func() {
+			c := ui.Current()
+			project.TimeTracker(state, project.TimeTrackerOptions{}).OnChange(func() {
+				log.Println("tracked", state.Peek().Total(c.Now()))
+			})
+		})
 	}
 	ui.Render(view, 1000, 700, 1)
 }

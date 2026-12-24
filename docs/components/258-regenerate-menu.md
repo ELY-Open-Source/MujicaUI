@@ -7,13 +7,11 @@
 ## 最小示例
 
 ```go
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if v := chat.RegenerateMenu(c, chat.RegenerateMenuOptions{Models: []string{"Opus", "Sonnet"}, Current: "Opus"}); v.Chosen {
-		log.Println("retry", v.Choice.Kind, v.Choice.Model, v.Choice.Variant)
-	}
+view := func() {
+	chat.RegenerateMenu(func(c chat.RegenerateChoice) { log.Println("retry", c.Kind, c.Model, c.Variant) },
+		chat.RegenerateMenuOptions{Models: []string{"Opus", "Sonnet"}, Current: "Opus"})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

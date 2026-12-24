@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package chart
 
 import (
@@ -7,15 +5,17 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+
+	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 // AreaChartOptions configure an AreaChart.
 type AreaChartOptions struct {
 	Frame ChartFrame
 	// X places point i at ascending X[i]; nil means i.
-	X []float64
-	// Times makes a time axis; set X or Times.
-	Times []time.Time
+	X func() []float64
+	// Times follows and makes a time axis; set X or Times.
+	Times func() []time.Time
 	// Stacked piles visible series on each other.
 	Stacked bool
 	// Baseline is where areas start; zero by default.
@@ -24,22 +24,26 @@ type AreaChartOptions struct {
 }
 
 // AreaChart fills series to the baseline, or stacked.
-func AreaChart(c *ui.Context, series []ChartSeries, opts AreaChartOptions) ChartResult {
-	n := chartCheckSeries(series)
-	ch := NewChart(c, opts.Frame)
-	ax := ChartMemo(ch, "x", [3]string{ChartID(opts.X), ChartID(opts.Times), ChartID(series)}, func() ChartX { return NewChartX(n, opts.X, opts.Times) })
-	deps := struct {
-		id      string
-		stacked bool
-		base    float64
-	}{chartSeriesID(ch, series), opts.Stacked, opts.Baseline}
-	bands := ChartMemo(ch, "bands", deps, func() [2][][]float64 { return areaBands(series, ch.Hidden, opts.Stacked, opts.Baseline) })
-	lo, hi, ok := ChartYRange(ch, series, false, bands[0])
-	if !ok {
-		n = 0
-	}
-	lo, hi = min(lo, opts.Baseline), max(hi, opts.Baseline)
-	return chartLines(ch, chartLineData{series: series, tops: bands[0], bases: bands[1], ax: ax, lo: lo, hi: hi, n: n, format: opts.Format})
+func AreaChart[V ui.ListValue[ChartSeries]](series V, opts AreaChartOptions) ui.Element {
+	ch := NewChart(opts.Frame)
+	list := core.List[ChartSeries](series)
+	return chartLines(ch, func() chartLineData {
+		all := list()
+		n := chartCheckSeries(all)
+		ax := chartAxisX(ch, n, all, opts.X, opts.Times)
+		deps := struct {
+			id      string
+			stacked bool
+			base    float64
+		}{chartSeriesID(ch, all), opts.Stacked, opts.Baseline}
+		bands := ChartMemo(ch, "bands", deps, func() [2][][]float64 { return areaBands(all, ch.Hidden, opts.Stacked, opts.Baseline) })
+		lo, hi, ok := ChartYRange(ch, all, false, bands[0])
+		if !ok {
+			n = 0
+		}
+		lo, hi = min(lo, opts.Baseline), max(hi, opts.Baseline)
+		return chartLineData{series: all, tops: bands[0], bases: bands[1], ax: ax, lo: lo, hi: hi, n: n, format: opts.Format}
+	})
 }
 
 // areaBands returns each series' top and bottom edges.

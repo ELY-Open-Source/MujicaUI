@@ -7,12 +7,11 @@
 ## 最小示例
 
 ```go
-rate := 1.0
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	media.PlaybackSpeedControl(c, &rate, media.PlaybackSpeedControlOptions{})
+rate := ui.NewSignal(1.0)
+view := func() {
+	media.PlaybackSpeedControl(rate, media.PlaybackSpeedControlOptions{})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

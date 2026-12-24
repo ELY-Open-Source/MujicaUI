@@ -1,17 +1,15 @@
-//go:build mujica_old
-
 package files
 
 import (
 	"fmt"
 	"path"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 // fileFS maps folders to entry names, with trailing directory slashes.
@@ -46,29 +44,34 @@ func fileFSOptions() FileExplorerOptions {
 }
 
 type explorerProbe struct {
-	s      FileExplorerState
-	opts   FileExplorerOptions
-	nav    int
-	opened []string
+	current  *ui.Signal[string]
+	s        *ui.Set[string]
+	disabled *ui.Signal[bool]
+	opts     FileExplorerOptions
+	nav      int
+	at       string
+	opened   []string
 }
 
-func (p *explorerProbe) view(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := FileExplorer(c, &p.s, p.opts)
-	r.Element.Height(380)
-	if r.Navigated {
-		p.nav++
-	}
-	if r.Opened != nil {
-		p.opened = append(p.opened, r.Opened.Path)
-	}
+func newExplorerProbe(opts FileExplorerOptions) *explorerProbe {
+	return &explorerProbe{current: ui.NewSignal(""), s: ui.NewSet[string](), disabled: ui.NewSignal(false), opts: opts, at: "/court"}
+}
+
+func (p *explorerProbe) view() {
+	opts := p.opts
+	opts.OnOpen = func(e FileEntry) { p.opened = append(p.opened, e.Path) }
+	FileExplorer(p.current, p.s, opts).Style(s.Height(380)).Disabled(p.disabled.Get).OnChange(func() {
+		if now := p.current.Peek(); now != p.at {
+			p.nav, p.at = p.nav+1, now
+		}
+	})
 }
 
 func TestFileExplorerOpenFolderAndHistory(t *testing.T) {
-	p := &explorerProbe{opts: fileFSOptions()}
-	tt := ui.NewTester(p.view, 720, 400)
-	if p.s.Current != "/court" || !tt.HasText("seal.go") {
-		t.Fatalf("start %q", p.s.Current)
+	p := newExplorerProbe(fileFSOptions())
+	tt := show(t, 720, 400, p.view)
+	if p.current.Peek() != "/court" || !tt.HasText("seal.go") {
+		t.Fatalf("start %q", p.current.Peek())
 	}
 	rows := 0
 	for _, s := range tt.Texts() {
@@ -81,53 +84,52 @@ func TestFileExplorerOpenFolderAndHistory(t *testing.T) {
 	}
 	// The list's decrees row is the one above seal.go.
 	seal, _ := tt.Find("seal.go")
-	tt.ClickAt(seal.X, seal.Y+seal.H/2-36)
-	tt.ClickAt(seal.X, seal.Y+seal.H/2-36)
-	if p.s.Current != "/court/decrees" || !tt.HasText("42.pdf") || p.nav != 1 {
-		t.Fatalf("open folder: current %q nav %d", p.s.Current, p.nav)
+	doubleClick(tt, ui.Point{X: seal.X, Y: seal.Y + seal.H/2 - 36})
+	if p.current.Peek() != "/court/decrees" || !tt.HasText("42.pdf") || p.nav != 1 {
+		t.Fatalf("open folder: current %q nav %d", p.current.Peek(), p.nav)
 	}
 	if err := tt.Click("Back"); err != nil {
 		t.Fatal(err)
 	}
-	if p.s.Current != "/court" {
-		t.Fatalf("back to %q", p.s.Current)
+	if p.current.Peek() != "/court" {
+		t.Fatalf("back to %q", p.current.Peek())
 	}
 	_ = tt.Click("Forward")
-	if p.s.Current != "/court/decrees" {
-		t.Fatalf("forward to %q", p.s.Current)
+	if p.current.Peek() != "/court/decrees" {
+		t.Fatalf("forward to %q", p.current.Peek())
 	}
 	_ = tt.Click("Enclosing folder")
-	if p.s.Current != "/court" {
-		t.Fatalf("up to %q", p.s.Current)
+	if p.current.Peek() != "/court" {
+		t.Fatalf("up to %q", p.current.Peek())
 	}
 }
 
 func TestFileExplorerTreeAndOpenFile(t *testing.T) {
-	p := &explorerProbe{opts: fileFSOptions()}
-	tt := ui.NewTester(p.view, 720, 400)
-	p.s.Navigate("/court/decrees/old")
+	p := newExplorerProbe(fileFSOptions())
+	tt := show(t, 720, 400, p.view)
+	p.current.Set("/court/decrees/old")
 	tt.Frame()
 	if !tt.HasText("old") || !tt.HasText("7.pdf") {
 		t.Fatalf("tree did not open the ancestors: %q", tt.Texts())
 	}
-	if sel, _ := p.s.tree.Selected(); sel != "/court/decrees/old" {
-		t.Fatalf("tree chose %q", sel)
+	// The tree's choice is the current folder itself.
+	if got := p.current.Peek(); got != "/court/decrees/old" {
+		t.Fatalf("tree chose %q", got)
 	}
 	r, _ := tt.Find("7.pdf")
-	tt.ClickAt(r.X, r.Y+r.H/2)
-	tt.ClickAt(r.X, r.Y+r.H/2)
+	doubleClick(tt, ui.Point{X: r.X, Y: r.Y + r.H/2})
 	if len(p.opened) != 1 || p.opened[0] != "/court/decrees/old/7.pdf" {
 		t.Fatalf("opened %v", p.opened)
 	}
-	if got := p.s.Selected(); len(got) != 1 {
+	if got := p.s.Keys(); len(got) != 1 {
 		t.Fatalf("selection %v", got)
 	}
 }
 
 func TestFileExplorerShortcutsAndDisabled(t *testing.T) {
-	p := &explorerProbe{opts: fileFSOptions()}
-	tt := ui.NewTester(p.view, 720, 400)
-	p.s.Navigate("/court/chronicles")
+	p := newExplorerProbe(fileFSOptions())
+	tt := show(t, 720, 400, p.view)
+	p.current.Set("/court/chronicles")
 	tt.Frame()
 	tt.Key(0, ui.KeyTab)
 	back, up := ui.Modifiers(ui.Alt), ui.Modifiers(ui.Alt)
@@ -136,65 +138,58 @@ func TestFileExplorerShortcutsAndDisabled(t *testing.T) {
 		back, up, bk = ui.Super, ui.Super, ui.KeyBracketLeft
 	}
 	tt.Key(back, bk)
-	if p.s.Current != "/court" {
-		t.Fatalf("back shortcut gave %q", p.s.Current)
+	if p.current.Peek() != "/court" {
+		t.Fatalf("back shortcut gave %q", p.current.Peek())
 	}
-	p.s.Navigate("/court/decrees/old")
+	p.current.Set("/court/decrees/old")
 	tt.Frame()
 	tt.Key(up, uk)
-	if p.s.Current != "/court/decrees" {
-		t.Fatalf("up shortcut gave %q", p.s.Current)
+	if p.current.Peek() != "/court/decrees" {
+		t.Fatalf("up shortcut gave %q", p.current.Peek())
 	}
-	p.opts.Disabled = true
+	p.disabled.Set(true)
 	tt.Frame()
 	_ = tt.Click("Back")
-	if p.s.Current != "/court/decrees" {
+	if p.current.Peek() != "/court/decrees" {
 		t.Fatal("disabled explorer moved")
 	}
 }
 
 func TestFileExplorerSnapshot(t *testing.T) {
-	snapshot(t, "file_explorer", 640, 300, func(c *ui.Context) {
-		p := ui.Local(c.Root(), "snap", func() *explorerProbe {
-			p := &explorerProbe{opts: fileFSOptions()}
-			p.s.Navigate("/court/decrees")
-			return p
-		})
-		ui.Column(c).Padding(12).Children(func() {
-			FileExplorer(c, &(*p).s, (*p).opts).Element.Height(276)
+	snapshot(t, "file_explorer", 640, 300, func() {
+		current := ui.NewSignal("/court/decrees")
+		ui.Column().Style(s.Padding(12)).Children(func() {
+			FileExplorer(current, ui.NewSet[string](), fileFSOptions()).Style(s.Height(276))
 		})
 	})
 }
 
 func TestFileExplorerDisablingBeforeDeliveredKey(t *testing.T) {
-	p := &explorerProbe{opts: fileFSOptions()}
-	tt := ui.NewTester(p.view, 720, 400)
+	p := newExplorerProbe(fileFSOptions())
+	tt := show(t, 720, 400, p.view)
 	if err := tt.Click("seal.go"); err != nil {
 		t.Fatal(err)
 	}
-	before := p.s.Selected()
-	p.opts.Disabled = true
+	before := p.s.Keys()
+	p.disabled.Set(true)
 	tt.Key(0, ui.KeyDown)
-	after := p.s.Selected()
+	after := p.s.Keys()
 	if len(after) != len(before) || after[0] != before[0] {
 		t.Fatalf("disabled selection %v, want %v", after, before)
 	}
 }
 
 func TestFileExplorerPrunesRemovedSelection(t *testing.T) {
-	entries := []FileEntry{{Path: "/court/a.txt", Name: "a.txt"}, {Path: "/court/b.txt", Name: "b.txt"}}
-	var s FileExplorerState
-	opts := FileExplorerOptions{Roots: []string{"/court"}, Folders: func(string) []string { return nil }, Entries: func(string) []FileEntry { return entries }}
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		FileExplorer(c, &s, opts).Element.Height(380)
-	}, 720, 400)
+	entries := ui.NewSignalFunc([]FileEntry{{Path: "/court/a.txt", Name: "a.txt"}, {Path: "/court/b.txt", Name: "b.txt"}}, nil)
+	opts := FileExplorerOptions{Roots: []string{"/court"}, Folders: func(string) []string { return nil }, Entries: func(string) []FileEntry { return entries.Get() }}
+	p := newExplorerProbe(opts)
+	tt := show(t, 720, 400, p.view)
 	if err := tt.Click("b.txt"); err != nil {
 		t.Fatal(err)
 	}
-	entries = entries[:1]
+	entries.Set(entries.Peek()[:1])
 	tt.Frame()
-	if got := s.Selected(); len(got) != 0 {
+	if got := p.s.Keys(); len(got) != 0 {
 		t.Fatalf("removed selection %v", got)
 	}
 }
@@ -205,12 +200,10 @@ func TestFileExplorerLargeAndRevision(t *testing.T) {
 		name := fmt.Sprintf("f-%d.txt", i)
 		entries[i] = FileEntry{Path: "/court/" + name, Name: name}
 	}
-	var s FileExplorerState
-	opts := FileExplorerOptions{Roots: []string{"/court"}, Folders: func(string) []string { return nil }, Entries: func(string) []FileEntry { return entries }}
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		FileExplorer(c, &s, opts).Element.Height(380)
-	}, 720, 400)
+	list := ui.NewSignalFunc(entries, nil)
+	opts := FileExplorerOptions{Roots: []string{"/court"}, Folders: func(string) []string { return nil }, Entries: func(string) []FileEntry { return list.Get() }}
+	p := newExplorerProbe(opts)
+	tt := show(t, 720, 400, p.view)
 	n := 0
 	for _, text := range tt.Texts() {
 		if strings.HasPrefix(text, "f-") {
@@ -223,10 +216,11 @@ func TestFileExplorerLargeAndRevision(t *testing.T) {
 	if err := tt.Click("f-0.txt"); err != nil {
 		t.Fatal(err)
 	}
-	entries[0].Path = "/court/replaced.txt"
-	opts.Revision++
+	next := slices.Clone(entries)
+	next[0].Path = "/court/replaced.txt"
+	list.Set(next)
 	tt.Frame()
-	if got := s.Selected(); len(got) != 0 {
+	if got := p.s.Keys(); len(got) != 0 {
 		t.Fatalf("replaced selection %v", got)
 	}
 }

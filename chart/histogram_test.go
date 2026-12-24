@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package chart
 
 import (
@@ -7,9 +5,8 @@ import (
 	"math"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 func TestHistogramBin(t *testing.T) {
@@ -33,8 +30,8 @@ func TestHistogramBin(t *testing.T) {
 
 func TestHistogramReadoutAndModes(t *testing.T) {
 	opts := HistogramOptions{Frame: ChartFrame{Label: "Ages"}, BinWidth: 5}
-	h := &chartHarness{build: func(c *ui.Context) ChartResult {
-		return Histogram(c, []float64{1, 2, 2, 3, 4, 5, 9, 10}, opts)
+	h := &chartHarness{build: func(on func(int)) ui.Element {
+		return Histogram([]float64{1, 2, 2, 3, 4, 5, 9, 10}, opts)
 	}}
 	tt := ui.NewTester(h.view, 520, 420)
 	tabTo(t, tt, "Ages")
@@ -46,24 +43,37 @@ func TestHistogramReadoutAndModes(t *testing.T) {
 	if got := chartReadout(tt); got != "[10, 15) · 1" {
 		t.Fatalf("last bin %q", got)
 	}
-	opts.Cumulative = true
-	tt.Frame()
+	opts.Cumulative = true // a constant flag: the caller remakes the chart
+	tt = ui.NewTester(h.view, 520, 420)
+	tabTo(t, tt, "Ages")
+	tt.Key(0, ui.KeyEnd)
 	if got := chartReadout(tt); got != "≤ 15 · 8" {
 		t.Fatalf("cumulative %q", got)
 	}
 }
 
 func TestHistogramBad(t *testing.T) {
-	for _, o := range []HistogramOptions{{Bins: -1}, {BinWidth: 1e-9}} {
-		func() {
-			defer func() {
-				if recover() == nil {
-					t.Errorf("%+v: no panic", o)
-				}
-			}()
-			o.Frame.Label = "x"
-			ui.NewTester(func(c *ui.Context) { core.Use(c, core.Settings{}); Histogram(c, []float64{0, 1}, o) }, 300, 300)
-		}()
+	for _, o := range []HistogramOptions{{Bins: func() int { return -1 }}, {BinWidth: 1e-9}, {BinWidth: -1}} {
+		o.Frame.Label = "x"
+		marketsPanic(t, func() { Histogram([]float64{0, 1}, o) })
+	}
+}
+
+func TestHistogramFollowsBins(t *testing.T) {
+	bins := ui.NewSignal(1)
+	h := &chartHarness{build: func(on func(int)) ui.Element {
+		return Histogram([]float64{1, 2, 3, 4}, HistogramOptions{Frame: ChartFrame{Label: "Ages", OnPoint: on}, Bins: bins.Get})
+	}}
+	tt := ui.NewTester(h.view, 520, 420)
+	tabTo(t, tt, "Ages")
+	tt.Key(0, ui.KeyRight)
+	if got := chartReadout(tt); got != "[1, 4] · 4" {
+		t.Fatalf("one bin %q", got)
+	}
+	bins.Set(3)
+	tt.Frame()
+	if got := chartReadout(tt); got != "[1, 2) · 1" {
+		t.Fatalf("three bins %q", got)
 	}
 }
 
@@ -72,9 +82,9 @@ func TestHistogramSnapshot(t *testing.T) {
 	for i := range vals {
 		vals[i] = 50 + 15*math.Sin(float64(i)*1.7)*math.Cos(float64(i)*0.3)
 	}
-	snapshot(t, "histogram", 520, 320, func(c *ui.Context) {
-		ui.Column(c).Padding(16).Children(func() {
-			Histogram(c, vals, HistogramOptions{Frame: ChartFrame{Label: "Ages"}, Bins: 12})
+	snapshot(t, "histogram", 520, 320, func() {
+		ui.Column().Style(s.Padding(16)).Children(func() {
+			Histogram(vals, HistogramOptions{Frame: ChartFrame{Label: "Ages"}, Bins: func() int { return 12 }})
 		})
 	})
 }

@@ -1,56 +1,46 @@
-//go:build mujica_old
-
 package code
 
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 type breakpointProbe struct {
-	bps                     []Breakpoint
+	bps                     *ui.Signal[[]Breakpoint]
 	disabled                bool
 	toggled, edited, opened []string
+	changed                 int
 }
 
-func (p *breakpointProbe) view(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := BreakpointList(c, &p.bps, BreakpointListOptions{Disabled: p.disabled})
-	r.Element.Height(300)
-	for _, e := range []struct {
-		id  string
-		out *[]string
-	}{{r.Toggled, &p.toggled}, {r.Edited, &p.edited}, {r.Opened, &p.opened}} {
-		if e.id != "" {
-			*e.out = append(*e.out, e.id)
-		}
-	}
+func (p *breakpointProbe) view() {
+	record := func(out *[]string) func(string) { return func(id string) { *out = append(*out, id) } }
+	BreakpointList(p.bps, BreakpointListOptions{OnToggle: record(&p.toggled), OnEdit: record(&p.edited), OnOpen: record(&p.opened)}).
+		OnChange(func() { p.changed++ }).Disabled(p.disabled).Style(s.Height(300))
 }
 
 func newBreakpointProbe() *breakpointProbe {
-	return &breakpointProbe{bps: []Breakpoint{
+	return &breakpointProbe{bps: ui.NewSignalFunc([]Breakpoint{
 		{ID: "a", File: "court/seal.go", Line: 12, Enabled: true},
 		{ID: "b", File: "court/ledger.go", Line: 40, Enabled: false, Condition: "n > 3"},
-	}}
+	}, nil)}
 }
 
 func TestBreakpointListToggleAndOpen(t *testing.T) {
 	p := newBreakpointProbe()
-	tt := ui.NewTester(p.view, 520, 320)
+	tt := open(t, 520, 320, p.view)
 	if err := tt.Click("Enable ledger.go:40"); err != nil {
 		t.Fatal(err)
 	}
-	if !p.bps[1].Enabled || len(p.toggled) != 1 || p.toggled[0] != "b" {
-		t.Fatalf("toggle: %+v %v", p.bps[1], p.toggled)
+	if !p.bps.Peek()[1].Enabled || len(p.toggled) != 1 || p.toggled[0] != "b" || p.changed != 1 {
+		t.Fatalf("toggle: %+v %v changed %d", p.bps.Peek()[1], p.toggled, p.changed)
 	}
 	if err := tt.Click("court/seal.go:12"); err != nil {
 		t.Fatal(err)
 	}
-	if len(p.opened) != 1 || p.opened[0] != "a" {
-		t.Fatalf("opened %v", p.opened)
+	if len(p.opened) != 1 || p.opened[0] != "a" || p.changed != 1 {
+		t.Fatalf("opened %v changed %d", p.opened, p.changed)
 	}
 	if !tt.HasText("when n > 3") {
 		t.Fatalf("condition not shown: %q", tt.Texts())
@@ -59,7 +49,7 @@ func TestBreakpointListToggleAndOpen(t *testing.T) {
 
 func TestBreakpointListEditCondition(t *testing.T) {
 	p := newBreakpointProbe()
-	tt := ui.NewTester(p.view, 520, 320)
+	tt := open(t, 520, 320, p.view)
 	if err := tt.Click("Edit condition of seal.go:12"); err != nil {
 		t.Fatal(err)
 	}
@@ -68,23 +58,40 @@ func TestBreakpointListEditCondition(t *testing.T) {
 	}
 	tt.Type("i == 7")
 	tt.Key(0, ui.KeyEnter)
-	if p.bps[0].Condition != "i == 7" || len(p.edited) != 1 {
-		t.Fatalf("condition %q edited %v", p.bps[0].Condition, p.edited)
+	if got := p.bps.Peek()[0].Condition; got != "i == 7" || len(p.edited) != 1 || p.changed != 1 || !tt.HasText("when i == 7") {
+		t.Fatalf("condition %q edited %v changed %d", got, p.edited, p.changed)
 	}
-	_ = tt.Click("Edit condition of ledger.go:40")
+	if err := tt.Click("Edit condition of ledger.go:40"); err != nil {
+		t.Fatal(err)
+	}
 	tt.Type("x")
 	tt.Key(0, ui.KeyEscape)
-	if p.bps[1].Condition != "n > 3" {
-		t.Fatalf("Escape kept %q", p.bps[1].Condition)
+	if got := p.bps.Peek()[1].Condition; got != "n > 3" || tt.Focused("Condition") || p.changed != 1 {
+		t.Fatalf("Escape kept %q", got)
+	}
+}
+
+func TestBreakpointListFollowsOutside(t *testing.T) {
+	p := newBreakpointProbe()
+	tt := open(t, 520, 320, p.view)
+	p.bps.Set([]Breakpoint{{ID: "a", File: "court/seal.go", Line: 13, Enabled: true, Condition: "ok"}})
+	tt.Frame()
+	if !tt.HasText("when ok") || tt.HasText("when n > 3") || !tt.HasText("court:13") || p.changed != 0 {
+		t.Fatalf("texts %q changed %d", tt.Texts(), p.changed)
+	}
+	p.bps.Set(nil)
+	tt.Frame()
+	if !tt.HasText("No breakpoints") {
+		t.Fatalf("texts %q", tt.Texts())
 	}
 }
 
 func TestBreakpointListKeyboardToggle(t *testing.T) {
 	p := newBreakpointProbe()
-	tt := ui.NewTester(p.view, 520, 320)
+	tt := open(t, 520, 320, p.view)
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeySpace)
-	if p.bps[0].Enabled {
+	if p.bps.Peek()[0].Enabled {
 		t.Fatal("Space did not disable the first breakpoint")
 	}
 }
@@ -92,10 +99,10 @@ func TestBreakpointListKeyboardToggle(t *testing.T) {
 func TestBreakpointListDisabledAndDuplicate(t *testing.T) {
 	p := newBreakpointProbe()
 	p.disabled = true
-	tt := ui.NewTester(p.view, 520, 320)
+	tt := open(t, 520, 320, p.view)
 	_ = tt.Click("Enable ledger.go:40")
 	_ = tt.Click("court/seal.go:12")
-	if p.bps[1].Enabled || len(p.opened) != 0 {
+	if p.bps.Peek()[1].Enabled || len(p.opened) != 0 {
 		t.Fatal("disabled list changed")
 	}
 	defer func() {
@@ -104,15 +111,15 @@ func TestBreakpointListDisabledAndDuplicate(t *testing.T) {
 		}
 	}()
 	p = newBreakpointProbe()
-	p.bps[1].ID = "a"
-	ui.NewTester(p.view, 520, 320)
+	p.bps.Peek()[1].ID = "a"
+	open(t, 520, 320, p.view)
 }
 
 func TestBreakpointListSnapshot(t *testing.T) {
-	snapshot(t, "breakpoint_list", 460, 170, func(c *ui.Context) {
-		p := ui.Local(c.Root(), "snap", newBreakpointProbe)
-		ui.Column(c).Padding(12).Children(func() {
-			BreakpointList(c, &(*p).bps, BreakpointListOptions{}).Element.Height(146)
+	snapshot(t, "breakpoint_list", 460, 170, func() {
+		p := newBreakpointProbe()
+		ui.Column().Style(s.Padding(12)).Children(func() {
+			BreakpointList(p.bps, BreakpointListOptions{}).Style(s.Height(146))
 		})
 	})
 }

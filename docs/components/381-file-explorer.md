@@ -7,7 +7,7 @@
 ## 最小示例
 
 ```go
-var state files.FileExplorerState
+current, selection := ui.NewSignal(""), ui.NewSet[string]()
 opts := files.FileExplorerOptions{
 	Roots:   []string{"/court"},
 	Folders: func(string) []string { return nil },
@@ -15,9 +15,10 @@ opts := files.FileExplorerOptions{
 		return []files.FileEntry{{Path: "/court/seal.go", Name: "seal.go", Size: 1024}}
 	},
 }
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	files.FileExplorer(c, &state, opts).Element.Height(240)
+view := func() {
+	core.Use(nil, func() {
+		files.FileExplorer(current, selection, opts).Style(s.Height(240))
+	})
 }
 ui.Render(view, 600, 300, 1)
 ```

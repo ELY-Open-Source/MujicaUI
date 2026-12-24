@@ -8,11 +8,10 @@
 
 ```go
 	var drawings chart.DrawingTools
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		chart.DrawingToolbar(c, &drawings, chart.DrawingToolbarOptions{Horizontal: true})
+	view := func() {
+		chart.DrawingToolbar(&drawings, chart.DrawingToolbarOptions{Horizontal: true})
 	}
-	ui.Render(view, 640, 400, 1)
+	ui.Render(func() { core.Use(nil, view) }, 640, 400, 1)
 ```
 
 ## 参数

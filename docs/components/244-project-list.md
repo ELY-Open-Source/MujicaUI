@@ -12,13 +12,12 @@ projects := []chat.ChatProject{{ID: "p1", Name: "Coronation", Folder: "Court"}}
 convs := func(id string) []chat.ChatConversation {
 	return []chat.ChatConversation{{ID: "1", Title: "Menu"}}
 }
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if v := chat.ProjectList(c, &state, projects, convs, chat.ProjectListOptions{}); v.Moved {
-		log.Println("move", v.MoveID, "to", v.MoveTo)
-	}
+view := func() {
+	chat.ProjectList(&state, projects, convs, chat.ProjectListOptions{
+		OnMove: func(conversation, project string) { log.Println("move", conversation, "to", project) },
+	})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

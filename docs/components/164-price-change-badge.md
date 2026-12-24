@@ -9,9 +9,10 @@
 ## 最小示例
 
 ```go
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	finance.PriceChangeBadge(c, -5.62, -1.35, finance.PriceChangeBadgeOptions{})
+view := func() {
+	core.Use(nil, func() {
+		finance.PriceChangeBadge(-5.62, -1.35, finance.PriceChangeBadgeOptions{})
+	})
 }
 ui.Render(view, 400, 300, 1)
 ```

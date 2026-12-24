@@ -8,17 +8,18 @@
 
 ```go
 statuses := []project.WorkflowStatus{{ID: "todo", Name: "To do", Group: project.StatusUnstarted}, {ID: "done", Name: "Done", Group: project.StatusCompleted}}
-tasks := []project.Task{{ID: "ENG-1", Title: "Plan the release", Status: "todo"}}
+tasks := ui.NewSignalFunc([]project.Task{{ID: "ENG-1", Title: "Plan the release", Status: "todo"}}, nil)
 sprint := project.Sprint{Name: "Release sprint", Goal: "Ship", Start: core.Date{Year: 2026, Month: 10, Day: 1}, End: core.Date{Year: 2026, Month: 10, Day: 14}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := project.SprintBoard(c, sprint, &tasks, project.SprintBoardOptions{Board: project.KanbanBoardOptions{Columns: []project.KanbanColumn{{Status: "todo"}, {Status: "done", WIP: 2}}, Statuses: statuses}})
-	if move, ok := r.Moved(); ok {
-		log.Println("move", move.ID, move.To)
-	}
-	if id, ok := r.Opened(); ok {
-		log.Println("open", id)
-	}
+view := func() {
+	core.Use(nil, func() {
+		project.SprintBoard(sprint, tasks, project.SprintBoardOptions{Board: project.KanbanBoardOptions{
+			Columns: func() []project.KanbanColumn {
+				return []project.KanbanColumn{{Status: "todo"}, {Status: "done", WIP: 2}}
+			}, Statuses: statuses,
+			OnMove: func(move project.KanbanMove) { log.Println("move", move.ID, move.To) },
+			OnOpen: func(id string) { log.Println("open", id) },
+		}})
+	})
 }
 ui.Render(view, 1000, 700, 1)
 ```

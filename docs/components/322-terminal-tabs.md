@@ -7,18 +7,13 @@
 ## 最小示例
 
 ```go
-tabs := []code.TerminalTab{{ID: "a", Title: "zsh"}, {ID: "b", Title: "build", Busy: true}}
-active := "a"
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := code.TerminalTabs(c, &tabs, &active, code.TerminalTabsOptions{}, func(id string) {
-		ui.Text(c, "terminal "+id)
-	})
-	if r.Closed != "" {
-		fmt.Println("close pty", r.Closed)
-	}
+tabs := ui.NewSignalFunc([]code.TerminalTab{{ID: "a", Title: "zsh"}, {ID: "b", Title: "build", Busy: true}}, nil)
+active := ui.NewSignal("a")
+view := func() {
+	code.TerminalTabs(tabs, active, code.TerminalTabsOptions{OnClose: func(id string) { fmt.Println("close pty", id) }},
+		func(id string) { ui.Text("terminal " + id) })
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

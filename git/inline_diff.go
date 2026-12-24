@@ -1,8 +1,7 @@
-//go:build mujica_old
-
 package git
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -16,54 +15,51 @@ type InlineDiffOptions struct {
 	Mono bool
 }
 
-type inlineDiffCache struct {
-	from, to string
-	a, b     []internal.WordSpan
-	done     bool
-}
-
 // InlineDiff shows old and new lines with changed words marked.
-func InlineDiff(c *ui.Context, from, to string, opts InlineDiffOptions) ui.Element {
-	k := core.Tokens(c)
-	col := ui.Column(c).AlignItems(ui.Stretch).Shrink(0).Radius(theme.ControlRadius).Clip()
-	cache := ui.Local(col, "words", func() *inlineDiffCache { return &inlineDiffCache{} })
-	w := *cache
-	if !w.done || w.from != from || w.to != to {
-		w.a, w.b = internal.WordDiff(from, to)
-		w.from, w.to, w.done = from, to, true
+func InlineDiff[F, T ui.StringValue](from F, to T, opts InlineDiffOptions) ui.Element {
+	if core.IsNil(from) || core.IsNil(to) {
+		panic("mujica: InlineDiff requires non-nil text")
 	}
+	k := core.Tokens()
+	readFrom, readTo := core.Str(from), core.Str(to)
+	col := ui.Column().Style(s.Align(s.Stretch), s.NoShrink(true), s.Radius(theme.ControlRadius), s.Overflow(s.Clip))
 	if opts.Mono {
-		col.Font(theme.MonoFont)
+		col.Style(s.Font(theme.MonoFont))
 	}
-	col.Children(func() {
-		inlineDiffLine(c, "−", core.Msg(c, "inline_diff.removed"), w.a, k.Danger, k)
-		inlineDiffLine(c, "+", core.Msg(c, "inline_diff.added"), w.b, k.Success, k)
+	return col.Children(func() {
+		ui.DynamicOn(func() [2]string { return [2]string{readFrom(), readTo()} }, func(v [2]string) {
+			a, b := internal.WordDiff(v[0], v[1])
+			inlineDiffLine("−", core.Msg("inline_diff.removed"), a, k.Danger, k)
+			inlineDiffLine("+", core.Msg("inline_diff.added"), b, k.Success, k)
+		})
 	})
-	return col
 }
 
 // inlineDiffLine shows one side with its changed words marked.
-func inlineDiffLine(c *ui.Context, sign, name string, spans []internal.WordSpan, col ui.Color, k theme.Tokens) {
-	u := core.Density(c).Unit()
+func inlineDiffLine(sign, name string, spans []internal.WordSpan, col s.Color, k theme.Tokens) {
+	u := core.Density().Unit()
 	out := make([]ui.Span, 0, len(spans))
 	plain := ""
-	for _, s := range spans {
-		plain += s.Text
-		sp := ui.Span{Text: s.Text}
-		switch s.Op {
+	for _, w := range spans {
+		plain += w.Text
+		sp := ui.Span{Text: w.Text}
+		switch w.Op {
 		case internal.DiffDelete:
-			sp.Background, sp.Strikethrough, sp.DecorationColor = col.Mix(k.Surface, 0.7), true, col
+			sp.Style = s.Of(s.Background(col.Alpha(0.22)), s.Strikethrough(true), s.DecorationColor(col))
 		case internal.DiffInsert:
-			sp.Background, sp.Underline, sp.DecorationColor = col.Mix(k.Surface, 0.7), true, col
+			sp.Style = s.Of(s.Background(col.Alpha(0.22)), s.Underline(true), s.DecorationColor(col))
 		}
 		out = append(out, sp)
 	}
 	if len(out) == 0 {
 		out = append(out, ui.Span{Text: " "})
 	}
-	ui.Row(c).AlignItems(ui.Start).Gap(u*2).Padding(u, u*3).Background(col.Mix(k.Surface, 0.9)).Label(name + ": " + plain).
-		Children(func() {
-			ui.Text(c, sign).Font(theme.MonoFont).FontWeight(700).TextColor(col).Shrink(0)
-			ui.RichText(c, out...).TextColor(k.Text).MinWidth(0)
-		})
+	// The tint lies on Surface, as a row of its own, whatever is behind the diff.
+	ui.Column().Style(s.Align(s.Stretch), s.Background(k.Surface)).Children(func() {
+		ui.Row().Style(s.Align(s.Start), s.Gap(u*2), s.Padding(u, u*3), s.Background(col.Alpha(0.1))).Label(name + ": " + plain).
+			Children(func() {
+				ui.Text(sign).Style(s.Font(theme.MonoFont), s.FontWeight(700), s.TextColor(col), s.NoShrink(true))
+				ui.Spans(out).Style(s.TextColor(k.Text), s.MinWidth(0))
+			})
+	})
 }

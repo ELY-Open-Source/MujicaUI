@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package files
 
 import (
@@ -8,8 +6,10 @@ import (
 	"log/slog"
 	"path"
 	"slices"
+	"strconv"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/code"
@@ -27,138 +27,146 @@ type RecentFile struct {
 
 // RecentFilesOptions configure a RecentFiles.
 type RecentFilesOptions struct {
-	// Revision changes when files are edited in place.
-	Revision uint64
-	// Now dates the groups; zero uses the frame's time.
-	Now      time.Time
-	Disabled bool
-}
-
-// RecentFilesState is a RecentFiles' choice and place.
-type RecentFilesState struct {
-	rows     ui.ListState
-	selected int
-	flat     []recentRow
-	data     *RecentFile
-	n        int
-	day      time.Time
-	started  bool
-	revision uint64
+	// Now follows and dates the groups; nil or zero uses the frame's time.
+	Now func() time.Time
+	// OnOpen gets the file the user opened.
+	OnOpen func(f RecentFile)
+	// OnRemove asks to drop one file; OnClear all of them.
+	OnRemove func(path string)
+	OnClear  func()
 }
 
 // recentRow holds a group header or file index.
 type recentRow struct{ group, file int }
 
-// RecentFilesResult is the list and what happened this frame.
-type RecentFilesResult struct {
-	Element ui.Element
-	Opened  *RecentFile
-	// Removed identifies one file; Cleared requests clearing all files.
-	Removed string
-	Cleared bool
+// recentItem is a row of the list: a group's header or a file.
+type recentItem struct {
+	key    string
+	group  int
+	header bool
+	file   RecentFile
 }
 
-// RecentFiles groups recent files by time and supports clearing.
-func RecentFiles(c *ui.Context, files []RecentFile, s *RecentFilesState, opts RecentFilesOptions) RecentFilesResult {
-	if s == nil {
+// RecentFiles groups recent files by time and supports clearing; chosen holds the chosen file's path.
+func RecentFiles[V ui.ListValue[RecentFile]](files V, chosen *ui.Signal[string], opts RecentFilesOptions) ui.Element {
+	if chosen == nil {
 		panic("mujica: RecentFiles needs a state")
 	}
-	if !s.started {
-		s.started, s.selected = true, -1
+	read := core.List[RecentFile](files)
+	if read == nil {
+		panic("mujica: RecentFiles requires non-nil files")
 	}
-	now := opts.Now
-	if now.IsZero() {
-		now = c.Now()
-	}
-	if s.revision != opts.Revision {
-		s.day = time.Time{}
-		s.revision = opts.Revision
-	}
-	recentGroup(files, s, now)
-	k := core.Tokens(c)
-	d := core.Density(c)
-	var res RecentFilesResult
-	res.Element = code.CodePanel(c).Disabled(opts.Disabled)
-	disabled := res.Element.IsDisabled()
-	if disabled {
-		copy := *s
-		s = &copy
-	}
-	res.Element.Children(func() {
-		code.CodeHeader(c, func() {
-			ui.Text(c, core.Msg(c, "recent_files.title")).Font(theme.SerifFont).FontWeight(600).Grow(1)
-			if len(files) > 0 && input.Button(c, core.Msg(c, "recent_files.clear"), input.ButtonOptions{Variant: input.Ghost}).MinHeight(theme.MinHitSize).Clicked() && !disabled {
-				res.Cleared = true
-				slog.Debug("mujica: recent_files clear")
-			}
+	today := recentToday(opts.Now)
+	rows := ui.NewMemoFunc(func() []recentItem { return recentItems(read(), today.Get()) }, nil)
+	ui.Effect(func() { rows.Get() })
+	d := core.Density()
+	title, clear, empty := core.Msg("recent_files.title"), core.Msg("recent_files.clear"), core.Msg("recent_files.empty")
+	root := code.CodePanel()
+	some := func() bool { return len(rows.Get()) > 0 }
+	return root.Children(func() {
+		code.CodeHeader(func() {
+			ui.Text(title).Style(s.Font(theme.SerifFont), s.FontWeight(600), s.Grow(1))
+			ui.Show(some, func() {
+				input.Button(clear, func() {
+					slog.Debug("mujica: recent_files clear")
+					if opts.OnClear != nil {
+						opts.OnClear()
+					}
+				}, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Ghost }}).Style(s.MinHeight(theme.MinHitSize))
+			})
 		})
-		if len(files) == 0 {
-			code.CodeCaption(c, core.Msg(c, "recent_files.empty")).Padding(d.Unit() * 4)
+		ui.Show(some, func() { recentList(rows, chosen, root, opts) }, func() {
+			code.CodeCaption(empty).Style(s.Padding(d.Unit() * 4))
+		})
+	})
+}
+
+// recentToday follows the day that the groups count from, looking again after each frame.
+func recentToday(now func() time.Time) *ui.Signal[time.Time] {
+	c := ui.Current()
+	day := func() time.Time {
+		var at time.Time
+		if now != nil {
+			at = now()
+		}
+		if at.IsZero() {
+			at = c.Now()
+		}
+		return time.Date(at.Year(), at.Month(), at.Day(), 0, 0, 0, 0, at.Location())
+	}
+	out := ui.NewSignalFunc(ui.Untrack(day), time.Time.Equal)
+	ui.AfterFrame(func() { out.Set(ui.Untrack(day)) })
+	return out
+}
+
+func recentList(rows *ui.Memo[[]recentItem], chosen *ui.Signal[string], root ui.Element, opts RecentFilesOptions) {
+	k := core.Tokens()
+	names := recentGroupNames()
+	remove := core.Msg("recent_files.remove")
+	heading := ui.NewMemo(func() s.Color {
+		r := core.Resolved()
+		return r.Ornament.Mix(r.Text, 0.2)
+	})
+	list := code.CodeRows(rows, func(it recentItem) string { return it.key }, chosen, func(it recentItem) {
+		if it.header {
+			ui.Text(names[it.group]).Style(s.Font(theme.SerifFont), s.FontSize(core.FontSize(theme.CaptionSize)), s.Dynamic(func() s.Attr { return s.TextColor(heading.Get()) }), s.Grow(1))
 			return
 		}
-		s.rows.Selected = &s.selected
-		s.rows.Key = func(i int) any {
-			r := s.flat[i]
-			if r.file < 0 {
-				return r.group
-			}
-			return files[r.file].Path
+		f := it.file
+		FileIcon(f.Path, FileIconOptions{})
+		ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+			ui.Text(path.Base(f.Path)).Style(s.SingleLine(true))
+			code.CodeCaption(path.Dir(f.Path))
+		})
+		when := f.Opened.Format("15:04")
+		if it.group >= 2 {
+			when = f.Opened.Format("Jan 2")
 		}
-		s.rows.Header = func(i int) bool { return s.flat[i].file < 0 }
-		s.rows.Label = func(i int) string {
-			if r := s.flat[i]; r.file >= 0 {
-				return path.Base(files[r.file].Path)
-			}
-			return recentGroupName(c, s.flat[i].group)
-		}
-		list := code.CodeRows(c, &s.rows, len(s.flat), func(i int) {
-			r := s.flat[i]
-			if r.file < 0 {
-				ui.Text(c, recentGroupName(c, r.group)).Font(theme.SerifFont).FontSize(core.FontSize(c, theme.CaptionSize)).
-					TextColor(k.Ornament.Mix(k.Text, 0.2)).Grow(1)
-				return
-			}
-			f := files[r.file]
-			FileIcon(c, f.Path, FileIconOptions{})
-			ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-				ui.Text(c, path.Base(f.Path)).SingleLine()
-				code.CodeCaption(c, path.Dir(f.Path))
-			})
-			when := f.Opened.Format("15:04")
-			if r.group >= 2 {
-				when = f.Opened.Format("Jan 2")
-			}
-			code.CodeCaption(c, when).Shrink(0)
-			if core.IconAction(c, icons.Must("x"), fmt.Sprintf(core.Msg(c, "recent_files.remove"), path.Base(f.Path))).Clicked() && !disabled {
-				res.Removed = f.Path
-				slog.Debug("mujica: recent_files remove")
+		code.CodeCaption(when).Style(s.NoShrink(true))
+		core.IconAction(icons.Must("x"), fmt.Sprintf(remove, path.Base(f.Path)), func() {
+			slog.Debug("mujica: recent_files remove")
+			if opts.OnRemove != nil {
+				opts.OnRemove(f.Path)
 			}
 		})
-		list.Background(k.Surface)
-		if list.Submitted() && !disabled && s.selected >= 0 && s.selected < len(s.flat) && s.flat[s.selected].file >= 0 {
-			f := files[s.flat[s.selected].file]
-			res.Opened = &f
-			slog.Debug("mujica: recent_files open")
-		}
 	})
-	return res
+	list.Header(func(it recentItem) bool { return it.header }).RowLabel(func(it recentItem) string {
+		if it.header {
+			return names[it.group]
+		}
+		return path.Base(it.file.Path)
+	}).OnActivate(func(it recentItem) {
+		if !it.header {
+			slog.Debug("mujica: recent_files open")
+			if opts.OnOpen != nil {
+				opts.OnOpen(it.file)
+			}
+		}
+	}).Style(s.Background(k.Surface)).OnChange(func() { root.SetChanged() })
 }
 
-func recentGroupName(c *ui.Context, g int) string {
-	return core.Msg(c, [...]string{"recent_files.today", "recent_files.yesterday", "recent_files.week", "recent_files.earlier"}[g])
+func recentGroupNames() [4]string {
+	return [4]string{core.Msg("recent_files.today"), core.Msg("recent_files.yesterday"), core.Msg("recent_files.week"), core.Msg("recent_files.earlier")}
 }
 
-// recentGroup caches files sorted into relative-day groups.
-func recentGroup(files []RecentFile, s *RecentFilesState, now time.Time) {
-	var first *RecentFile
-	if len(files) > 0 {
-		first = &files[0]
+// recentItems are the rows of files, grouped before today.
+func recentItems(files []RecentFile, today time.Time) []recentItem {
+	core.Unique(files, func(f RecentFile) string { return f.Path }, "mujica: RecentFiles")
+	var out []recentItem
+	for _, r := range recentGroup(files, today) {
+		if r.file < 0 {
+			// No path holds a NUL, so a header's key is its own.
+			out = append(out, recentItem{key: "\x00" + strconv.Itoa(r.group), group: r.group, header: true})
+			continue
+		}
+		out = append(out, recentItem{key: files[r.file].Path, group: r.group, file: files[r.file]})
 	}
+	return out
+}
+
+// recentGroup sorts files into relative-day groups.
+func recentGroup(files []RecentFile, now time.Time) []recentRow {
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
-	if s.data == first && s.n == len(files) && s.day.Equal(today) {
-		return
-	}
-	s.data, s.n, s.day = first, len(files), today
 	idx := make([]int, len(files))
 	for i := range idx {
 		idx[i] = i
@@ -175,14 +183,15 @@ func recentGroup(files []RecentFile, s *RecentFilesState, now time.Time) {
 		}
 		return 3
 	}
-	s.flat = s.flat[:0]
+	var flat []recentRow
 	last := -1
 	for _, i := range idx {
 		g := group(files[i].Opened)
 		if g != last {
-			s.flat = append(s.flat, recentRow{g, -1})
+			flat = append(flat, recentRow{g, -1})
 			last = g
 		}
-		s.flat = append(s.flat, recentRow{g, i})
+		flat = append(flat, recentRow{g, i})
 	}
+	return flat
 }

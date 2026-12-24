@@ -7,14 +7,13 @@
 ## 最小示例
 
 ```go
-entries := []agent.MemoryEntry{{ID: "1", Text: "Lady Sakiko prefers the east wing.", Source: "Chat"}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if r := agent.MemoryPanel(c, &entries, agent.MemoryPanelOptions{}); r.Deleted != "" {
-		fmt.Println("forget", r.Deleted)
-	}
+entries := ui.NewSignalFunc([]agent.MemoryEntry{{ID: "1", Text: "Lady Sakiko prefers the east wing.", Source: "Chat"}}, nil)
+view := func() {
+	agent.MemoryPanel(entries, agent.MemoryPanelOptions{
+		OnDelete: func(id string) { fmt.Println("forget", id) },
+	})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 签名：`func MemoryPanel(c *ui.Context, entries *[]MemoryEntry, opts MemoryPanelOptions) MemoryPanelResult`。`entries` 为 nil、条目 `ID` 为空或 `MaxHeight` 为负时 panic。

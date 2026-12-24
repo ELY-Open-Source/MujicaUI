@@ -7,15 +7,12 @@
 ## 最小示例
 
 ```go
-text := "the seal and the seal"
-state := code.FindState{Query: "seal", Replacement: "signet", ShowReplace: true}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if code.FindWidget(c, &text, &state, code.FindWidgetOptions{}).Replaced > 0 {
-		fmt.Println(text)
-	}
+text := ui.NewSignal("the seal and the seal")
+state := ui.NewSignal(code.FindState{Query: "seal", Replacement: "signet", ShowReplace: true})
+view := func() {
+	code.FindWidget(text, state, code.FindWidgetOptions{OnReplace: func(int) { fmt.Println(text.Peek()) }})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

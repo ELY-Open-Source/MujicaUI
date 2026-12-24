@@ -7,15 +7,13 @@
 ## 最小示例
 
 ```go
-open := []string{"choir"}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	data.Accordion(c, &open, []data.AccordionItem{
-		{ID: "choir", Title: "Choir", Content: func() { ui.Text(c, "Twelve voices.") }},
-		{ID: "nave", Title: "Nave", Content: func() { ui.Text(c, "Black oak pews.") }},
+open := ui.NewSignalFunc([]string{"choir"}, slices.Equal[[]string])
+view := func() {
+	data.Accordion(open, []data.AccordionItem{
+		{ID: "choir", Title: "Choir", Content: func() { ui.Text("Twelve voices.") }},
+		{ID: "nave", Title: "Nave", Content: func() { ui.Text("Black oak pews.") }},
 	}, data.AccordionOptions{})
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

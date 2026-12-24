@@ -7,15 +7,13 @@
 ## 最小示例
 
 ```go
-current := "c2"
+current := ui.NewSignal("c2")
 points := []agent.Checkpoint{{ID: "c2", Label: "Menu drafted"}, {ID: "c1", Label: "Start"}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if agent.CheckpointList(c, &current, points, agent.CheckpointListOptions{}).Changed() {
-		fmt.Println("restore", current)
-	}
+view := func() {
+	list := agent.CheckpointList(current, points, agent.CheckpointListOptions{})
+	list.OnChange(func() { fmt.Println("restore", current.Peek()) })
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 签名：`func CheckpointList(c *ui.Context, current *string, points []Checkpoint, opts CheckpointListOptions) ChoiceResult`。`current` 为 nil、`ID` 为空或重复、`Label` 为空、`MaxHeight` 为负时 panic。

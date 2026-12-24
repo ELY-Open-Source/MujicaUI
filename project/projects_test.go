@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package project
 
 import (
@@ -40,15 +38,16 @@ func projTasks() []Task {
 func TestProjectDueText(t *testing.T) {
 	var got []string
 	var late []bool
-	ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		for _, c2 := range []struct {
-			due  core.Date
-			done bool
-		}{{oct(2), false}, {oct(4), false}, {oct(5), false}, {oct(6), false}, {oct(14), false}, {oct(1), true}} {
-			s, l := projectDueText(c, c2.due, calendarToday, c2.done)
-			got, late = append(got, s), append(late, l)
-		}
+	ui.NewTester(func() {
+		core.Use(func() core.Settings { return core.Settings{} }, func() {
+			for _, c2 := range []struct {
+				due  core.Date
+				done bool
+			}{{oct(2), false}, {oct(4), false}, {oct(5), false}, {oct(6), false}, {oct(14), false}, {oct(1), true}} {
+				s, l := projectDueText(c2.due, calendarToday, c2.done)
+				got, late = append(got, s), append(late, l)
+			}
+		})
 	}, 10, 10)
 	want := []string{"Overdue by 3 days", "Overdue by 1 day", "Due today", "Due tomorrow", "Due October 14", "Due October 1"}
 	for i := range want {

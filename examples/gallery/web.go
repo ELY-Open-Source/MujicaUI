@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package main
 
 import (
@@ -14,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -22,36 +21,40 @@ var indexHTML []byte
 
 // mirror runs the gallery view headless and streams its frames.
 type mirror struct {
-	mu     sync.Mutex
-	tt     *ui.Tester
-	frame  []byte
-	seq    int
-	hash   uint64
-	seed   maphash.Seed
-	subs   map[chan []byte]struct{}
-	wake   chan struct{}
-	urls   int
-	clip   string
-	copied bool
-	probes int
-	cursor ui.Cursor
-	down   *webEvent
-	enc    png.Encoder
+	mu    sync.Mutex
+	tt    *ui.Tester
+	frame []byte
+	seq   int
+	hash  uint64
+	seed  maphash.Seed
+	subs  map[chan []byte]struct{}
+	wake  chan struct{}
+	// quit ends the frame loop, which closes done: a test runs one Tester at a time.
+	quit, done chan struct{}
+	urls       int
+	clip       string
+	copied     bool
+	probes     int
+	cursor     s.CursorShape
+	down       *webEvent
+	enc        png.Encoder
 }
 
-func serveWeb(addr string, view func(c *ui.Context)) error {
+func serveWeb(addr string, view func()) error {
 	_, h := newMirror(view)
 	slog.Info("gallery: web mirror listening", "addr", "http://"+addr)
 	return http.ListenAndServe(addr, h)
 }
 
 // newMirror starts the frame loop of view and returns its HTTP handler.
-func newMirror(view func(c *ui.Context)) (*mirror, http.Handler) {
+func newMirror(view func()) (*mirror, http.Handler) {
 	m := &mirror{
-		tt:   ui.NewTester(view, 1200, 800),
+		tt:   ui.NewTesterWith(view, 1200, 800, ui.TesterOptions{Now: time.Now()}),
 		seed: maphash.MakeSeed(),
 		subs: map[chan []byte]struct{}{},
 		wake: make(chan struct{}, 1),
+		quit: make(chan struct{}),
+		done: make(chan struct{}),
 		enc:  png.Encoder{CompressionLevel: png.BestSpeed},
 	}
 	m.capture()
@@ -71,6 +74,7 @@ func newMirror(view func(c *ui.Context)) (*mirror, http.Handler) {
 
 // loop frames at 33 ms while changing, else polls at 200 ms for timers.
 func (m *mirror) loop() {
+	defer close(m.done)
 	still := 0
 	for {
 		wait := 33 * time.Millisecond
@@ -81,6 +85,8 @@ func (m *mirror) loop() {
 		case <-m.wake:
 			still = 0
 		case <-time.After(wait):
+		case <-m.quit:
+			return
 		}
 		m.mu.Lock()
 		m.sync()
@@ -93,6 +99,12 @@ func (m *mirror) loop() {
 			still++
 		}
 	}
+}
+
+// close stops the frame loop and waits for it.
+func (m *mirror) close() {
+	close(m.quit)
+	<-m.done
 }
 
 // sync moves the Tester's virtual clock up to the wall clock; the caller holds mu.

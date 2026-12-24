@@ -8,9 +8,10 @@
 
 ```go
 people := []files.Collaborator{{ID: "ada", Name: "Ada Lovelace"}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	files.PresenceAvatars(c, people, files.PresenceAvatarsOptions{})
+view := func() {
+	core.Use(nil, func() {
+		files.PresenceAvatars(people, files.PresenceAvatarsOptions{})
+	})
 }
 ui.Render(view, 300, 100, 1)
 ```

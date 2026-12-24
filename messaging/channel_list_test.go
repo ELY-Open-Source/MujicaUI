@@ -1,21 +1,20 @@
-//go:build mujica_old
-
 package messaging
 
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestChannelListSelectFoldAndOrder(t *testing.T) {
-	sel, n := "", 0
-	tt := channelTester(&sel, false, &n)
+	sel, n := ui.NewSignal(""), 0
+	tt := channelTester(t, sel, false, &n)
 	if err := tt.Click("random, 120 unread"); err != nil {
 		t.Fatal(err)
 	}
-	if sel != "random" || n != 1 || !tt.HasText("99+") {
-		t.Fatalf("selected %q, changes %d", sel, n)
+	if sel.Peek() != "random" || n != 1 || !tt.HasText("99+") {
+		t.Fatalf("selected %q, changes %d", sel.Peek(), n)
 	}
 	pinned, _ := tt.Find("rehearsal")
 	general, _ := tt.Find("general, 3 unread")
@@ -31,13 +30,13 @@ func TestChannelListSelectFoldAndOrder(t *testing.T) {
 }
 
 func TestChannelListKeyboard(t *testing.T) {
-	sel, n := "", 0
-	tt := channelTester(&sel, false, &n)
+	sel, n := ui.NewSignal(""), 0
+	tt := channelTester(t, sel, false, &n)
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyDown)
 	tt.Key(0, ui.KeyEnter)
-	if sel != "rehearsal" {
-		t.Fatalf("Down, Enter chose %q", sel)
+	if sel.Peek() != "rehearsal" {
+		t.Fatalf("Down, Enter chose %q", sel.Peek())
 	}
 	tt.Key(0, ui.KeyUp)
 	tt.Key(0, ui.KeyLeft)
@@ -50,20 +49,32 @@ func TestChannelListKeyboard(t *testing.T) {
 	}
 }
 
+func TestChannelListFollowsOutside(t *testing.T) {
+	sel := ui.NewSignal("")
+	groups := ui.NewSignalFunc(channelTestGroups, func(_, _ []ChannelGroup) bool { return false })
+	tt := mediaOpen(t, 320, 480, func() { ChannelList(sel, groups, ChannelListOptions{}) })
+	sel.Set("general")
+	groups.Set([]ChannelGroup{{ID: "ch", Title: "Rooms", Channels: []Channel{{ID: "general", Name: "lobby", Unread: 7}}}})
+	tt.Frame()
+	if !tt.HasText("Rooms") || !tt.HasText("lobby") || !tt.HasText("7") || tt.HasText("Uika") {
+		t.Fatalf("texts %v", tt.Texts())
+	}
+}
+
 func TestChannelListDisabledAndBad(t *testing.T) {
-	sel, n := "", 0
-	tt := channelTester(&sel, true, &n)
+	sel, n := ui.NewSignal(""), 0
+	tt := channelTester(t, sel, true, &n)
 	_ = tt.Click("rehearsal")
-	if sel != "" || n != 0 {
+	if sel.Peek() != "" || n != 0 {
 		t.Fatal("disabled list chose")
 	}
 	dup := []ChannelGroup{{ID: "a", Title: "A", Channels: []Channel{{ID: "x", Name: "x"}, {ID: "x", Name: "y"}}}}
-	mediaPanics(t, "duplicate", func(c *ui.Context) { ChannelList(c, &sel, dup, ChannelListOptions{}) })
+	mediaPanics(t, "mujica: ChannelList needs unique channel IDs", func() { ChannelList(sel, dup, ChannelListOptions{}) })
 }
 
 func TestChannelListSnapshot(t *testing.T) {
-	sel := "general"
-	snapshot(t, "channel_list", 300, 300, func(c *ui.Context) {
-		ui.Column(c).Padding(20).Width(260).Children(func() { ChannelList(c, &sel, channelTestGroups, ChannelListOptions{}) })
+	sel := ui.NewSignal("general")
+	snapshot(t, "channel_list", 300, 300, func() {
+		ui.Column().Style(s.Padding(20), s.Width(260)).Children(func() { ChannelList(sel, channelTestGroups, ChannelListOptions{}) })
 	})
 }

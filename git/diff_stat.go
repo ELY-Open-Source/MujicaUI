@@ -1,11 +1,10 @@
-//go:build mujica_old
-
 package git
 
 import (
 	"fmt"
 	"math"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -19,9 +18,9 @@ type DiffStatOptions struct {
 }
 
 // DiffStat shows added and deleted counts with a ratio bar.
-func DiffStat(c *ui.Context, added, deleted int, opts DiffStatOptions) ui.Element {
-	if added < 0 || deleted < 0 {
-		panic("mujica: DiffStat counts must not be negative")
+func DiffStat(added, deleted func() int, opts DiffStatOptions) ui.Element {
+	if added == nil || deleted == nil {
+		panic("mujica: DiffStat requires non-nil counts")
 	}
 	n := opts.Blocks
 	if n == 0 {
@@ -30,31 +29,41 @@ func DiffStat(c *ui.Context, added, deleted int, opts DiffStatOptions) ui.Elemen
 	if n < 0 {
 		panic("mujica: DiffStat Blocks is negative")
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	plus, minus := diffStatBlocks(added, deleted, n)
-	row := ui.Row(c).AlignItems(ui.Center).Gap(u * 2).Shrink(0).
-		Label(fmt.Sprintf(core.Msg(c, "diff_stat.label"), added, deleted))
-	row.Children(func() {
-		mono := func(s string, col ui.Color) {
-			ui.Text(c, s).Font(theme.MonoFont).FontFeatures("tnum").FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(col).SingleLine()
+	counts := func() [2]int {
+		v := [2]int{added(), deleted()}
+		if v[0] < 0 || v[1] < 0 {
+			panic("mujica: DiffStat counts must not be negative")
 		}
-		mono(fmt.Sprintf("+%d", added), k.Success)
-		mono(fmt.Sprintf("−%d", deleted), k.Danger)
-		ui.Row(c).Gap(2).Shrink(0).Role(ui.RoleNone).Children(func() {
-			for i := range n {
-				col := k.Border
-				switch {
-				case i < plus:
-					col = k.Success
-				case i < plus+minus:
-					col = k.Danger
-				}
-				ui.Box(c).Size(8, 8).Radius(1).Background(col)
+		return v
+	}
+	ui.Untrack(counts)
+	k := core.Tokens()
+	u := core.Density().Unit()
+	label := core.Msg("diff_stat.label")
+	row := ui.Row().Style(s.Align(s.Center), s.Gap(u*2), s.NoShrink(true)).
+		Label(func() string { v := counts(); return fmt.Sprintf(label, v[0], v[1]) })
+	return row.Children(func() {
+		ui.DynamicOn(counts, func(v [2]int) {
+			plus, minus := diffStatBlocks(v[0], v[1], n)
+			mono := func(text string, col s.Color) {
+				ui.Text(text).Style(s.Font(theme.MonoFont), s.FontFeatures("tnum"), s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(col), s.SingleLine(true))
 			}
+			mono(fmt.Sprintf("+%d", v[0]), k.Success)
+			mono(fmt.Sprintf("−%d", v[1]), k.Danger)
+			ui.Row().Style(s.Gap(2), s.NoShrink(true)).Role(ui.RoleNone).Children(func() {
+				for i := range n {
+					col := k.Border
+					switch {
+					case i < plus:
+						col = k.Success
+					case i < plus+minus:
+						col = k.Danger
+					}
+					ui.Box().Style(s.Size(8, 8), s.Radius(1), s.Background(col))
+				}
+			})
 		})
 	})
-	return row
 }
 
 // diffStatBlocks splits n blocks, one at least per nonzero side.

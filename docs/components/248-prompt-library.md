@@ -8,14 +8,11 @@
 
 ```go
 var state chat.PromptLibraryState
-templates := []chat.PromptTemplate{{ID: "1", Category: "Letters", Title: "Invitation", Body: "Invite {{guest}}."}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if v := chat.PromptLibrary(c, &state, templates, chat.PromptLibraryOptions{}); v.Inserted != "" {
-		log.Println("insert", v.Inserted)
-	}
+templates := []chat.PromptTemplate{{ID: "t1", Category: "Letters", Title: "Invitation", Body: "Invite {{guest}}."}}
+view := func() {
+	chat.PromptLibrary(&state, templates, func(text string) { fmt.Println("insert", text) }, chat.PromptLibraryOptions{})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

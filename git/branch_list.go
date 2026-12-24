@@ -1,11 +1,10 @@
-//go:build mujica_old
-
 package git
 
 import (
 	"fmt"
 	"log/slog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -36,27 +35,31 @@ type GitAction struct {
 
 // BranchListOptions configure a BranchList.
 type BranchListOptions struct {
-	// Actions show on every row; Action returns their IDs.
+	// Actions show on every row; OnAction gets their IDs.
 	Actions []GitAction
-	Status  data.DataStatus
-	Error   string
+	// Status and Error follow and show the load state.
+	Status func() data.DataStatus
+	Error  func() string
+	// OnAction runs on a row action with its ID and the branch name.
+	OnAction func(action, item string)
+	// OnSubmit runs on Enter or a double click on a branch.
+	OnSubmit func(Branch)
 }
 
 // BranchList shows branches with upstream and ahead/behind counts.
-func BranchList(c *ui.Context, s *data.ListState[string], branches []Branch, opts BranchListOptions) GitListResult {
+func BranchList[V ui.ListValue[Branch]](selected *ui.Signal[string], branches V, opts BranchListOptions) ui.Element {
+	gitListCheck("BranchList", selected, branches, "branches")
 	gitActionsCheck(opts.Actions)
-	var r GitListResult
-	v := data.List(c, s, len(branches), data.ListOptions[string]{
-		Key:    func(i int) string { return branchKey(branches[i]) },
-		Label:  func(i int) string { return branches[i].Name },
-		Status: opts.Status, Error: opts.Error, Empty: core.Msg(c, "branch_list.empty"),
-	}, func(i int) {
-		b := branches[i]
-		branchListRow(c, b)
-		gitRowActions(c, opts.Actions, b.Name, &r)
+	empty := core.Msg("branch_list.empty")
+	return data.List(selected, branches, data.ListOptions[Branch, string]{
+		Key:    branchKey,
+		Label:  func(b Branch) string { return b.Name },
+		Status: opts.Status, Error: opts.Error, Empty: func() string { return empty },
+		OnSubmit: opts.OnSubmit,
+	}, func(b Branch) {
+		branchListRow(b)
+		gitRowActions(opts.Actions, b.Name, opts.OnAction)
 	})
-	r.Element, r.changed, r.submitted = v.Element, v.Changed(), v.Submitted()
-	return r
 }
 
 func branchKey(b Branch) string {
@@ -69,29 +72,30 @@ func branchKey(b Branch) string {
 	return b.Name
 }
 
-func branchListRow(c *ui.Context, b Branch) {
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	small := core.FontSize(c, theme.CaptionSize)
-	mark := ui.Box(c).Size(16, 16).Shrink(0).Center().Role(ui.RoleNone)
+func branchListRow(b Branch) {
+	k := core.Tokens()
+	u := core.Density().Unit()
+	small := core.FontSize(theme.CaptionSize)
+	ui.Box().Style(s.Size(16, 16), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.TextColor(k.AccentText)).Role(ui.RoleNone).Children(func() {
+		if b.Current {
+			ui.Icon(icons.Must("check")).Style(s.Size(14, 14))
+		}
+	})
+	ui.Icon(icons.Must("git-branch")).Style(s.Size(14, 14), s.NoShrink(true), s.TextColor(k.TextMuted))
+	name := ui.Text(b.Name).Style(s.SingleLine(true), s.MinWidth(0), s.Shrink(1))
 	if b.Current {
-		mark.TextColor(k.AccentText).Children(func() { ui.Icon(c, icons.Must("check")).Size(14, 14) })
+		name.Style(s.FontWeight(600))
+		ui.Text(core.Msg("branch_list.current")).Style(s.FontSize(small), s.TextColor(k.AccentText), s.NoShrink(true))
 	}
-	ui.Icon(c, icons.Must("git-branch")).Size(14, 14).Shrink(0).TextColor(k.TextMuted)
-	name := ui.Text(c, b.Name).SingleLine().MinWidth(0).Shrink(1)
-	if b.Current {
-		name.FontWeight(600)
-		ui.Text(c, core.Msg(c, "branch_list.current")).FontSize(small).TextColor(k.AccentText).Shrink(0)
-	}
-	ui.Spacer(c)
+	ui.Spacer()
 	if b.Upstream != "" {
-		ui.Row(c).Gap(u).AlignItems(ui.Center).Shrink(0).TextColor(k.TextMuted).Children(func() {
-			ui.Text(c, b.Upstream).FontSize(small).SingleLine().MaxWidth(160)
+		ui.Row().Style(s.Gap(u), s.Align(s.Center), s.NoShrink(true), s.TextColor(k.TextMuted)).Children(func() {
+			ui.Text(b.Upstream).Style(s.FontSize(small), s.SingleLine(true), s.MaxWidth(160))
 			if b.Ahead > 0 {
-				ui.Text(c, fmt.Sprintf("↑%d", b.Ahead)).FontSize(small).FontFeatures("tnum").Label(fmt.Sprintf(core.Msg(c, "branch_list.ahead"), b.Ahead))
+				ui.Text(fmt.Sprintf("↑%d", b.Ahead)).Style(s.FontSize(small), s.FontFeatures("tnum")).Label(fmt.Sprintf(core.Msg("branch_list.ahead"), b.Ahead))
 			}
 			if b.Behind > 0 {
-				ui.Text(c, fmt.Sprintf("↓%d", b.Behind)).FontSize(small).FontFeatures("tnum").Label(fmt.Sprintf(core.Msg(c, "branch_list.behind"), b.Behind))
+				ui.Text(fmt.Sprintf("↓%d", b.Behind)).Style(s.FontSize(small), s.FontFeatures("tnum")).Label(fmt.Sprintf(core.Msg("branch_list.behind"), b.Behind))
 			}
 		})
 	}
@@ -112,13 +116,14 @@ func gitActionsCheck(actions []GitAction) {
 	}
 }
 
-// gitRowActions shows row actions and records the one used.
-func gitRowActions(c *ui.Context, actions []GitAction, item string, r *GitListResult) {
+// gitRowActions shows row actions and reports the one used.
+func gitRowActions(actions []GitAction, item string, onAction func(action, item string)) {
 	for _, a := range actions {
-		b := core.IconAction(c, icons.Must(a.Icon), a.Label).Tooltip(a.Label).Shrink(0)
-		if b.Clicked() && !b.IsDisabled() {
-			r.action, r.item = a.ID, item
+		core.IconAction(icons.Must(a.Icon), a.Label, func() {
 			slog.Debug("mujica: git list action", "action", a.ID, "item", item)
-		}
+			if onAction != nil {
+				onAction(a.ID, item)
+			}
+		}).Tooltip(a.Label).Style(s.NoShrink(true))
 	}
 }

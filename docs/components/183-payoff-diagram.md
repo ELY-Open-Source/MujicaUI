@@ -8,12 +8,11 @@
 
 ```go
 legs := []finance.OptionLeg{{Kind: finance.LegCall, Strike: 100, Premium: 3, Quantity: 1}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := finance.PayoffDiagram(c, legs, finance.PayoffDiagramOptions{Frame: chart.ChartFrame{Label: "Call payoff"}, Spot: 103})
-	if r.Changed() || r.Retried() {
-		fmt.Println(r.Point)
-	}
+view := func() {
+	core.Use(nil, func() {
+		finance.PayoffDiagram(legs, finance.PayoffDiagramOptions{Frame: chart.ChartFrame{Label: "Call payoff", OnPoint: func(i int) { fmt.Println(i) }},
+			Spot: func() float64 { return 103 }})
+	})
 }
 ui.Render(view, 960, 440, 1)
 ```

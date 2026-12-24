@@ -9,15 +9,11 @@
 ## 最小示例
 
 ```go
-query := ""
-groups := []account.ShortcutGroup{{Title: "General", Bindings: []account.ShortcutBinding{
-	{Action: "Command palette", Shortcut: account.Shortcut{Mods: ui.Cmd | ui.Shift, Key: ui.KeyP}},
+query := ui.NewSignal("")
+groups := []account.ShortcutGroup{{ID: "general", Title: "General", Bindings: []account.ShortcutBinding{
+	{ID: "palette", Action: "Command palette", Shortcut: account.Shortcut{Mods: ui.Cmd | ui.Shift, Key: ui.KeyP}},
 }}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	account.KeyboardShortcutsList(c, &query, groups, account.KeyboardShortcutsListOptions{})
-}
-ui.Render(view, 400, 300, 1)
+render(func() { account.KeyboardShortcutsList(query, groups, account.KeyboardShortcutsListOptions{}) })
 ```
 
 ## 参数

@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package agent_test
 
 import (
@@ -13,17 +11,19 @@ import (
 )
 
 func ExamplePermissionPrompt() {
-	open := true
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		r := agent.PermissionPrompt(c, &open, agent.PermissionPromptOptions{
+	open := ui.NewSignal(true)
+	view := func() {
+		agent.PermissionPrompt(open, agent.PermissionPromptOptions{
 			Title: "Write to the ledger?", Scope: "Write access to ~/court/ledger",
+			OnAction: func(id string) {
+				if id == agent.PermissionAllowAlways {
+					fmt.Println("remember the grant")
+				}
+			},
 		})
-		if r.Choice == agent.PermissionAllowAlways {
-			fmt.Println("remember the grant")
-		}
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }
 
 func ExampleAgentStepList() {
@@ -32,95 +32,98 @@ func ExampleAgentStepList() {
 		{ID: "seat", Title: "Assign the seats", State: agent.AgentFailed, Detail: "Table 4 is full."},
 		{ID: "send", Title: "Send invitations", State: agent.AgentPending},
 	}
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if r := agent.AgentStepList(c, steps, agent.AgentStepListOptions{}); r.Retry != "" {
-			fmt.Println("retry", r.Retry)
-		}
+	view := func() {
+		agent.AgentStepList(steps, agent.AgentStepListOptions{
+			OnRetry: func(id string) { fmt.Println("retry", id) },
+		})
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }
 
 func ExampleAgentStatus() {
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		agent.AgentStatus(c, agent.AgentWaiting, agent.AgentStatusOptions{})
+	state := ui.NewSignal(agent.AgentWaiting)
+	view := func() {
+		agent.AgentStatus(state.Get, agent.AgentStatusOptions{})
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }
 
 func ExampleAgentProgress() {
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		agent.AgentProgress(c, 0.4, agent.AgentProgressOptions{Action: "Reading ledger.md"})
+	done := ui.NewSignal(0.4)
+	view := func() {
+		agent.AgentProgress(done, agent.AgentProgressOptions{
+			Action: func() string { return "Reading ledger.md" },
+		})
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }
 
 func ExampleScreenshotStream() {
-	var st agent.ScreenshotStreamState
-	var frames []agent.ScreenshotFrame // appended as the agent captures them
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		agent.ScreenshotStream(c, &st, frames, agent.ScreenshotStreamOptions{})
+	st := ui.NewSignal(agent.ScreenshotStreamState{})
+	frames := ui.NewSignalFunc([]agent.ScreenshotFrame(nil), nil) // appended as the agent captures them
+	view := func() {
+		agent.ScreenshotStream(st, frames, agent.ScreenshotStreamOptions{})
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }
 
 func ExampleArtifactVersionSwitcher() {
-	current := 1
+	current := ui.NewSignal(1)
 	versions := []agent.ArtifactVersion{{Label: "v1", Note: "First draft"}, {Label: "v2", Note: "Added music"}}
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if agent.ArtifactVersionSwitcher(c, &current, versions, agent.ArtifactVersionSwitcherOptions{}).Compare {
-			fmt.Println("diff v1 and v2")
-		}
+	view := func() {
+		agent.ArtifactVersionSwitcher(current, versions, agent.ArtifactVersionSwitcherOptions{
+			OnCompare: func() { fmt.Println("diff v1 and v2") },
+		})
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }
 
 func ExampleSandboxStatus() {
 	info := agent.SandboxInfo{Name: "sandbox-7", State: agent.SandboxRunning,
 		Resources: []agent.SandboxResource{{Name: "CPU", Used: 1.5, Limit: 2, Unit: "cores"}}}
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		agent.SandboxStatus(c, info, agent.SandboxStatusOptions{})
+	view := func() {
+		agent.SandboxStatus(func() agent.SandboxInfo { return info }, agent.SandboxStatusOptions{})
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }
 
 func ExampleMCPServerList() {
 	servers := []agent.MCPServer{{ID: "fs", Name: "filesystem", Transport: "stdio", State: agent.MCPConnected, Tools: 12}}
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if r := agent.MCPServerList(c, servers, agent.MCPServerListOptions{}); r.Action == agent.MCPStop {
-			fmt.Println("stop", r.Server)
-		}
+	view := func() {
+		agent.MCPServerList(servers, func(server string, action agent.MCPAction) {
+			if action == agent.MCPStop {
+				fmt.Println("stop", server)
+			}
+		}, agent.MCPServerListOptions{})
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }
 
 func ExampleMemoryPanel() {
-	entries := []agent.MemoryEntry{{ID: "1", Text: "Lady Sakiko prefers the east wing.", Source: "Chat"}}
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if r := agent.MemoryPanel(c, &entries, agent.MemoryPanelOptions{}); r.Deleted != "" {
-			fmt.Println("forget", r.Deleted)
-		}
+	entries := ui.NewSignalFunc([]agent.MemoryEntry{{ID: "1", Text: "Lady Sakiko prefers the east wing.", Source: "Chat"}}, nil)
+	view := func() {
+		agent.MemoryPanel(entries, agent.MemoryPanelOptions{
+			OnDelete: func(id string) { fmt.Println("forget", id) },
+		})
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }
 
 func ExampleHumanInputRequest() {
-	answer := ""
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		r := agent.HumanInputRequest(c, &answer, agent.HumanInputRequestOptions{
+	answer := ui.NewSignal("")
+	view := func() {
+		agent.HumanInputRequest(answer, func() { fmt.Println("reply", answer.Peek()) }, agent.HumanInputRequestOptions{
 			Question: "Which hall?", Options: []string{"East wing", "Great hall"}, AllowFree: true,
 		})
-		if r.Submitted {
-			fmt.Println("reply", answer)
-		}
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }

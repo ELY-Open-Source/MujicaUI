@@ -1,11 +1,10 @@
-//go:build mujica_old
-
 package feedback
 
 import (
 	"log/slog"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -32,47 +31,47 @@ type PresenceOptions struct {
 }
 
 // presenceMotion is where content comes from and goes.
-func presenceMotion(kind PresenceKind) *ui.Motion {
+func presenceMotion(kind PresenceKind) []s.Attr {
 	switch kind {
 	case PresenceFade:
-		return &ui.Motion{}
+		return []s.Attr{s.Opacity(0)}
 	case PresenceSlide:
-		return &ui.Motion{Y: 8}
+		return []s.Attr{s.Opacity(0), s.Y(8)}
 	case PresenceCollapse:
-		return &ui.Motion{Collapse: true, Opacity: 1}
+		return []s.Attr{s.Collapse(true)}
 	}
 	panic("mujica: unknown PresenceKind")
 }
 
-type presenceState struct{ shown bool }
-
 // Presence builds content while show, entering and exiting with motion.
-func Presence(c *ui.Context, show bool, opts PresenceOptions, content func()) ui.Element {
+func Presence[V ui.BoolValue](show V, opts PresenceOptions, content func()) ui.Element {
 	m := presenceMotion(opts.Kind)
 	if opts.Duration < 0 {
 		panic("mujica: Presence Duration is negative")
+	}
+	if core.IsNil(show) {
+		panic("mujica: Presence requires non-nil show")
 	}
 	d := opts.Duration
 	if d == 0 {
 		d = theme.PopupDuration
 	}
-	holder := ui.Column(c).AlignItems(ui.Stretch).Shrink(0)
-	st := ui.Local(holder, "presence", func() presenceState { return presenceState{shown: show} })
-	if st.shown != show {
-		st.shown = show
-		slog.Debug("mujica: presence", "show", show)
-	}
-	holder.Children(func() {
-		if !show {
-			if c.Preferences().ReduceMotion {
-				// Rebuilding the empty slot cancels MyGo's active exit.
-				ui.Column(c.Key("presence")).Invisible().Transition(ui.ElementTransition{Duration: d, Position: true})
-			}
-			return
+	on := boolOf(show)
+	follow(show, on, func(v, prev bool) {
+		if v != prev {
+			slog.Debug("mujica: presence", "show", v)
 		}
-		box := ui.Column(c.Key("presence")).AlignItems(ui.Stretch)
-		box.Transition(ui.ElementTransition{Duration: core.Motion(c, d), Enter: m, Exit: m})
-		box.Children(content)
 	})
-	return holder
+	move := &ui.Transition{Opacity: true, Pose: true, Animation: ui.Animation{Duration: d}}
+	c := ui.Current()
+	return ui.Column().Style(s.Align(s.Stretch), s.Shrink(0)).Children(func() {
+		// Reduce Motion drops the empty slot, and with it an exit still running.
+		ui.Show(func() bool { return on() || !c.Preferences().ReduceMotion }, func() {
+			ui.Column().Style(s.Align(s.Stretch)).Children(func() {
+				ui.Show(on, func() {
+					ui.Column().Style(s.Align(s.Stretch), s.Enter(m...), s.Exit(m...), core.Motion(move)).Children(content)
+				})
+			})
+		})
+	})
 }

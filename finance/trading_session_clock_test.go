@@ -1,16 +1,17 @@
-//go:build mujica_old
-
 package finance
 
 import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+var sessionDay = []TradingSession{{MarketPreMarket, 240, 570}, {MarketOpen, 570, 960}, {MarketAfterHours, 960, 1200}}
+
 func TestTradingSessionClockZonesBoundariesAndHoliday(t *testing.T) {
-	ny := SessionMarket{Name: "NYSE", Location: mktNewYork(), Sessions: []TradingSession{{MarketPreMarket, 240, 570}, {MarketOpen, 570, 960}, {MarketAfterHours, 960, 1200}}}
+	ny := SessionMarket{ID: "nyse", Name: "NYSE", Location: mktNewYork(), Sessions: sessionDay}
 	for _, tc := range []struct {
 		minute int
 		phase  MarketPhase
@@ -21,25 +22,44 @@ func TestTradingSessionClockZonesBoundariesAndHoliday(t *testing.T) {
 			t.Fatalf("at %d phase %d next %v", tc.minute, phase, next)
 		}
 	}
-	tt := chatTester(960, 260, func(c *ui.Context) {
-		TradingSessionClock(c, []SessionMarket{ny, {Name: "SSE", Location: time.FixedZone("CST", 8*3600), Holiday: true}}, TradingSessionClockOptions{Now: mktNow})
+	now := ui.NewSignal(mktNow)
+	tt := chatTester(t, 960, 260, func() {
+		TradingSessionClock([]SessionMarket{ny, {ID: "sse", Name: "SSE", Location: time.FixedZone("CST", 8*3600), Holiday: true}},
+			TradingSessionClockOptions{Now: now.Get})
 	})
 	if !tt.HasText("10:30 EDT") || !tt.HasText("22:30 CST") || !tt.HasText("Holiday") {
 		t.Fatalf("zones %q", tt.Texts())
 	}
-	marketsPanic(t, func(c *ui.Context) {
-		TradingSessionClock(c, []SessionMarket{{Name: "Bad"}}, TradingSessionClockOptions{})
+	now.Set(mktNow.Add(time.Hour))
+	tt.Frame()
+	if !tt.HasText("11:30 EDT") {
+		t.Fatalf("new instant %q", tt.Texts())
+	}
+	marketsPanic(t, func() {
+		TradingSessionClock([]SessionMarket{{ID: "bad", Name: "Bad"}}, TradingSessionClockOptions{})
 	})
 }
+
+func TestTradingSessionClockFollowsWindowClock(t *testing.T) {
+	tt := chatTester(t, 960, 260, func() {
+		TradingSessionClock([]SessionMarket{{ID: "u", Name: "UTC", Location: time.UTC, Sessions: sessionDay}}, TradingSessionClockOptions{})
+	})
+	want := tt.Now().Add(2 * time.Minute).UTC().Format("15:04 MST")
+	tt.Advance(time.Minute)
+	tt.Advance(time.Minute)
+	if !tt.HasText(want) {
+		t.Fatalf("want %s in %q", want, tt.Texts())
+	}
+}
+
 func TestTradingSessionClockSnapshot(t *testing.T) {
-
-	snapshot(t, "trading_session_clock", 720, 220, func(c *ui.Context) {
-		ui.Column(c).Padding(16).Gap(12).Fill().Children(func() {
-			TradingSessionClock(c, []SessionMarket{
-				{Name: "NYSE", Location: mktNewYork(), Sessions: []TradingSession{{MarketPreMarket, 240, 570}, {MarketOpen, 570, 960}, {MarketAfterHours, 960, 1200}}},
-				{Name: "SSE", Location: time.FixedZone("CST", 8*3600), Sessions: []TradingSession{{MarketOpen, 570, 690}, {MarketOpen, 780, 900}}},
-			}, TradingSessionClockOptions{Now: mktNow})
-
+	markets := []SessionMarket{
+		{ID: "nyse", Name: "NYSE", Location: mktNewYork(), Sessions: sessionDay},
+		{ID: "sse", Name: "SSE", Location: time.FixedZone("CST", 8*3600), Sessions: []TradingSession{{MarketOpen, 570, 690}, {MarketOpen, 780, 900}}},
+	}
+	snapshot(t, "trading_session_clock", 720, 220, func() {
+		ui.Column().Style(s.Padding(16), s.Gap(12), s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			TradingSessionClock(markets, TradingSessionClockOptions{Now: func() time.Time { return mktNow }})
 		})
 	})
 }

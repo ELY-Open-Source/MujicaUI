@@ -1,16 +1,15 @@
-//go:build mujica_old
-
 package chat
 
 import (
+	"fmt"
 	"log/slog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/agent"
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/icons"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
@@ -19,61 +18,64 @@ type ArtifactCardOptions struct {
 	Kind  agent.ArtifactKind
 	Title string
 	// Detail is a short fact, such as "Go, 120 lines".
-	Detail string
+	Detail func() string
 	// Streaming shows the artifact is still being written.
-	Streaming bool
-	Disabled  bool
+	Streaming func() bool
 }
 
 var artifactKinds = [3]struct{ icon, name string }{
 	{"file", "artifact_card.code"}, {"file-text", "artifact_card.document"}, {"layout-grid", "artifact_card.web"},
 }
 
-// ArtifactCard stands for an artifact; activating asks to open it.
-func ArtifactCard(c *ui.Context, opts ArtifactCardOptions) core.ChoiceResult {
+// ArtifactCard stands for an artifact; activating asks to open it with onOpen.
+func ArtifactCard(onOpen func(), opts ArtifactCardOptions) ui.Element {
 	if opts.Title == "" {
 		panic("mujica: ArtifactCard needs a Title")
 	}
 	if opts.Kind < agent.ArtifactCode || opts.Kind > agent.ArtifactWeb {
 		panic("mujica: ArtifactCard Kind out of range")
 	}
-	k := core.Tokens(c)
-	d := core.Density(c)
+	if onOpen == nil {
+		panic(fmt.Sprintf("mujica: ArtifactCard %q requires non-nil onOpen", opts.Title))
+	}
+	k := core.Tokens()
+	d := core.Density()
 	kind := artifactKinds[opts.Kind]
-	var b ui.Element
-	ui.Row(c).Shrink(0).Disabled(opts.Disabled).Children(func() {
-		b = ui.ButtonBase(c).MinWidth(260).MaxWidth(420).MinHeight(56).Padding(d.Unit()*2, d.Unit()*3).Gap(d.Unit()*3).
-			Justify(ui.Start).Radius(theme.CardRadius).Background(k.Surface).Border(theme.BorderWidth, k.ControlBorder).
-			Label(core.Msg(c, kind.name) + ": " + opts.Title)
-	})
-	internal.Ring(b, k.Focus, theme.CardRadius)
-	if b.Hovered() {
-		b.Background(k.SurfaceHover)
-	}
-	b.Transition(core.ColorFade)
-	b.Children(func() {
-		ui.Box(c).Size(36, 36).Shrink(0).Center().Radius(theme.ControlRadius).Background(k.Selection).Children(func() {
-			ui.Icon(c, icons.Must(kind.icon)).Size(18, 18).TextColor(k.AccentText)
+	root := ui.Row().Style(s.NoShrink(true))
+	return root.Children(func() {
+		b := ui.ButtonBase().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.MinWidth(260), s.MaxWidth(420), s.MinHeight(56), s.Padding(d.Unit()*2, d.Unit()*3),
+			s.Gap(d.Unit()*3), s.Justify(s.Start), s.Radius(theme.CardRadius), s.Background(k.Surface), s.BorderWidth(theme.BorderWidth),
+			s.BorderColor(k.ControlBorder), s.Hover(s.Background(k.SurfaceHover)), core.ColorFade).Label(core.Msg(kind.name) + ": " + opts.Title)
+		b.OnClick(func() {
+			slog.Debug("mujica: artifact_card open", "kind", opts.Kind)
+			onOpen()
 		})
-		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Text(c, opts.Title).SingleLine().Bold().TextColor(k.Text)
-			ui.Row(c).Gap(d.Unit()).AlignItems(ui.Center).Children(func() {
-				detail := core.Msg(c, kind.name)
-				if opts.Detail != "" {
-					detail += " · " + opts.Detail
-				}
-				ui.Text(c, detail).SingleLine().FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted)
-				if opts.Streaming {
-					core.Spinner(c, core.SpinnerOptions{Size: 12, Label: core.Msg(c, "artifact_card.writing")})
-				}
+		b.Children(func() {
+			ui.Box().Style(s.Size(36, 36), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Radius(theme.ControlRadius), s.Background(k.Selection)).Children(func() {
+				ui.Icon(icons.Must(kind.icon)).Style(s.Size(18, 18), s.TextColor(k.AccentText))
 			})
+			caption := s.FontSize(core.FontSize(theme.CaptionSize))
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+				ui.Text(opts.Title).Style(s.SingleLine(true), s.FontWeight(700), s.TextColor(k.Text))
+				ui.Row().Style(s.Gap(d.Unit()), s.Align(s.Center)).Children(func() {
+					ui.Text(func() string {
+						detail := core.Msg(kind.name)
+						if opts.Detail != nil {
+							if more := opts.Detail(); more != "" {
+								detail += " · " + more
+							}
+						}
+						return detail
+					}).Style(s.SingleLine(true), caption, s.TextColor(k.TextMuted))
+					if opts.Streaming != nil {
+						ui.Show(opts.Streaming, func() {
+							core.Spinner(core.SpinnerOptions{Size: 12, Label: func() string { return core.Msg("artifact_card.writing") }})
+						})
+					}
+				})
+			})
+			ui.Text(core.Msg("artifact_card.open")).Style(caption, s.TextColor(k.AccentText), s.NoShrink(true))
+			ui.Icon(icons.Must("chevron-right")).Style(s.Size(14, 14), s.TextColor(k.AccentText))
 		})
-		ui.Text(c, core.Msg(c, "artifact_card.open")).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.AccentText).Shrink(0)
-		ui.Icon(c, icons.Must("chevron-right")).Size(14, 14).TextColor(k.AccentText)
 	})
-	open := b.Clicked() && !b.IsDisabled()
-	if open {
-		slog.Debug("mujica: artifact_card open", "kind", opts.Kind)
-	}
-	return core.NewChoiceResult(b, open)
 }

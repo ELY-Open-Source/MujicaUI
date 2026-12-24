@@ -8,15 +8,14 @@
 
 ```go
 photo := ui.NewBitmap(examplePhoto)
-var notes []media.Annotation
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if media.ImageAnnotator(c, photo, &notes, media.ImageAnnotatorOptions{}).Changed() {
-		data, _ := media.ExportAnnotations(notes)
+notes := ui.NewSignalFunc([]media.Annotation{}, nil)
+view := func() {
+	media.ImageAnnotator(photo, notes, media.ImageAnnotatorOptions{}).OnChange(func() {
+		data, _ := media.ExportAnnotations(notes.Peek())
 		_ = data // save the JSON
-	}
+	})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

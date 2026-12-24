@@ -8,10 +8,11 @@
 
 ```go
 entries := []files.FileEntry{{Path: "/court/seal.go", Name: "seal.go"}}
-var state files.FileGridState
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	files.FileGrid(c, entries, &state, files.FileGridOptions{}).Element.Height(240)
+selection := ui.NewSet[string]()
+view := func() {
+	core.Use(nil, func() {
+		files.FileGrid(entries, selection, files.FileGridOptions{}).Style(s.Height(240))
+	})
 }
 ui.Render(view, 400, 300, 1)
 ```

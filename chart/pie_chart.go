@@ -1,11 +1,10 @@
-//go:build mujica_old
-
 package chart
 
 import (
 	"fmt"
 	"math"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -24,22 +23,35 @@ type PieChartOptions struct {
 	Frame ChartFrame
 	// Donut cuts out the middle and writes the total there.
 	Donut bool
-	// MinAngle merges two or more narrower slices into Other.
-	MinAngle float64
+	// MinAngle follows and merges two or more narrower slices into Other; nil is 0.
+	MinAngle func() float64
 	Format   func(v float64) string
 }
 
 // PieChart shows shares as slices labeled with percents.
-func PieChart(c *ui.Context, slices []ChartSlice, opts PieChartOptions) ChartResult {
-	if opts.MinAngle < 0 || opts.MinAngle >= 360 {
+func PieChart[V ui.ListValue[ChartSlice]](slices V, opts PieChartOptions) ui.Element {
+	ch := NewChart(opts.Frame)
+	if core.IsNil(slices) {
+		panic(fmt.Sprintf("mujica: PieChart %q requires non-nil slices", opts.Frame.Label))
+	}
+	list := core.List[ChartSlice](slices)
+	size, big := core.FontSize(theme.CaptionSize), core.FontSize(theme.H3Size)
+	other, totalText := core.Msg("pie_chart.other"), core.Msg("pie_chart.total")
+	return ch.Build(func() ChartSpec { return pieSpec(ch, list(), opts, size, big, other, totalText) })
+}
+
+func pieSpec(ch *chart, slices []ChartSlice, opts PieChartOptions, size, big float32, other, totalText string) ChartSpec {
+	minAngle := 0.0
+	if opts.MinAngle != nil {
+		minAngle = opts.MinAngle()
+	}
+	if minAngle < 0 || minAngle >= 360 {
 		panic("mujica: PieChart MinAngle must be in [0, 360)")
 	}
-	ch := NewChart(c, opts.Frame)
-	k := core.Tokens(c)
+	k := core.Resolved()
 	pal := internal.Palette(k)
-	size := core.FontSize(c, theme.CaptionSize)
-	parts := ChartMemo(ch, "parts", [2]any{ChartID(slices), opts.MinAngle}, func() []ChartSlice {
-		return PieMerge(slices, opts.MinAngle, core.Msg(c, "pie_chart.other"))
+	parts := ChartMemo(ch, "parts", [2]any{ChartID(slices), minAngle}, func() []ChartSlice {
+		return PieMerge(slices, minAngle, other)
 	})
 	total := 0.0
 	for _, s := range parts {
@@ -71,7 +83,7 @@ func PieChart(c *ui.Context, slices []ChartSlice, opts PieChartOptions) ChartRes
 	share := func(i int) string { return fmt.Sprintf("%.1f%%", 100*parts[i].Value/total) }
 	spec := ChartSpec{Marks: n, Legend: keys}
 	spec.Readout = func(i int) string {
-		return parts[i].Label + " · " + ChartValue(c, parts[i].Value, opts.Format) + " · " + share(i)
+		return parts[i].Label + " · " + ChartValue(parts[i].Value, opts.Format) + " · " + share(i)
 	}
 	spec.Pick = func(r ui.Rect, x, y float32) int {
 		cx, cy, r0, r1 := geom(r)
@@ -109,18 +121,17 @@ func PieChart(c *ui.Context, slices []ChartSlice, opts PieChartOptions) ChartRes
 				ink := ChartInk(k, keys[i].Color)
 				internal.Marker(p, i, mx, my-8, 9, ink)
 				// The percent shows where the ring is wide enough to hold it.
-				if w, _ := p.MeasureText(0, ui.Span{Text: share(i), Size: size}); r1-r0 >= w+6 {
+				if w := p.ShapeText(share(i), s.FontSize(size), 0).Width; r1-r0 >= w+6 {
 					ChartText(p, share(i), mx, my+2, size, ink, 0.5, 0)
 				}
 			}
 		}
 		if opts.Donut {
-			ChartText(p, ChartValue(c, total, opts.Format), cx, cy, core.FontSize(c, theme.H3Size), k.Text, 0.5, 0.75)
-			ChartText(p, core.Msg(c, "pie_chart.total"), cx, cy+4, size, k.TextMuted, 0.5, 0)
+			ChartText(p, ChartValue(total, opts.Format), cx, cy, big, k.Text, 0.5, 0.75)
+			ChartText(p, totalText, cx, cy+4, size, k.TextMuted, 0.5, 0)
 		}
 	}
-	res, _ := ch.Build(spec)
-	return res
+	return spec
 }
 
 // PieMerge folds two or more narrow slices into other.

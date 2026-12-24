@@ -7,16 +7,13 @@
 ## 最小示例
 
 ```go
-var prompt string
+prompt := ui.NewSignal("")
 commands := []chat.SlashCommand{{Name: "summarize", Description: "Summarize the thread"}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	composer := chat.PromptComposer(c, &prompt, chat.PromptComposerOptions{})
-	if cmd, ok := chat.SlashCommandMenu(c, composer, &prompt, commands).Chosen(); ok {
-		fmt.Println("run", cmd.Name)
-	}
+view := func() {
+	composer, in := chat.PromptComposer(prompt, func() {}, chat.PromptComposerOptions{})
+	chat.SlashCommandMenu(composer, in, prompt, commands, func(cmd chat.SlashCommand) { fmt.Println("run", cmd.Name) })
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

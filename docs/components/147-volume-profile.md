@@ -7,12 +7,11 @@
 ## 最小示例
 
 ```go
-	bins := []chart.ProfileBin{{Low: 99, High: 100, Volume: 30}, {Low: 100, High: 101, Volume: 80}, {Low: 101, High: 102, Volume: 40}}
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		chart.VolumeProfile(c, bins, chart.VolumeProfileOptions{Frame: chart.ChartFrame{Label: "BTC", Height: 200}})
-	}
-	ui.Render(view, 640, 400, 1)
+bins := []chart.ProfileBin{{Low: 99, High: 100, Volume: 30}, {Low: 100, High: 101, Volume: 80}, {Low: 101, High: 102, Volume: 40}}
+view := func() {
+	chart.VolumeProfile(bins, chart.VolumeProfileOptions{Frame: chart.ChartFrame{Label: "BTC", Height: 200}})
+}
+ui.Render(func() { core.Use(nil, view) }, 640, 400, 1)
 ```
 
 ## 参数

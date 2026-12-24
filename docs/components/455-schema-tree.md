@@ -8,13 +8,14 @@
 
 ```go
 roots := []devtools.SchemaNode{{Name: "app", Children: []devtools.SchemaNode{{Name: "users", Kind: devtools.SchemaTable, Children: []devtools.SchemaNode{{Name: "id", Kind: devtools.SchemaColumn, Detail: "bigint"}, {Name: "users_pk", Kind: devtools.SchemaIndex, Detail: "(id)"}}}}}}
-var state devtools.SchemaTreeState
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if devtools.SchemaTree(c, &state, roots, devtools.SchemaTreeOptions{}).Changed() {
-		path, _ := state.Selected()
-		fmt.Println("selected", path)
-	}
+state := ui.NewSignal(devtools.SchemaTreeState{})
+view := func() {
+	core.Use(nil, func() {
+		devtools.SchemaTree(state, roots, devtools.SchemaTreeOptions{}).OnChange(func() {
+			path, _ := state.Peek().Selected()
+			fmt.Println("selected", path)
+		})
+	})
 }
 ui.Render(view, 720, 480, 1)
 ```

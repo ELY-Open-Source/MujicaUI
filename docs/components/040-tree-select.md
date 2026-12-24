@@ -7,18 +7,16 @@
 ## 最小示例
 
 ```go
-var roles []string
+roles := ui.NewSignalFunc(nil, slices.Equal[[]string])
 nodes := []input.TreeSelectNode{
 	{ID: "court", Label: "Court", Children: []input.TreeSelectNode{
 		{ID: "king", Label: "King"},
 		{ID: "queen", Label: "Queen"},
 	}},
 }
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	input.TreeSelect(c, &roles, nodes, input.TreeSelectOptions{Multiple: true, Label: "Roles"})
+view := func() {
+	input.TreeSelect(roles, nodes, input.TreeSelectOptions{Multiple: true, Label: "Roles"})
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

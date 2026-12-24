@@ -1,14 +1,11 @@
-//go:build mujica_old
-
 package chat
 
 import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 var sourcesSample = []Source{
@@ -24,114 +21,119 @@ type citationApp struct {
 	opened []int
 }
 
-func (a *citationApp) view(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	ui.Row(c).Fill().Padding(16).Gap(16).AlignItems(ui.Start).Children(func() {
-		ui.Row(c).Gap(4).Children(func() {
-			ui.Text(c, "The court moved in 1682")
-			CitationBadge(c, 1, sourcesSample[0], &a.st)
-			CitationBadge(c, 3, sourcesSample[2], &a.st)
+func (a *citationApp) view() {
+	ui.Row().Style(s.Size(s.Fill, s.Fill), s.Padding(16), s.Gap(16), s.Align(s.Start)).Children(func() {
+		ui.Row().Style(s.Gap(4)).Children(func() {
+			ui.Text("The court moved in 1682")
+			CitationBadge(1, sourcesSample[0], &a.st)
+			CitationBadge(3, sourcesSample[2], &a.st)
 		})
-		ui.Column(c).Width(300).Height(400).Children(func() {
-			if n, ok := SourcesPanel(c, sourcesSample, &a.st).Opened(); ok {
-				a.opened = append(a.opened, n)
-			}
+		ui.Column().Style(s.Width(300), s.Height(400)).Children(func() {
+			SourcesPanel(sourcesSample, &a.st, func(n int) { a.opened = append(a.opened, n) })
 		})
 	})
 }
 
 func TestCitationBadgeActivatesAndPreviews(t *testing.T) {
 	a := &citationApp{}
-	tt := ui.NewTester(a.view, 900, 500)
+	tt := open(t, 900, 500, a.view)
 	r, ok := tt.Find("Source 3: Court etiquette")
 	if !ok {
 		t.Fatal("badge not named")
 	}
-	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Frame()
-	if a.st.hover != 3 {
-		t.Fatalf("hover %d, want 3", a.st.hover)
+	if a.st.hover.Peek() != 3 {
+		t.Fatalf("hover %d, want 3", a.st.hover.Peek())
 	}
 	tt.Advance(600 * time.Millisecond)
 	if n := len(tt.Texts()); n == 0 || !tt.HasText("example.net") {
 		t.Fatalf("no preview card: %q", tt.Texts())
 	}
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
-	if a.st.Active != 3 {
-		t.Fatalf("active %d", a.st.Active)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
+	if a.st.Active.Peek() != 3 {
+		t.Fatalf("active %d", a.st.Active.Peek())
 	}
-	tt.Move(5, 480)
+	tt.MoveTo(ui.Point{X: 5, Y: 480})
 	tt.Frame()
-	if a.st.hover != 0 {
-		t.Fatalf("hover %d after leaving", a.st.hover)
+	if a.st.hover.Peek() != 0 {
+		t.Fatalf("hover %d after leaving", a.st.hover.Peek())
 	}
 }
 
 func TestCitationBadgeKeyboard(t *testing.T) {
 	a := &citationApp{}
-	tt := ui.NewTester(a.view, 900, 500)
+	tt := open(t, 900, 500, a.view)
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyEnter)
-	if a.st.Active != 1 {
-		t.Fatalf("Enter on the first badge: active %d", a.st.Active)
+	if a.st.Active.Peek() != 1 {
+		t.Fatalf("Enter on the first badge: active %d", a.st.Active.Peek())
+	}
+}
+
+func TestCitationBadgeChangeAndFollow(t *testing.T) {
+	var st CitationState
+	changes := 0
+	tt := open(t, 200, 100, func() { CitationBadge(1, sourcesSample[0], &st).OnChange(func() { changes++ }) })
+	before := encode(t, tt.Image())
+	st.Active.Set(1)
+	tt.Advance(time.Second)
+	if string(before) == string(encode(t, tt.Image())) || changes != 0 {
+		t.Fatalf("set from outside: no new look, or OnChange ran %d times", changes)
+	}
+	st.Active.Set(0)
+	tt.Frame()
+	_ = tt.Click("Source 1: The Palace of Versailles")
+	_ = tt.Click("Source 1: The Palace of Versailles")
+	if st.Active.Peek() != 1 || changes != 1 {
+		t.Fatalf("active %d changes %d", st.Active.Peek(), changes)
 	}
 }
 
 func TestCitationBadgeBadNumber(t *testing.T) {
-	defer func() {
-		if recover() == nil {
-			t.Fatal("no panic for number 0")
-		}
-	}()
 	var st CitationState
-	ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		CitationBadge(c, 0, sourcesSample[0], &st)
-	}, 100, 100)
+	mustPanic(t, "mujica: CitationBadge needs", func() { render(func() { CitationBadge(0, sourcesSample[0], &st) }) })
 }
 
 func TestCitationBadgeSnapshot(t *testing.T) {
-	snapshot(t, "citation_badge", 360, 60, func(c *ui.Context) {
-		st := ui.Local(c.Root(), "st", func() CitationState { return CitationState{Active: 2} })
-		ui.Row(c).Padding(16).Gap(4).Children(func() {
-			ui.Text(c, "Seventeen arches")
-			CitationBadge(c, 1, sourcesSample[0], st)
-			CitationBadge(c, 2, sourcesSample[1], st)
+	st := &CitationState{}
+	st.Active.Set(2)
+	snapshot(t, "citation_badge", 360, 60, func() {
+		ui.Row().Style(s.Padding(16), s.Gap(4)).Children(func() {
+			ui.Text("Seventeen arches")
+			CitationBadge(1, sourcesSample[0], st)
+			CitationBadge(2, sourcesSample[1], st)
 		})
 	})
 }
 
 func TestCitationBadgeHitAreaAndDisabledPreview(t *testing.T) {
 	var st CitationState
-	off := false
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Row(c).Padding(16).Disabled(off).Children(func() {
-			CitationBadge(c, 1, sourcesSample[0], &st)
+	off := ui.NewSignal(false)
+	tt := open(t, 240, 160, func() {
+		ui.Row().Style(s.Padding(16)).Disabled(off.Get).Children(func() {
+			CitationBadge(1, sourcesSample[0], &st)
 		})
-	}, 240, 160)
+	})
 	b, _ := tt.Find("Source 1: The Palace of Versailles")
 	if b.W < 28 || b.H < 28 {
 		t.Errorf("hit area %v, want at least 28x28", b)
 	}
 	tt.Key(0, ui.KeyTab)
 	tt.Advance(550 * time.Millisecond)
-	off = true
-	tt.Frame()
+	off.Set(true)
+	tt.Advance(time.Second)
 	tt.Key(0, ui.KeyEnter)
-	if tt.HasText("Seat of the court from 1682.") || st.Active != 0 {
-		t.Errorf("disabled preview or activation: active %d texts %q", st.Active, tt.Texts())
+	if tt.HasText("Seat of the court from 1682.") || st.Active.Peek() != 0 {
+		t.Errorf("disabled preview or activation: active %d texts %q", st.Active.Peek(), tt.Texts())
 	}
 }
 
 func TestCitationBadgePreviewFitsNarrowWindow(t *testing.T) {
 	var st CitationState
-	var preview ui.Rect
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		src := sourcesSample[0]
-		ui.Row(c).Padding(8).Children(func() { CitationBadge(c, 1, src, &st) })
-	}, 180, 120)
+	tt := open(t, 180, 120, func() {
+		ui.Row().Style(s.Padding(8)).Children(func() { CitationBadge(1, sourcesSample[0], &st) })
+	})
 	tt.Key(0, ui.KeyTab)
 	tt.Advance(550 * time.Millisecond)
 	preview, ok := tt.Find("Source preview")
@@ -141,29 +143,26 @@ func TestCitationBadgePreviewFitsNarrowWindow(t *testing.T) {
 }
 
 func TestCitationBadgeRemovedOwnerClearsHover(t *testing.T) {
-	show := true
-	st := CitationState{}
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Children(func() {
-			ui.Row(c.Key("badge")).Height(36).Children(func() {
-				if show {
-					CitationBadge(c, 1, sourcesSample[0], &st)
-				}
+	show := ui.NewSignal(true)
+	var st CitationState
+	tt := open(t, 400, 300, func() {
+		ui.Column().Children(func() {
+			ui.Row().Style(s.Height(36)).Children(func() {
+				ui.Show(show, func() { CitationBadge(1, sourcesSample[0], &st) })
 			})
-			ui.Row(c.Key("card")).Width(300).Children(func() { SourceCard(c, 1, sourcesSample[0], &st) })
+			ui.Row().Style(s.Width(300)).Children(func() { SourceCard(1, sourcesSample[0], &st, func() {}) })
 		})
-	}, 400, 300)
+	})
 	b, _ := tt.Find("Source 1: The Palace of Versailles")
-	tt.Move(b.X+b.W/2, b.Y+b.H/2)
+	tt.MoveTo(ui.Point{X: b.X + b.W/2, Y: b.Y + b.H/2})
 	tt.Frame()
-	if st.hover != 1 {
+	if st.hover.Peek() != 1 {
 		t.Fatal("hover did not activate")
 	}
-	show = false
-	tt.Move(390, 290)
+	show.Set(false)
+	tt.MoveTo(ui.Point{X: 390, Y: 290})
 	tt.Frame()
-	if st.hover != 0 {
-		t.Fatalf("removed owner retained hover %d", st.hover)
+	if st.hover.Peek() != 0 {
+		t.Fatalf("removed owner retained hover %d", st.hover.Peek())
 	}
 }

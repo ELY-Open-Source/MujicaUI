@@ -1,12 +1,12 @@
-//go:build mujica_old
-
 package media
 
 import (
+	"fmt"
 	"log/slog"
 	"slices"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -23,28 +23,20 @@ type PlaylistItem struct {
 
 // PlaylistOptions configure a Playlist.
 type PlaylistOptions struct {
-	// Current is the playing item's ID; empty is none.
-	Current  string
-	Disabled bool
+	// Current follows the playing item's ID; empty is none.
+	Current func() string
 	// Height caps the list; zero means 320.
 	Height float32
+	// OnPlay runs for the item chosen by Enter or double click.
+	OnPlay func(id string)
+	// OnRemove runs after the user takes an item out of items.
+	OnRemove func(id string)
+	// OnMove runs after the user reorders items.
+	OnMove func()
 }
 
-// PlaylistResult is the playlist's element and this frame's events.
-type PlaylistResult struct {
-	Element ui.Element
-	// Played is the ID chosen by Enter or double click.
-	Played string
-	// Removed is the ID taken out of *items.
-	Removed string
-	// Moved reports a reorder of *items.
-	Moved bool
-}
-
-type playlistKey struct{}
-
-// Playlist lists *items, building only rows in view.
-func Playlist(c *ui.Context, items *[]PlaylistItem, opts PlaylistOptions) PlaylistResult {
+// Playlist lists items, building only rows in view.
+func Playlist(items *ui.Signal[[]PlaylistItem], opts PlaylistOptions) ui.Element {
 	if opts.Height < 0 {
 		panic("mujica: Playlist Height must not be negative")
 	}
@@ -52,96 +44,117 @@ func Playlist(c *ui.Context, items *[]PlaylistItem, opts PlaylistOptions) Playli
 	if h == 0 {
 		h = 320
 	}
-	seen := make(map[string]bool, len(*items))
-	for _, it := range *items {
-		if it.ID == "" || seen[it.ID] {
-			panic("mujica: Playlist item IDs must be unique and non-empty: " + it.ID)
-		}
-		seen[it.ID] = true
-	}
-	k := core.Tokens(c)
-	var r PlaylistResult
-	box := ui.Column(c).Height(h).Disabled(opts.Disabled)
-	r.Element = box
-	st := ui.Local(box, playlistKey{}, func() *data.ListState[string] { return &data.ListState[string]{} })
-	s := *st
-	list := *items
-	live := !box.IsDisabled()
-	s.Rows.Reorder = nil
-	if live {
-		s.Rows.Reorder = func(rows []int, to int) {
-			*items = playlistMove(*items, rows, to)
-			r.Moved = true
-		}
-	}
-	removeAt := -1
-	box.Children(func() {
-		v := data.List(c, s, len(list), data.ListOptions[string]{
-			Key:   func(i int) string { return list[i].ID },
-			Label: func(i int) string { return list[i].Title },
-			Empty: core.Msg(c, "playlist.empty"),
-		}, func(i int) {
-			playlistRow(c, k, list[i], i, list[i].ID == opts.Current)
-			if core.IconAction(c, icons.Must("x"), core.Msg(c, "playlist.remove")+" "+list[i].Title).Clicked() && live {
-				removeAt = i
+	need(items, "mujica: Playlist requires non-nil value signal")
+	id := func(it PlaylistItem) string { return it.ID }
+	all := checked(items.Get, func(list []PlaylistItem) {
+		seen := make(map[string]bool, len(list))
+		for _, it := range list {
+			if it.ID == "" || seen[it.ID] {
+				panic("mujica: Playlist item IDs must be unique and non-empty: " + it.ID)
 			}
-		})
-		v.Element.Grow(1)
-		if removeAt >= 0 {
-			r.Removed = list[removeAt].ID
-			*items = slices.Delete(*items, removeAt, removeAt+1)
-			return
-		}
-		sel, ok := s.Selected()
-		i := slices.IndexFunc(*items, func(it PlaylistItem) bool { return it.ID == sel })
-		if !live || !ok || i < 0 {
-			return
-		}
-		switch {
-		case v.Submitted():
-			r.Played = sel
-		case v.Element.Shortcut(0, ui.KeyDelete), v.Element.Shortcut(0, ui.KeyBackspace):
-			r.Removed = sel
-			*items = slices.Delete(*items, i, i+1)
-		case v.Element.Shortcut(ui.Alt, ui.KeyUp) && i > 0:
-			*items, r.Moved = playlistMove(*items, []int{i}, i-1), true
-		case v.Element.Shortcut(ui.Alt, ui.KeyDown) && i < len(*items)-1:
-			*items, r.Moved = playlistMove(*items, []int{i}, i+2), true
+			seen[it.ID] = true
 		}
 	})
-	switch {
-	case r.Played != "":
-		slog.Debug("mujica: playlist play", "id", r.Played)
-	case r.Removed != "":
-		slog.Debug("mujica: playlist remove", "id", r.Removed)
-	case r.Moved:
-		slog.Debug("mujica: playlist move")
+	ui.Untrack(all.Get)
+	k, d := core.Tokens(), core.Density()
+	current := opt(opts.Current)
+	chosen := ui.NewSignal("")
+	root := ui.Column().Style(s.Height(h))
+	remove := func(key string) {
+		i := indexOf(items.Peek(), key, id)
+		if i < 0 {
+			return
+		}
+		items.Set(slices.Delete(slices.Clone(items.Peek()), i, i+1))
+		slog.Debug("mujica: playlist remove", "id", key)
+		root.SetChanged()
+		if opts.OnRemove != nil {
+			opts.OnRemove(key)
+		}
 	}
-	return r
+	move := func(rows []int, to int) {
+		next := playlistMove(items.Peek(), rows, to)
+		if slices.Equal(next, items.Peek()) {
+			return
+		}
+		items.Set(next)
+		slog.Debug("mujica: playlist move")
+		root.SetChanged()
+		if opts.OnMove != nil {
+			opts.OnMove()
+		}
+	}
+	empty, removeText, playing := core.Msg("playlist.empty"), core.Msg("playlist.remove"), core.Msg("playlist.playing")
+	return root.Children(func() {
+		ui.Show(func() bool { return len(all.Get()) == 0 }, func() {
+			data.DataPlaceholder(nil, nil, nil, empty, nil)
+		}, func() {
+			list := ui.List(all, id, func(first PlaylistItem, r ui.ListRow) {
+				item := func() PlaylistItem {
+					if i := indexOf(all.Get(), first.ID, id); i >= 0 {
+						return all.Get()[i]
+					}
+					return first
+				}
+				ui.Row().Style(s.MinHeight(d.ControlHeight()), s.Padding(0, d.Unit()*3), s.Gap(d.Unit()*2), s.Align(s.Center)).Children(func() {
+					ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Gap(d.Unit()*2), s.Align(s.Center)).Children(func() {
+						playlistRow(k, item, r.Index, func() bool { return current() == first.ID }, playing)
+						core.IconAction(icons.Must("x"), func() string { return removeText + " " + item().Title }, func() { remove(first.ID) })
+					})
+					ui.Show(r.Selected, func() {
+						ui.Icon(icons.Must("check")).Style(s.Size(16, 16), s.NoShrink(true), s.TextColor(k.AccentText))
+					})
+				})
+			}).Select(chosen).RowLabel(func(it PlaylistItem) string { return it.Title }).SelectionColor(k.Selection).Reorder(move)
+			list.OnActivate(func(it PlaylistItem) {
+				slog.Debug("mujica: playlist play", "id", it.ID)
+				if opts.OnPlay != nil {
+					opts.OnPlay(it.ID)
+				}
+			})
+			list.Style(s.Grow(1), s.MinHeight(0), s.Background(k.Surface), s.BorderWidth(theme.BorderWidth), s.BorderColor(k.Border),
+				s.Radius(theme.ControlRadius), s.Padding(d.Unit()))
+			list.OnKey(func(ev ui.KeyEvent) bool {
+				i := indexOf(items.Peek(), chosen.Peek(), id)
+				if i < 0 {
+					return false
+				}
+				switch {
+				case ev.Mods == 0 && (ev.Key == ui.KeyDelete || ev.Key == ui.KeyBackspace):
+					remove(chosen.Peek())
+				case ev.Mods == ui.Alt && ev.Key == ui.KeyUp && i > 0:
+					move([]int{i}, i-1)
+				case ev.Mods == ui.Alt && ev.Key == ui.KeyDown && i < len(items.Peek())-1:
+					move([]int{i}, i+2)
+				default:
+					return false
+				}
+				return true
+			})
+		})
+	})
 }
 
 // playlistRow shows a track's mark, title, subtitle and length.
-func playlistRow(c *ui.Context, k theme.Tokens, it PlaylistItem, i int, playing bool) {
-	ui.Icon(c, icons.Must("grip-vertical")).Size(14, 14).TextColor(k.TextMuted).Shrink(0)
-	ui.Box(c).Width(20).Center().Shrink(0).Children(func() {
-		if playing {
-			ui.Icon(c, core.MediaPlay).Size(14, 14).TextColor(k.AccentText).Label(core.Msg(c, "playlist.playing"))
-		} else {
-			ui.Textf(c, "%d", i+1).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted).FontFeatures("tnum")
-		}
+func playlistRow(k theme.Tokens, it func() PlaylistItem, index func() int, playing func() bool, playingText string) {
+	caption := s.FontSize(core.FontSize(theme.CaptionSize))
+	ui.Icon(icons.Must("grip-vertical")).Style(s.Size(14, 14), s.TextColor(k.TextMuted), s.NoShrink(true))
+	ui.Box().Style(s.Width(20), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
+		ui.Show(playing, func() {
+			ui.Icon(core.MediaPlay).Style(s.Size(14, 14), s.TextColor(k.AccentText)).Label(playingText)
+		}, func() {
+			ui.Text(func() string { return fmt.Sprintf("%d", index()+1) }).Style(caption, s.TextColor(k.TextMuted), s.FontFeatures("tnum"))
+		})
 	})
-	ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-		t := ui.Text(c, it.Title).SingleLine()
-		if playing {
-			t.TextColor(k.AccentText).FontWeight(600)
-		}
-		if it.Subtitle != "" {
-			ui.Text(c, it.Subtitle).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted).SingleLine()
-		}
+	ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+		ui.Text(func() string { return it().Title }).Style(s.SingleLine(true), s.When(playing, s.TextColor(k.AccentText), s.FontWeight(600)))
+		ui.Show(func() bool { return it().Subtitle != "" }, func() {
+			ui.Text(func() string { return it().Subtitle }).Style(caption, s.TextColor(k.TextMuted), s.SingleLine(true))
+		})
 	})
-	if it.Duration > 0 {
-		ui.Text(c, core.MediaClock(it.Duration)).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted).FontFeatures("tnum")
-	}
+	ui.Show(func() bool { return it().Duration > 0 }, func() {
+		ui.Text(func() string { return core.MediaClock(it().Duration) }).Style(caption, s.TextColor(k.TextMuted), s.FontFeatures("tnum"))
+	})
 }
 
 // playlistMove puts rows before index to; len means the end.

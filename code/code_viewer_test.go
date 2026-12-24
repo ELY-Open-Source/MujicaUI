@@ -1,12 +1,12 @@
-//go:build mujica_old
-
 package code
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -25,11 +25,19 @@ var codeViewerSample = []string{
 	"}",
 }
 
-func codeViewerTester(lines []string, s *CodeViewerState, disabled bool) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		CodeViewer(c, lines, s, CodeViewerOptions{Language: "go", Label: "Source", Disabled: disabled}).Element.Height(400)
-	}, 520, 420)
+func codeViewerState() *ui.Signal[CodeViewerState] {
+	return ui.NewSignalFunc(CodeViewerState{Line: -1}, nil)
+}
+
+func codeViewerTester(t *testing.T, lines []string, st *ui.Signal[CodeViewerState], disabled bool, changes ...*int) *ui.Tester {
+	t.Helper()
+	return open(t, 520, 420, func() {
+		v := CodeViewer(lines, st, CodeViewerOptions{Language: func() string { return "go" }, Label: "Source"})
+		v.Style(s.Height(400)).Disabled(disabled)
+		for _, n := range changes {
+			v.OnChange(func() { *n++ })
+		}
+	})
 }
 
 func TestCodeViewerFoldRanges(t *testing.T) {
@@ -40,28 +48,28 @@ func TestCodeViewerFoldRanges(t *testing.T) {
 }
 
 func TestCodeViewerFoldsAndNumbers(t *testing.T) {
-	s := &CodeViewerState{}
-	tt := codeViewerTester(codeViewerSample, s, false)
+	st := codeViewerState()
+	tt := codeViewerTester(t, codeViewerSample, st, false)
 	if !tt.HasText("9") || !tt.HasText("\treturn 42") {
 		t.Fatalf("texts %q", tt.Texts())
 	}
 	if err := tt.Click("Fold line 4"); err != nil {
 		t.Fatal(err)
 	}
-	if tt.HasText("\treturn 42") || !tt.HasText("}") || len(s.shown) != 5 {
-		t.Fatalf("fold kept %d lines: %q", len(s.shown), tt.Texts())
+	if tt.HasText("\treturn 42") || !tt.HasText("}") || !slices.Equal(st.Peek().Folded, []int{3}) || tt.HasText("\treturn 0") {
+		t.Fatalf("fold kept %v: %q", st.Peek().Folded, tt.Texts())
 	}
 	if err := tt.Click("Unfold line 4"); err != nil {
 		t.Fatal(err)
 	}
-	if len(s.shown) != 9 {
-		t.Fatalf("unfold shows %d lines", len(s.shown))
+	if !tt.HasText("\treturn 42") || !tt.HasText("\treturn 0") || len(st.Peek().Folded) != 0 {
+		t.Fatalf("unfold shows %q", tt.Texts())
 	}
 }
 
 func TestCodeViewerKeysCurrentLineAndCopy(t *testing.T) {
-	s := &CodeViewerState{}
-	tt := codeViewerTester(codeViewerSample, s, false)
+	st := codeViewerState()
+	tt := codeViewerTester(t, codeViewerSample, st, false)
 	for !tt.Focused("Source") {
 		tt.Key(0, ui.KeyTab)
 	}
@@ -73,39 +81,38 @@ func TestCodeViewerKeysCurrentLineAndCopy(t *testing.T) {
 		t.Fatalf("copied %q", tt.Clipboard())
 	}
 	tt.Key(0, ui.KeyDown)
-	if s.Line() != 3 {
-		t.Fatalf("current line %d, want 3", s.Line())
+	if st.Peek().Line != 3 {
+		t.Fatalf("current line %d, want 3", st.Peek().Line)
 	}
 	tt.Key(0, ui.KeyLeft)
-	if !s.Folded.Has(3) || len(s.shown) != 5 {
+	if !slices.Equal(st.Peek().Folded, []int{3}) || tt.HasText("\treturn 42") {
 		t.Fatal("Left did not fold the block")
 	}
 	tt.Key(0, ui.KeyRight)
-	if s.Folded.Has(3) {
+	if len(st.Peek().Folded) != 0 || !tt.HasText("\treturn 42") {
 		t.Fatal("Right did not unfold the block")
 	}
 }
 
 func TestCodeViewerGoToOpensFold(t *testing.T) {
-	s := &CodeViewerState{}
-	tt := codeViewerTester(codeViewerSample, s, false)
+	st := codeViewerState()
+	tt := codeViewerTester(t, codeViewerSample, st, false)
 	_ = tt.Click("Fold line 4")
-	s.GoTo(7)
+	goTo(st, 7)
 	tt.Frame()
-	if s.Line() != 7 || s.Folded.Has(3) {
-		t.Fatalf("GoTo gave line %d folded %v", s.Line(), s.Folded.Has(3))
+	if got := st.Peek(); got.Line != 7 || len(got.Folded) != 0 || !slices.Equal(got.Selection, []int{7}) || !tt.HasText("\treturn 42") {
+		t.Fatalf("going to line 7 gave %+v", got)
 	}
 }
 
 func TestCodeViewerHighlightColors(t *testing.T) {
-	ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{Mode: core.Light})
-		k := core.Tokens(c)
+	open(t, 10, 10, func() {
+		k := core.Tokens()
 		kw, str := CodeTokenColor(k, internal.TokKeyword), CodeTokenColor(k, internal.TokString)
 		if kw != k.AccentText || str != k.Success {
 			t.Errorf("keyword %v string %v", kw, str)
 		}
-	}, 10, 10)
+	})
 }
 
 func TestCodeViewerHundredThousandLines(t *testing.T) {
@@ -113,8 +120,8 @@ func TestCodeViewerHundredThousandLines(t *testing.T) {
 	for i := range lines {
 		lines[i] = fmt.Sprintf("x%d := %d // line", i, i)
 	}
-	s := &CodeViewerState{}
-	tt := codeViewerTester(lines, s, false)
+	st := codeViewerState()
+	tt := codeViewerTester(t, lines, st, false)
 	rows := 0
 	for _, t := range tt.Texts() {
 		if strings.HasPrefix(t, "x") {
@@ -124,7 +131,7 @@ func TestCodeViewerHundredThousandLines(t *testing.T) {
 	if rows == 0 || rows > 40 {
 		t.Fatalf("built %d rows of 100000", rows)
 	}
-	s.GoTo(99_998)
+	goTo(st, 99_998)
 	tt.Frame()
 	if !tt.HasText("x99998 := 99998 // line") {
 		t.Fatal("GoTo did not scroll to the end")
@@ -132,23 +139,70 @@ func TestCodeViewerHundredThousandLines(t *testing.T) {
 }
 
 func TestCodeViewerDisabledFold(t *testing.T) {
-	s := &CodeViewerState{}
-	tt := codeViewerTester(codeViewerSample, s, true)
+	st := codeViewerState()
+	tt := codeViewerTester(t, codeViewerSample, st, true)
 	_ = tt.Click("Fold line 4")
-	if s.Folded.Len() != 0 {
+	if len(st.Peek().Folded) != 0 || !tt.HasText("\treturn 42") {
 		t.Fatal("disabled viewer folded")
 	}
 }
 
+// goTo sets the current line as an app does.
+func goTo(st *ui.Signal[CodeViewerState], line int) {
+	v := st.Peek()
+	v.Line = line
+	st.Set(v)
+}
+
+func TestCodeViewerReportsUserChanges(t *testing.T) {
+	st, n := codeViewerState(), 0
+	tt := codeViewerTester(t, codeViewerSample, st, false, &n)
+	goTo(st, 2)
+	tt.Frame()
+	if n != 0 {
+		t.Fatalf("the app's Set reported %d changes", n)
+	}
+	if err := tt.Click("Fold line 4"); err != nil || n != 1 {
+		t.Fatalf("fold reported %d changes (%v)", n, err)
+	}
+	for !tt.Focused("Source") {
+		tt.Key(0, ui.KeyTab)
+	}
+	tt.Key(0, ui.KeyDown)
+	if n != 2 || st.Peek().Line != 3 {
+		t.Fatalf("Down reported %d changes, line %d", n, st.Peek().Line)
+	}
+}
+
+func TestCodeViewerFollowsAndScrolls(t *testing.T) {
+	lines := minimapLines(500)
+	st := codeViewerState()
+	tt := codeViewerTester(t, lines, st, false)
+	tt.Frame()
+	if got := st.Peek(); got.Top != 0 || got.Visible < 2 || got.Visible > 40 {
+		t.Fatalf("in view %d from %d", got.Visible, got.Top)
+	}
+	v := st.Peek()
+	v.Top = 200
+	st.Set(v)
+	tt.Frame()
+	tt.Frame()
+	if got := st.Peek(); got.Top != 200 || !tt.HasText("\tvalue200 := compute(200) // note") {
+		t.Fatalf("Top scrolled to %d", got.Top)
+	}
+	tt.Scroll(ui.Point{X: 200, Y: 200}, 0, 400)
+	tt.Frame()
+	if got := st.Peek(); got.Top <= 200 {
+		t.Fatalf("the user's scroll left Top at %d", got.Top)
+	}
+}
+
 func TestCodeViewerSnapshot(t *testing.T) {
-	snapshot(t, "code_viewer", 480, 300, func(c *ui.Context) {
-		s := ui.Local(c.Root(), "snap", func() *CodeViewerState {
-			s := &CodeViewerState{}
-			s.GoTo(5)
-			return s
-		})
-		ui.Column(c).Padding(12).Children(func() {
-			CodeViewer(c, codeViewerSample, *s, CodeViewerOptions{Language: "go"}).Element.Height(276)
+	st := codeViewerState()
+	goTo(st, 5)
+	snapshot(t, "code_viewer", 480, 300, func() {
+		ui.Column().Style(s.Padding(12)).Children(func() {
+			CodeViewer(codeViewerSample, st, CodeViewerOptions{Language: func() string { return "go" }}).Style(s.Height(276))
 		})
 	})
 }

@@ -1,12 +1,12 @@
-//go:build mujica_old
-
 package files
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -24,24 +24,24 @@ func archiveSample() []ArchiveEntry {
 
 type archiveProbe struct {
 	entries []ArchiveEntry
-	s       ArchiveViewerState
 	opts    ArchiveViewerOptions
 	opened  []string
 }
 
-func (p *archiveProbe) view(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := ArchiveViewer(c, p.entries, &p.s, p.opts)
-	r.Element.Height(340)
-	if r.Opened != nil {
-		p.opened = append(p.opened, r.Opened.Path)
-	}
+func (p *archiveProbe) view() {
+	opts := p.opts
+	opts.OnOpen = func(e ArchiveEntry) { p.opened = append(p.opened, e.Path) }
+	ArchiveViewer(ui.NewSignal(""), p.entries, opts).Style(s.Height(340))
+}
+
+func archiveOpen(entries []ArchiveEntry) {
+	ui.NewTester(func() {
+		core.Use(nil, func() { ArchiveViewer(ui.NewSignal(""), entries, ArchiveViewerOptions{}) })
+	}, 600, 250)
 }
 
 func TestArchiveViewerIndex(t *testing.T) {
-	s := &ArchiveViewerState{}
-	archiveBuild(archiveSample(), s)
-	ix := s.index
+	ix := archiveBuild(archiveSample())
 	if ix.files != 3 || ix.size != 11000 || ix.pack != 6400 {
 		t.Fatalf("totals %d %d %d", ix.files, ix.size, ix.pack)
 	}
@@ -58,7 +58,7 @@ func TestArchiveViewerIndex(t *testing.T) {
 
 func TestArchiveViewerExpandAndOpen(t *testing.T) {
 	p := &archiveProbe{entries: archiveSample()}
-	tt := ui.NewTester(p.view, 620, 360)
+	tt := show(t, 620, 360, p.view)
 	if !tt.HasText("3 files, 11 KB unpacked, 6 KB packed (42% smaller)") {
 		t.Fatalf("summary: %q", tt.Texts())
 	}
@@ -66,21 +66,21 @@ func TestArchiveViewerExpandAndOpen(t *testing.T) {
 		t.Fatalf("court row: %q", tt.Texts())
 	}
 	cr, _ := tt.Find("10 KB")
-	tt.ClickAt(cr.X, cr.Y+cr.H/2)
+	tt.ClickAt(ui.Point{X: cr.X, Y: cr.Y + cr.H/2})
 	tt.Key(0, ui.KeyRight)
 	if !tt.HasText("seal.go") || !tt.HasText("75%") {
 		t.Fatalf("expand: %q", tt.Texts())
 	}
 	r, _ := tt.Find("seal.go")
-	tt.ClickAt(r.X, r.Y+r.H/2)
-	tt.ClickAt(r.X, r.Y+r.H/2)
+	doubleClick(tt, ui.Point{X: r.X, Y: r.Y + r.H/2})
 	if len(p.opened) != 1 || p.opened[0] != "court/seal.go" {
 		t.Fatalf("opened %v", p.opened)
 	}
 }
 
 func TestArchiveViewerStatusAndInvalid(t *testing.T) {
-	tt := ui.NewTester((&archiveProbe{opts: ArchiveViewerOptions{Status: data.DataFailed, Error: "bad archive"}}).view, 620, 360)
+	tt := show(t, 620, 360, (&archiveProbe{opts: ArchiveViewerOptions{
+		Status: func() data.DataStatus { return data.DataFailed }, Error: func() string { return "bad archive" }}}).view)
 	if !tt.HasText("bad archive") {
 		t.Fatalf("texts %q", tt.Texts())
 	}
@@ -89,18 +89,13 @@ func TestArchiveViewerStatusAndInvalid(t *testing.T) {
 			t.Fatal("duplicate entry did not panic")
 		}
 	}()
-	archiveBuild([]ArchiveEntry{{Path: "a"}, {Path: "a"}}, &ArchiveViewerState{})
+	archiveBuild([]ArchiveEntry{{Path: "a"}, {Path: "a"}})
 }
 
 func TestArchiveViewerSnapshot(t *testing.T) {
-	snapshot(t, "archive_viewer", 600, 320, func(c *ui.Context) {
-		p := ui.Local(c.Root(), "snap", func() *archiveProbe {
-			p := &archiveProbe{entries: archiveSample()}
-			p.s.table.SetOpen("court", true)
-			return p
-		})
-		ui.Column(c).Padding(12).Children(func() {
-			ArchiveViewer(c, (*p).entries, &(*p).s, ArchiveViewerOptions{}).Element.Height(296)
+	snapshot(t, "archive_viewer", 600, 320, func() {
+		ui.Column().Style(s.Padding(12)).Children(func() {
+			ArchiveViewer(ui.NewSignal(""), archiveSample(), ArchiveViewerOptions{Open: ui.NewSet("court")}).Style(s.Height(296))
 		})
 	})
 }
@@ -111,25 +106,20 @@ func TestArchiveViewerRejectsFileParent(t *testing.T) {
 			t.Fatal("file used as a folder was accepted")
 		}
 	}()
-	archiveBuild([]ArchiveEntry{{Path: "court"}, {Path: "court/a.txt"}}, &ArchiveViewerState{})
+	archiveBuild([]ArchiveEntry{{Path: "court"}, {Path: "court/a.txt"}})
 }
 func TestArchiveViewerAncestorDisabled(t *testing.T) {
-	s := ArchiveViewerState{}
-	disabled, opened := false, 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Disabled(disabled).Children(func() {
-			r := ArchiveViewer(c, []ArchiveEntry{{Path: "a.txt", Size: 10}}, &s, ArchiveViewerOptions{})
-			r.Element.Height(200)
-			if r.Opened != nil {
-				opened++
-			}
+	disabled, opened := ui.NewSignal(false), 0
+	tt := show(t, 500, 250, func() {
+		ui.Column().Disabled(disabled.Get).Children(func() {
+			ArchiveViewer(ui.NewSignal(""), []ArchiveEntry{{Path: "a.txt", Size: 10}},
+				ArchiveViewerOptions{OnOpen: func(ArchiveEntry) { opened++ }}).Style(s.Height(200))
 		})
-	}, 500, 250)
+	})
 	if err := tt.Click("a.txt"); err != nil {
 		t.Fatal(err)
 	}
-	disabled = true
+	disabled.Set(true)
 	tt.Key(0, ui.KeyEnter)
 	if opened != 0 {
 		t.Fatal("disabled archive opened")
@@ -141,12 +131,8 @@ func TestArchiveViewerLargeAndRevision(t *testing.T) {
 	for i := range entries {
 		entries[i] = ArchiveEntry{Path: fmt.Sprintf("f-%d.txt", i), Size: 10, Packed: 5}
 	}
-	s := ArchiveViewerState{}
-	revision := uint64(0)
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ArchiveViewer(c, entries, &s, ArchiveViewerOptions{Revision: revision}).Element.Height(220)
-	}, 600, 250)
+	list := ui.NewSignalFunc(entries, nil)
+	tt := show(t, 600, 250, func() { ArchiveViewer(ui.NewSignal(""), list, ArchiveViewerOptions{}).Style(s.Height(220)) })
 	n := 0
 	for _, text := range tt.Texts() {
 		if strings.HasPrefix(text, "f-") {
@@ -156,11 +142,13 @@ func TestArchiveViewerLargeAndRevision(t *testing.T) {
 	if n == 0 || n > 60 {
 		t.Fatalf("built %d archive entries", n)
 	}
-	entries[0].Size = 20
-	revision++
+	next := slices.Clone(entries)
+	next[0].Size = 2000000
+	list.Set(next)
 	tt.Frame()
-	if s.index.size != 1000010 {
-		t.Fatalf("revised size %d", s.index.size)
+	want := "100000 files, 2.9 MB unpacked"
+	if !slices.ContainsFunc(tt.Texts(), func(text string) bool { return strings.HasPrefix(text, want) }) {
+		t.Fatalf("revised summary %q", tt.Texts()[:3])
 	}
 }
 
@@ -170,23 +158,24 @@ func TestArchiveViewerTotalOverflow(t *testing.T) {
 			t.Fatal("overflowing archive total was accepted")
 		}
 	}()
-	archiveBuild([]ArchiveEntry{{Path: "a", Size: 1 << 62}, {Path: "b", Size: 1 << 62}}, &ArchiveViewerState{})
+	archiveBuild([]ArchiveEntry{{Path: "a", Size: 1 << 62}, {Path: "b", Size: 1 << 62}})
 }
 
 func TestArchiveViewerDisablingBeforeDeliveredKey(t *testing.T) {
-	s := ArchiveViewerState{}
-	disabled := false
+	selected, disabled := ui.NewSignal(""), ui.NewSignal(false)
 	entries := []ArchiveEntry{{Path: "a.txt", Size: 1}, {Path: "b.txt", Size: 1}}
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Disabled(disabled).Children(func() { ArchiveViewer(c, entries, &s, ArchiveViewerOptions{}).Element.Height(200) })
-	}, 600, 250)
+	changed := 0
+	tt := show(t, 600, 250, func() {
+		ui.Column().Disabled(disabled.Get).Children(func() {
+			ArchiveViewer(selected, entries, ArchiveViewerOptions{}).Style(s.Height(200)).OnChange(func() { changed++ })
+		})
+	})
 	if err := tt.Click("a.txt"); err != nil {
 		t.Fatal(err)
 	}
-	disabled = true
+	disabled.Set(true)
 	tt.Key(0, ui.KeyDown)
-	if key, _ := s.table.Selected(); key != "a.txt" {
-		t.Fatalf("disabled selection %s", key)
+	if selected.Peek() != "a.txt" || changed != 1 {
+		t.Fatalf("disabled selection %s, changed %d", selected.Peek(), changed)
 	}
 }

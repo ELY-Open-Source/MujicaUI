@@ -1,11 +1,10 @@
-//go:build mujica_old
-
 package chat
 
 import (
 	"slices"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -27,13 +26,11 @@ func TestPromptLibraryVariables(t *testing.T) {
 }
 
 func TestPromptLibraryBrowseFillInsert(t *testing.T) {
-	var s PromptLibraryState
+	var st PromptLibraryState
 	templates := promptTemplates()
-	inserted := ""
-	tt := chatTester(940, 520, func(c *ui.Context) {
-		if v := PromptLibrary(c, &s, templates, PromptLibraryOptions{Label: "Prompts"}); v.Inserted != "" {
-			inserted = v.Inserted
-		}
+	inserted, changes := "", 0
+	tt := chatTester(940, 520, func() {
+		PromptLibrary(&st, templates, func(text string) { inserted = text }, PromptLibraryOptions{Label: "Prompts"}).OnChange(func() { changes++ })
 	})
 	_ = tt.Click("Music")
 	if tt.HasText("Invitation") || !tt.HasText("Recital program") {
@@ -56,52 +53,63 @@ func TestPromptLibraryBrowseFillInsert(t *testing.T) {
 	// Each variable's field sits under its label.
 	for _, f := range [][2]string{{"instrument", "harp"}, {"guest", "the duke"}} {
 		r, _ := tt.Find(f[0])
-		tt.ClickAt(r.X+20, r.Y+r.H+18)
+		tt.ClickAt(ui.Point{X: r.X + 20, Y: r.Y + r.H + 18})
 		tt.Type(f[1])
 	}
 	_ = tt.Click("Insert")
 	if inserted != "List pieces for a harp recital, then thank the duke." {
 		t.Fatalf("inserted %q", inserted)
 	}
+	if changes == 0 {
+		t.Fatal("no OnChange for the user's edits")
+	}
 }
 
 func TestPromptLibraryKeyboardAndDisabled(t *testing.T) {
-	var s PromptLibraryState
-	tt := chatTester(940, 520, func(c *ui.Context) { PromptLibrary(c, &s, promptTemplates(), PromptLibraryOptions{}) })
+	var st PromptLibraryState
+	tt := chatTester(940, 520, func() { PromptLibrary(&st, promptTemplates(), func(string) {}, PromptLibraryOptions{}) })
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyDown)
 	tt.Key(0, ui.KeyEnter)
-	if s.Category != "Letters" {
-		t.Fatalf("keys chose category %q", s.Category)
+	if st.Category.Peek() != "Letters" {
+		t.Fatalf("keys chose category %q", st.Category.Peek())
 	}
 	var d PromptLibraryState
-	tt = chatTester(940, 520, func(c *ui.Context) { PromptLibrary(c, &d, promptTemplates(), PromptLibraryOptions{Disabled: true}) })
+	tt = chatTester(940, 520, func() { PromptLibrary(&d, promptTemplates(), func(string) {}, PromptLibraryOptions{}).Disabled(true) })
 	_ = tt.Click("Invitation")
 	_ = tt.Click("Music")
-	if d.Selected != "" || d.Category != "" {
-		t.Fatalf("disabled library chose %q %q", d.Selected, d.Category)
+	if d.Selected.Peek() != "" || d.Category.Peek() != "" {
+		t.Fatalf("disabled library chose %q %q", d.Selected.Peek(), d.Category.Peek())
 	}
 }
 
-func TestPromptLibraryFiltersOnlyOnChange(t *testing.T) {
-	var s PromptLibraryState
-	templates := promptTemplates()
-	tt := chatTester(940, 520, func(c *ui.Context) { PromptLibrary(c, &s, templates, PromptLibraryOptions{}) })
-	s.shown.cats = append(s.shown.cats, "Marker")
+func TestPromptLibraryFollowsOutsideSet(t *testing.T) {
+	var st PromptLibraryState
+	changes := 0
+	tt := chatTester(940, 520, func() {
+		PromptLibrary(&st, promptTemplates(), func(string) {}, PromptLibraryOptions{}).OnChange(func() { changes++ })
+	})
+	st.Query.Set("invit")
 	tt.Frame()
-	if !slices.Contains(s.shown.cats, "Marker") {
-		t.Fatal("refiltered without a change")
+	if _, ok := tt.Find("Invitation"); !ok || tt.HasText("Thank-you note") || changes != 0 {
+		t.Fatalf("changes %d texts %q", changes, tt.Texts())
 	}
-	s.Query = "invit"
-	tt.Frame()
-	if !slices.Equal(s.shown.ids, []int{0}) {
-		t.Fatalf("ids %v", s.shown.ids)
+}
+
+func TestPromptLibraryFillsNilValues(t *testing.T) {
+	st := PromptLibraryState{Selected: ui.NewSignal("t1"), Values: ui.NewSignalFunc(map[string]string(nil), nil)}
+	tt := chatTester(940, 520, func() { PromptLibrary(&st, promptTemplates(), func(string) {}, PromptLibraryOptions{}) })
+	r, _ := tt.Find("guest")
+	tt.ClickAt(ui.Point{X: r.X + 20, Y: r.Y + r.H + 18})
+	tt.Type("Ann")
+	if got := st.Values.Peek()["guest"]; got != "Ann" {
+		t.Fatalf("guest %q", got)
 	}
 }
 
 func TestPromptLibrarySnapshot(t *testing.T) {
-	snapshot(t, "prompt_library", 900, 360, func(c *ui.Context) {
-		s := &PromptLibraryState{Selected: "t1", Values: map[string]string{"guest": "Lady Ann"}}
-		ui.Column(c).Padding(16).Children(func() { PromptLibrary(c, s, promptTemplates(), PromptLibraryOptions{}) })
+	snapshot(t, "prompt_library", 900, 360, func() {
+		st := &PromptLibraryState{Selected: ui.NewSignal("t1"), Values: ui.NewSignalFunc(map[string]string{"guest": "Lady Ann"}, nil)}
+		ui.Column().Style(s.Padding(16)).Children(func() { PromptLibrary(st, promptTemplates(), func(string) {}, PromptLibraryOptions{}) })
 	})
 }

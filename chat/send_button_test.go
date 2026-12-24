@@ -1,36 +1,27 @@
-//go:build mujica_old
-
 package chat
 
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 func TestSendButtonSendStopDisabled(t *testing.T) {
-	opts := SendButtonOptions{Shortcut: "Enter"}
+	streaming, disabled := ui.NewSignal(false), ui.NewSignal(false)
 	sends, stops := 0, 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		r := SendButton(c, opts)
-		if r.Sent() {
-			sends++
-		}
-		if r.Stopped() {
-			stops++
-		}
-	}, 200, 100)
+	tt := open(t, 200, 100, func() {
+		SendButton(func() { sends++ }, SendButtonOptions{Shortcut: "Enter", Streaming: streaming.Get, Disabled: disabled.Get, OnStop: func() { stops++ }})
+	})
 	_ = tt.Click("Send")
-	opts.Streaming = true
+	streaming.Set(true)
 	tt.Frame()
 	_ = tt.Click("Stop generating")
-	opts = SendButtonOptions{Disabled: true}
+	streaming.Set(false)
+	disabled.Set(true)
 	tt.Frame()
 	_ = tt.Click("Send")
-	opts.Streaming = true
+	streaming.Set(true)
 	tt.Frame()
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyEnter)
@@ -40,11 +31,12 @@ func TestSendButtonSendStopDisabled(t *testing.T) {
 }
 
 func TestSendButtonSnapshot(t *testing.T) {
-	snapshot(t, "send_button", 200, 70, func(c *ui.Context) {
-		ui.Row(c).Padding(12).Gap(12).Children(func() {
-			SendButton(c, SendButtonOptions{})
-			SendButton(c, SendButtonOptions{Streaming: true})
-			SendButton(c, SendButtonOptions{Disabled: true})
+	on := func() bool { return true }
+	snapshot(t, "send_button", 200, 70, func() {
+		ui.Row().Style(s.Padding(12), s.Gap(12)).Children(func() {
+			SendButton(func() {}, SendButtonOptions{})
+			SendButton(func() {}, SendButtonOptions{Streaming: on})
+			SendButton(func() {}, SendButtonOptions{Disabled: on})
 		})
 	})
 }

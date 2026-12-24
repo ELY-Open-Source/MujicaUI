@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package devtools
 
 import (
@@ -11,6 +9,7 @@ import (
 	"log/slog"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/code"
@@ -27,17 +26,8 @@ type JsonEditorOptions struct {
 	Label string
 	// MinHeight and MaxHeight default to 160 and 400 DIPs.
 	MinHeight, MaxHeight float32
-	Disabled             bool
-}
-
-// JsonEditorResult reports this frame's events and the parse state.
-type JsonEditorResult struct {
-	Element ui.Element
-	Changed bool
-	// Valid reports *text parses as one JSON value.
-	Valid bool
-	// Line and Column locate errors; valid documents use zero.
-	Line, Column int
+	// OnCheck hears each parse: whether the text is one JSON value, else where it fails.
+	OnCheck func(valid bool, line, column int)
 }
 
 type jsonEditorCheck struct {
@@ -47,13 +37,13 @@ type jsonEditorCheck struct {
 }
 
 // JsonEditor edits and formats JSON with error locations.
-func JsonEditor(c *ui.Context, text *string, opts JsonEditorOptions) JsonEditorResult {
+func JsonEditor(text *ui.Signal[string], opts JsonEditorOptions) ui.Element {
 	if text == nil || opts.MinHeight < 0 || opts.MaxHeight < 0 {
 		panic("mujica: JsonEditor needs text and non-negative heights")
 	}
 	label := opts.Label
 	if label == "" {
-		label = core.Msg(c, "json_editor.label")
+		label = core.Msg("json_editor.label")
 	}
 	minH, maxH := opts.MinHeight, opts.MaxHeight
 	if minH == 0 {
@@ -65,50 +55,53 @@ func JsonEditor(c *ui.Context, text *string, opts JsonEditorOptions) JsonEditorR
 	if minH > maxH {
 		panic("mujica: JsonEditor MinHeight exceeds MaxHeight")
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	var r JsonEditorResult
-	r.Element = ui.Column(c).Shrink(0).Gap(u * 2).Disabled(opts.Disabled)
-	chk := ui.Local(r.Element, "mujica.jsoneditor", func() jsonEditorCheck { return jsonEditorCheck{src: "\x00"} })
-	locked := r.Element.IsDisabled()
-	r.Element.Children(func() {
-		jsonEditorValidate(chk, *text)
-		ui.Row(c).Gap(u * 2).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, label).FontWeight(600).Grow(1)
-			if input.Button(c, core.Msg(c, "json_editor.format"), input.ButtonOptions{Variant: input.Secondary, Disabled: locked || chk.err != ""}).Clicked() && !locked {
+	k := core.Tokens()
+	u := core.Density().Unit()
+	chk := ui.NewMemo(func() jsonEditorCheck { return jsonEditorValidate(text.Get()) })
+	report := func(v jsonEditorCheck) {
+		if opts.OnCheck != nil {
+			opts.OnCheck(v.err == "", v.line, v.column)
+		}
+	}
+	report(jsonEditorValidate(text.Peek()))
+	ui.Watch(chk.Get, func(v, _ jsonEditorCheck) { report(v) })
+	root := ui.Column().Style(s.NoShrink(true), s.Gap(u*2))
+	return root.Children(func() {
+		ui.Row().Style(s.Gap(u*2), s.Align(s.Center)).Children(func() {
+			ui.Text(label).Style(s.FontWeight(600), s.Grow(1))
+			input.Button(core.Msg("json_editor.format"), func() {
 				var b bytes.Buffer
-				if json.Indent(&b, []byte(*text), "", "  ") == nil && b.String() != *text {
-					*text, r.Changed = b.String(), true
+				if src := text.Peek(); json.Indent(&b, []byte(src), "", "  ") == nil && b.String() != src {
+					text.Set(b.String())
+					root.SetChanged()
 					slog.Debug("mujica: json_editor format")
 				}
-			}
+			}, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Secondary }}).
+				Disabled(func() bool { return chk.Get().err != "" })
 		})
-		in := input.TextArea(c, text, input.TextAreaOptions{Label: label, MinHeight: minH, MaxHeight: maxH, Disabled: locked, Error: chk.err})
-		in.Input.Font(theme.MonoFont).FontSize(core.FontSize(c, code.CodeSize))
-		r.Changed = r.Changed || in.Changed()
-		jsonEditorValidate(chk, *text)
-		if chk.err != "" {
-			lines := strings.Split(*text, "\n")
-			if chk.line >= 1 && chk.line <= len(lines) {
-				jsonEditorExcerpt(c, lines[chk.line-1], chk.line, chk.column)
+		area, in := input.TextArea(text, input.TextAreaOptions{Label: label, MinHeight: minH, MaxHeight: maxH,
+			Error: func() string { return chk.Get().err }})
+		area.OnChange(func() { root.SetChanged() })
+		in.Style(s.Font(theme.MonoFont), s.FontSize(core.FontSize(code.CodeSize)))
+		ui.DynamicOn(chk.Get, func(v jsonEditorCheck) {
+			if v.err != "" {
+				lines := strings.Split(v.src, "\n")
+				if v.line >= 1 && v.line <= len(lines) {
+					jsonEditorExcerpt(lines[v.line-1], v.line, v.column)
+				}
+				return
 			}
-			return
-		}
-		ui.Row(c).Gap(u).AlignItems(ui.Center).Role(ui.RoleStatus).Children(func() {
-			ui.Icon(c, icons.Must("circle-check")).Size(14, 14).TextColor(k.Success)
-			ui.Text(c, core.Msg(c, "json_editor.valid")).TextColor(k.Success).FontSize(core.FontSize(c, theme.CaptionSize+1))
+			ui.Row().Style(s.Gap(u), s.Align(s.Center)).Role(ui.RoleStatus).Children(func() {
+				ui.Icon(icons.Must("circle-check")).Style(s.Size(14, 14), s.TextColor(k.Success))
+				ui.Text(core.Msg("json_editor.valid")).Style(s.TextColor(k.Success), s.FontSize(core.FontSize(theme.CaptionSize+1)))
+			})
 		})
 	})
-	r.Valid, r.Line, r.Column = chk.err == "", chk.line, chk.column
-	return r
 }
 
 // jsonEditorValidate parses text once per change and locates any error.
-func jsonEditorValidate(chk *jsonEditorCheck, text string) {
-	if chk.src == text {
-		return
-	}
-	chk.src, chk.err, chk.line, chk.column = text, "", 0, 0
+func jsonEditorValidate(text string) (chk jsonEditorCheck) {
+	chk.src = text
 	dec := json.NewDecoder(strings.NewReader(text))
 	dec.UseNumber()
 	var v any
@@ -126,7 +119,7 @@ func jsonEditorValidate(chk *jsonEditorCheck, text string) {
 		}
 	}
 	if err == nil {
-		return
+		return chk
 	}
 	var syn *json.SyntaxError
 	var typ *json.UnmarshalTypeError
@@ -147,20 +140,22 @@ func jsonEditorValidate(chk *jsonEditorCheck, text string) {
 	chk.column = len([]rune(before[strings.LastIndex(before, "\n")+1:]))
 	chk.column = max(chk.column, 1)
 	chk.err = fmt.Sprintf("%d:%d %v", chk.line, chk.column, err)
+	return chk
 }
 
 // jsonEditorExcerpt shows an error line and column caret.
-func jsonEditorExcerpt(c *ui.Context, line string, n, col int) {
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	ui.Column(c).Padding(u*2, u*3).Radius(theme.ControlRadius).Background(k.Background).Border(theme.BorderWidth, k.Border).
-		Label(fmt.Sprintf(core.Msg(c, "json_editor.at"), n, col)).Children(func() {
-		spans := []ui.Span{{Text: fmt.Sprintf("%4d | ", n), Color: k.TextMuted}}
+func jsonEditorExcerpt(line string, n, col int) {
+	k := core.Tokens()
+	u := core.Density().Unit()
+	ui.Column().Style(s.Padding(u*2, u*3), s.Radius(theme.ControlRadius), s.Background(k.Background),
+		s.BorderWidth(theme.BorderWidth), s.BorderColor(k.Border)).
+		Label(fmt.Sprintf(core.Msg("json_editor.at"), n, col)).Children(func() {
+		spans := []ui.Span{{Text: fmt.Sprintf("%4d | ", n), Style: s.TextColor(k.TextMuted)}}
 		toks, _ := internal.Highlight("json", line, false)
 		for _, t := range toks {
-			spans = append(spans, ui.Span{Text: t.Text, Color: code.CodeTokenColor(k, t.Kind)})
+			spans = append(spans, ui.Span{Text: t.Text, Style: s.TextColor(code.CodeTokenColor(k, t.Kind))})
 		}
-		ui.RichText(c, spans...).Font(theme.MonoFont).FontSize(core.FontSize(c, code.CodeSize)).SingleLine()
-		code.CodeMono(c, strings.Repeat(" ", 7+col-1)+"^").TextColor(k.Danger)
+		ui.RichText(func() { ui.Spans(spans) }).Style(s.Font(theme.MonoFont), s.FontSize(core.FontSize(code.CodeSize)), s.SingleLine(true))
+		code.CodeMono(strings.Repeat(" ", 7+col-1) + "^").Style(s.TextColor(k.Danger))
 	})
 }

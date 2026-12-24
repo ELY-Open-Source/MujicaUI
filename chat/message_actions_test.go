@@ -1,13 +1,10 @@
-//go:build mujica_old
-
 package chat
 
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 func TestMessageActionsByRole(t *testing.T) {
@@ -17,11 +14,9 @@ func TestMessageActionsByRole(t *testing.T) {
 		MessageSystem:    {"Copy"},
 		MessageError:     {"Copy", "Regenerate"},
 	} {
-		fb := FeedbackNone
-		tt := ui.NewTester(func(c *ui.Context) {
-			core.Use(c, core.Settings{})
-			MessageActions(c, role, MessageActionsOptions{Feedback: &fb})
-		}, 400, 100)
+		tt := chatTester(400, 100, func() {
+			MessageActions(role, func(MessageAction) {}, MessageActionsOptions{Feedback: ui.NewSignal(FeedbackNone)})
+		})
 		for _, name := range want {
 			if _, ok := tt.Find(name); !ok {
 				t.Errorf("role %v: missing %q", role, name)
@@ -34,26 +29,25 @@ func TestMessageActionsByRole(t *testing.T) {
 }
 
 func TestMessageActionsChooseAndRate(t *testing.T) {
-	fb := FeedbackNone
+	fb := ui.NewSignal(FeedbackNone)
 	var got []MessageAction
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if a, ok := MessageActions(c, MessageAssistant, MessageActionsOptions{Feedback: &fb}).Action(); ok {
-			got = append(got, a)
-		}
-	}, 400, 100)
+	changes := 0
+	tt := chatTester(400, 100, func() {
+		MessageActions(MessageAssistant, func(a MessageAction) { got = append(got, a) }, MessageActionsOptions{Feedback: fb}).
+			OnChange(func() { changes++ })
+	})
 	_ = tt.Click("Regenerate")
 	_ = tt.Click("Good response")
-	if fb != FeedbackLiked {
-		t.Fatalf("feedback %v after like", fb)
+	if fb.Peek() != FeedbackLiked || changes != 1 {
+		t.Fatalf("feedback %v changes %d after like", fb.Peek(), changes)
 	}
 	_ = tt.Click("Bad response")
-	if fb != FeedbackDisliked {
-		t.Fatalf("feedback %v after dislike", fb)
+	if fb.Peek() != FeedbackDisliked {
+		t.Fatalf("feedback %v after dislike", fb.Peek())
 	}
 	_ = tt.Click("Bad response")
-	if fb != FeedbackNone {
-		t.Fatalf("feedback %v after undoing dislike", fb)
+	if fb.Peek() != FeedbackNone {
+		t.Fatalf("feedback %v after undoing dislike", fb.Peek())
 	}
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyRight)
@@ -70,16 +64,30 @@ func TestMessageActionsChooseAndRate(t *testing.T) {
 	}
 }
 
+func TestMessageActionsOutsideSet(t *testing.T) {
+	fb := ui.NewSignal(FeedbackNone)
+	acted, changes := 0, 0
+	tt := chatTester(400, 100, func() {
+		MessageActions(MessageAssistant, func(MessageAction) { acted++ }, MessageActionsOptions{Feedback: fb}).
+			OnChange(func() { changes++ })
+	})
+	fb.Set(FeedbackLiked)
+	tt.Frame()
+	if acted != 0 || changes != 0 {
+		t.Fatalf("outside Set acted %d changes %d", acted, changes)
+	}
+	// The like shows as on, so a click takes it back.
+	_ = tt.Click("Good response")
+	if fb.Peek() != FeedbackNone {
+		t.Fatalf("feedback %v", fb.Peek())
+	}
+}
+
 func TestMessageActionsHideRatingAndDisable(t *testing.T) {
 	n := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Disabled(true).Children(func() {
-			if _, ok := MessageActions(c, MessageAssistant, MessageActionsOptions{}).Action(); ok {
-				n++
-			}
-		})
-	}, 400, 100)
+	tt := chatTester(400, 100, func() {
+		MessageActions(MessageAssistant, func(MessageAction) { n++ }, MessageActionsOptions{}).Disabled(func() bool { return true })
+	})
 	if _, ok := tt.Find("Good response"); ok {
 		t.Fatal("rating shown without Feedback")
 	}
@@ -87,11 +95,13 @@ func TestMessageActionsHideRatingAndDisable(t *testing.T) {
 	if n != 0 {
 		t.Fatal("disabled actions fired")
 	}
+	mustPanic(t, "mujica: MessageActions requires non-nil onAction", func() { render(func() { MessageActions(MessageUser, nil, MessageActionsOptions{}) }) })
 }
 
 func TestMessageActionsSnapshot(t *testing.T) {
-	fb := FeedbackLiked
-	snapshot(t, "message_actions", 300, 70, func(c *ui.Context) {
-		ui.Column(c).Padding(16).Children(func() { MessageActions(c, MessageAssistant, MessageActionsOptions{Feedback: &fb}) })
+	snapshot(t, "message_actions", 300, 70, func() {
+		ui.Column().Style(s.Padding(16)).Children(func() {
+			MessageActions(MessageAssistant, func(MessageAction) {}, MessageActionsOptions{Feedback: ui.NewSignal(FeedbackLiked)})
+		})
 	})
 }

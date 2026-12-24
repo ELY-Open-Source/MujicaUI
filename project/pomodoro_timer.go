@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package project
 
 import (
@@ -8,6 +6,7 @@ import (
 	"math"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -37,19 +36,34 @@ type PomodoroState struct {
 }
 
 // Phase returns the current phase.
-func (s *PomodoroState) Phase() PomodoroPhase { return s.phase }
+func (s PomodoroState) Phase() PomodoroPhase { return s.phase }
 
 // Sessions returns how many focus sessions finished.
-func (s *PomodoroState) Sessions() int { return s.focused }
+func (s PomodoroState) Sessions() int { return s.focused }
 
 // Running reports whether the clock runs.
-func (s *PomodoroState) Running() bool { return s.running }
+func (s PomodoroState) Running() bool { return s.running }
 
-func (s *PomodoroState) elapsed(now time.Time) time.Duration {
+func (s PomodoroState) elapsed(now time.Time) time.Duration {
 	if s.running {
 		return s.spent + now.Sub(s.since)
 	}
 	return s.spent
+}
+
+// next ends the phase and waits at the start of the following one.
+func (s PomodoroState) next(every int) PomodoroState {
+	if s.phase == PomodoroFocus {
+		s.focused++
+		s.phase = PomodoroBreak
+		if s.focused%every == 0 {
+			s.phase = PomodoroLongBreak
+		}
+	} else {
+		s.phase = PomodoroFocus
+	}
+	s.running, s.spent = false, 0
+	return s
 }
 
 // PomodoroTimerOptions configure a PomodoroTimer.
@@ -58,28 +72,16 @@ type PomodoroTimerOptions struct {
 	Focus, Break, LongBreak time.Duration
 	// LongEvery counts sessions per long break; zero means four.
 	LongEvery int
-	// Now fixes the clock; zero uses the system clock.
-	Now      time.Time
-	Disabled bool
-	Label    string
+	// Now follows and fixes the clock; nil or zero uses the window's clock.
+	Now   func() time.Time
+	Label string
+	// OnFinish runs as a phase runs out.
+	OnFinish func(phase PomodoroPhase)
 }
-
-// PomodoroResult is the timer and what changed this frame.
-type PomodoroResult struct {
-	Element  ui.Element
-	changed  bool
-	finished PomodoroPhase
-	done     bool
-}
-
-// Changed reports a start, pause, skip or reset.
-func (r PomodoroResult) Changed() bool { return r.changed }
-
-// Finished returns the phase that ran out this frame.
-func (r PomodoroResult) Finished() (PomodoroPhase, bool) { return r.finished, r.done }
 
 // PomodoroTimer cycles focus and breaks with pause, skip and reset.
-func PomodoroTimer(c *ui.Context, s *PomodoroState, opts PomodoroTimerOptions) PomodoroResult {
+func PomodoroTimer(state *ui.Signal[PomodoroState], opts PomodoroTimerOptions) ui.Element {
+	projectRequire("PomodoroTimer", opts.Label, "state", state)
 	lengths := [3]time.Duration{opts.Focus, opts.Break, opts.LongBreak}
 	for i, def := range []time.Duration{25 * time.Minute, 5 * time.Minute, 15 * time.Minute} {
 		if lengths[i] < 0 || lengths[i]%time.Second != 0 {
@@ -96,101 +98,113 @@ func PomodoroTimer(c *ui.Context, s *PomodoroState, opts PomodoroTimerOptions) P
 	if every == 0 {
 		every = 4
 	}
-	now := opts.Now
-	live := now.IsZero()
-	if live {
-		now = c.Now()
-	}
-	k := core.Tokens(c)
-	d := core.Density(c)
+	c := ui.Current()
+	left := func(t PomodoroState, now time.Time) time.Duration { return lengths[t.phase] - t.elapsed(now) }
+	now, current, look := projectClock(opts.Now, func(now time.Time) time.Duration {
+		t := state.Peek()
+		if !t.running {
+			return 0
+		}
+		if wait := left(t, now) % time.Second; wait > 0 {
+			return wait
+		}
+		return time.Second
+	}, func(now time.Time) {
+		if t := state.Peek(); t.running && left(t, now) <= 0 {
+			c.Announce(fmt.Sprintf(core.Msg("pomodoro_timer.done"), core.Msg(pomodoroKeys[t.phase])))
+			slog.Debug("mujica: pomodoro_timer finished", "phase", t.phase)
+			state.Set(t.next(every))
+			if opts.OnFinish != nil {
+				opts.OnFinish(t.phase)
+			}
+		}
+	})
+	k := core.Tokens()
+	d := core.Density()
 	label := opts.Label
 	if label == "" {
-		label = core.Msg(c, "pomodoro_timer.label")
+		label = core.Msg("pomodoro_timer.label")
 	}
-	r := PomodoroResult{}
-	next := func() {
-		if s.phase == PomodoroFocus {
-			s.focused++
-			s.phase = PomodoroBreak
-			if s.focused%every == 0 {
-				s.phase = PomodoroLongBreak
-			}
-		} else {
-			s.phase = PomodoroFocus
+	col := ui.Column().Style(s.Gap(d.Unit()*3), s.Align(s.Center)).Role(ui.RoleGroup).Label(label)
+	// An app's own Set restarts the clock too.
+	ui.Watch(state.Get, func(PomodoroState, PomodoroState) { look() })
+	act := func(what string, next PomodoroState) {
+		now.Set(current())
+		if next != state.Peek() {
+			state.Set(next)
+			col.SetChanged()
 		}
-		s.running, s.spent = false, 0
+		slog.Debug("mujica: pomodoro_timer "+what, "phase", next.phase)
 	}
-	if s.running && s.elapsed(now) >= lengths[s.phase] {
-		r.finished, r.done = s.phase, true
-		c.Announce(fmt.Sprintf(core.Msg(c, "pomodoro_timer.done"), core.Msg(c, pomodoroKeys[s.phase])))
-		slog.Debug("mujica: pomodoro_timer finished", "phase", s.phase)
-		next()
-	}
-	col := ui.Column(c).Gap(d.Unit() * 3).AlignItems(ui.Center).Role(ui.RoleGroup).Label(label).Disabled(opts.Disabled)
-	r.Element = col
-	act := func(what string, fn func()) {
-		if col.IsDisabled() {
-			return
-		}
-		fn()
-		r.changed = true
-		slog.Debug("mujica: pomodoro_timer "+what, "phase", s.phase)
-	}
-	left := lengths[s.phase] - s.elapsed(now)
-	secs := int(math.Ceil(left.Seconds()))
-	frac := 1 - float32(secs)/float32(lengths[s.phase]/time.Second)
-	col.Children(func() {
-		phase := core.Msg(c, pomodoroKeys[s.phase])
-		text := fmt.Sprintf("%02d:%02d", secs/60, secs%60)
-		ring := ui.Box(c).Size(160, 160).Center().Role(ui.RoleStatus).Label(fmt.Sprintf(core.Msg(c, "pomodoro_timer.left"), phase, datetime.CountdownText(c, time.Duration(secs)*time.Second, datetime.CountdownWords)))
-		tone := k.AccentText
-		if s.phase != PomodoroFocus {
-			tone = k.Success
-		}
+	secs := func() int { return int(math.Ceil(left(state.Get(), now.Get()).Seconds())) }
+	phase := func() string { return core.Msg(pomodoroKeys[state.Get().phase]) }
+	resting := func() bool { return state.Get().phase != PomodoroFocus }
+	running := func() bool { return state.Get().running }
+	return col.Children(func() {
+		ring := ui.Box().Style(s.Size(160, 160), s.Align(s.Center), s.Justify(s.Center)).Role(ui.RoleStatus).Label(func() string {
+			return fmt.Sprintf(core.Msg("pomodoro_timer.left"), phase(), datetime.CountdownText(time.Duration(secs())*time.Second, datetime.CountdownWords))
+		})
 		ring.Draw(func(p *ui.Painter, rr ui.Rect) {
-			cx, cy := internal.Snap(p, rr.X+rr.W/2), internal.Snap(p, rr.Y+rr.H/2)
-			p.FillPath(pomodoroSector(p, cx, cy, 70, 76, 2*math.Pi), k.Border)
-			if frac > 0 && !c.Preferences().ReduceMotion {
-				p.FillPath(pomodoroSector(p, cx, cy, 70, 76, 2*math.Pi*float64(frac)), tone)
+			t := state.Peek()
+			tone := k.AccentText
+			if t.phase != PomodoroFocus {
+				tone = k.Success
 			}
+			frac := 1 - math.Ceil(left(t, now.Peek()).Seconds())/lengths[t.phase].Seconds()
+			cx, cy := projectSnap(p, rr.X+rr.W/2), projectSnap(p, rr.Y+rr.H/2)
+			p.FillPath(pomodoroSector(p, cx, cy, 70, 76, 2*math.Pi), k.Border)
+			if frac > 0 && !p.ReduceMotion() {
+				p.FillPath(pomodoroSector(p, cx, cy, 70, 76, 2*math.Pi*frac), tone)
+			}
+		})
+		ui.Effect(func() {
+			secs()
+			ring.Repaint()
 		})
 		ring.Children(func() {
-			ui.Column(c).AlignItems(ui.Center).Gap(2).Children(func() {
-				ui.Text(c, text).Font(theme.MonoFont).FontSize(core.FontSize(c, theme.H1Size)).TextColor(k.Text).FontFeatures("tnum")
-				ui.Text(c, phase).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(tone)
+			ui.Column().Style(s.Align(s.Center), s.Gap(2)).Children(func() {
+				ui.Text(func() string { return fmt.Sprintf("%02d:%02d", secs()/60, secs()%60) }).
+					Style(s.Font(theme.MonoFont), s.FontSize(core.FontSize(theme.H1Size)), s.TextColor(k.Text), s.FontFeatures("tnum"))
+				projectCaption(phase, k.AccentText).Style(s.When(resting, s.TextColor(k.Success)))
 			})
 		})
-		ui.Text(c, fmt.Sprintf(core.Msg(c, "pomodoro_timer.sessions"), s.focused%every, every)).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted)
-		ui.Row(c).Gap(d.Unit() * 2).Children(func() {
-			key, icon, variant := "pomodoro_timer.start", "play", input.Primary
-			if s.running {
-				key, icon, variant = "pomodoro_timer.pause", "pause", input.Secondary
-			}
-			if input.Button(c, core.Msg(c, key), input.ButtonOptions{Variant: variant, Icon: icons.Must(icon)}).Clicked() {
-				act("toggle", func() {
-					if s.running {
-						s.spent, s.running = s.elapsed(now), false
-					} else {
-						s.since, s.running = now, true
+		projectCaption(func() string {
+			return fmt.Sprintf(core.Msg("pomodoro_timer.sessions"), state.Get().focused%every, every)
+		}, k.TextMuted)
+		ui.Row().Style(s.Gap(d.Unit() * 2)).Children(func() {
+			input.Button(func() string {
+				if running() {
+					return core.Msg("pomodoro_timer.pause")
+				}
+				return core.Msg("pomodoro_timer.start")
+			}, func() {
+				t, at := state.Peek(), current()
+				if t.running {
+					t.spent, t.running = t.elapsed(at), false
+				} else {
+					t.since, t.running = at, true
+				}
+				act("toggle", t)
+			}, input.ButtonOptions{
+				Variant: func() input.ButtonVariant {
+					if running() {
+						return input.Secondary
 					}
-				})
-			}
-			if input.Button(c, core.Msg(c, "pomodoro_timer.skip"), input.ButtonOptions{Variant: input.Secondary}).Clicked() {
-				act("skip", next)
-			}
-			if input.Button(c, core.Msg(c, "pomodoro_timer.reset"), input.ButtonOptions{Variant: input.Ghost, Icon: icons.Must("rotate-ccw")}).Clicked() {
-				act("reset", func() { *s = PomodoroState{} })
-			}
+					return input.Primary
+				},
+				Icon: func() *ui.SVG {
+					if running() {
+						return icons.Must("pause")
+					}
+					return icons.Must("play")
+				},
+			})
+			input.Button(core.Msg("pomodoro_timer.skip"), func() { act("skip", state.Peek().next(every)) },
+				input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Secondary }})
+			input.Button(core.Msg("pomodoro_timer.reset"), func() { act("reset", PomodoroState{}) },
+				input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Ghost }, Icon: func() *ui.SVG { return icons.Must("rotate-ccw") }})
 		})
 	})
-	if s.running && live {
-		delay := left % time.Second
-		if delay == 0 {
-			delay = time.Second
-		}
-		c.After(delay)
-	}
-	return r
 }
 
 var pomodoroKeys = [...]string{"pomodoro_timer.focus", "pomodoro_timer.break", "pomodoro_timer.long_break"}
@@ -201,7 +215,7 @@ func pomodoroSector(p *ui.Painter, cx, cy, inner, outer float32, end float64) *u
 	n := max(2, int(math.Ceil(end/(math.Pi/48))))
 	for i := 0; i <= n; i++ {
 		x, y := internal.Polar(cx, cy, outer, end*float64(i)/float64(n))
-		x, y = internal.Snap(p, x), internal.Snap(p, y)
+		x, y = projectSnap(p, x), projectSnap(p, y)
 		if i == 0 {
 			path.MoveTo(x, y)
 		} else {
@@ -210,7 +224,7 @@ func pomodoroSector(p *ui.Painter, cx, cy, inner, outer float32, end float64) *u
 	}
 	for i := n; i >= 0; i-- {
 		x, y := internal.Polar(cx, cy, inner, end*float64(i)/float64(n))
-		path.LineTo(internal.Snap(p, x), internal.Snap(p, y))
+		path.LineTo(projectSnap(p, x), projectSnap(p, y))
 	}
 	path.Close()
 	return &path

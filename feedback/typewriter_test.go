@@ -1,94 +1,89 @@
-//go:build mujica_old
-
 package feedback
 
 import (
 	"math"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
+// typed reports that the whole of text is both the name and on screen.
+func typed(tt *ui.Tester, text string) bool {
+	// A name and an equal text are listed once, so any shorter prefix is the text still typing.
+	_, ok := tt.AccessNamed(text)
+	return ok && !slices.ContainsFunc(tt.Texts(), func(x string) bool { return x != text && strings.HasPrefix(text, x) })
+}
+
 func TestTypewriterRevealsFinishesAndSkips(t *testing.T) {
-	text := "The court assembles at dusk."
+	first := "The court assembles at dusk."
+	text := ui.NewSignal(first)
 	finished := 0
-	tt, n := motionFrames(func(c *ui.Context) {
-		if Typewriter(c, text, TypewriterOptions{Speed: 100, Skippable: true}).Changed() {
-			finished++
-		}
+	tt := motionFrames(t, func() {
+		Typewriter(text, TypewriterOptions{Speed: 100, Skippable: true, OnDone: func() { finished++ }})
 	}, 400, 120)
-	if tt.HasText(text) && motionCount(tt, text) == 2 {
+	if typed(tt, first) {
 		t.Fatal("whole text shown at once")
 	}
 	tt.Advance(120 * time.Millisecond)
-	shown := 0
-	for _, s := range tt.Texts() {
-		if s != text && s != "Skip" && len(s) > shown {
-			shown = len(s)
+	shownLen := 0
+	for _, x := range tt.Texts() {
+		if x != first && x != "Skip" && len(x) > shownLen {
+			shownLen = len(x)
 		}
 	}
-	if shown < 5 || shown >= len(text) {
-		t.Fatalf("partial reveal %d of %d: %q", shown, len(text), tt.Texts())
+	if shownLen < 5 || shownLen >= len(first) {
+		t.Fatalf("partial reveal %d of %d: %q", shownLen, len(first), tt.Texts())
 	}
 	if err := tt.Click("Skip"); err != nil {
 		t.Fatal(err)
 	}
-	if motionCount(tt, text) != 2 || finished != 1 || tt.HasText("Skip") || motionBusy(tt, n) {
+	tt.Frame()
+	tt.Frame()
+	if !typed(tt, first) || finished != 1 || tt.HasText("Skip") || motionBusy(tt) {
 		t.Fatalf("skip: finished %d texts %q", finished, tt.Texts())
 	}
-	text += " The music begins."
+	full := first + " The music begins."
+	text.Set(full)
 	tt.Frame()
-	if motionCount(tt, "The court assembles at dusk.") != 1 {
+	if !slices.ContainsFunc(tt.Texts(), func(x string) bool { return x != full && strings.HasPrefix(x, first) }) {
 		t.Fatalf("appended text restarted: %q", tt.Texts())
 	}
 	tt.Advance(300 * time.Millisecond)
-	if motionCount(tt, text) != 2 || finished != 2 {
+	tt.Frame()
+	if !typed(tt, full) || finished != 2 {
 		t.Fatalf("append: finished %d %q", finished, tt.Texts())
 	}
 }
 
 func TestTypewriterReducedMotionAndInvalid(t *testing.T) {
 	finished := false
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		finished = Typewriter(c, "All at once", TypewriterOptions{}).Changed() || finished
-	}, 300, 80)
-	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
-	_ = tt
-	tt2 := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		finished = Typewriter(c, "Shown now", TypewriterOptions{}).Changed() || finished
-	}, 300, 80)
-	tt2.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
-	if motionCount(tt2, "Shown now") != 2 || !finished {
-		t.Fatalf("reduced motion: %q", tt2.Texts())
+	tt := ui.NewTesterWith(used(func() {
+		Typewriter("Shown now", TypewriterOptions{OnDone: func() { finished = true }})
+	}), 300, 80, ui.TesterOptions{ReduceMotion: true})
+	tt.Frame()
+	if !typed(tt, "Shown now") || !finished {
+		t.Fatalf("reduced motion: %q", tt.Texts())
 	}
-	defer func() {
-		if recover() == nil {
-			t.Fatal("negative speed did not panic")
-		}
-	}()
-	ui.Render(func(c *ui.Context) { core.Use(c, core.Settings{}); Typewriter(c, "x", TypewriterOptions{Speed: -1}) }, 100, 50, 1)
+	mustPanic(t, "negative speed", func() { Typewriter("x", TypewriterOptions{Speed: -1}) })
 }
 
 func TestTypewriterSnapshot(t *testing.T) {
-	snapshot(t, "typewriter", 420, 100, func(c *ui.Context) {
-		ui.Column(c).Padding(16).Children(func() {
-			Typewriter(c, "The court assembles at dusk; the music begins.", TypewriterOptions{Skippable: true})
+	snapshot(t, "typewriter", 420, 100, func() {
+		ui.Column().Style(s.Padding(16)).Children(func() {
+			Typewriter("The court assembles at dusk; the music begins.", TypewriterOptions{Skippable: true})
 		})
 	})
 }
 
 func TestTypewriterReplacementRestartsClock(t *testing.T) {
-	text := "A long opening message"
-	tt, _ := motionFrames(func(c *ui.Context) {
-		Typewriter(c, text, TypewriterOptions{Speed: 10})
-	}, 300, 100)
-	time.Sleep(220 * time.Millisecond)
-	text = "New letter"
+	text := ui.NewSignal("A long opening message")
+	tt := motionFrames(t, func() { Typewriter(text, TypewriterOptions{Speed: 10}) }, 300, 100)
+	tt.Advance(220 * time.Millisecond)
+	text.Set("New letter")
 	tt.Frame()
 	if motionCount(tt, "Ne") > 0 {
 		t.Fatalf("replacement consumed old elapsed time: %q", tt.Texts())
@@ -96,37 +91,20 @@ func TestTypewriterReplacementRestartsClock(t *testing.T) {
 }
 
 func TestTypewriterInvalidSpeedBoundary(t *testing.T) {
-	for _, speed := range []float64{nanValue(), math.Inf(1), 2e9} {
-		func() {
-			defer func() {
-				if recover() == nil {
-					t.Errorf("invalid speed %v accepted", speed)
-				}
-			}()
-			ui.Render(func(c *ui.Context) {
-				core.Use(c, core.Settings{})
-				Typewriter(c, "text", TypewriterOptions{Speed: speed})
-			}, 200, 100, 1)
-		}()
+	for _, speed := range []float64{math.NaN(), math.Inf(1), 2e9} {
+		mustPanic(t, "invalid speed", func() { Typewriter("text", TypewriterOptions{Speed: speed}) })
 	}
 }
 
 func TestTypewriterMinimumIntervalBoundary(t *testing.T) {
 	// One step above 2^63 ns: the slowest interval a Duration holds.
 	minimum := math.Nextafter(float64(time.Second)/float64(math.MaxInt64), 1)
-	tt, n := motionFrames(func(c *ui.Context) {
-		Typewriter(c, "letter", TypewriterOptions{Speed: minimum})
-	}, 200, 100)
-	if motionCount(tt, "letter") != 1 || motionBusy(tt, n) {
+	tt := motionFrames(t, func() { Typewriter("letter", TypewriterOptions{Speed: minimum}) }, 200, 100)
+	tt.Frame()
+	if _, ok := tt.AccessNamed("letter"); !ok || !slices.Contains(tt.Texts(), "") || motionBusy(tt) {
 		t.Fatal("slow typing should wait with partial text")
 	}
-	defer func() {
-		if recover() == nil {
-			t.Fatal("unrepresentable interval accepted")
-		}
-	}()
-	ui.Render(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		Typewriter(c, "letter", TypewriterOptions{Speed: math.Nextafter(minimum, 0)})
-	}, 200, 100, 1)
+	mustPanic(t, "unrepresentable interval", func() {
+		Typewriter("letter", TypewriterOptions{Speed: math.Nextafter(minimum, 0)})
+	})
 }

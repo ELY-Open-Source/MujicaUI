@@ -10,11 +10,10 @@
 agents := []agent.SubAgent{{ID: "lead", Name: "Steward", State: agent.AgentRunning, Children: []agent.SubAgent{
 	{ID: "cook", Name: "Cook", Task: "Plan the menu", State: agent.AgentWaiting},
 }}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	agent.SubAgentTree(c, agents, agent.SubAgentTreeOptions{})
+view := func() {
+	agent.SubAgentTree(agents, agent.SubAgentTreeOptions{})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 签名：`func SubAgentTree(c *ui.Context, roots []SubAgent, opts SubAgentTreeOptions) ChoiceResult`。`ID` 为空或重复、`Name` 为空时 panic。

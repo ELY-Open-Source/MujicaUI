@@ -1,11 +1,10 @@
-//go:build mujica_old
-
 package messaging
 
 import (
+	"testing"
+
 	"github.com/egoist/mygo/ui"
 
-	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/input"
 )
 
@@ -19,12 +18,10 @@ func (k *callCalls) opts() CallControlsOptions {
 		OnShare: func(on bool) { k.share = append(k.share, on) }, OnHangUp: func() { k.hang++ }}
 }
 
-func incomingTester(open *bool, opts IncomingCallOptions, call IncomingCall) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if input.Button(c, "Ring", input.ButtonOptions{}).Clicked() {
-			*open = true
-		}
-		IncomingCallDialog(c, open, call, opts)
-	}, 600, 500)
+func incomingTester(t *testing.T, open *ui.Signal[bool], opts IncomingCallOptions, call IncomingCall) *ui.Tester {
+	t.Helper()
+	return mediaOpen(t, 600, 500, func() {
+		input.Button("Ring", func() { open.Set(true) }, input.ButtonOptions{})
+		IncomingCallDialog(open, func() IncomingCall { return call }, opts)
+	})
 }

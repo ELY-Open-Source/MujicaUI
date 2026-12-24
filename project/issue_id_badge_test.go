@@ -1,25 +1,23 @@
-//go:build mujica_old
-
 package project
 
 import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 func TestIssueIdBadgeCopy(t *testing.T) {
-	n, disabled := 0, false
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Children(func() {
-			if IssueIdBadge(c, "ENG-123", IssueIdBadgeOptions{Copyable: true, Disabled: disabled}).Changed() {
-				n++
-			}
-			IssueIdBadge(c, "OPS-7", IssueIdBadgeOptions{})
+	n, disabled := 0, ui.NewSignal(false)
+	tt := ui.NewTester(func() {
+		core.Use(func() core.Settings { return core.Settings{} }, func() {
+			ui.Column().Children(func() {
+				IssueIdBadge("ENG-123", IssueIdBadgeOptions{Copyable: true, OnCopy: func() { n++ }}).Disabled(disabled.Get)
+				IssueIdBadge("OPS-7", IssueIdBadgeOptions{})
+			})
 		})
 	}, 300, 120)
 	_ = tt.Click("Copy ENG-123")
@@ -38,7 +36,7 @@ func TestIssueIdBadgeCopy(t *testing.T) {
 	if !tt.HasText("OPS-7") || tt.HasText("Copy OPS-7") {
 		t.Fatal("plain badge should not be a button")
 	}
-	disabled = true
+	disabled.Set(true)
 	tt.SetClipboard("")
 	tt.Frame()
 	_ = tt.Click("Copy ENG-123")
@@ -48,9 +46,10 @@ func TestIssueIdBadgeCopy(t *testing.T) {
 }
 
 func TestIssueIdBadgeCopiedFades(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		IssueIdBadge(c, "ENG-1", IssueIdBadgeOptions{Copyable: true})
+	tt := ui.NewTester(func() {
+		core.Use(func() core.Settings { return core.Settings{} }, func() {
+			IssueIdBadge("ENG-1", IssueIdBadgeOptions{Copyable: true})
+		})
 	}, 300, 120)
 	_ = tt.Click("Copy ENG-1")
 	if !tt.HasText("Copied") {
@@ -70,16 +69,16 @@ func TestIssueIdBadgeInvalid(t *testing.T) {
 					t.Errorf("%q: expected panic", id)
 				}
 			}()
-			ui.NewTester(func(c *ui.Context) { core.Use(c, core.Settings{}); IssueIdBadge(c, id, IssueIdBadgeOptions{}) }, 10, 10)
+			ui.NewTester(func() { core.Use(nil, func() { IssueIdBadge(id, IssueIdBadgeOptions{}) }) }, 10, 10)
 		}()
 	}
 }
 
 func TestIssueIdBadgeSnapshot(t *testing.T) {
-	snapshot(t, "issue_id_badge", 300, 60, func(c *ui.Context) {
-		ui.Row(c).Padding(16).Gap(12).AlignItems(ui.Center).Children(func() {
-			IssueIdBadge(c, "ENG-123", IssueIdBadgeOptions{Copyable: true})
-			IssueIdBadge(c, "OPS-7", IssueIdBadgeOptions{})
+	snapshot(t, "issue_id_badge", 300, 60, func() {
+		ui.Row().Style(s.Padding(16), s.Gap(12), s.Align(s.Center)).Children(func() {
+			IssueIdBadge("ENG-123", IssueIdBadgeOptions{Copyable: true})
+			IssueIdBadge("OPS-7", IssueIdBadgeOptions{})
 		})
 	})
 }

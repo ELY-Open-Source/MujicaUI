@@ -7,10 +7,11 @@
 ## 最小示例
 
 ```go
-name, editing := "seal.txt", true
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	files.RenameInline(c, &name, &editing, files.RenameInlineOptions{})
+name, editing := ui.NewSignal("seal.txt"), ui.NewSignal(true)
+view := func() {
+	core.Use(nil, func() {
+		files.RenameInline(name, editing, files.RenameInlineOptions{})
+	})
 }
 ui.Render(view, 400, 100, 1)
 ```

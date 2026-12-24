@@ -1,75 +1,73 @@
-//go:build mujica_old
-
 package chat
 
 import (
 	"log/slog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/icons"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
 // SendButtonOptions configure a SendButton.
 type SendButtonOptions struct {
 	// Streaming selects Stop while the caller generates a reply.
-	Streaming bool
+	Streaming func() bool
 	// Disabled blocks sending; Stop remains available.
-	Disabled bool
+	Disabled func() bool
 	// Shortcut supplies tooltip text; empty hides the hint.
 	Shortcut string
+	// OnStop asks to cancel the generation.
+	OnStop func()
 }
-
-// SendResult carries the button and requested action.
-type SendResult struct {
-	Element    ui.Element
-	send, stop bool
-}
-
-// Sent requests sending; Stopped requests generation cancellation.
-func (r SendResult) Sent() bool    { return r.send }
-func (r SendResult) Stopped() bool { return r.stop }
 
 // SendButton sends the prompt, or stops the reply while streaming.
-func SendButton(c *ui.Context, opts SendButtonOptions) SendResult {
-	k := core.Tokens(c)
-	h := core.Density(c).ControlHeight()
-	label, icon := core.Msg(c, "send_button.send"), "arrow-up"
-	if opts.Streaming {
-		label, icon = core.Msg(c, "send_button.stop"), "square"
+func SendButton(onSend func(), opts SendButtonOptions) ui.Element {
+	if onSend == nil {
+		panic("mujica: SendButton requires non-nil onSend")
 	}
-	tip := label
-	if opts.Shortcut != "" && !opts.Streaming {
-		tip += " (" + opts.Shortcut + ")"
-	}
-	var r SendResult
-	var b ui.Element
-	r.Element = ui.Row(c).Shrink(0).Disabled(opts.Disabled && !opts.Streaming)
-	r.Element.Children(func() {
-		b = ui.ButtonBase(c).Size(h, h).Radius(h / 2).Label(label).Tooltip(tip).Transition(core.ColorFade)
-		internal.Ring(b, k.Focus, h/2)
-		bg, fg := k.Accent, k.OnAccent
-		switch {
-		case opts.Streaming:
-			bg, fg = k.Surface, k.Text
-			b.Border(theme.BorderWidth, k.ControlBorder)
-			if b.Hovered() {
-				bg = k.SurfaceHover
-			}
-		case b.Pressed():
-			bg = k.AccentPressed
-		case b.Hovered():
-			bg = k.AccentHover
+	k := core.Tokens()
+	h := core.Density().ControlHeight()
+	streaming := func() bool { return opts.Streaming != nil && opts.Streaming() }
+	label := func() string {
+		if streaming() {
+			return core.Msg("send_button.stop")
 		}
-		b.Background(bg).TextColor(fg)
-		b.Children(func() { ui.Icon(c, icons.Must(icon)).Size(16, 16) })
-	})
-	if b.Clicked() && !b.IsDisabled() {
-		r.send, r.stop = !opts.Streaming, opts.Streaming
-		slog.Debug("mujica: send_button press", "stop", r.stop)
+		return core.Msg("send_button.send")
 	}
-	return r
+	tip := func() string {
+		if opts.Shortcut != "" && !streaming() {
+			return label() + " (" + opts.Shortcut + ")"
+		}
+		return label()
+	}
+	return ui.Row().Style(s.NoShrink(true)).Children(func() {
+		b := ui.ButtonBase().Style(s.Width(h), s.Height(h), s.Align(s.Center), s.Justify(s.Center), s.Radius(h/2), core.ColorFade,
+			s.Background(k.Accent), s.TextColor(k.OnAccent), s.Hover(s.Background(k.AccentHover)), s.Pressed(s.Background(k.AccentPressed)),
+			s.When(streaming, s.Background(k.Surface), s.TextColor(k.Text), s.BorderWidth(theme.BorderWidth), s.BorderColor(k.ControlBorder),
+				s.Hover(s.Background(k.SurfaceHover)), s.Pressed(s.Background(k.SurfaceHover)))).Label(label).Tooltip(tip)
+		if opts.Disabled != nil {
+			b.Disabled(func() bool { return opts.Disabled() && !streaming() })
+		}
+		b.OnClick(func() {
+			stop := streaming()
+			slog.Debug("mujica: send_button press", "stop", stop)
+			switch {
+			case !stop:
+				onSend()
+			case opts.OnStop != nil:
+				opts.OnStop()
+			}
+		})
+		b.Children(func() {
+			ui.Icon(func() *ui.SVG {
+				if streaming() {
+					return icons.Must("square")
+				}
+				return icons.Must("arrow-up")
+			}).Style(s.Size(16, 16))
+		})
+	})
 }

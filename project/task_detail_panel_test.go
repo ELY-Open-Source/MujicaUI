@@ -1,47 +1,40 @@
-//go:build mujica_old
-
 package project
 
 import (
 	"fmt"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 type detailProbe struct {
-	task             Task
+	task             *ui.Signal[Task]
 	disabled         bool
-	version          int
 	changes, closes  int
 	activityRendered bool
 }
 
 func (p *detailProbe) tester() *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Scroll(c).Fill().Children(func() {
-			ui.Box(c).Width(420).Children(func() {
-				r := TaskDetailPanel(c, &p.task, TaskDetailPanelOptions{Statuses: projStatuses, Members: projMembers, Labels: projLabels,
-					Today: calendarToday, Disabled: p.disabled, Version: p.version, Activity: func() {
-						p.activityRendered = true
-						ui.Text(c, "Sakiko opened this task")
-					}})
-				if r.Changed() {
-					p.changes++
-				}
-				if r.Closed() {
-					p.closes++
-				}
+	return ui.NewTester(func() {
+		core.Use(nil, func() {
+			ui.ScrollView().Style(s.Grow(1)).Children(func() {
+				ui.Box().Style(s.Width(420)).Children(func() {
+					TaskDetailPanel(p.task, TaskDetailPanelOptions{Statuses: projStatuses, Members: projMembers, Labels: projLabels,
+						Today: calendarToday, OnClose: func() { p.closes++ }, Activity: func() {
+							p.activityRendered = true
+							ui.Text("Sakiko opened this task")
+						}}).Disabled(p.disabled).OnChange(func() { p.changes++ })
+				})
 			})
 		})
 	}, 640, 1200)
 }
 
 func TestTaskDetailPanelEditsFields(t *testing.T) {
-	p := &detailProbe{task: projTasks()[0]}
+	p := &detailProbe{task: sig(projTasks()[0])}
 	tt := p.tester()
 	if !tt.HasText("Sakiko opened this task") || !tt.HasText("Activity") {
 		t.Fatal("activity slot missing")
@@ -52,14 +45,14 @@ func TestTaskDetailPanelEditsFields(t *testing.T) {
 	_ = tt.Click("Add a subtask")
 	tt.Type("Copy parts")
 	tt.Key(0, ui.KeyEnter)
-	if p.task.Status != "review" || p.task.Due != oct(6) || len(p.task.Subtasks) != 1 || p.changes != 3 {
-		t.Fatalf("edited %+v (%d changes)", p.task, p.changes)
+	if p.task.Peek().Status != "review" || p.task.Peek().Due != oct(6) || len(p.task.Peek().Subtasks) != 1 || p.changes != 3 {
+		t.Fatalf("edited %+v (%d changes)", p.task.Peek(), p.changes)
 	}
 	_ = tt.Click("Title")
 	tt.Command("selectAll")
 	tt.Type("Write the requiem")
-	if p.task.Title != "Write the requiem" {
-		t.Fatalf("title %q", p.task.Title)
+	if p.task.Peek().Title != "Write the requiem" {
+		t.Fatalf("title %q", p.task.Peek().Title)
 	}
 	_ = tt.Click("Close details")
 	if p.closes != 1 {
@@ -68,34 +61,36 @@ func TestTaskDetailPanelEditsFields(t *testing.T) {
 }
 
 func TestTaskDetailPanelDisabled(t *testing.T) {
-	p := &detailProbe{task: projTasks()[0], disabled: true}
+	p := &detailProbe{task: sig(projTasks()[0]), disabled: true}
 	tt := p.tester()
 	_ = tt.Click("Tomorrow")
 	_ = tt.Click("Title")
 	tt.Type("x")
 	_ = tt.Click("Close details")
-	if p.changes != 0 || p.closes != 0 || p.task.Title != "Write the overture" {
-		t.Fatalf("disabled panel changed %+v", p.task)
+	if p.changes != 0 || p.closes != 0 || p.task.Peek().Title != "Write the overture" {
+		t.Fatalf("disabled panel changed %+v", p.task.Peek())
 	}
 }
 
 func TestTaskDetailPanelSnapshot(t *testing.T) {
-	task := projTasks()[1]
-	task.Subtasks = []Subtask{{ID: "s1", Title: "Replace the pipes", Done: true}, {ID: "s2", Title: "Tune by ear"}}
-	snapshot(t, "task_detail_panel", 460, 900, func(c *ui.Context) {
-		ui.Box(c).Width(420).Margin(16).Children(func() {
-			TaskDetailPanel(c, &task, TaskDetailPanelOptions{Statuses: projStatuses, Members: projMembers, Labels: projLabels,
-				Today: calendarToday, Activity: func() { ui.Text(c, "Mutsumi moved this to In Progress") }})
+	one := projTasks()[1]
+	one.Subtasks = []Subtask{{ID: "s1", Title: "Replace the pipes", Done: true}, {ID: "s2", Title: "Tune by ear"}}
+	task := sig(one)
+	snapshot(t, "task_detail_panel", 460, 900, func() {
+		ui.Box().Style(s.Width(420), s.Margin(16)).Children(func() {
+			TaskDetailPanel(task, TaskDetailPanelOptions{Statuses: projStatuses, Members: projMembers, Labels: projLabels,
+				Today: calendarToday, Activity: func() { ui.Text("Mutsumi moved this to In Progress") }})
 		})
 	})
 }
 
 func TestTaskDetailPanelAncestorDisableClosesLabels(t *testing.T) {
-	task, disabled := projTasks()[0], false
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Disabled(disabled).Children(func() {
-			TaskDetailPanel(c, &task, TaskDetailPanelOptions{Statuses: projStatuses, Members: projMembers, Labels: projLabels})
+	task, disabled := sig(projTasks()[0]), ui.NewSignal(false)
+	tt := ui.NewTester(func() {
+		core.Use(func() core.Settings { return core.Settings{} }, func() {
+			ui.Column().Disabled(disabled.Get).Children(func() {
+				TaskDetailPanel(task, TaskDetailPanelOptions{Statuses: projStatuses, Members: projMembers, Labels: projLabels})
+			})
 		})
 	}, 600, 1000)
 	if err := tt.Click("Docs"); err != nil {
@@ -104,18 +99,18 @@ func TestTaskDetailPanelAncestorDisableClosesLabels(t *testing.T) {
 	if !tt.HasText("Select all") {
 		t.Fatal("labels popup did not open")
 	}
-	disabled = true
+	disabled.Set(true)
 	tt.Frame()
 	if tt.HasText("Select all") {
 		t.Fatal("disabled panel retained its labels popup")
 	}
-	if taskSnapshot(task) != taskSnapshot(projTasks()[0]) {
+	if taskSnapshot(task.Peek()) != taskSnapshot(projTasks()[0]) {
 		t.Fatal("disabled panel changed task fields")
 	}
 }
 
 func TestTaskDetailPanelEscapeClosesPopupFirst(t *testing.T) {
-	p := &detailProbe{task: projTasks()[0]}
+	p := &detailProbe{task: sig(projTasks()[0])}
 	tt := p.tester()
 	if err := tt.Click("Todo"); err != nil {
 		t.Fatal(err)
@@ -139,11 +134,12 @@ func taskSnapshot(t Task) string {
 }
 
 func TestTaskDetailPanelVersionUpdatesSubtasks(t *testing.T) {
-	p := &detailProbe{task: projTasks()[0]}
-	p.task.Subtasks = []Subtask{{ID: "one", Title: "One"}}
+	one := projTasks()[0]
+	one.Subtasks = []Subtask{{ID: "one", Title: "One"}}
+	p := &detailProbe{task: sig(one)}
 	tt := p.tester()
-	p.task.Subtasks[0].Done = true
-	p.version++
+	one.Subtasks = []Subtask{{ID: "one", Title: "One", Done: true}}
+	p.task.Set(one)
 	tt.Frame()
 	if !tt.HasText("1 of 1 done") || p.changes != 0 {
 		t.Fatalf("external update: changes %d, labels %v", p.changes, tt.Texts())

@@ -7,10 +7,10 @@
 ## 最小示例
 
 ```go
-phone := ""
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	input.MaskedInput(c, &phone, input.MaskedInputOptions{Mask: "(999) 999-9999", Label: "Phone"})
+phone := ui.NewSignal("")
+mask := func() string { return "(999) 999-9999" }
+view := func() {
+	input.MaskedInput(phone, input.MaskedInputOptions{Mask: mask, Label: "Phone"})
 }
 ```
 

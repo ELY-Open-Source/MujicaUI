@@ -7,14 +7,13 @@
 ## 最小示例
 
 ```go
-hidden := map[string]bool{}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	k := core.Tokens(c)
+hidden := ui.NewSignalFunc(map[string]bool{}, func(a, b map[string]bool) bool { return false })
+view := func() {
+	k := core.Tokens()
 	items := []chart.ChartLegendItem{{Name: "Pews", Color: k.Info}, {Name: "Candles", Color: k.Success, Shape: 1}}
-	chart.ChartLegend(c, &hidden, items, chart.ChartLegendOptions{MaxItems: 1})
+	chart.ChartLegend(hidden, items, chart.ChartLegendOptions{MaxItems: 1})
 }
-ui.Render(view, 400, 200, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 200, 1)
 ```
 
 ## 参数

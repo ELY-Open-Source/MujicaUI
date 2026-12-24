@@ -1,27 +1,26 @@
-//go:build mujica_old
-
 package chart
 
 import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
+	"github.com/ELY-Open-Source/MujicaUI/internal/snaptest"
 )
 
 func TestCandleCountdownIntervalsAndClock(t *testing.T) {
 	now := time.Date(2026, 10, 5, 12, 34, 5, 0, time.UTC)
-	iv := Interval("1m")
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		CandleCountdown(c, iv, CandleCountdownOptions{Now: now})
-	}, 300, 100)
+	iv := ui.NewSignal("1m")
+	tt := snaptest.Open(t, 300, 100, core.Settings{}, ui.TesterOptions{}, func() {
+		CandleCountdown(iv, CandleCountdownOptions{Now: now})
+	})
 	if !tt.HasText("00:55") {
 		t.Fatalf("countdown %q", tt.Texts())
 	}
-	iv = "1h"
+	iv.Set("1h")
 	tt.Frame()
 	if !tt.HasText("25:55") {
 		t.Fatalf("hour %q", tt.Texts())
@@ -40,10 +39,23 @@ func TestCandleCountdownIntervalsAndClock(t *testing.T) {
 		}
 	}
 }
+
+func TestCandleCountdownTicks(t *testing.T) {
+	tt := snaptest.Open(t, 300, 100, core.Settings{}, ui.TesterOptions{}, func() {
+		CandleCountdown(Interval("1m"), CandleCountdownOptions{})
+	})
+	want := func() string { return candleCountdownText(Interval("1m").Close(tt.Now(), time.UTC).Sub(tt.Now())) }
+	before := want()
+	tt.Advance(3 * time.Second)
+	if before == want() || !tt.HasText(want()) {
+		t.Fatalf("from %s, want %s in %q", before, want(), tt.Texts())
+	}
+}
+
 func TestCandleCountdownSnapshot(t *testing.T) {
-	snapshot(t, "candle_countdown", 300, 80, func(c *ui.Context) {
-		ui.Row(c).Padding(12).Children(func() {
-			CandleCountdown(c, "1h", CandleCountdownOptions{Now: time.Date(2026, 10, 5, 12, 34, 5, 0, time.UTC)})
+	snapshot(t, "candle_countdown", 300, 80, func() {
+		ui.Row().Style(s.Padding(12)).Children(func() {
+			CandleCountdown("1h", CandleCountdownOptions{Now: time.Date(2026, 10, 5, 12, 34, 5, 0, time.UTC)})
 		})
 	})
 }

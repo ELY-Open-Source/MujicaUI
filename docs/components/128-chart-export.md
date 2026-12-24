@@ -7,21 +7,20 @@
 ## 最小示例
 
 ```go
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	data, err := chart.ChartExport(c, func(c *ui.Context) {
-		chart.SparkBar(c, []float64{3, -2, 5}, chart.SparkBarOptions{Frame: chart.ChartFrame{Label: "Alms"}})
-	}, chart.ChartExportOptions{Width: 300, Height: 100, Scale: 2})
-	if err != nil {
-		panic(err)
-	}
-	bitmap, err := ui.DecodeBitmap(data)
-	if err != nil {
-		panic(err)
-	}
-	ui.Image(c, bitmap).Size(300, 100)
+view := func() {
+	saved := ui.NewSignal(0)
+	ui.ButtonBase().Label("Export").OnClick(func() {
+		data, err := chart.ChartExport(func() {
+			chart.SparkBar([]float64{3, -2, 5}, chart.SparkBarOptions{Frame: chart.ChartFrame{Label: "Alms"}})
+		}, chart.ChartExportOptions{Width: 300, Height: 100, Scale: 2})
+		if err != nil {
+			panic(err)
+		}
+		saved.Set(len(data))
+	}).Children(func() { ui.Text("Export") })
+	ui.Textf("%d bytes", saved)
 }
-ui.Render(view, 400, 160, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 160, 1)
 ```
 
 ## 参数

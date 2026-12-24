@@ -7,14 +7,14 @@
 ## 最小示例
 
 ```go
-var state data.DataTableState[string]
-rows := []finance.EarningsEvent{{ID: "a", Symbol: "AAPL", Name: "Apple", Date: core.Date{Year: 2026, Month: 10, Day: 30}, Timing: finance.EarningsAfterClose, EPSEstimate: 1.6, EPSActual: 1.64}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := finance.EarningsCalendar(c, &state, rows, finance.EarningsCalendarOptions{})
-	if r.Changed() || r.Submitted() || r.SortChanged() || r.Retried() {
-		fmt.Println(state.Selected())
-	}
+selected := ui.NewSignal("")
+rows := []finance.EarningsEvent{{ID: "aapl", Symbol: "AAPL", Name: "Apple", Date: core.Date{Year: 2026, Month: 10, Day: 30}, Timing: finance.EarningsAfterClose, EPSEstimate: 1.6, EPSActual: 1.64}}
+view := func() {
+	core.Use(nil, func() {
+		finance.EarningsCalendar(selected, rows, finance.EarningsCalendarOptions{}).OnChange(func() {
+			fmt.Println(selected.Peek())
+		})
+	})
 }
 ui.Render(view, 960, 440, 1)
 ```

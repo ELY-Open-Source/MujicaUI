@@ -1,14 +1,14 @@
-//go:build mujica_old
-
 package main
 
 import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
+	"github.com/ELY-Open-Source/MujicaUI/internal/snaptest"
 )
 
 func projectsGalleryTester(t *testing.T, id string) (*ui.Tester, *[]string) {
@@ -16,9 +16,10 @@ func projectsGalleryTester(t *testing.T, id string) (*ui.Tester, *[]string) {
 	var events []string
 	for _, p := range projectsPages {
 		if p.ID == id {
-			tt := ui.NewTester(func(c *ui.Context) {
-				core.Use(c, core.Settings{})
-				ui.Column(c).Fill().Gap(12).Padding(16).Children(func() { p.Demo(c, func(s string) { events = append(events, s) }) })
+			tt := ui.NewTester(func() {
+				core.Use(nil, func() {
+					ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(12), s.Padding(16)).Children(func() { p.Demo(func(s string) { events = append(events, s) }) })
+				})
 			}, 1200, 1000)
 			tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
 			return tt, &events
@@ -46,6 +47,7 @@ func TestProjectsGalleryCatalog(t *testing.T) {
 }
 
 func TestProjectsGalleryEvents(t *testing.T) {
+	ran := 0
 	for _, tc := range []struct{ id, action, event string }{
 		{"361", "ENG-1 Plan the release", "open ENG-1"},
 		{"362", "Done 1", "filter = 2"},
@@ -67,8 +69,16 @@ func TestProjectsGalleryEvents(t *testing.T) {
 		{"380", "Start", "timer phase = 0, running = true"},
 	} {
 		t.Run(tc.id, func(t *testing.T) {
+			ran++
 			tt, events := projectsGalleryTester(t, tc.id)
-			if err := tt.Click(tc.action); err != nil {
+			if tc.id == "363" {
+				// The row, its checkbox and its title share one name: the row's middle is the title.
+				row, ok := tt.Find(tc.action)
+				if !ok {
+					t.Fatal("no row " + tc.action)
+				}
+				tt.ClickAt(row.Center())
+			} else if err := tt.Click(tc.action); err != nil {
 				t.Fatal(err)
 			}
 			switch tc.id {
@@ -86,6 +96,7 @@ func TestProjectsGalleryEvents(t *testing.T) {
 					tc.event = "assigned = 5"
 				}
 			}
+			snaptest.Clean(t, tt)
 			found := false
 			for _, e := range *events {
 				if strings.HasPrefix(e, tc.event) {
@@ -96,5 +107,8 @@ func TestProjectsGalleryEvents(t *testing.T) {
 				t.Fatalf("event %q missing in %v", tc.event, *events)
 			}
 		})
+	}
+	if ran == 0 {
+		t.Fatal("no cases")
 	}
 }

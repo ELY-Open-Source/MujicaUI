@@ -1,13 +1,13 @@
-//go:build mujica_old
-
 package media
 
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
+	"github.com/ELY-Open-Source/MujicaUI/internal/snaptest"
 )
 
 type controlsCalls struct {
@@ -22,17 +22,16 @@ func (m *controlsCalls) opts() MediaControlsOptions {
 		OnShuffle: func(on bool) { m.shuffles = append(m.shuffles, on) }}
 }
 
-func controlsTester(st *MediaControlsState, o MediaControlsOptions) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Padding(20).AlignItems(ui.Start).Children(func() { MediaControls(c, *st, o) })
-	}, 400, 120)
+func controlsTester(t *testing.T, st *ui.Signal[MediaControlsState], o MediaControlsOptions) *ui.Tester {
+	return snaptest.Open(t, 400, 120, core.Settings{}, ui.TesterOptions{}, func() {
+		ui.Column().Style(s.Padding(20), s.Align(s.Start)).Children(func() { MediaControls(st.Get, o) })
+	})
 }
 
 func TestMediaControlsClicks(t *testing.T) {
-	st := MediaControlsState{Loop: LoopAll}
+	st := ui.NewSignal(MediaControlsState{Loop: LoopAll})
 	var m controlsCalls
-	tt := controlsTester(&st, m.opts())
+	tt := controlsTester(t, st, m.opts())
 	for _, name := range []string{"Previous", "Play", "Next", "Repeat all", "Shuffle"} {
 		if err := tt.Click(name); err != nil {
 			t.Fatal(err)
@@ -44,9 +43,9 @@ func TestMediaControlsClicks(t *testing.T) {
 }
 
 func TestMediaControlsArrowsMoveFocus(t *testing.T) {
-	st := MediaControlsState{}
+	st := ui.NewSignal(MediaControlsState{})
 	var m controlsCalls
-	tt := controlsTester(&st, m.opts())
+	tt := controlsTester(t, st, m.opts())
 	tt.Key(0, ui.KeyTab)
 	if !tt.Focused("Shuffle") {
 		t.Fatal("Tab did not enter at Shuffle")
@@ -63,14 +62,13 @@ func TestMediaControlsArrowsMoveFocus(t *testing.T) {
 }
 
 func TestMediaControlsEndsAndDisabled(t *testing.T) {
-	st := MediaControlsState{NoPrevious: true, NoNext: true}
+	st := ui.NewSignal(MediaControlsState{NoPrevious: true, NoNext: true})
 	var m controlsCalls
-	tt := controlsTester(&st, m.opts())
+	tt := controlsTester(t, st, m.opts())
 	_ = tt.Click("Previous")
 	_ = tt.Click("Next")
-	o := m.opts()
-	o.Disabled = true
-	off := controlsTester(&MediaControlsState{}, o)
+	idle := ui.NewSignal(MediaControlsState{})
+	off := snaptest.Open(t, 400, 120, core.Settings{}, ui.TesterOptions{}, func() { MediaControls(idle.Get, m.opts()).Disabled(true) })
 	_ = off.Click("Play")
 	_ = off.Click("Shuffle")
 	if m.prev != 0 || m.next != 0 || m.play != 0 || len(m.shuffles) != 0 {
@@ -79,17 +77,21 @@ func TestMediaControlsEndsAndDisabled(t *testing.T) {
 }
 
 func TestMediaControlsBadOptions(t *testing.T) {
-	mediaPanics(t, "no callbacks", func(c *ui.Context) { MediaControls(c, MediaControlsState{}, MediaControlsOptions{}) })
+	mediaPanics(t, "no callbacks", func() {
+		MediaControls(func() MediaControlsState { return MediaControlsState{} }, MediaControlsOptions{})
+	})
 	var m controlsCalls
-	mediaPanics(t, "bad loop", func(c *ui.Context) { MediaControls(c, MediaControlsState{Loop: 7}, m.opts()) })
+	mediaPanics(t, "bad loop", func() { MediaControls(func() MediaControlsState { return MediaControlsState{Loop: 7} }, m.opts()) })
 }
 
 func TestMediaControlsSnapshot(t *testing.T) {
 	var m controlsCalls
-	snapshot(t, "media_controls", 300, 120, func(c *ui.Context) {
-		ui.Column(c).Padding(20).Gap(12).AlignItems(ui.Start).Children(func() {
-			MediaControls(c, MediaControlsState{Playing: true, Loop: LoopOne, Shuffle: true}, m.opts())
-			MediaControls(c, MediaControlsState{NoPrevious: true}, m.opts())
+	busy := ui.NewSignal(MediaControlsState{Playing: true, Loop: LoopOne, Shuffle: true})
+	first := ui.NewSignal(MediaControlsState{NoPrevious: true})
+	snapshot(t, "media_controls", 300, 120, func() {
+		ui.Column().Style(s.Padding(20), s.Gap(12), s.Align(s.Start)).Children(func() {
+			MediaControls(busy.Get, m.opts())
+			MediaControls(first.Get, m.opts())
 		})
 	})
 }

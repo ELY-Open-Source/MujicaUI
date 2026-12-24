@@ -1,11 +1,11 @@
-//go:build mujica_old
-
 package main
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -13,77 +13,55 @@ import (
 	"github.com/ELY-Open-Source/MujicaUI/project"
 )
 
-func projectsDemoMilestoneProgress(c *ui.Context, log func(string)) {
-	done := ui.Local(c.Root(), "377", func() float64 { return 3 })
-	if input.NumberInput(c, done, input.NumberInputOptions{Min: 0, Max: 8, Step: 1, Label: "Completed tasks"}).Changed() {
-		log(fmt.Sprintf("completed = %g", *done))
-	}
-	project.MilestoneProgress(c, project.Milestone{Title: "Release", Due: core.Date{Year: 2026, Month: 10, Day: 14}, Done: int(*done), Total: 8}, project.MilestoneProgressOptions{})
+func projectsDemoMilestoneProgress(log func(string)) {
+	done := ui.NewSignal(3.0)
+	field, _ := input.NumberInput(done, input.NumberInputOptions{Min: 0, Max: 8, Step: 1, Label: "Completed tasks"})
+	field.OnChange(func() { log(fmt.Sprintf("completed = %g", done.Peek())) })
+	project.MilestoneProgress(func() project.Milestone {
+		return project.Milestone{Title: "Release", Due: core.Date{Year: 2026, Month: 10, Day: 14}, Done: int(done.Get()), Total: 8}
+	}, project.MilestoneProgressOptions{})
 }
 
-func projectsDemoWorkloadView(c *ui.Context, log func(string)) {
-	s := ui.Local(c.Root(), "378", func() struct {
-		assigned float64
-		loads    []project.Workload
-		version  int
-	} {
-		return struct {
-			assigned float64
-			loads    []project.Workload
-			version  int
-		}{assigned: 46, loads: []project.Workload{{Member: projectsMembers[0], Assigned: 32, Capacity: 40}, {Member: projectsMembers[1], Assigned: 46, Capacity: 40}, {Member: projectsMembers[2], Assigned: 12, Capacity: 20}}}
+func projectsDemoWorkloadView(log func(string)) {
+	assigned := ui.NewSignal(46.0)
+	loads := ui.NewSignalFunc([]project.Workload{{Member: projectsMembers[0], Assigned: 32, Capacity: 40}, {Member: projectsMembers[1], Assigned: 46, Capacity: 40}, {Member: projectsMembers[2], Assigned: 12, Capacity: 20}}, nil)
+	field, _ := input.NumberInput(assigned, input.NumberInputOptions{Min: 0, Max: 80, Step: 1, Label: "Ben assigned hours"})
+	field.OnChange(func() {
+		next := slices.Clone(loads.Peek())
+		next[1].Assigned = assigned.Peek()
+		loads.Set(next)
+		log(fmt.Sprintf("assigned = %g", assigned.Peek()))
 	})
-	if input.NumberInput(c, &s.assigned, input.NumberInputOptions{Min: 0, Max: 80, Step: 1, Label: "Ben assigned hours"}).Changed() {
-		s.loads[1].Assigned = s.assigned
-		s.version++
-		log(fmt.Sprintf("assigned = %g", s.assigned))
-	}
-	ui.Box(c).Height(240).FillWidth().Children(func() { project.WorkloadView(c, s.loads, project.WorkloadViewOptions{Version: s.version}) })
+	ui.Box().Style(s.Height(240), s.Width(s.Fill)).Children(func() { project.WorkloadView(loads, project.WorkloadViewOptions{}) })
 }
 
-func projectsDemoTimeTracker(c *ui.Context, log func(string)) {
-	s := ui.Local(c.Root(), "379", func() struct {
-		timer    project.TimeTrackerState
-		disabled bool
-	} {
-		return struct {
-			timer    project.TimeTrackerState
-			disabled bool
-		}{}
-	})
-	projectsCheck(c, log, &s.disabled, "Disabled")
-	ui.ScrollHorizontal(c).Height(120).FillWidth().Children(func() {
-		if project.TimeTracker(c, &s.timer, project.TimeTrackerOptions{Disabled: s.disabled}).Changed() {
-			log("tracked " + s.timer.Total(c.Now()).String())
-		}
+func projectsDemoTimeTracker(log func(string)) {
+	timer := ui.NewSignalFunc(project.TimeTrackerState{}, nil)
+	disabled := ui.NewSignal(false)
+	c := ui.Current()
+	projectsCheck(log, disabled, "Disabled")
+	ui.ScrollView().Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Height(120), s.Width(s.Fill)).Children(func() {
+		project.TimeTracker(timer, project.TimeTrackerOptions{}).Disabled(disabled).
+			OnChange(func() { log("tracked " + timer.Peek().Total(c.Now()).String()) })
 	})
 }
 
-func projectsDemoPomodoroTimer(c *ui.Context, log func(string)) {
-	s := ui.Local(c.Root(), "380", func() struct {
-		timer            project.PomodoroState
-		disabled, hidden bool
-		seconds          float64
-	} {
-		return struct {
-			timer            project.PomodoroState
-			disabled, hidden bool
-			seconds          float64
-		}{seconds: 10}
+func projectsDemoPomodoroTimer(log func(string)) {
+	timer := ui.NewSignalFunc(project.PomodoroState{}, nil)
+	disabled, hidden := ui.NewSignal(false), ui.NewSignal(false)
+	seconds := ui.NewSignal(10.0)
+	projectsCheck(log, disabled, "Disabled")
+	projectsCheck(log, hidden, "Hidden")
+	field, _ := input.NumberInput(seconds, input.NumberInputOptions{Min: 1, Max: 1500, Step: 1, Label: "Focus seconds"})
+	field.Disabled(func() bool { return timer.Get().Running() }).
+		OnChange(func() { log(fmt.Sprintf("focus = %g seconds", seconds.Peek())) })
+	ui.Show(func() bool { return !hidden.Get() }, func() {
+		ui.DynamicOn(seconds.Get, func(focus float64) {
+			project.PomodoroTimer(timer, project.PomodoroTimerOptions{Focus: time.Duration(focus) * time.Second, Break: 5 * time.Second, LongBreak: 10 * time.Second, LongEvery: 2,
+				OnFinish: func(phase project.PomodoroPhase) { log(fmt.Sprintf("finished phase %d", phase)) }}).
+				Disabled(disabled).OnChange(func() {
+				log(fmt.Sprintf("timer phase = %d, running = %v", timer.Peek().Phase(), timer.Peek().Running()))
+			})
+		})
 	})
-	projectsCheck(c, log, &s.disabled, "Disabled")
-	projectsCheck(c, log, &s.hidden, "Hidden")
-	if input.NumberInput(c, &s.seconds, input.NumberInputOptions{Min: 1, Max: 1500, Step: 1, Label: "Focus seconds", Disabled: s.timer.Running()}).Changed() {
-		log(fmt.Sprintf("focus = %g seconds", s.seconds))
-	}
-	if s.hidden {
-		return
-	}
-	r := project.PomodoroTimer(c, &s.timer, project.PomodoroTimerOptions{Focus: time.Duration(s.seconds) * time.Second, Break: 5 * time.Second, LongBreak: 10 * time.Second, LongEvery: 2, Disabled: s.disabled})
-	if r.Changed() {
-		log(fmt.Sprintf("timer phase = %d, running = %v", s.timer.Phase(), s.timer.Running()))
-	}
-	if phase, ok := r.Finished(); ok {
-		log(fmt.Sprintf("finished phase %d", phase))
-	}
 }

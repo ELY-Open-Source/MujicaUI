@@ -7,10 +7,9 @@
 ## 最小示例
 
 ```go
-opacity := 0.6
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	input.ScrubInput(c, "Opacity", &opacity, input.ScrubInputOptions{Max: 1, Step: 0.1})
+opacity := ui.NewSignal(0.6)
+view := func() {
+	input.ScrubInput("Opacity", opacity, input.ScrubInputOptions{Max: 1, Step: 0.1})
 }
 ```
 

@@ -7,14 +7,13 @@
 ## 最小示例
 
 ```go
-order := []string{"Sakiko", "Uika", "Mutsumi"}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	feedback.ReorderTransition(c, order, feedback.ReorderTransitionOptions{Gap: 4}, func(name string) {
-		ui.Text(c, name)
+order := ui.NewSignalFunc([]string{"Sakiko", "Uika", "Mutsumi"}, nil)
+view := func() {
+	feedback.ReorderTransition(order, feedback.ReorderTransitionOptions{Gap: 4}, func(name string) {
+		ui.Text(name)
 	})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 签名：`func ReorderTransition[K comparable](c *ui.Context, keys []K, opts ReorderTransitionOptions, item func(key K)) ui.Element`

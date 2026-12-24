@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package git
 
 import (
@@ -7,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/internal"
 )
 
@@ -40,14 +38,12 @@ func TestDiffViewerRowsFoldAndPair(t *testing.T) {
 }
 
 func TestDiffViewerUnfoldAndModes(t *testing.T) {
-	var s DiffViewerState
 	from := strings.Repeat("same\n", 20) + "old\n"
 	to := strings.Repeat("same\n", 20) + "new\n"
-	split := false
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		DiffViewer(c, &s, from, to, DiffViewerOptions{SideBySide: split}).Height(760)
-	}, 700, 800)
+	split := ui.NewSignal(false)
+	tt := show(t, 700, 800, func() {
+		DiffViewer(from, to, DiffViewerOptions{SideBySide: split.Get}).Style(s.Height(760))
+	})
 	if !tt.HasText("17 unchanged lines") {
 		t.Fatalf("fold: %q", tt.Texts())
 	}
@@ -63,7 +59,7 @@ func TestDiffViewerUnfoldAndModes(t *testing.T) {
 	if tt.HasText("17 unchanged lines") || !tt.HasText("17") {
 		t.Fatalf("unfold: %q", tt.Texts())
 	}
-	split = true
+	split.Set(true)
 	tt.Frame()
 	if !tt.HasText("−") || !tt.HasText("+") {
 		t.Fatalf("split: %q", tt.Texts())
@@ -81,28 +77,24 @@ func TestDiffViewerVirtualized(t *testing.T) {
 		}
 	}
 	from, to := a.String(), b.String()
-	var s DiffViewerState
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		DiffViewer(c, &s, from, to, DiffViewerOptions{}).Height(400)
-	}, 700, 440)
+	computed := countLogs(t, "mujica: diff viewer diff")
+	tt := show(t, 700, 440, func() {
+		DiffViewer(from, to, DiffViewerOptions{}).Style(s.Height(400))
+	})
 	if n := len(tt.Texts()); n > 400 {
 		t.Fatalf("%d texts for 100,000 lines", n)
 	}
-	rows := &s.rows[0]
 	tt.Frame()
-	if &s.rows[0] != rows {
+	if *computed != 1 {
 		t.Fatal("rows rebuilt without a change")
 	}
 }
 
 func TestDiffViewerSnapshot(t *testing.T) {
-	snapshot(t, "diff_viewer", 640, 520, func(c *ui.Context) {
-		s := ui.Local(c.Root(), "u", func() *DiffViewerState { return &DiffViewerState{} })
-		p := ui.Local(c.Root(), "p", func() *DiffViewerState { return &DiffViewerState{} })
-		ui.Column(c).Padding(16).Gap(12).Children(func() {
-			DiffViewer(c, *s, diffOld, diffNew, DiffViewerOptions{Language: "go", Context: 1}).Height(220)
-			DiffViewer(c, *p, diffOld, diffNew, DiffViewerOptions{Language: "go", SideBySide: true, Context: 1}).Height(220)
+	snapshot(t, "diff_viewer", 640, 520, func() {
+		ui.Column().Style(s.Padding(16), s.Gap(12)).Children(func() {
+			DiffViewer(diffOld, diffNew, DiffViewerOptions{Language: "go", Context: 1}).Style(s.Height(220))
+			DiffViewer(diffOld, diffNew, DiffViewerOptions{Language: "go", SideBySide: func() bool { return true }, Context: 1}).Style(s.Height(220))
 		})
 	})
 }

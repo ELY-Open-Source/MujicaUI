@@ -1,11 +1,10 @@
-//go:build mujica_old
-
 package main
 
 import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -14,9 +13,10 @@ import (
 func mktDemoTester(t *testing.T, id string) (*ui.Tester, *[]string) {
 	t.Helper()
 	events := &[]string{}
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Scroll(c).Fill().Padding(12).Children(func() { mktDemo(c, func(s string) { *events = append(*events, s) }, id) })
+	tt := ui.NewTester(func() {
+		core.Use(nil, func() {
+			ui.ScrollView().Style(s.Grow(1), s.Padding(12)).Children(func() { mktDemo(func(e string) { *events = append(*events, e) }, id) })
+		})
 	}, 900, 800)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
 	return tt, events

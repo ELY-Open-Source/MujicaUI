@@ -7,9 +7,9 @@
 ## 最小示例
 
 ```go
-r := chat.FileMessage(c, chat.FileMessageOptions{Name: "treaty.pdf", Size: 2621440})
-if r.Downloaded() {
-	fmt.Println("save treaty.pdf")
+view := func() {
+	chat.FileMessage(chat.FileMessageOptions{Name: "treaty.pdf", Size: 2621440,
+		OnDownload: func() { fmt.Println("save treaty.pdf") }})
 }
 ```
 

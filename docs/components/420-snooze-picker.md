@@ -7,14 +7,13 @@
 ## 最小示例
 
 ```go
-var until time.Time
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if messaging.SnoozePicker(c, &until, messaging.SnoozePickerOptions{}).Changed() {
-		_ = until // hide the mail until then
-	}
+until := ui.NewSignal(time.Time{})
+view := func() {
+	messaging.SnoozePicker(until, messaging.SnoozePickerOptions{}).OnChange(func() {
+		_ = until.Peek() // hide the mail until then
+	})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

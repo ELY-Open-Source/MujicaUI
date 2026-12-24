@@ -7,9 +7,11 @@
 ## 最小示例
 
 ```go
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	files.PathBar(c, "/court/chronicles/seals", files.PathBarOptions{})
+navigate := func(path string) {}
+view := func() {
+	core.Use(nil, func() {
+		files.PathBar("/court/chronicles/seals", navigate, files.PathBarOptions{})
+	})
 }
 ui.Render(view, 400, 100, 1)
 ```

@@ -1,23 +1,21 @@
-//go:build mujica_old
-
 package chart
 
 import (
 	"math"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/data"
 )
 
 var sparkValues = []float64{3, 5, 4, math.NaN(), 7, 6, 9}
 
 func TestSparklineEndValueAndKeys(t *testing.T) {
-	kind := SparklineLine
-	h := &chartHarness{build: func(c *ui.Context) ChartResult {
-		return Sparkline(c, sparkValues, SparklineOptions{Frame: ChartFrame{Label: "Bells"}, Kind: kind})
+	kind := ui.NewSignal(SparklineLine)
+	h := &chartHarness{build: func(on func(int)) ui.Element {
+		return Sparkline(sparkValues, SparklineOptions{Frame: ChartFrame{Label: "Bells", OnPoint: on}, Kind: kind.Get})
 	}}
 	tt := ui.NewTester(h.view, 300, 200)
 	if got := chartReadout(tt); got != "9" {
@@ -30,36 +28,37 @@ func TestSparklineEndValueAndKeys(t *testing.T) {
 	tabTo(t, tt, "Bells")
 	tt.Key(0, ui.KeyRight)
 	tt.Key(0, ui.KeyRight)
-	if got := chartReadout(tt); got != "5" || h.res.Point != 1 {
-		t.Fatalf("read %q at %d", got, h.res.Point)
+	if got := chartReadout(tt); got != "5" || h.point() != 1 {
+		t.Fatalf("read %q at %d", got, h.point())
 	}
 	tt.Key(0, ui.KeyRight)
 	tt.Key(0, ui.KeyRight)
 	if got := chartReadout(tt); got != "no value" {
 		t.Fatalf("missing %q", got)
 	}
-	for _, kind = range []SparklineKind{SparklineBar, SparklineArea} {
+	for _, k := range []SparklineKind{SparklineBar, SparklineArea} {
+		kind.Set(k)
 		tt.Frame()
-		tt.Move(r.X+r.W-2, r.Y+r.H/2)
-		if got := chartReadout(tt); got != "9" || h.res.Point != 6 {
-			t.Fatalf("kind %d hover %q", kind, got)
+		tt.MoveTo(ui.Point{X: r.X + r.W - 2, Y: r.Y + r.H/2})
+		if got := chartReadout(tt); got != "9" || h.point() != 6 {
+			t.Fatalf("kind %d hover %q", k, got)
 		}
 	}
 }
 
 func TestSparklineStates(t *testing.T) {
-	status := data.DataLoading
+	status := ui.NewSignal(data.DataLoading)
 	var vals []float64
-	h := &chartHarness{build: func(c *ui.Context) ChartResult {
-		return Sparkline(c, vals, SparklineOptions{Frame: ChartFrame{Label: "Bells", Status: status}})
+	h := &chartHarness{build: func(on func(int)) ui.Element {
+		return Sparkline(vals, SparklineOptions{Frame: ChartFrame{Label: "Bells", OnPoint: on, Status: status.Get}})
 	}}
 	tt := ui.NewTester(h.view, 300, 200)
-	status = data.DataFailed
+	status.Set(data.DataFailed)
 	tt.Frame()
 	if err := tt.Click("Retry"); err != nil {
 		t.Fatal(err)
 	}
-	status = data.DataReady
+	status.Set(data.DataReady)
 	tt.Frame()
 	if !tt.HasText("No data") {
 		t.Fatalf("empty %q", tt.Texts())
@@ -69,14 +68,14 @@ func TestSparklineStates(t *testing.T) {
 			t.Fatal("no panic without a label")
 		}
 	}()
-	ui.NewTester(func(c *ui.Context) { core.Use(c, core.Settings{}); Sparkline(c, vals, SparklineOptions{}) }, 100, 100)
+	ui.NewTester(used(func() { Sparkline(vals, SparklineOptions{}) }), 100, 100)
 }
 
 func TestSparklineSnapshot(t *testing.T) {
-	snapshot(t, "sparkline", 420, 80, func(c *ui.Context) {
-		ui.Row(c).Padding(16).Gap(24).Children(func() {
+	snapshot(t, "sparkline", 420, 80, func() {
+		ui.Row().Style(s.Padding(16), s.Gap(24)).Children(func() {
 			for _, k := range []SparklineKind{SparklineLine, SparklineBar, SparklineArea} {
-				Sparkline(c, sparkValues, SparklineOptions{Frame: ChartFrame{Label: "Bells"}, Kind: k})
+				Sparkline(sparkValues, SparklineOptions{Frame: ChartFrame{Label: "Bells"}, Kind: func() SparklineKind { return k }})
 			}
 		})
 	})

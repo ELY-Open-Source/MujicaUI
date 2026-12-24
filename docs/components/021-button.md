@@ -7,8 +7,9 @@
 ## 最小示例
 
 ```go
-if input.Button(c, "Save", input.ButtonOptions{Icon: icons.Must("check")}).Clicked() {
-	fmt.Println("saved")
+view := func() {
+	save := func() { fmt.Println("saved") }
+	input.Button("Save", save, input.ButtonOptions{Icon: func() *ui.SVG { return icons.Must("check") }})
 }
 ```
 

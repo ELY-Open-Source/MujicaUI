@@ -7,14 +7,11 @@
 ## 最小示例
 
 ```go
-reminders := []time.Duration{15 * time.Minute}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if datetime.ReminderPicker(c, &reminders, datetime.ReminderPickerOptions{Max: 3}).Changed() {
-		fmt.Println("reminders", reminders)
-	}
+reminders := ui.NewSignalFunc([]time.Duration{15 * time.Minute}, nil)
+view := func() {
+	datetime.ReminderPicker(reminders, datetime.ReminderPickerOptions{Max: 3}).
+		OnChange(func() { fmt.Println("reminders", reminders.Peek()) })
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

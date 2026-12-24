@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package chart
 
 import (
@@ -9,6 +7,7 @@ import (
 	"math"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -19,8 +18,8 @@ import (
 // ParallelCoordinatesOptions configure a ParallelCoordinates chart.
 type ParallelCoordinatesOptions struct {
 	Frame ChartFrame
-	// Names labels rows; nil uses row numbers.
-	Names  []string
+	// Names follows and labels rows; nil uses row numbers.
+	Names  func() []string
 	Format func(v float64) string
 }
 
@@ -31,9 +30,17 @@ type pcDrag struct {
 }
 
 // ParallelCoordinates draws rows across parallel axes; dragging an axis filters.
-func ParallelCoordinates(c *ui.Context, filters *map[string][2]float64, axes []string, rows [][]float64, opts ParallelCoordinatesOptions) ChartResult {
-	if filters == nil || len(axes) < 2 || opts.Names != nil && len(opts.Names) != len(rows) {
-		panic("mujica: ParallelCoordinates needs filters, two or more axes and a name per row")
+func ParallelCoordinates[R ui.ListValue[[]float64]](filters *ui.Signal[map[string][2]float64], axes []string, rows R, opts ParallelCoordinatesOptions) ui.Element {
+	root, _ := parallelCoordinates(filters, axes, rows, opts)
+	return root
+}
+
+const pcNeeds = "mujica: ParallelCoordinates needs filters, two or more axes and a name per row"
+
+// parallelCoordinates also returns the rows the last draw built.
+func parallelCoordinates[R ui.ListValue[[]float64]](filters *ui.Signal[map[string][2]float64], axes []string, rows R, opts ParallelCoordinatesOptions) (ui.Element, *[]int) {
+	if filters == nil || len(axes) < 2 {
+		panic(pcNeeds)
 	}
 	seen := map[string]bool{}
 	for _, name := range axes {
@@ -42,17 +49,54 @@ func ParallelCoordinates(c *ui.Context, filters *map[string][2]float64, axes []s
 		}
 		seen[name] = true
 	}
-	for name, f := range *filters {
-		if !seen[name] || math.IsNaN(f[0]) || math.IsNaN(f[1]) || math.IsInf(f[0], 0) || math.IsInf(f[1], 0) || f[0] > f[1] {
-			panic("mujica: ParallelCoordinates filters need known axes and finite ascending ranges")
-		}
+	ch := NewChart(opts.Frame)
+	if core.IsNil(rows) {
+		panic(fmt.Sprintf("mujica: ParallelCoordinates %q requires non-nil rows", opts.Frame.Label))
 	}
-	ch := NewChart(c, opts.Frame)
-	k := core.Tokens(c)
-	size := core.FontSize(c, theme.CaptionSize)
-	ink := internal.Palette(k)[0]
-	type scales struct{ lo, hi []float64 }
-	sc := ChartMemo(ch, "scales", [2]string{ChartID(rows), ChartID(axes)}, func() scales {
+	st := pcState{
+		ch: ch, filters: filters, axes: axes, opts: opts, seen: seen, visible: new([]int),
+		drag: ui.NewSignal(pcDrag{axis: -1}), size: core.FontSize(theme.CaptionSize),
+		filtered: core.Msg("parallel_coordinates.filtered"), brush: core.Msg("parallel_coordinates.brush"),
+	}
+	list := core.List[[]float64](rows)
+	keyAxis := 0
+	var root ui.Element
+	// set applies an edit of the user, if it changes the filters.
+	set := func(m map[string][2]float64) bool {
+		if maps.Equal(m, filters.Peek()) {
+			return false
+		}
+		filters.Set(m)
+		root.SetChanged()
+		return true
+	}
+	root = ch.Root()
+	ch.Build(func() ChartSpec {
+		spec := st.spec(list())
+		spec.Input = func(plot ui.Element) { st.input(plot, list, &keyAxis, set) }
+		return spec
+	})
+	return root, st.visible
+}
+
+type pcState struct {
+	ch              *chart
+	filters         *ui.Signal[map[string][2]float64]
+	axes            []string
+	opts            ParallelCoordinatesOptions
+	seen            map[string]bool
+	visible         *[]int
+	drag            *ui.Signal[pcDrag]
+	size            float32
+	filtered, brush string
+}
+
+type pcScales struct{ lo, hi []float64 }
+
+// scales checks rows and spans each axis.
+func (st pcState) scales(rows [][]float64) pcScales {
+	axes := st.axes
+	return ChartMemo(st.ch, "scales", [2]string{ChartID(rows), ChartID(axes)}, func() pcScales {
 		for _, r := range rows {
 			if len(r) != len(axes) {
 				panic("mujica: ParallelCoordinates rows need one value per axis")
@@ -63,7 +107,7 @@ func ParallelCoordinates(c *ui.Context, filters *map[string][2]float64, axes []s
 				}
 			}
 		}
-		s := scales{lo: make([]float64, len(axes)), hi: make([]float64, len(axes))}
+		out := pcScales{lo: make([]float64, len(axes)), hi: make([]float64, len(axes))}
 		for a := range axes {
 			lo, hi := math.Inf(1), math.Inf(-1)
 			for _, r := range rows {
@@ -74,53 +118,75 @@ func ParallelCoordinates(c *ui.Context, filters *map[string][2]float64, axes []s
 			if math.IsInf(lo, 1) {
 				lo, hi = 0, 1
 			}
-			s.lo[a], s.hi[a], _ = internal.Nice(lo, hi, 4)
+			out.lo[a], out.hi[a], _ = internal.Nice(lo, hi, 4)
 		}
-		return s
+		return out
 	})
+}
+
+// geom places the axes of sc in the chart box r.
+func (st pcState) geom(sc pcScales, r ui.Rect) (ui.Rect, func(a int) float32, func(a int, v float64) float32) {
+	plot := ui.Rect{X: r.X + 36, Y: r.Y + 24, W: r.W - 72, H: r.H - 32}
+	ax := func(a int) float32 { return plot.X + plot.W*float32(a)/float32(len(st.axes)-1) }
+	y := func(a int, v float64) float32 {
+		return plot.Y + plot.H*float32(1-(v-sc.lo[a])/(sc.hi[a]-sc.lo[a]))
+	}
+	return plot, ax, y
+}
+
+func (st pcState) spec(rows [][]float64) ChartSpec {
+	axes, opts, visible := st.axes, st.opts, st.visible
+	var names []string
+	if opts.Names != nil {
+		names = opts.Names()
+	}
+	if names != nil && len(names) != len(rows) {
+		panic(pcNeeds)
+	}
+	filters := st.filters.Get()
+	for name, f := range filters {
+		if !st.seen[name] || math.IsNaN(f[0]) || math.IsNaN(f[1]) || math.IsInf(f[0], 0) || math.IsInf(f[1], 0) || f[0] > f[1] {
+			panic("mujica: ParallelCoordinates filters need known axes and finite ascending ranges")
+		}
+	}
+	sc := st.scales(rows)
+	size := st.size
+	k := core.Resolved()
+	ink := internal.Palette(k)[0]
 	keep := func(r []float64) bool {
 		for a, name := range axes {
-			if f, ok := (*filters)[name]; ok && (math.IsNaN(r[a]) || r[a] < f[0] || r[a] > f[1]) {
+			if f, ok := filters[name]; ok && (math.IsNaN(r[a]) || r[a] < f[0] || r[a] > f[1]) {
 				return false
 			}
 		}
 		return true
 	}
-	passing := ChartMemo(ch, "pc_filter", [2]string{ChartID(rows), fmt.Sprint(*filters)}, func() []bool {
+	passing := ChartMemo(st.ch, "pc_filter", [2]string{ChartID(rows), fmt.Sprint(filters)}, func() []bool {
 		out := make([]bool, len(rows))
 		for i, row := range rows {
 			out[i] = keep(row)
 		}
 		return out
 	})
-	visible := ui.Local(ch.Res.Element, "mujica.pc.visible", func() []int { return nil })
-	geom := func(r ui.Rect) (ui.Rect, func(a int) float32, func(a int, v float64) float32) {
-		plot := ui.Rect{X: r.X + 36, Y: r.Y + 24, W: r.W - 72, H: r.H - 32}
-		ax := func(a int) float32 { return plot.X + plot.W*float32(a)/float32(len(axes)-1) }
-		y := func(a int, v float64) float32 {
-			return plot.Y + plot.H*float32(1-(v-sc.lo[a])/(sc.hi[a]-sc.lo[a]))
-		}
-		return plot, ax, y
-	}
 	name := func(i int) string {
-		if opts.Names != nil {
-			return opts.Names[i]
+		if names != nil {
+			return names[i]
 		}
-		return "#" + ChartValue(c, float64(i+1), nil)
+		return "#" + ChartValue(float64(i+1), nil)
 	}
 	spec := ChartSpec{Marks: len(rows)}
 	spec.Readout = func(i int) string {
 		parts := []string{name(i)}
 		for a, n := range axes {
-			parts = append(parts, n+" "+ChartValue(c, rows[i][a], opts.Format))
+			parts = append(parts, n+" "+ChartValue(rows[i][a], opts.Format))
 		}
 		if !passing[i] {
-			parts = append(parts, core.Msg(c, "parallel_coordinates.filtered"))
+			parts = append(parts, st.filtered)
 		}
 		return strings.Join(parts, " · ")
 	}
 	spec.Pick = func(r ui.Rect, x, y float32) int {
-		_, ax, ys := geom(r)
+		_, ax, ys := st.geom(sc, r)
 		best, dist := -1, float32(8)
 		for _, i := range *visible {
 			row := rows[i]
@@ -137,92 +203,11 @@ func ParallelCoordinates(c *ui.Context, filters *map[string][2]float64, axes []s
 		}
 		return best
 	}
-	drag := ui.Local(ch.Res.Element, "mujica.pc.drag", func() pcDrag { return pcDrag{axis: -1} })
-	keyAxis := ui.Local(ch.Res.Element, "mujica.pc.axis", func() int { return 0 })
-	spec.Input = func(plot ui.Element, r ui.Rect) {
-		if plot.IsDisabled() {
-			*drag = pcDrag{axis: -1}
-			return
-		}
-		if plot.Shortcut(ui.Alt, ui.KeyPageDown) {
-			*keyAxis = (*keyAxis + 1) % len(axes)
-		}
-		if plot.Shortcut(ui.Alt, ui.KeyPageUp) {
-			*keyAxis = (*keyAxis + len(axes) - 1) % len(axes)
-		}
-		*keyAxis = min(*keyAxis, len(axes)-1)
-		a := *keyAxis
-		f, ok := (*filters)[axes[a]]
-		if !ok {
-			f = [2]float64{sc.lo[a], sc.hi[a]}
-		}
-		before := f
-		step := (sc.hi[a] - sc.lo[a]) / 100
-		if plot.Shortcut(ui.Alt, ui.KeyUp) {
-			f[0] = min(f[1], f[0]+step)
-		}
-		if plot.Shortcut(ui.Alt, ui.KeyDown) {
-			f[0] = max(sc.lo[a], f[0]-step)
-		}
-		if plot.Shortcut(ui.Alt|ui.Shift, ui.KeyUp) {
-			f[1] = min(sc.hi[a], f[1]+step)
-		}
-		if plot.Shortcut(ui.Alt|ui.Shift, ui.KeyDown) {
-			f[1] = max(f[0], f[1]-step)
-		}
-		clear := plot.Shortcut(ui.Alt, ui.KeyDelete)
-		if f != before || clear && ok {
-			m := maps.Clone(*filters)
-			if m == nil {
-				m = map[string][2]float64{}
-			}
-			if clear {
-				delete(m, axes[a])
-			} else {
-				m[axes[a]] = f
-			}
-			*filters, ch.Res.value = m, true
-			c.Invalidate()
-			c.Announce(fmt.Sprintf(core.Msg(c, "parallel_coordinates.brush"), axes[a], ChartValue(c, f[0], opts.Format), ChartValue(c, f[1], opts.Format)))
-			slog.Debug("mujica: parallel_coordinates keyboard", "axis", axes[a])
-		}
-		box, ax, _ := geom(r)
-		px, py, _ := plot.PointerPosition()
-		_, _, held := plot.Dragged()
-		switch {
-		case held && drag.axis < 0:
-			for a := range axes {
-				if core.Abs32(px-ax(a)) <= 12 {
-					*drag = pcDrag{axis: a, y0: py, y1: py}
-				}
-			}
-		case held:
-			drag.y1 = max(box.Y, min(box.Y+box.H, py))
-		case drag.axis >= 0:
-			a := drag.axis
-			m := maps.Clone(*filters)
-			if m == nil {
-				m = map[string][2]float64{}
-			}
-			if core.Abs32(drag.y1-drag.y0) < 4 {
-				delete(m, axes[a])
-			} else {
-				v := func(y float32) float64 {
-					return sc.lo[a] + float64((box.Y+box.H-y)/box.H)*(sc.hi[a]-sc.lo[a])
-				}
-				m[axes[a]] = [2]float64{min(v(drag.y0), v(drag.y1)), max(v(drag.y0), v(drag.y1))}
-			}
-			*filters, ch.Res.value = m, true
-			c.Invalidate()
-			*drag = pcDrag{axis: -1}
-			slog.Debug("mujica: parallel_coordinates brush", "axis", axes[a], "filters", len(m))
-		}
-	}
-	shownDrag := *drag
+	shownDrag := st.drag.Get()
 	spec.Draw = func(p *ui.Painter, r ui.Rect, active int) {
-		plot, ax, ys := geom(r)
+		plot, ax, ys := st.geom(sc, r)
 		*visible = chartVisibleIndices(len(rows), max(1, int(plot.H*2)), active)
-		line := func(row []float64, w float32, col ui.Color) {
+		line := func(row []float64, w float32, col s.Color) {
 			var path ui.Path
 			started := false
 			for a := range axes {
@@ -230,7 +215,7 @@ func ParallelCoordinates(c *ui.Context, filters *map[string][2]float64, axes []s
 					started = false
 					continue
 				}
-				x, y := internal.Snap(p, ax(a)), internal.Snap(p, ys(a, row[a]))
+				x, y := ax(a), ys(a, row[a])
 				if started {
 					path.LineTo(x, y)
 				} else {
@@ -254,25 +239,110 @@ func ParallelCoordinates(c *ui.Context, filters *map[string][2]float64, axes []s
 			line(rows[active], 3, k.Text)
 		}
 		for a, n := range axes {
-			x := internal.Snap(p, ax(a))
+			x := ax(a)
 			p.Line(x, plot.Y, x, plot.Y+plot.H, 1.5, k.ControlBorder)
-			if f, ok := (*filters)[n]; ok {
+			if f, ok := filters[n]; ok {
 				y0, y1 := max(plot.Y, ys(a, f[1])), min(plot.Y+plot.H, ys(a, f[0]))
 				p.Fill(ui.Rect{X: x - 6, Y: y0, W: 12, H: max(y1-y0, 1)}, k.Selection, 2)
-				p.Stroke(ui.Rect{X: x - 6, Y: y0, W: 12, H: max(y1-y0, 1)}, k.AccentText, 2, 1.5)
+				p.Border(ui.Rect{X: x - 6, Y: y0, W: 12, H: max(y1-y0, 1)}, k.AccentText, 1.5, 2)
 			}
 			ChartText(p, n, x, plot.Y-8, size, k.Text, 0.5, 1)
 			ChartText(p, internal.FormatTick(sc.hi[a], (sc.hi[a]-sc.lo[a])/4), x+10, plot.Y, size, k.TextMuted, 0, 0)
 			ChartText(p, internal.FormatTick(sc.lo[a], (sc.hi[a]-sc.lo[a])/4), x+10, plot.Y+plot.H, size, k.TextMuted, 0, 1)
 		}
-		if shownDrag.axis >= 0 {
+		if shownDrag.axis >= 0 && !p.Disabled() {
 			x := ax(shownDrag.axis)
-			p.Stroke(ui.Rect{X: x - 6, Y: min(shownDrag.y0, shownDrag.y1), W: 12, H: core.Abs32(shownDrag.y1 - shownDrag.y0)}, k.AccentText, 2, 1.5)
+			p.Border(ui.Rect{X: x - 6, Y: min(shownDrag.y0, shownDrag.y1), W: 12, H: core.Abs32(shownDrag.y1 - shownDrag.y0)}, k.AccentText, 1.5, 2)
 		}
 	}
-	res, _ := ch.Build(spec)
-	if res.Element.IsDisabled() {
-		*drag = pcDrag{axis: -1}
+	return spec
+}
+
+// input takes the brush keys and drags of the plot.
+func (st pcState) input(plot ui.Element, list func() [][]float64, keyAxis *int, set func(map[string][2]float64) bool) {
+	c, axes, format := ui.Current(), st.axes, st.opts.Format
+	edit := func() map[string][2]float64 {
+		m := maps.Clone(st.filters.Peek())
+		if m == nil {
+			m = map[string][2]float64{}
+		}
+		return m
 	}
-	return res
+	// nudge moves one end of the keyboard axis' range.
+	nudge := func(change func(f [2]float64, lo, hi, step float64) [2]float64, clear bool) {
+		sc := st.scales(list())
+		a := *keyAxis
+		m := edit()
+		f, ok := m[axes[a]]
+		if !ok {
+			f = [2]float64{sc.lo[a], sc.hi[a]}
+		}
+		to := change(f, sc.lo[a], sc.hi[a], (sc.hi[a]-sc.lo[a])/100)
+		switch {
+		case clear:
+			delete(m, axes[a])
+		case to != f:
+			m[axes[a]] = to
+		}
+		if set(m) {
+			c.Announce(fmt.Sprintf(st.brush, axes[a], ChartValue(to[0], format), ChartValue(to[1], format)))
+			slog.Debug("mujica: parallel_coordinates keyboard", "axis", axes[a])
+		}
+	}
+	key := func(mods ui.Modifiers, k ui.Key, change func(f [2]float64, lo, hi, step float64) [2]float64) {
+		plot.OnShortcut(mods, k, func() { nudge(change, false) })
+	}
+	plot.OnShortcut(ui.Alt, ui.KeyPageDown, func() { *keyAxis = (*keyAxis + 1) % len(axes) })
+	plot.OnShortcut(ui.Alt, ui.KeyPageUp, func() { *keyAxis = (*keyAxis + len(axes) - 1) % len(axes) })
+	key(ui.Alt, ui.KeyUp, func(f [2]float64, _, _, step float64) [2]float64 { return [2]float64{min(f[1], f[0]+step), f[1]} })
+	key(ui.Alt, ui.KeyDown, func(f [2]float64, lo, _, step float64) [2]float64 { return [2]float64{max(lo, f[0]-step), f[1]} })
+	key(ui.Alt|ui.Shift, ui.KeyUp, func(f [2]float64, _, hi, step float64) [2]float64 { return [2]float64{f[0], min(hi, f[1]+step)} })
+	key(ui.Alt|ui.Shift, ui.KeyDown, func(f [2]float64, _, _, step float64) [2]float64 { return [2]float64{f[0], max(f[0], f[1]-step)} })
+	plot.OnShortcut(ui.Alt, ui.KeyDelete, func() {
+		nudge(func(f [2]float64, _, _, _ float64) [2]float64 { return f }, true)
+	})
+	box := func() (ui.Rect, func(a int) float32) {
+		size := plot.Size().Peek()
+		r, ax, _ := st.geom(st.scales(list()), ui.Rect{W: size.Width, H: size.Height})
+		return r, ax
+	}
+	plot.OnPointer(func(ev ui.PointerEvent) {
+		drag := st.drag.Peek()
+		switch ev.Kind {
+		case ui.PointerPress:
+			drag = pcDrag{axis: -1}
+			_, ax := box()
+			for a := range axes {
+				if ev.Button == 0 && core.Abs32(ev.X-ax(a)) <= 12 {
+					drag = pcDrag{axis: a, y0: ev.Y, y1: ev.Y}
+				}
+			}
+		case ui.PointerMove:
+			if drag.axis >= 0 {
+				r, _ := box()
+				drag.y1 = max(r.Y, min(r.Y+r.H, ev.Y))
+			}
+		case ui.PointerRelease:
+			if a := drag.axis; a >= 0 {
+				r, _ := box()
+				sc := st.scales(list())
+				m := edit()
+				if core.Abs32(drag.y1-drag.y0) < 4 {
+					delete(m, axes[a])
+				} else {
+					v := func(y float32) float64 {
+						return sc.lo[a] + float64((r.Y+r.H-y)/r.H)*(sc.hi[a]-sc.lo[a])
+					}
+					m[axes[a]] = [2]float64{min(v(drag.y0), v(drag.y1)), max(v(drag.y0), v(drag.y1))}
+				}
+				drag = pcDrag{axis: -1}
+				if set(m) {
+					slog.Debug("mujica: parallel_coordinates brush", "axis", axes[a], "filters", len(m))
+				}
+			}
+		case ui.PointerCancel:
+			drag = pcDrag{axis: -1}
+		}
+		st.drag.Set(drag)
+	})
 }

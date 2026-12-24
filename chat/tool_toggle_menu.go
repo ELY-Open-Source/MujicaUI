@@ -1,17 +1,15 @@
-//go:build mujica_old
-
 package chat
 
 import (
 	"fmt"
 	"log/slog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/icons"
 	"github.com/ELY-Open-Source/MujicaUI/input"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/overlay"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
@@ -22,107 +20,109 @@ type ToolItem struct {
 	ID          string
 	Label       string
 	Description string
-	On          *bool
+	On          *ui.Signal[bool]
 	// NeedsAuth marks tools requiring caller-owned authorization.
 	NeedsAuth, Authorized bool
 }
 
-// ToolToggleResult carries the trigger and requested action.
-type ToolToggleResult struct {
-	Element            ui.Element
-	changed, authorize string
+// ToolToggleMenuOptions configure a ToolToggleMenu.
+type ToolToggleMenuOptions struct {
+	// OnAuthorize takes the ID of a tool requesting authorization.
+	OnAuthorize func(id string)
 }
 
-// Changed returns the toggled tool ID.
-func (r ToolToggleResult) Changed() (string, bool) { return r.changed, r.changed != "" }
-
-// Authorize returns the tool ID requesting authorization.
-func (r ToolToggleResult) Authorize() (string, bool) { return r.authorize, r.authorize != "" }
-
-// ToolToggleMenu displays tool switches and authorization actions.
-func ToolToggleMenu(c *ui.Context, tools []ToolItem) ToolToggleResult {
-	on := 0
-	for _, t := range tools {
-		if t.ID == "" || t.On == nil {
-			panic("mujica: ToolItem needs ID and On")
-		}
-		if *t.On {
-			on++
-		}
+// ToolToggleMenu displays tool switches and authorization actions; it returns the trigger, which reports each switch through OnChange.
+func ToolToggleMenu[V ui.ListValue[ToolItem]](tools V, opts ToolToggleMenuOptions) ui.Element {
+	if core.IsNil(tools) {
+		panic("mujica: ToolToggleMenu requires non-nil tools")
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	label := fmt.Sprintf(core.Msg(c, "tool_toggle_menu.count"), on)
-	var r ToolToggleResult
-	b := ui.ButtonBase(c).MinHeight(theme.MinHitSize).Padding(0, u*2).Gap(u).Radius(theme.ControlRadius).Label(label).TextColor(k.TextMuted)
-	r.Element = b
-	internal.Ring(b, k.Focus, theme.ControlRadius)
-	open := ui.Local(b, "open", func() bool { return false })
-	switch {
-	case *open:
-		b.Background(k.Selection).TextColor(k.Text)
-	case b.Hovered():
-		b.Background(k.SurfaceHover).TextColor(k.Text)
+	read := core.List[ToolItem](tools)
+	key := func(t ToolItem) string { return t.ID }
+	shown := func() []ToolItem {
+		all := read()
+		for _, t := range all {
+			if t.ID == "" || t.On == nil {
+				panic("mujica: ToolItem needs ID and On")
+			}
+		}
+		core.Unique(all, key, "mujica: ToolToggleMenu")
+		return all
 	}
+	on := ui.NewMemo(func() int {
+		n := 0
+		for _, t := range shown() {
+			if t.On.Get() {
+				n++
+			}
+		}
+		return n
+	})
+	k := core.Tokens()
+	u := core.Density().Unit()
+	open := ui.NewSignal(false)
+	b := ui.ButtonBase()
+	b.Label(func() string { return fmt.Sprintf(core.Msg("tool_toggle_menu.count"), on.Get()) })
+	b.Style(s.MinHeight(theme.MinHitSize), s.Padding(0, u*2), s.Gap(u), s.Radius(theme.ControlRadius), s.TextColor(k.TextMuted),
+		s.Hover(s.Background(k.SurfaceHover), s.TextColor(k.Text)),
+		s.When(open.Get, s.Background(k.Selection), s.TextColor(k.Text), s.Hover(s.Background(k.Selection))))
+	b.OnClick(func() {
+		open.Set(!open.Peek())
+		slog.Debug("mujica: tool_toggle_menu fold", "open", open.Peek())
+	})
 	b.Children(func() {
-		ui.Icon(c, icons.Must("sliders-horizontal")).Size(16, 16)
-		if on > 0 {
-			ui.Text(c, fmt.Sprint(on)).FontFeatures("tnum").FontWeight(600).TextColor(k.AccentText).SingleLine()
-		}
+		ui.Icon(icons.Must("sliders-horizontal")).Style(s.Size(16, 16))
+		ui.Show(func() bool { return on.Get() > 0 }, func() {
+			ui.Text(func() string { return fmt.Sprint(on.Get()) }).Style(s.FontFeatures("tnum"), s.FontWeight(600), s.TextColor(k.AccentText), s.SingleLine(true))
+		})
 	})
-	disabled := b.IsDisabled()
-	if b.Clicked() && !disabled {
-		*open = !*open
-		slog.Debug("mujica: tool_toggle_menu fold", "open", *open)
-	}
-	if disabled {
-		*open = false
-	}
-	overlay.Popover(c, b, open, overlay.PopoverOptions{Title: core.Msg(c, "tool_toggle_menu.label"), Width: 320}, func() {
-		for _, t := range tools {
-			toolToggleRow(c, t, &r)
-		}
+	core.CloseBlocked(b, open, nil, func() {
+		overlay.Popover(b, open, overlay.PopoverOptions{Title: func() string { return core.Msg("tool_toggle_menu.label") }, Width: 320}, func() {
+			ui.For(shown, key, func(t ToolItem) { toolToggleRow(b, t, opts) })
+		})
 	})
-	if r.changed != "" || r.authorize != "" {
-		slog.Debug("mujica: tool_toggle_menu", "changed", r.changed, "authorize", r.authorize)
-	}
-	return r
+	return b
 }
 
 // toolToggleRow displays a switch or authorization action.
-func toolToggleRow(c *ui.Context, t ToolItem, r *ToolToggleResult) {
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	small := core.FontSize(c, theme.CaptionSize)
+func toolToggleRow(root ui.Element, t ToolItem, opts ToolToggleMenuOptions) {
+	k := core.Tokens()
+	u := core.Density().Unit()
+	small := core.FontSize(theme.CaptionSize)
 	locked := t.NeedsAuth && !t.Authorized
-	ui.Row(c.Key(t.ID)).Gap(u * 3).AlignItems(ui.Center).Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-			ui.Row(c).Gap(u).AlignItems(ui.Center).MinHeight(core.Density(c).ControlHeight()).Children(func() {
+	ui.Row().Style(s.Gap(u*3), s.Align(s.Center)).Children(func() {
+		ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+			ui.Row().Style(s.Gap(u), s.Align(s.Center), s.MinHeight(core.Density().ControlHeight())).Children(func() {
 				if locked {
-					ui.Text(c, t.Label).FontWeight(600).SingleLine()
-				} else if input.Switch(c, t.On, t.Label, input.SwitchOptions{}).Changed() {
-					r.changed = t.ID
+					ui.Text(t.Label).Style(s.FontWeight(600), s.SingleLine(true))
+				} else {
+					input.Switch(t.On, t.Label, input.SwitchOptions{}).OnChange(func() {
+						slog.Debug("mujica: tool_toggle_menu", "changed", t.ID)
+						root.SetChanged()
+					})
 				}
 				if t.NeedsAuth {
 					icon := "key-round"
 					if t.Authorized {
 						icon = "shield-check"
 					}
-					ui.Icon(c, icons.Must(icon)).Size(14, 14).TextColor(k.Warning).Label(core.Msg(c, "tool_toggle_menu.needs_auth"))
+					ui.Icon(icons.Must(icon)).Style(s.Size(14, 14), s.TextColor(k.Warning)).Label(core.Msg("tool_toggle_menu.needs_auth"))
 				}
 			})
 			if t.Description != "" {
-				ui.Text(c, t.Description).FontSize(small).TextColor(k.TextMuted)
+				ui.Text(t.Description).Style(s.FontSize(small), s.TextColor(k.TextMuted))
 			}
 			if locked {
-				ui.Text(c, core.Msg(c, "tool_toggle_menu.needs_auth")).FontSize(small).TextColor(k.Warning)
+				ui.Text(core.Msg("tool_toggle_menu.needs_auth")).Style(s.FontSize(small), s.TextColor(k.Warning))
 			}
 		})
 		if locked {
-			full := fmt.Sprintf(core.Msg(c, "tool_toggle_menu.authorize"), t.Label)
-			if input.Button(c, core.Msg(c, "tool_toggle_menu.authorize_short"), input.ButtonOptions{Variant: input.Outline, Label: full}).Clicked() {
-				r.authorize = t.ID
-			}
+			full := fmt.Sprintf(core.Msg("tool_toggle_menu.authorize"), t.Label)
+			input.Button(core.Msg("tool_toggle_menu.authorize_short"), func() {
+				slog.Debug("mujica: tool_toggle_menu", "authorize", t.ID)
+				if opts.OnAuthorize != nil {
+					opts.OnAuthorize(t.ID)
+				}
+			}, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Outline }, Label: full})
 		}
 	})
 }

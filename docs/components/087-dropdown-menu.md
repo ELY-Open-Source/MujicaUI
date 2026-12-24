@@ -7,24 +7,21 @@
 ## 最小示例
 
 ```go
-pinned := false
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	overlay.DropdownMenu(c, "Actions", overlay.DropdownMenuOptions{}, func(m *overlay.PopupMenu) {
+pinned := ui.NewSignal(false)
+view := func() {
+	overlay.DropdownMenu("Actions", overlay.DropdownMenuOptions{}, func(m *overlay.PopupMenu) {
 		m.Group("Letter", func() {
-			if m.Item("Rename", overlay.PopupMenuItemOptions{}) {
-				fmt.Println("rename")
-			}
-			m.Check("Pinned", &pinned, overlay.PopupMenuItemOptions{KeepOpen: true})
+			m.Item("Rename", overlay.PopupMenuItemOptions{}, func() { fmt.Println("rename") })
+			m.Check("Pinned", pinned, overlay.PopupMenuItemOptions{KeepOpen: true})
 		})
 		m.Submenu("Move to", overlay.PopupMenuItemOptions{}, func(m *overlay.PopupMenu) {
-			m.Item("Archive", overlay.PopupMenuItemOptions{})
+			m.Item("Archive", overlay.PopupMenuItemOptions{}, func() { fmt.Println("archive") })
 		})
 		m.Separator()
-		m.Item("Burn", overlay.PopupMenuItemOptions{Disabled: true})
+		m.Item("Burn", overlay.PopupMenuItemOptions{Disabled: func() bool { return true }}, func() { fmt.Println("burn") })
 	})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 签名：`func DropdownMenu(c *ui.Context, label string, opts DropdownMenuOptions, build func(m *PopupMenu)) ui.Element`，返回触发按钮。`build` 为 nil、或 `label` 与 `opts.Label` 都为空时 panic。

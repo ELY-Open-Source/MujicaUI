@@ -9,13 +9,12 @@
 ## 最小示例
 
 ```go
-var state data.DataTableState[string]
+selected := ui.NewSignal("")
 rows := []finance.PositionRow{{ID: "p1", Symbol: "MUJC", Quantity: 100, AvgCost: 400, Price: 412.08}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if id, ok := finance.PositionTable(c, &state, rows, finance.PositionTableOptions{}).Acted(); ok {
-		fmt.Println("close", id)
-	}
+view := func() {
+	core.Use(nil, func() {
+		finance.PositionTable(selected, rows, finance.PositionTableOptions{OnAction: func(id string) { fmt.Println("close", id) }})
+	})
 }
 ui.Render(view, 400, 300, 1)
 ```

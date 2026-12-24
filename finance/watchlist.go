@@ -1,17 +1,15 @@
-//go:build mujica_old
-
 package finance
 
 import (
 	"log/slog"
 	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/data"
 	"github.com/ELY-Open-Source/MujicaUI/icons"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/navigation"
 	"github.com/ELY-Open-Source/MujicaUI/overlay"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
@@ -19,6 +17,8 @@ import (
 
 // WatchItem is a watched symbol with its latest quote.
 type WatchItem struct {
+	// ID identifies the item in its group; unique.
+	ID            string
 	Symbol, Name  string
 	Price         float64
 	Change        float64
@@ -28,6 +28,8 @@ type WatchItem struct {
 
 // WatchGroup is a named list of watched symbols.
 type WatchGroup struct {
+	// ID identifies the group; unique.
+	ID    string
 	Name  string
 	Items []WatchItem
 }
@@ -43,135 +45,149 @@ const (
 
 var watchColumns = [3]string{"watchlist.price", "watchlist.change", "watchlist.volume"}
 
-type WatchlistState struct {
-	Group    int
-	Selected string
-	Hidden   map[WatchColumn]bool
-	rows     ui.ListState
-	cursor   int
-}
-
 // WatchlistOptions configure a Watchlist.
 type WatchlistOptions struct {
 	// Decimals of prices; zero means 2.
 	Decimals int
-	Disabled bool
+	// Group is the shown group's ID, empty for the first; nil keeps it inside.
+	Group *ui.Signal[string]
+	// Hidden names the columns not shown; nil keeps it inside.
+	Hidden *ui.Set[WatchColumn]
+	// OnSubmit runs on Enter or a double click on an item.
+	OnSubmit func(item WatchItem)
+	// OnMove asks to move the items at rows before index to.
+	OnMove func(rows []int, to int)
 }
 
-// WatchlistView is a built Watchlist and this frame's events.
-type WatchlistView struct {
-	Element            ui.Element
-	Changed, Submitted bool
-	Moved              bool
-	Rows               []int
-	To                 int
-}
-
-func Watchlist(c *ui.Context, s *WatchlistState, groups []WatchGroup, opts WatchlistOptions) WatchlistView {
-	if s == nil || len(groups) == 0 {
+// Watchlist shows groups of symbols; selected holds the chosen item's ID.
+func Watchlist[V ui.ListValue[WatchGroup]](selected *ui.Signal[string], groups V, opts WatchlistOptions) ui.Element {
+	read := core.List[WatchGroup](groups)
+	if selected == nil || read == nil || len(ui.Untrack(read)) == 0 {
 		panic("mujica: Watchlist needs a state and a group")
 	}
 	dec := core.PriceDecimals("Watchlist", opts.Decimals)
-
-	if s.Group < 0 || s.Group >= len(groups) {
-		panic("mujica: Watchlist Group out of range")
+	group, hidden := opts.Group, opts.Hidden
+	if group == nil {
+		group = ui.NewSignal("")
 	}
-	d := core.Density(c)
-	var v WatchlistView
-	v.Element = ui.Column(c).Gap(d.Unit() * 2).Grow(1).MinHeight(0).Disabled(opts.Disabled)
-	opts.Disabled = v.Element.IsDisabled()
-	if opts.Disabled {
-		copy := *s
-		s = &copy
+	if hidden == nil {
+		hidden = ui.NewSet[WatchColumn]()
 	}
-	if s.Hidden == nil {
-		s.Hidden = map[WatchColumn]bool{}
-	}
-	v.Element.Children(func() {
-		ui.Row(c).Gap(d.Unit() * 2).AlignItems(ui.Center).Children(func() {
-			tabs := make([]navigation.Tab, len(groups))
-			for i, g := range groups {
-				tabs[i] = navigation.Tab{Label: g.Name}
-			}
-			ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-				navigation.Tabs(c, &s.Group, tabs, navigation.TabsOptions{Label: core.Msg(c, "watchlist.groups")})
+	groupID := func(g WatchGroup) string { return g.ID }
+	itemID := func(it WatchItem) string { return it.ID }
+	all := ui.NewMemoFunc(func() []WatchGroup {
+		list := read()
+		core.Unique(list, groupID, "mujica: Watchlist")
+		return list
+	}, nil)
+	at := ui.NewMemo(func() int {
+		list, id := all.Get(), group.Get()
+		if id == "" || len(list) == 0 {
+			return 0
+		}
+		i := slices.IndexFunc(list, func(g WatchGroup) bool { return g.ID == id })
+		if i < 0 {
+			panic("mujica: Watchlist Group out of range")
+		}
+		return i
+	})
+	items := ui.NewMemoFunc(func() []WatchItem {
+		list, i := all.Get(), at.Get()
+		if len(list) == 0 {
+			return nil
+		}
+		core.Unique(list[i].Items, itemID, "mujica: Watchlist")
+		return list[i].Items
+	}, nil)
+	items.Peek()
+	// The tabs choose by ID, the group signal may hold the empty default.
+	tab := ui.NewSignal(ui.Untrack(func() string { return all.Get()[at.Get()].ID }))
+	ui.Watch(func() string {
+		if list := all.Get(); len(list) > 0 {
+			return list[at.Get()].ID
+		}
+		return ""
+	}, func(id, _ string) { tab.Set(id) })
+	k, d := core.Tokens(), core.Density()
+	root := ui.Column().Style(s.Gap(d.Unit()*2), s.Grow(1), s.MinHeight(0))
+	columnsName, emptyText := core.Msg("watchlist.columns"), core.Msg("watchlist.empty")
+	return root.Children(func() {
+		ui.Row().Style(s.Gap(d.Unit()*2), s.Align(s.Center)).Children(func() {
+			tabs := ui.NewMemoFunc(func() []navigation.Tab {
+				var out []navigation.Tab
+				for _, g := range all.Get() {
+					out = append(out, navigation.Tab{ID: g.ID, Label: g.Name})
+				}
+				return out
+			}, nil)
+			ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+				navigation.Tabs(tab, tabs, navigation.TabsOptions{Label: core.Msg("watchlist.groups")}).OnChange(func() { group.Set(tab.Peek()) })
 			})
-			overlay.DropdownMenu(c, "", overlay.DropdownMenuOptions{Icon: icons.Must("settings"), Label: core.Msg(c, "watchlist.columns"), Disabled: opts.Disabled}, func(m *overlay.PopupMenu) {
+			overlay.DropdownMenu("", overlay.DropdownMenuOptions{Icon: icons.Must("settings"), Label: columnsName}, func(m *overlay.PopupMenu) {
 				for col, key := range watchColumns {
-					on := !s.Hidden[WatchColumn(col)]
-					if m.Check(core.Msg(c, key), &on, overlay.PopupMenuItemOptions{KeepOpen: true}) {
-						s.Hidden[WatchColumn(col)] = !on
-					}
+					column := WatchColumn(col)
+					on := ui.NewSignal(ui.Untrack(func() bool { return !hidden.Has(column) }))
+					m.Check(core.Msg(key), on, overlay.PopupMenuItemOptions{KeepOpen: true}).OnChange(func() {
+						if on.Peek() {
+							hidden.Delete(column)
+						} else {
+							hidden.Add(column)
+						}
+					})
 				}
 			})
 		})
-		items := groups[s.Group].Items
-		v.Changed, v.Submitted = watchlistRows(c, s, items, dec, &v, opts.Disabled)
+		ui.Show(func() bool { return len(items.Get()) == 0 }, func() {
+			ui.Text(emptyText).Style(s.TextColor(k.TextMuted), s.Padding(d.Unit()*3))
+		}, func() {
+			list := ui.List(items, itemID, func(it WatchItem, r ui.ListRow) { watchlistRow(it, r, hidden, dec) }).
+				Select(selected).RowLabel(func(it WatchItem) string { return it.Symbol }).SelectionColor(k.Selection).
+				Reorder(func(rows []int, to int) {
+					slog.Debug("mujica: watchlist move", "rows", rows, "to", to)
+					if opts.OnMove != nil {
+						opts.OnMove(slices.Clone(rows), to)
+					}
+				})
+			if opts.OnSubmit != nil {
+				list.OnActivate(opts.OnSubmit)
+			}
+			list.Style(s.Grow(1), s.MinHeight(0), s.Padding(d.Unit()), s.Background(k.Surface), s.BorderWidth(theme.BorderWidth),
+				s.BorderColor(k.Border), s.Radius(theme.ControlRadius)).OnChange(func() {
+				slog.Debug("mujica: watchlist select", "symbol", selected.Peek())
+				root.SetChanged()
+			})
+		})
 	})
-	if v.Element.IsDisabled() {
-		v.Changed, v.Submitted, v.Moved = false, false, false
-	}
-	switch {
-	case v.Moved:
-		slog.Debug("mujica: watchlist move", "rows", v.Rows, "to", v.To)
-	case v.Changed:
-		slog.Debug("mujica: watchlist select", "symbol", s.Selected)
-	}
-	return v
 }
 
-func watchlistRows(c *ui.Context, s *WatchlistState, items []WatchItem, dec int, v *WatchlistView, disabled bool) (changed, submitted bool) {
-	k := core.Tokens(c)
-	d := core.Density(c)
-	s.cursor = slices.IndexFunc(items, func(it WatchItem) bool { return it.Symbol == s.Selected })
-	before := s.cursor
-	cursor := &s.cursor
-	if disabled {
-		cp := s.cursor
-		cursor = &cp
+func watchlistRow(it WatchItem, r ui.ListRow, hidden *ui.Set[WatchColumn], dec int) {
+	k, d := core.Tokens(), core.Density()
+	column := func(col WatchColumn, cell func()) {
+		ui.Show(func() bool { return !hidden.Has(col) }, cell)
 	}
-	s.rows.Key = func(i int) any { return items[i].Symbol }
-	s.rows.Label = func(i int) string { return items[i].Symbol }
-	s.rows.Selected = cursor
-	s.rows.Reorder = nil
-	if !disabled {
-		s.rows.Reorder = func(rows []int, to int) { v.Moved, v.Rows, v.To = true, slices.Clone(rows), to }
-	}
-	if len(items) == 0 {
-		ui.Text(c, core.Msg(c, "watchlist.empty")).TextColor(k.TextMuted).Padding(d.Unit() * 3)
-		return false, false
-	}
-	restore := data.DataSelectTheme(c, 0)
-	list := ui.List(c, &s.rows, len(items), func(i int) {
-		it := items[i]
-		ui.Row(c).MinHeight(d.ControlHeight()).Padding(0, d.Unit()*2).Gap(d.Unit() * 3).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, icons.Must("grip-vertical")).Size(14, 14).TextColor(k.TextMuted)
-			ui.Column(c).Grow(1).MinWidth(80).Children(func() {
-				ui.Text(c, it.Symbol).Font(theme.MonoFont).FontWeight(700).SingleLine()
-				if it.Name != "" {
-					ui.Text(c, it.Name).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted).SingleLine()
-				}
-			})
-			if !s.Hidden[WatchPrice] {
-				ui.Row(c).Width(96).Justify(ui.End).Children(func() { PriceText(c, it.Price, PriceTextOptions{Decimals: dec}) })
-			}
-			if !s.Hidden[WatchChange] {
-				ui.Row(c).Width(150).Justify(ui.End).Children(func() {
-					PriceChangeBadge(c, it.Change, it.ChangePercent, PriceChangeBadgeOptions{Decimals: dec})
-				})
-			}
-			if !s.Hidden[WatchVolume] {
-				ui.Text(c, data.StatisticFormat(it.Volume, 0)).Width(90).TextAlign(ui.End).FontFeatures("tnum").TextColor(k.TextMuted)
-			}
-			if items[i].Symbol == s.Selected {
-				ui.Icon(c, icons.Must("check")).Size(14, 14).TextColor(k.AccentText)
+	ui.Row().Style(s.Width(s.Fill), s.MinHeight(d.ControlHeight()), s.Padding(0, d.Unit()*2), s.Gap(d.Unit()*3), s.Align(s.Center)).Children(func() {
+		ui.Icon(icons.Must("grip-vertical")).Style(s.Size(14, 14), s.TextColor(k.TextMuted))
+		ui.Column().Style(s.Grow(1), s.MinWidth(80)).Children(func() {
+			ui.Text(it.Symbol).Style(s.Font(theme.MonoFont), s.FontWeight(700), s.SingleLine(true))
+			if it.Name != "" {
+				ui.Text(it.Name).Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(k.TextMuted), s.SingleLine(true))
 			}
 		})
-	}).Grow(1).MinHeight(0).Padding(d.Unit()).Background(k.Surface).Border(theme.BorderWidth, k.Border).Radius(theme.ControlRadius)
-	restore()
-	internal.Ring(list, k.Focus, theme.ControlRadius)
-	if !disabled && s.cursor != before && s.cursor >= 0 {
-		s.Selected, changed = items[s.cursor].Symbol, true
-	}
-	return changed, list.Submitted() && !disabled
+		column(WatchPrice, func() {
+			ui.Row().Style(s.Width(96), s.Justify(s.End)).Children(func() {
+				PriceText(it.Price, PriceTextOptions{Decimals: dec})
+			})
+		})
+		column(WatchChange, func() {
+			ui.Row().Style(s.Width(150), s.Justify(s.End)).Children(func() {
+				PriceChangeBadge(it.Change, it.ChangePercent, PriceChangeBadgeOptions{Decimals: dec})
+			})
+		})
+		column(WatchVolume, func() {
+			ui.Text(data.StatisticFormat(it.Volume, 0)).Style(s.Width(90), s.TextAlign(s.End), s.FontFeatures("tnum"), s.TextColor(k.TextMuted))
+		})
+		ui.Show(r.Selected, func() {
+			ui.Icon(icons.Must("check")).Style(s.Size(14, 14), s.TextColor(k.AccentText))
+		})
+	})
 }

@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package chat
 
 import (
@@ -7,16 +5,16 @@ import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 func TestDragDropOverlayIdleShowsContentOnly(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		DragDropOverlay(c, DragDropOverlayOptions{}, func() { ui.Text(c, "Chat") })
-	}, 300, 200)
+	tt := open(t, 300, 200, func() {
+		DragDropOverlay(func(_, _ []string) {}, DragDropOverlayOptions{}, func() { ui.Text("Chat") })
+	})
 	if !tt.HasText("Chat") || tt.HasText("Drop files to attach") {
 		t.Fatalf("idle overlay: %q", tt.Texts())
 	}
@@ -35,23 +33,20 @@ func TestDragDropOverlaySplitsByAccept(t *testing.T) {
 }
 
 func TestDragDropOverlayNeedsContent(t *testing.T) {
-	defer func() {
-		if recover() == nil {
-			t.Fatal("no panic without content")
-		}
-	}()
-	ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		DragDropOverlay(c, DragDropOverlayOptions{}, nil)
-	}, 100, 100)
+	mustPanic(t, "mujica: DragDropOverlay needs content", func() {
+		render(func() { DragDropOverlay(func(_, _ []string) {}, DragDropOverlayOptions{}, nil) })
+	})
+	mustPanic(t, "mujica: DragDropOverlay requires non-nil onDrop", func() {
+		render(func() { DragDropOverlay(nil, DragDropOverlayOptions{}, func() {}) })
+	})
 }
 
 // TestDragDropOverlaySnapshot captures the active drop mask.
 func TestDragDropOverlaySnapshot(t *testing.T) {
-	snapshot(t, "drag_drop_overlay", 420, 220, func(c *ui.Context) {
-		ui.Box(c).Fill().Padding(12).Children(func() {
-			ui.Text(c, "A conversation sits under the mask.")
-			dragDropMask(c, core.Msg(c, "drag_drop_overlay.hint"))
+	snapshot(t, "drag_drop_overlay", 420, 220, func() {
+		ui.Box().Style(s.Size(s.Fill, s.Fill), s.Padding(12)).Children(func() {
+			ui.Text("A conversation sits under the mask.")
+			dragDropMask(core.Msg("drag_drop_overlay.hint"))
 		})
 	})
 }

@@ -1,11 +1,10 @@
-//go:build mujica_old
-
 package chat
 
 import (
 	"runtime"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -17,12 +16,12 @@ func chatMod() ui.Modifiers {
 }
 
 func TestStopGeneratingButtonClickAndShortcut(t *testing.T) {
-	generating, stops := true, 0
-	tt := chatTester(400, 120, func(c *ui.Context) {
-		if StopGeneratingButton(c, StopGeneratingButtonOptions{Generating: generating}).Changed() {
+	generating, stops := ui.NewSignal(true), 0
+	tt := open(t, 400, 120, func() {
+		StopGeneratingButton(func() {
 			stops++
-			generating = false
-		}
+			generating.Set(false)
+		}, StopGeneratingButtonOptions{Generating: generating.Get})
 	})
 	if err := tt.Click("Stop generating"); err != nil {
 		t.Fatal(err)
@@ -30,7 +29,7 @@ func TestStopGeneratingButtonClickAndShortcut(t *testing.T) {
 	if stops != 1 || tt.HasText("Stop generating") {
 		t.Fatalf("stops %d, still shown %v", stops, tt.HasText("Stop generating"))
 	}
-	generating = true
+	generating.Set(true)
 	tt.Frame()
 	tt.Key(chatMod(), ui.KeyPeriod)
 	if stops != 2 {
@@ -44,10 +43,8 @@ func TestStopGeneratingButtonClickAndShortcut(t *testing.T) {
 
 func TestStopGeneratingButtonDisabled(t *testing.T) {
 	stops := 0
-	tt := chatTester(400, 120, func(c *ui.Context) {
-		if StopGeneratingButton(c, StopGeneratingButtonOptions{Generating: true, Disabled: true}).Changed() {
-			stops++
-		}
+	tt := open(t, 400, 120, func() {
+		StopGeneratingButton(func() { stops++ }, StopGeneratingButtonOptions{Generating: func() bool { return true }}).Disabled(true)
 	})
 	_ = tt.Click("Stop generating")
 	tt.Key(chatMod(), ui.KeyPeriod)
@@ -59,9 +56,9 @@ func TestStopGeneratingButtonDisabled(t *testing.T) {
 }
 
 func TestStopGeneratingButtonSnapshot(t *testing.T) {
-	snapshot(t, "stop_generating_button", 300, 70, func(c *ui.Context) {
-		ui.Column(c).Padding(16).Children(func() {
-			StopGeneratingButton(c, StopGeneratingButtonOptions{Generating: true})
+	snapshot(t, "stop_generating_button", 300, 70, func() {
+		ui.Column().Style(s.Padding(16)).Children(func() {
+			StopGeneratingButton(func() {}, StopGeneratingButtonOptions{Generating: func() bool { return true }})
 		})
 	})
 }

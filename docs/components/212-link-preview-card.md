@@ -7,9 +7,9 @@
 ## 最小示例
 
 ```go
-p := chat.LinkPreview{URL: "https://example.com", Title: "The Palace", Site: "example.com"}
-if chat.LinkPreviewCard(c, p).Clicked() {
-	fmt.Println("open", p.URL)
+view := func() {
+	p := chat.LinkPreview{URL: "https://example.com", Title: "The Palace", Site: "example.com"}
+	chat.LinkPreviewCard(p, func() { fmt.Println("open", p.URL) })
 }
 ```
 

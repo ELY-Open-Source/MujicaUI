@@ -9,22 +9,20 @@
 ```go
 kids := map[string][]string{"Vestry": {"Stole", "Alb"}}
 size := map[string]int{"Vestry": 9, "Stole": 2, "Alb": 5, "Organ": 7}
-var state data.TreeTableState[string]
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	data.TreeTable(c, &state, data.TreeTableOptions[string]{
-		Roots:    []string{"Vestry", "Organ"},
+selected := ui.NewSignal("")
+view := func() {
+	data.TreeTable(selected, data.TreeTableOptions[string]{
+		Roots:    func() []string { return []string{"Vestry", "Organ"} },
 		Children: func(n string) []string { return kids[n] },
 		Label:    func(n string) string { return n },
 		Columns: []data.TreeColumn[string]{
-			{ID: "name", Title: "Name", Cell: func(n string) { ui.Text(c, n) },
+			{ID: "name", Title: "Name", Cell: func(n string) { ui.Text(n) },
 				Compare: cmp.Compare[string]},
-			{ID: "size", Title: "Size", Width: 80, Align: ui.End,
-				Cell: func(n string) { ui.Text(c, strconv.Itoa(size[n])) }},
+			{ID: "size", Title: "Size", Width: 80, Align: s.End,
+				Cell: func(n string) { ui.Text(strconv.Itoa(size[n])) }},
 		},
-	}).Element.Size(360, 240)
+	}).Style(s.Size(360, 240))
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

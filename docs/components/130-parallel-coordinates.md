@@ -7,12 +7,13 @@
 ## 最小示例
 
 ```go
-filters := map[string][2]float64{}
+filters := ui.NewSignalFunc(map[string][2]float64{}, nil)
 axes := []string{"Age", "Hymns", "Vigils"}
 rows := [][]float64{{20, 3, 9}, {35, 8, 2}, {50, 5, 5}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	chart.ParallelCoordinates(c, &filters, axes, rows, chart.ParallelCoordinatesOptions{Frame: chart.ChartFrame{Label: "Monks"}, Names: []string{"Agnes", "Clare", "Hild"}})
+view := func() {
+	core.Use(nil, func() {
+		chart.ParallelCoordinates(filters, axes, rows, chart.ParallelCoordinatesOptions{Frame: chart.ChartFrame{Label: "Monks"}, Names: func() []string { return []string{"Agnes", "Clare", "Hild"} }})
+	})
 }
 ui.Render(view, 400, 300, 1)
 ```

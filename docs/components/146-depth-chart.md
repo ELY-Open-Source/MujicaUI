@@ -7,13 +7,12 @@
 ## 最小示例
 
 ```go
-	bids := []chart.DepthLevel{{Price: 99, Size: 10}, {Price: 98, Size: 20}}
-	asks := []chart.DepthLevel{{Price: 101, Size: 15}, {Price: 102, Size: 25}}
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		chart.DepthChart(c, bids, asks, chart.DepthChartOptions{Frame: chart.ChartFrame{Label: "BTC", Height: 200}})
-	}
-	ui.Render(view, 640, 400, 1)
+bids := []chart.DepthLevel{{Price: 99, Size: 10}, {Price: 98, Size: 20}}
+asks := []chart.DepthLevel{{Price: 101, Size: 15}, {Price: 102, Size: 25}}
+view := func() {
+	chart.DepthChart(bids, asks, chart.DepthChartOptions{Frame: chart.ChartFrame{Label: "BTC", Height: 200}})
+}
+ui.Render(func() { core.Use(nil, view) }, 640, 400, 1)
 ```
 
 ## 参数

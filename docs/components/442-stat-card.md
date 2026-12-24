@@ -8,12 +8,15 @@
 
 ```go
 value := "12,480"
-opts := devtools.StatCardOptions{Label: "Requests", Change: 0.12, HasChange: true, Trend: []float64{3, 5, 4, 8}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if devtools.StatCard(c, value, opts).Changed() {
-		fmt.Println("retry")
-	}
+opts := devtools.StatCardOptions{
+	Label:     "Requests",
+	Change:    func() float64 { return 0.12 },
+	HasChange: func() bool { return true },
+	Trend:     func() []float64 { return []float64{3, 5, 4, 8} },
+	OnRetry:   func() { fmt.Println("retry") },
+}
+view := func() {
+	core.Use(nil, func() { devtools.StatCard(value, opts) })
 }
 ui.Render(view, 720, 480, 1)
 ```

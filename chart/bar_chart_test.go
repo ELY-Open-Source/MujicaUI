@@ -1,14 +1,11 @@
-//go:build mujica_old
-
 package chart
 
 import (
 	"math"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 var barCats = []string{"Nave", "Choir", "Crypt"}
@@ -21,8 +18,8 @@ func barSeries() []ChartSeries {
 }
 
 func TestBarChartKeyboardPerBar(t *testing.T) {
-	h := &chartHarness{build: func(c *ui.Context) ChartResult {
-		return BarChart(c, barCats, barSeries(), BarChartOptions{Frame: ChartFrame{Label: "Tithes"}})
+	h := &chartHarness{build: func(on func(int)) ui.Element {
+		return BarChart(barCats, barSeries(), BarChartOptions{Frame: ChartFrame{Label: "Tithes", OnPoint: on}})
 	}}
 	tt := ui.NewTester(h.view, 520, 420)
 	tabTo(t, tt, "Tithes")
@@ -34,23 +31,26 @@ func TestBarChartKeyboardPerBar(t *testing.T) {
 		}
 	}
 	tt.Key(0, ui.KeyRight)
-	if h.res.Point != 4 {
-		t.Fatalf("stepped past the missing bar: %d", h.res.Point)
+	if h.point() != 4 {
+		t.Fatalf("stepped past the missing bar: %d", h.point())
 	}
 }
 
 func TestBarChartHoverStackedHorizontal(t *testing.T) {
 	for _, o := range []BarChartOptions{{Stacked: true}, {Horizontal: true, Labels: true}, {Horizontal: true, Stacked: true}} {
 		o.Frame = ChartFrame{Label: "Tithes"}
-		h := &chartHarness{build: func(c *ui.Context) ChartResult { return BarChart(c, barCats, barSeries(), o) }}
+		h := &chartHarness{build: func(on func(int)) ui.Element {
+			o.Frame.OnPoint = on
+			return BarChart(barCats, barSeries(), o)
+		}}
 		tt := ui.NewTester(h.view, 520, 420)
 		tabTo(t, tt, "Tithes")
 		found := map[string]bool{}
 		b := h.box(tt)
 		for y := b.Y + 30; y < b.Y+b.H-40; y += 4 {
 			for x := b.X + 60; x < b.X+b.W-16; x += 8 {
-				tt.Move(x, y)
-				if h.res.Point >= 0 {
+				tt.MoveTo(ui.Point{X: x, Y: y})
+				if h.point() >= 0 {
 					found[chartReadout(tt)] = true
 				}
 			}
@@ -67,27 +67,26 @@ func TestBarChartBadAndEmpty(t *testing.T) {
 			t.Fatal("no panic for mismatched categories")
 		}
 	}()
-	h := &chartHarness{build: func(c *ui.Context) ChartResult {
-		return BarChart(c, barCats, nil, BarChartOptions{Frame: ChartFrame{Label: "Tithes"}})
+	h := &chartHarness{build: func(on func(int)) ui.Element {
+		return BarChart(barCats, []ChartSeries(nil), BarChartOptions{Frame: ChartFrame{Label: "Tithes", OnPoint: on}})
 	}}
 	tt := ui.NewTester(h.view, 520, 420)
 	if !tt.HasText("No data") {
 		t.Fatalf("empty: %q", tt.Texts())
 	}
-	ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		BarChart(c, barCats[:2], barSeries(), BarChartOptions{Frame: ChartFrame{Label: "x"}})
-	}, 300, 300)
+	ui.NewTester(used(func() {
+		BarChart(barCats[:2], barSeries(), BarChartOptions{Frame: ChartFrame{Label: "x"}})
+	}), 300, 300)
 }
 
 func TestBarChartSnapshot(t *testing.T) {
-	snapshot(t, "bar_chart", 640, 320, func(c *ui.Context) {
-		ui.Row(c).Padding(16).Gap(16).Children(func() {
-			ui.Column(c).Width(296).Children(func() {
-				BarChart(c, barCats, barSeries(), BarChartOptions{Frame: ChartFrame{Label: "Grouped", Height: 220}, Labels: true})
+	snapshot(t, "bar_chart", 640, 320, func() {
+		ui.Row().Style(s.Padding(16), s.Gap(16)).Children(func() {
+			ui.Column().Style(s.Width(296)).Children(func() {
+				BarChart(barCats, barSeries(), BarChartOptions{Frame: ChartFrame{Label: "Grouped", Height: 220}, Labels: true})
 			})
-			ui.Column(c).Width(296).Children(func() {
-				BarChart(c, barCats, barSeries(), BarChartOptions{Frame: ChartFrame{Label: "Stacked", Height: 220}, Horizontal: true, Stacked: true})
+			ui.Column().Style(s.Width(296)).Children(func() {
+				BarChart(barCats, barSeries(), BarChartOptions{Frame: ChartFrame{Label: "Stacked", Height: 220}, Horizontal: true, Stacked: true})
 			})
 		})
 	})

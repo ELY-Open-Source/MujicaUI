@@ -1,11 +1,10 @@
-//go:build mujica_old
-
 package files
 
 import (
 	"fmt"
 	"log/slog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/code"
@@ -47,85 +46,108 @@ const (
 	ConflictSkip
 )
 
-// FileOperationResult is the panel and the user's answer this frame.
-type FileOperationResult struct {
-	Element  ui.Element
-	Canceled bool
-	// Resolved answers a conflict; ApplyAll extends that decision.
-	Resolved ConflictChoice
-	ApplyAll bool
-}
-
-// FileOperationProgress displays progress, cancellation and conflict choices.
-func FileOperationProgress(c *ui.Context, op FileOperation, opts FileOperationOptions) FileOperationResult {
-	if op.Total < 0 || op.Done < 0 || op.Done > op.Total || op.BytesTotal < 0 || op.BytesDone < 0 || op.BytesTotal > 0 && op.BytesDone > op.BytesTotal {
-		panic("mujica: FileOperation counts out of range")
-	}
-	if op.Kind < FileCopy || op.Kind > FileDelete {
-		panic("mujica: FileOperation kind out of range")
-	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	var res FileOperationResult
-	res.Element = code.CodePanel(c).Padding(u * 4).Gap(u * 3).Disabled(opts.Disabled).Role(ui.RoleGroup)
-	all := ui.Local(res.Element, "file_operation_progress.all", func() bool { return false })
-	disabled := res.Element.IsDisabled()
-	verb := core.Msg(c, [...]string{"file_operation_progress.copying", "file_operation_progress.moving", "file_operation_progress.deleting"}[op.Kind])
-	title := fmt.Sprintf(verb, op.Done, op.Total)
-	res.Element.Label(title)
-	frac := 0.0
-	switch {
-	case op.BytesTotal > 0:
-		frac = float64(op.BytesDone) / float64(op.BytesTotal)
-	case op.Total > 0:
-		frac = float64(op.Done) / float64(op.Total)
-	}
-	res.Element.Children(func() {
-		feedback.Progress(c, frac, feedback.ProgressOptions{Label: title, ShowValue: true})
-		ui.Row(c).Gap(u * 3).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-				if op.Current != "" {
-					ui.Text(c, op.Current).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted).SingleLine()
-				}
-				if op.BytesTotal > 0 {
-					ui.Text(c, fmt.Sprintf(core.Msg(c, "file_operation_progress.bytes"), code.ProcessListBytes(uint64(op.BytesDone)), code.ProcessListBytes(uint64(op.BytesTotal)))).
-						FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted)
-				}
-			})
-			if input.Button(c, core.Msg(c, "file_operation_progress.cancel"), input.ButtonOptions{Variant: input.Secondary}).Clicked() && !disabled {
-				res.Canceled = true
-			}
-		})
-		if op.Conflict == "" {
-			return
-		}
-		ui.Column(c).Gap(u*2).Padding(u*3).Radius(theme.ControlRadius).Border(theme.BorderWidth, k.Warning).Children(func() {
-			ui.Row(c).Gap(u * 2).AlignItems(ui.Center).TextColor(k.Warning).Children(func() {
-				ui.Icon(c, icons.Must("triangle-alert")).Size(16, 16)
-				ui.Text(c, fmt.Sprintf(core.Msg(c, "file_operation_progress.conflict"), op.Conflict)).TextColor(k.Text).Role(ui.RoleStatus)
-			})
-			input.Checkbox(c, all, core.Msg(c, "file_operation_progress.all"), input.CheckboxOptions{Disabled: opts.Disabled})
-			ui.Row(c).Gap(u * 2).Justify(ui.End).Children(func() {
-				for _, b := range []struct {
-					key string
-					v   input.ButtonVariant
-					cho ConflictChoice
-				}{{"file_operation_progress.skip", input.Ghost, ConflictSkip}, {"file_operation_progress.keepBoth", input.Secondary, ConflictKeepBoth}, {"file_operation_progress.replace", input.Danger, ConflictReplace}} {
-					if input.Button(c, core.Msg(c, b.key), input.ButtonOptions{Variant: b.v}).Clicked() && !disabled {
-						res.Resolved, res.ApplyAll = b.cho, *all
-					}
-				}
-			})
-		})
-	})
-	if res.Canceled || res.Resolved != ConflictNone {
-		slog.Debug("mujica: file_operation_progress answer", "canceled", res.Canceled, "choice", res.Resolved, "all", res.ApplyAll)
-		*all = false
-	}
-	return res
-}
-
 // FileOperationOptions configure a FileOperationProgress.
 type FileOperationOptions struct {
-	Disabled bool
+	// OnCancel asks to stop the operation.
+	OnCancel func()
+	// OnResolve answers a conflict; applyAll extends that decision.
+	OnResolve func(choice ConflictChoice, applyAll bool)
+}
+
+// FileOperationProgress displays progress, which follows, cancellation and conflict choices.
+func FileOperationProgress(op func() FileOperation, opts FileOperationOptions) ui.Element {
+	if op == nil {
+		panic("mujica: FileOperationProgress requires non-nil op")
+	}
+	now := ui.NewMemo(func() FileOperation {
+		v := op()
+		if v.Total < 0 || v.Done < 0 || v.Done > v.Total || v.BytesTotal < 0 || v.BytesDone < 0 || v.BytesTotal > 0 && v.BytesDone > v.BytesTotal {
+			panic("mujica: FileOperation counts out of range")
+		}
+		if v.Kind < FileCopy || v.Kind > FileDelete {
+			panic("mujica: FileOperation kind out of range")
+		}
+		return v
+	})
+	ui.Effect(func() { now.Get() })
+	k := core.Tokens()
+	u := core.Density().Unit()
+	verbs := [...]string{core.Msg("file_operation_progress.copying"), core.Msg("file_operation_progress.moving"), core.Msg("file_operation_progress.deleting")}
+	title := func() string {
+		v := now.Get()
+		return fmt.Sprintf(verbs[v.Kind], v.Done, v.Total)
+	}
+	frac := func() float64 {
+		v := now.Get()
+		switch {
+		case v.BytesTotal > 0:
+			return float64(v.BytesDone) / float64(v.BytesTotal)
+		case v.Total > 0:
+			return float64(v.Done) / float64(v.Total)
+		}
+		return 0
+	}
+	all := ui.NewSignal(false)
+	caption := s.Of(s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(k.TextMuted))
+	root := code.CodePanel().Style(s.Padding(u*4), s.Gap(u*3)).Role(ui.RoleGroup).Label(title)
+	return root.Children(func() {
+		// Progress takes its label once, so a new title makes a new bar.
+		ui.DynamicOn(title, func(label string) {
+			feedback.Progress(frac, feedback.ProgressOptions{Label: label, ShowValue: true})
+		})
+		ui.Row().Style(s.Gap(u*3), s.Align(s.Center)).Children(func() {
+			ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+				ui.Show(func() bool { return now.Get().Current != "" }, func() {
+					ui.Text(func() string { return now.Get().Current }).Style(caption, s.SingleLine(true))
+				})
+				bytes := core.Msg("file_operation_progress.bytes")
+				ui.Show(func() bool { return now.Get().BytesTotal > 0 }, func() {
+					ui.Text(func() string {
+						v := now.Get()
+						return fmt.Sprintf(bytes, code.ProcessListBytes(uint64(v.BytesDone)), code.ProcessListBytes(uint64(v.BytesTotal)))
+					}).Style(caption)
+				})
+			})
+			input.Button(core.Msg("file_operation_progress.cancel"), func() {
+				slog.Debug("mujica: file_operation_progress answer", "canceled", true, "choice", ConflictNone, "all", all.Peek())
+				all.Set(false)
+				if opts.OnCancel != nil {
+					opts.OnCancel()
+				}
+			}, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Secondary }})
+		})
+		ui.Show(func() bool { return now.Get().Conflict != "" }, func() {
+			fileConflict(func() string { return now.Get().Conflict }, all, opts.OnResolve)
+		})
+	})
+}
+
+// fileConflict asks what to do about an existing target.
+func fileConflict(target func() string, all *ui.Signal[bool], resolve func(ConflictChoice, bool)) {
+	k := core.Tokens()
+	u := core.Density().Unit()
+	conflict := core.Msg("file_operation_progress.conflict")
+	ui.Column().Style(s.Gap(u*2), s.Padding(u*3), s.Radius(theme.ControlRadius), s.BorderWidth(theme.BorderWidth), s.BorderColor(k.Warning)).Children(func() {
+		ui.Row().Style(s.Gap(u*2), s.Align(s.Center), s.TextColor(k.Warning)).Children(func() {
+			ui.Icon(icons.Must("triangle-alert")).Style(s.Size(16, 16))
+			ui.Text(func() string { return fmt.Sprintf(conflict, target()) }).Style(s.TextColor(k.Text)).Role(ui.RoleStatus)
+		})
+		input.Checkbox(all, core.Msg("file_operation_progress.all"), input.CheckboxOptions{})
+		ui.Row().Style(s.Gap(u*2), s.Justify(s.End)).Children(func() {
+			for _, b := range []struct {
+				key string
+				v   input.ButtonVariant
+				cho ConflictChoice
+			}{{"file_operation_progress.skip", input.Ghost, ConflictSkip}, {"file_operation_progress.keepBoth", input.Secondary, ConflictKeepBoth}, {"file_operation_progress.replace", input.Danger, ConflictReplace}} {
+				input.Button(core.Msg(b.key), func() {
+					every := all.Peek()
+					slog.Debug("mujica: file_operation_progress answer", "canceled", false, "choice", b.cho, "all", every)
+					all.Set(false)
+					if resolve != nil {
+						resolve(b.cho, every)
+					}
+				}, input.ButtonOptions{Variant: func() input.ButtonVariant { return b.v }})
+			}
+		})
+	})
 }

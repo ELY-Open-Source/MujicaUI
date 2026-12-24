@@ -1,8 +1,7 @@
-//go:build mujica_old
-
 package main
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -40,28 +39,28 @@ var dataPages = []page{
 }
 
 // dataSection lays out a titled block of a demo.
-func dataSection(c *ui.Context, title string, fn func()) {
-	ui.Column(c).Gap(12).Children(func() {
-		ui.Text(c, title).Font(theme.SerifFont).FontSize(core.FontSize(c, theme.H3Size))
+func dataSection(title string, fn func()) {
+	ui.Column().Style(s.Gap(12)).Children(func() {
+		ui.Text(title).Style(s.Font(theme.SerifFont), s.FontSize(core.FontSize(theme.H3Size)))
 		fn()
 	})
 }
 
 // dataStates lays labeled variants side by side.
-func dataStates(c *ui.Context, fn func(state func(name string, body func()))) {
-	k := core.Tokens(c)
-	ui.Row(c).Gap(24).Wrap().AlignItems(ui.Start).Children(func() {
+func dataStates(fn func(state func(name string, body func()))) {
+	k := core.Tokens()
+	ui.Row().Style(s.Gap(24), s.Wrap(true), s.Align(s.Start)).Children(func() {
 		fn(func(name string, body func()) {
-			ui.Column(c).Gap(6).AlignItems(ui.Start).Children(func() {
-				ui.Text(c, name).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted)
+			ui.Column().Style(s.Gap(6), s.Align(s.Start)).Children(func() {
+				ui.Text(name).Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(k.TextMuted))
 				body()
 			})
 		})
 	})
 }
 
-func dataControls(c *ui.Context, fn func()) {
-	ui.Row(c).Gap(16).Wrap().AlignItems(ui.Center).Children(fn)
+func dataControls(fn func()) {
+	ui.Row().Style(s.Gap(16), s.Wrap(true), s.Align(s.Center)).Children(fn)
 }
 
 var dataStatuses = []string{"Ready", "Loading", "Loading more", "Failed", "Empty"}

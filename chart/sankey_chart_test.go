@@ -1,14 +1,13 @@
-//go:build mujica_old
-
 package chart
 
 import (
 	"fmt"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/ELY-Open-Source/MujicaUI/core"
+	"github.com/ELY-Open-Source/MujicaUI/internal/snaptest"
 )
 
 var sankeyNodes = []SankeyNode{{"tithe", "Tithes"}, {"alms", "Alms"}, {"fund", "Fund"}, {"roof", "Roof"}, {"bread", "Bread"}, {"bells", "Bells"}}
@@ -33,8 +32,8 @@ func TestSankeyPlaceStable(t *testing.T) {
 }
 
 func TestSankeyChartReadout(t *testing.T) {
-	h := &chartHarness{build: func(c *ui.Context) ChartResult {
-		return SankeyChart(c, sankeyNodes, sankeyLinks, SankeyChartOptions{Frame: ChartFrame{Label: "Money"}})
+	h := &chartHarness{build: func(on func(int)) ui.Element {
+		return SankeyChart(sankeyNodes, sankeyLinks, SankeyChartOptions{Frame: ChartFrame{Label: "Money", OnPoint: on}})
 	}}
 	tt := ui.NewTester(h.view, 560, 440)
 	tabTo(t, tt, "Money")
@@ -50,36 +49,36 @@ func TestSankeyChartReadout(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEscape)
 	b := h.box(tt)
-	tt.Move(b.X+8+4, b.Y+10) // the first node, at the top left
+	tt.MoveTo(ui.Point{X: b.X + 8 + 4, Y: b.Y + 10}) // the first node, at the top left
 	if got := chartReadout(tt); got != "Tithes · in 0 · out 60" {
 		t.Fatalf("hover %q", got)
 	}
+	snaptest.Clean(t, tt)
 }
 
 func TestSankeyChartBad(t *testing.T) {
+	ran := 0
 	for name, links := range map[string][]SankeyLink{
 		"cycle":   {{"tithe", "fund", 1}, {"fund", "tithe", 1}},
 		"unknown": {{"tithe", "nowhere", 1}},
 		"zero":    {{"tithe", "fund", 0}},
 	} {
-		func() {
-			defer func() {
-				if recover() == nil {
-					t.Errorf("%s: no panic", name)
-				}
-			}()
-			ui.NewTester(func(c *ui.Context) {
-				core.Use(c, core.Settings{})
-				SankeyChart(c, sankeyNodes, links, SankeyChartOptions{Frame: ChartFrame{Label: "x"}})
-			}, 300, 300)
-		}()
+		t.Run(name, func(t *testing.T) {
+			marketsPanic(t, func() {
+				SankeyChart(sankeyNodes, links, SankeyChartOptions{Frame: ChartFrame{Label: "x"}})
+			})
+		})
+		ran++
+	}
+	if ran == 0 {
+		t.Fatal("no case ran")
 	}
 }
 
 func TestSankeyChartSnapshot(t *testing.T) {
-	snapshot(t, "sankey_chart", 560, 320, func(c *ui.Context) {
-		ui.Column(c).Padding(16).Children(func() {
-			SankeyChart(c, sankeyNodes, sankeyLinks, SankeyChartOptions{Frame: ChartFrame{Label: "Money"}})
+	snapshot(t, "sankey_chart", 560, 320, func() {
+		ui.Column().Style(style.Padding(16)).Children(func() {
+			SankeyChart(sankeyNodes, sankeyLinks, SankeyChartOptions{Frame: ChartFrame{Label: "Money"}})
 		})
 	})
 }

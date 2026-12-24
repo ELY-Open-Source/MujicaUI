@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package chart
 
 import (
@@ -7,11 +5,11 @@ import (
 	"log/slog"
 	"math"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/input"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
@@ -26,10 +24,17 @@ type ChartBrushOptions struct {
 	// Values draws a preview line across the track.
 	Values []float64
 	// Height is the track height; 0 means 48 DIPs.
-	Height   float32
-	Format   func(v float64) string
-	Disabled bool
+	Height float32
+	Format func(v float64) string
 }
+
+// The brush's parts, in the order of their drag.
+const (
+	brushStart = iota
+	brushEnd
+	brushWindow
+	brushTrack
+)
 
 type brushDrag struct {
 	part  int
@@ -37,195 +42,239 @@ type brushDrag struct {
 	start float64
 }
 
+// brush is one ChartBrush being built.
+type brush struct {
+	value  *ui.Signal[[2]float64]
+	opts   ChartBrushOptions
+	spec   input.NumberInputSpec
+	root   ui.Element
+	track  ui.Element
+	drag   brushDrag
+	height float32
+}
+
 // ChartBrush selects a range with dragging and keyboard controls.
-func ChartBrush(c *ui.Context, value *[2]float64, opts ChartBrushOptions) core.ChoiceResult {
+func ChartBrush(value *ui.Signal[[2]float64], opts ChartBrushOptions) ui.Element {
 	if opts.Label == "" || !(opts.Max > opts.Min) || math.IsInf(opts.Min, 0) || math.IsInf(opts.Max, 0) || math.IsNaN(opts.Step) || math.IsInf(opts.Step, 0) || opts.Step < 0 || math.IsNaN(float64(opts.Height)) || math.IsInf(float64(opts.Height), 0) || opts.Height != 0 && opts.Height < theme.MinHitSize {
 		panic("mujica: ChartBrush needs a Label, finite domain and step, and Height ≥ 28")
+	}
+	if value == nil {
+		panic(fmt.Sprintf("mujica: ChartBrush %q requires non-nil value", opts.Label))
 	}
 	step := opts.Step
 	if step == 0 {
 		step = (opts.Max - opts.Min) / 100
 	}
-	spec := input.NumberInputResolve(input.NumberInputOptions{Min: opts.Min, Max: opts.Max, Step: step})
-	if value[0] < opts.Min || value[1] > opts.Max || !(value[1] > value[0]) {
-		panic("mujica: ChartBrush value must be an ascending range inside Min..Max")
+	b := &brush{value: value, opts: opts, height: opts.Height, spec: input.NumberInputResolve(input.NumberInputOptions{Min: opts.Min, Max: opts.Max, Step: step})}
+	if b.height == 0 {
+		b.height = 48
 	}
-	h := opts.Height
-	if h == 0 {
-		h = 48
+	check := func(v [2]float64) {
+		if v[0] < opts.Min || v[1] > opts.Max || !(v[1] > v[0]) {
+			panic("mujica: ChartBrush value must be an ascending range inside Min..Max")
+		}
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	val := func(v float64) string { return ChartValue(c, v, opts.Format) }
-	snap := func(v float64) float64 {
-		return max(spec.Lo, min(spec.Hi, spec.Round(spec.Lo+math.Round((v-spec.Lo)/spec.Step)*spec.Step)))
-	}
-	before := *value
-	var res core.ChoiceResult
-	res.Element = ui.Column(c).Gap(u).MinWidth(0).Disabled(opts.Disabled)
-	res.Element.Children(func() {
-		track := ui.Box(c).Height(h).FillWidth().MinWidth(0).Radius(theme.ControlRadius).Background(k.SurfaceHover)
-		b := track.Bounds()
-		internal.Remeasure(c, track, b.W, b.H)
-		at := func(v float64) float32 { return float32((v-opts.Min)/(opts.Max-opts.Min)) * b.W }
-		from := func(px float32) float64 { return opts.Min + float64(px/max(b.W, 1))*(opts.Max-opts.Min) }
-		drag := ui.Local(track, "mujica.brush.drag", func() brushDrag { return brushDrag{part: -1} })
-		set := func(lo, hi float64) {
-			lo, hi = snap(lo), snap(hi)
-			if hi-lo >= spec.Step-1e-9 {
-				*value = [2]float64{lo, hi}
-			}
-		}
-		move := func(lo, hi float64) {
-			w := hi - lo
-			lo = max(spec.Lo, min(lo, spec.Hi-w))
-			set(lo, lo+w)
-		}
-		preview := ui.Local(track, "mujica.brush.preview", func() brushPreview { return brushPreview{} })
-		if id := ChartID(opts.Values); preview.id != id {
-			*preview = brushPreview{id: id, lo: math.Inf(1), hi: math.Inf(-1)}
-			for _, v := range opts.Values {
-				if math.IsInf(v, 0) {
-					panic("mujica: ChartBrush preview values must be finite or NaN")
-				}
-				if !math.IsNaN(v) {
-					preview.lo, preview.hi = min(preview.lo, v), max(preview.hi, v)
-				}
-			}
-		}
-		track.Draw(func(p *ui.Painter, r ui.Rect) { brushPaint(p, r, *value, opts, k, preview) })
-		track.Children(func() {
-			x0, x1 := at(value[0]), at(value[1])
-			end := func(i int, x float32) ui.Element {
-				e := ui.Box(c).Absolute().Left(x-theme.MinHitSize/2).Top(0).Size(theme.MinHitSize, h).Focusable().
-					Role(ui.RoleSlider).Label(fmt.Sprintf(core.Msg(c, []string{"chart_brush.start", "chart_brush.end"}[i]), val(value[i])))
-				internal.Ring(e, k.Focus, theme.ControlRadius)
-				return e.Draw(func(p *ui.Painter, r ui.Rect) {
-					cx := internal.Snap(p, r.X+r.W/2)
-					p.Fill(ui.Rect{X: cx - 3, Y: r.Y + r.H/2 - 10, W: 6, H: 20}, k.Text, 2)
-				})
-			}
-			// Tab order runs start, window, end.
-			ends := [2]ui.Element{end(0, x0)}
-			window := ui.Box(c).Absolute().Left(x0 + theme.MinHitSize/2).Top(0).Width(max(x1-x0-theme.MinHitSize, theme.MinHitSize)).Height(h).Focusable().
-				Role(ui.RoleGroup).Label(fmt.Sprintf(core.Msg(c, "chart_brush.window"), opts.Label, val(value[0]), val(value[1])))
-			internal.Ring(window, k.Focus, theme.ControlRadius)
-			ends[1] = end(1, x1)
-			if res.Element.IsDisabled() {
-				drag.part = -1
-				return
-			}
-			for i, end := range ends {
-				v, ok := brushKey(end, value[i], spec)
-				switch {
-				case !ok:
-				case i == 0:
-					set(min(v, value[1]-spec.Step), value[1])
-				default:
-					set(value[0], max(v, value[0]+spec.Step))
-				}
-			}
-			w := value[1] - value[0]
-			switch {
-			case window.Shortcut(0, ui.KeyLeft):
-				lo := max(spec.Lo, spec.StepBy(value[0], -1))
-				set(lo, lo+w)
-			case window.Shortcut(0, ui.KeyRight):
-				hi := min(spec.Hi, spec.StepBy(value[1], 1))
-				set(hi-w, hi)
-			case window.Shortcut(0, ui.KeyHome):
-				set(spec.Lo, spec.Lo+w)
-			case window.Shortcut(0, ui.KeyEnd):
-				set(spec.Hi-w, spec.Hi)
-			}
-			brushPointer(track, window, ends, drag, value, from, set, move)
+	check(value.Peek())
+	ui.Effect(func() { check(value.Get()) })
+	preview := newBrushPreview(opts.Values)
+	k, u := core.Tokens(), core.Density().Unit()
+	b.root = ui.Column().Style(s.Gap(u), s.MinWidth(0))
+	return b.root.Children(func() {
+		b.track = ui.Box().Style(s.Height(b.height), s.Width(s.Fill), s.MinWidth(0), s.Radius(theme.ControlRadius), s.Background(k.SurfaceHover))
+		b.track.Draw(func(p *ui.Painter, r ui.Rect) { brushPaint(p, r, value.Peek(), opts, k, preview) })
+		ui.Effect(func() {
+			value.Get()
+			b.track.Repaint()
 		})
-		ui.Text(c, val(value[0])+" – "+val(value[1])).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted).Role(ui.RoleStatus)
+		b.listen(b.track, brushTrack)
+		b.track.Children(func() {
+			// Tab order runs start, window, end.
+			b.handle(brushStart, k)
+			b.window()
+			b.handle(brushEnd, k)
+		})
+		ui.Text(func() string { v := value.Get(); return b.format(v[0]) + " – " + b.format(v[1]) }).
+			Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(k.TextMuted)).Role(ui.RoleStatus)
 	})
-	res = core.NewChoiceResult(res.Element, *value != before)
-	if res.Changed() {
-		c.Announce(fmt.Sprintf(core.Msg(c, "chart_brush.window"), opts.Label, val(value[0]), val(value[1])))
-		slog.Debug("mujica: chart_brush range", "from", value[0], "to", value[1])
+}
+
+func (b *brush) format(v float64) string { return ChartValue(v, b.opts.Format) }
+
+// at is where v stands across the track, following its width.
+func (b *brush) at(v float64) float32 {
+	return float32((v-b.opts.Min)/(b.opts.Max-b.opts.Min)) * b.track.Size().Get().Width
+}
+
+func (b *brush) windowText() string {
+	v := b.value.Get()
+	return fmt.Sprintf(core.Msg("chart_brush.window"), b.opts.Label, b.format(v[0]), b.format(v[1]))
+}
+
+// handle builds the slider of one end.
+func (b *brush) handle(i int, k theme.Tokens) {
+	name := core.Msg([]string{"chart_brush.start", "chart_brush.end"}[i])
+	e := ui.Box().Style(s.Position(s.Absolute), s.Top(0), s.Width(theme.MinHitSize), s.Height(b.height), s.Radius(theme.ControlRadius),
+		s.Dynamic(func() s.Attr { return s.Left(b.at(b.value.Get()[i]) - theme.MinHitSize/2) })).
+		Focusable().Role(ui.RoleSlider).Label(func() string { return fmt.Sprintf(name, b.format(b.value.Get()[i])) })
+	e.Draw(func(p *ui.Painter, r ui.Rect) {
+		cx := chartSnap(p, r.X+r.W/2)
+		p.Fill(ui.Rect{X: cx - 3, Y: r.Y + r.H/2 - 10, W: 6, H: 20}, k.Text, 2)
+	})
+	e.OnKey(func(ev ui.KeyEvent) bool {
+		now := b.value.Peek()
+		v, ok := brushKey(ev, now[i], b.spec)
+		switch {
+		case !ok:
+		case i == brushStart:
+			b.set(min(v, now[1]-b.spec.Step), now[1])
+		default:
+			b.set(now[0], max(v, now[0]+b.spec.Step))
+		}
+		return ok
+	})
+	b.listen(e, i)
+}
+
+// window builds the part that moves both ends together.
+func (b *brush) window() {
+	e := ui.Box().Style(s.Position(s.Absolute), s.Top(0), s.Height(b.height), s.Radius(theme.ControlRadius), s.Dynamic(func() s.Attr {
+		v := b.value.Get()
+		x0, x1 := b.at(v[0]), b.at(v[1])
+		return s.Of(s.Left(x0+theme.MinHitSize/2), s.Width(max(x1-x0-theme.MinHitSize, theme.MinHitSize)))
+	})).Focusable().Role(ui.RoleGroup).Label(b.windowText)
+	e.OnKey(func(ev ui.KeyEvent) bool {
+		if ev.Mods != 0 {
+			return false
+		}
+		v := b.value.Peek()
+		w := v[1] - v[0]
+		switch ev.Key {
+		case ui.KeyLeft:
+			lo := max(b.spec.Lo, b.spec.StepBy(v[0], -1))
+			b.set(lo, lo+w)
+		case ui.KeyRight:
+			hi := min(b.spec.Hi, b.spec.StepBy(v[1], 1))
+			b.set(hi-w, hi)
+		case ui.KeyHome:
+			b.set(b.spec.Lo, b.spec.Lo+w)
+		case ui.KeyEnd:
+			b.set(b.spec.Hi-w, b.spec.Hi)
+		default:
+			return false
+		}
+		return true
+	})
+	b.listen(e, brushWindow)
+}
+
+// snap puts v on the step grid inside the domain.
+func (b *brush) snap(v float64) float64 {
+	sp := b.spec
+	return max(sp.Lo, min(sp.Hi, sp.Round(sp.Lo+math.Round((v-sp.Lo)/sp.Step)*sp.Step)))
+}
+
+// set stores a new range the user chose and reports it.
+func (b *brush) set(lo, hi float64) {
+	lo, hi = b.snap(lo), b.snap(hi)
+	next := [2]float64{lo, hi}
+	if hi-lo < b.spec.Step-1e-9 || next == b.value.Peek() {
+		return
 	}
-	return res
+	b.value.Set(next)
+	ui.Current().Announce(fmt.Sprintf(core.Msg("chart_brush.window"), b.opts.Label, b.format(lo), b.format(hi)))
+	slog.Debug("mujica: chart_brush range", "from", lo, "to", hi)
+	b.root.SetChanged()
 }
 
 // brushKey handles arrow, Page, Home and End keys.
-func brushKey(e ui.Element, v float64, spec input.NumberInputSpec) (float64, bool) {
-	if e.IsDisabled() {
+func brushKey(ev ui.KeyEvent, v float64, spec input.NumberInputSpec) (float64, bool) {
+	if ev.Mods != 0 {
 		return v, false
 	}
-	switch {
-	case e.Shortcut(0, ui.KeyLeft), e.Shortcut(0, ui.KeyDown):
+	switch ev.Key {
+	case ui.KeyLeft, ui.KeyDown:
 		return spec.StepBy(v, -1), true
-	case e.Shortcut(0, ui.KeyRight), e.Shortcut(0, ui.KeyUp):
+	case ui.KeyRight, ui.KeyUp:
 		return spec.StepBy(v, 1), true
-	case e.Shortcut(0, ui.KeyPageDown):
+	case ui.KeyPageDown:
 		return spec.StepBy(v, -10), true
-	case e.Shortcut(0, ui.KeyPageUp):
+	case ui.KeyPageUp:
 		return spec.StepBy(v, 10), true
-	case e.Shortcut(0, ui.KeyHome):
+	case ui.KeyHome:
 		return spec.Lo, true
-	case e.Shortcut(0, ui.KeyEnd):
+	case ui.KeyEnd:
 		return spec.Hi, true
 	}
 	return v, false
 }
 
-// brushPointer drags handles, the window, or a new range.
-func brushPointer(track, window ui.Element, ends [2]ui.Element, drag *brushDrag, value *[2]float64, from func(float32) float64, set, move func(lo, hi float64)) {
-	px, _, _ := track.PointerPosition()
-	at := from(px)
-	parts := []ui.Element{ends[0], ends[1], window, track}
-	held := -1
-	for i, e := range parts {
-		if _, _, ok := e.Dragged(); ok && held < 0 {
-			held = i
+// listen drags an end, the window, or a new range from a press on e.
+func (b *brush) listen(e ui.Element, part int) {
+	held := false
+	e.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Kind == ui.PointerRelease || ev.Kind == ui.PointerCancel {
+			held = false
+			return
 		}
-	}
-	if held < 0 {
-		drag.part = -1
-		return
-	}
-	if drag.part < 0 {
-		*drag = brushDrag{part: held, grab: at - value[0], start: at}
-	}
-	w := value[1] - value[0]
-	switch drag.part {
-	case 0:
-		set(min(at, value[1]), value[1])
-	case 1:
-		set(value[0], max(at, value[0]))
-	case 2:
-		lo := at - drag.grab
-		// Shift both ends together at a boundary.
-		move(lo, lo+w)
-	default:
-		set(min(drag.start, at), max(drag.start, at))
-	}
+		r := b.track.Bounds()
+		at := b.opts.Min + float64((ev.Window.X-r.X)/max(r.W, 1))*(b.opts.Max-b.opts.Min)
+		v := b.value.Peek()
+		switch {
+		case ev.Kind == ui.PointerPress && ev.Button == 0:
+			held, b.drag = true, brushDrag{part: part, grab: at - v[0], start: at}
+		case !held:
+			return
+		}
+		w := v[1] - v[0]
+		switch b.drag.part {
+		case brushStart:
+			b.set(min(at, v[1]), v[1])
+		case brushEnd:
+			b.set(v[0], max(at, v[0]))
+		case brushWindow:
+			// Shift both ends together at a boundary.
+			lo := max(b.spec.Lo, min(at-b.drag.grab, b.spec.Hi-w))
+			b.set(lo, lo+w)
+		default:
+			b.set(min(b.drag.start, at), max(b.drag.start, at))
+		}
+	})
 }
 
-// brushPaint draws the preview and frames the selected range.
 type brushPreview struct {
-	id     string
+	values []float64
 	lo, hi float64
 	width  float32
 	runs   [][]int
 }
 
+func newBrushPreview(values []float64) *brushPreview {
+	p := &brushPreview{values: values, lo: math.Inf(1), hi: math.Inf(-1)}
+	for _, v := range values {
+		if math.IsInf(v, 0) {
+			panic("mujica: ChartBrush preview values must be finite or NaN")
+		}
+		if !math.IsNaN(v) {
+			p.lo, p.hi = min(p.lo, v), max(p.hi, v)
+		}
+	}
+	return p
+}
+
+// brushPaint draws the preview and frames the selected range.
 func brushPaint(p *ui.Painter, r ui.Rect, value [2]float64, opts ChartBrushOptions, k theme.Tokens, preview *brushPreview) {
 	lo, hi := preview.lo, preview.hi
-	if n := len(opts.Values); n > 1 && hi > lo {
+	if n := len(preview.values); n > 1 && hi > lo {
 		x := func(i int) float32 { return r.W * float32(i) / float32(n-1) }
 		if preview.width != r.W || preview.runs == nil {
 			preview.width, preview.runs = r.W, nil
-			chartRuns(opts.Values, x, func(idx []int) { preview.runs = append(preview.runs, idx) })
+			chartRuns(preview.values, x, func(idx []int) { preview.runs = append(preview.runs, idx) })
 		}
 		for _, idx := range preview.runs {
 			var line ui.Path
 			for j, i := range idx {
-				px := internal.Snap(p, r.X+x(i))
-				py := internal.Snap(p, r.Y+4+(r.H-8)*float32(1-(opts.Values[i]-lo)/(hi-lo)))
+				px := chartSnap(p, r.X+x(i))
+				py := chartSnap(p, r.Y+4+(r.H-8)*float32(1-(preview.values[i]-lo)/(hi-lo)))
 				if j == 0 {
 					line.MoveTo(px, py)
 				} else {
@@ -239,5 +288,5 @@ func brushPaint(p *ui.Painter, r ui.Rect, value [2]float64, opts ChartBrushOptio
 	x1 := r.X + r.W*float32((value[1]-opts.Min)/(opts.Max-opts.Min))
 	p.Fill(ui.Rect{X: r.X, Y: r.Y, W: x0 - r.X, H: r.H}, k.Background.Alpha(0.6), 0)
 	p.Fill(ui.Rect{X: x1, Y: r.Y, W: r.X + r.W - x1, H: r.H}, k.Background.Alpha(0.6), 0)
-	p.Stroke(ui.Rect{X: x0, Y: r.Y, W: x1 - x0, H: r.H}, k.AccentText, 0, 1.5)
+	p.Border(ui.Rect{X: x0, Y: r.Y, W: x1 - x0, H: r.H}, k.AccentText, 1.5, 0)
 }

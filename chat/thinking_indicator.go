@@ -1,10 +1,9 @@
-//go:build mujica_old
-
 package chat
 
 import (
 	"math"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -14,22 +13,32 @@ import (
 
 // ThinkingIndicatorOptions configure a ThinkingIndicator.
 type ThinkingIndicatorOptions struct {
-	// Phase is the caller's stage text; empty uses "Thinking".
-	Phase string
+	// Phase is the caller's stage text; nil or empty uses "Thinking".
+	Phase func() string
 }
 
 // ThinkingIndicator shows rising diamonds and a phase, still when reduced.
-func ThinkingIndicator(c *ui.Context, opts ThinkingIndicatorOptions) ui.Element {
-	k := core.Tokens(c)
-	d := core.Density(c)
-	phase := opts.Phase
-	if phase == "" {
-		phase = core.Msg(c, "thinking_indicator.thinking")
+func ThinkingIndicator(opts ThinkingIndicatorOptions) ui.Element {
+	c, k := ui.Current(), core.Tokens()
+	d := core.Density()
+	phase := func() string {
+		if opts.Phase != nil {
+			if text := opts.Phase(); text != "" {
+				return text
+			}
+		}
+		return core.Msg("thinking_indicator.thinking")
 	}
-	still := c.Preferences().ReduceMotion
-	row := ui.Row(c).Gap(d.Unit() * 2).AlignItems(ui.Center).MinHeight(d.ControlHeight()).Role(ui.RoleStatus).Label(phase)
-	row.Children(func() {
-		ui.Box(c).Size(30, 14).Shrink(0).Draw(func(p *ui.Painter, r ui.Rect) {
+	text := func() string {
+		if c.Preferences().ReduceMotion {
+			return phase() + "…"
+		}
+		return phase()
+	}
+	row := ui.Row().Style(s.Gap(d.Unit()*2), s.Align(s.Center), s.MinHeight(d.ControlHeight())).Role(ui.RoleStatus).Label(phase)
+	return row.Children(func() {
+		ui.Box().Style(s.Size(30, 14), s.NoShrink(true)).Draw(func(p *ui.Painter, r ui.Rect) {
+			still := p.ReduceMotion()
 			t := 0.0
 			if !still {
 				t = float64(p.Now().UnixMilli()%1200) / 1200
@@ -39,20 +48,15 @@ func ThinkingIndicator(c *ui.Context, opts ThinkingIndicatorOptions) ui.Element 
 				lift := float32(0)
 				alpha := float32(1)
 				if !still {
-					phase := math.Mod(t-float64(i)*0.18+1, 1)
-					wave := float32(math.Max(0, math.Sin(phase*2*math.Pi)))
+					at := math.Mod(t-float64(i)*0.18+1, 1)
+					wave := float32(math.Max(0, math.Sin(at*2*math.Pi)))
 					lift, alpha = wave*3, 0.45+0.55*wave
 				}
-				x := internal.Snap(p, r.X+5+float32(i)*10)
-				y := internal.Snap(p, r.Y+r.H/2-lift)
+				x := chatSnap(p, r.X+5+float32(i)*10)
+				y := chatSnap(p, r.Y+r.H/2-lift)
 				p.FillPath(internal.Diamond(x, y, 7), k.AccentText.Alpha(alpha))
 			}
 		})
-		text := phase
-		if still {
-			text += "…"
-		}
-		ui.Text(c, text).FontSize(core.FontSize(c, theme.BodySize)).TextColor(k.TextMuted).Italic()
+		ui.Text(text).Style(s.FontSize(core.FontSize(theme.BodySize)), s.TextColor(k.TextMuted), s.Italic(true))
 	})
-	return row
 }

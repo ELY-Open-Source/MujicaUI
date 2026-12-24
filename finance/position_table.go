@@ -1,11 +1,10 @@
-//go:build mujica_old
-
 package finance
 
 import (
 	"cmp"
 	"log/slog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -39,40 +38,42 @@ func (p PositionRow) UnrealizedPercent() float64 {
 type PositionTableOptions struct {
 	// Decimals of prices and amounts; zero means 2.
 	Decimals int
-	// Version must change when rows change in place.
-	Version  int
-	Status   data.DataStatus
-	Error    string
-	Disabled bool
+	// Version follows and must change when rows change in place.
+	Version func() int
+	Status  func() data.DataStatus
+	Error   func() string
+	// Sort, Filter, Hidden and Layout are the table's, as a DataTable's.
+	Sort   *ui.Signal[ui.SortOrder]
+	Filter func() string
+	Hidden *ui.Set[string]
+	Layout *ui.Signal[ui.TableLayout]
+	// OnAction runs with the ID of the row to close.
+	OnAction func(id string)
+	OnSubmit func(r PositionRow)
+	OnSort   func(order ui.SortOrder)
+	OnRetry  func()
 }
-
-// TableActionResult is a trading table and its acted row.
-type TableActionResult struct {
-	Element ui.Element
-	Table   data.DataTableView
-	id      string
-}
-
-// Acted returns the ID of the row acted on.
-func (r TableActionResult) Acted() (string, bool) { return r.id, r.id != "" }
 
 // PositionTable lists holdings with floating profit and Close.
-func PositionTable(c *ui.Context, s *data.DataTableState[string], rows []PositionRow, opts PositionTableOptions) TableActionResult {
+func PositionTable[V ui.ListValue[PositionRow]](selected *ui.Signal[string], rows V, opts PositionTableOptions) ui.Element {
 	dec := core.PriceDecimals("PositionTable", opts.Decimals)
-	var r TableActionResult
+	if selected == nil {
+		panic("mujica: PositionTable requires non-nil selected")
+	}
 	num := func(id, key string, v func(PositionRow) float64) data.DataColumn[PositionRow] {
-		return data.DataColumn[PositionRow]{ID: id, Title: core.Msg(c, key), Align: ui.End, Sortable: true,
+		return data.DataColumn[PositionRow]{ID: id, Title: core.Msg(key), Align: s.End, Sortable: true,
 			Compare: func(a, b PositionRow) int { return cmp.Compare(v(a), v(b)) },
 			Text:    func(p PositionRow) string { return data.StatisticFormat(v(p), dec) }}
 	}
 	pnl := num("pnl", "position_table.pnl", PositionRow.Unrealized)
-	pnl.Cell = func(p PositionRow) { tradingSigned(c, p.Unrealized(), data.StatisticSigned(p.Unrealized(), dec)) }
+	pnl.Cell = func(p PositionRow) { tradingSigned(p.Unrealized(), data.StatisticSigned(p.Unrealized(), dec)) }
 	pct := num("pct", "position_table.pnl_percent", PositionRow.UnrealizedPercent)
 	pct.Cell = func(p PositionRow) {
-		tradingSigned(c, p.UnrealizedPercent(), data.StatisticSigned(p.UnrealizedPercent(), 2)+"%")
+		tradingSigned(p.UnrealizedPercent(), data.StatisticSigned(p.UnrealizedPercent(), 2)+"%")
 	}
+	closing := core.Msg("position_table.close")
 	cols := []data.DataColumn[PositionRow]{
-		{ID: "symbol", Title: core.Msg(c, "position_table.symbol"), Sortable: true,
+		{ID: "symbol", Title: core.Msg("position_table.symbol"), Sortable: true,
 			Compare: func(a, b PositionRow) int { return cmp.Compare(a.Symbol, b.Symbol) },
 			Text:    func(p PositionRow) string { return p.Symbol }},
 		num("qty", "position_table.quantity", func(p PositionRow) float64 { return p.Quantity }),
@@ -80,34 +81,33 @@ func PositionTable(c *ui.Context, s *data.DataTableState[string], rows []Positio
 		num("price", "position_table.price", func(p PositionRow) float64 { return p.Price }),
 		num("value", "position_table.value", PositionRow.MarketValue),
 		pnl, pct,
-		{ID: "action", Title: core.Msg(c, "position_table.action"), Width: 96,
+		{ID: "action", Title: core.Msg("position_table.action"), Width: 96,
 			Text: func(PositionRow) string { return "" },
 			Cell: func(p PositionRow) {
-				if input.Button(c, core.Msg(c, "position_table.close"), input.ButtonOptions{Variant: input.Secondary}).Label(core.Msg(c, "position_table.close") + " " + p.Symbol).Clicked() {
-					r.id = p.ID
-				}
+				input.Button(closing, func() {
+					slog.Debug("mujica: position_table close")
+					if opts.OnAction != nil {
+						opts.OnAction(p.ID)
+					}
+				}, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Secondary }}).Label(closing + " " + p.Symbol)
 			}},
 	}
-	r.Element = ui.Column(c).Disabled(opts.Disabled).Grow(1).FillWidth().MinHeight(0)
-	r.Element.Children(func() {
-		r.Table = data.DataTable(c, s, rows, data.DataTableOptions[PositionRow, string]{Columns: cols, Key: func(p PositionRow) string { return p.ID },
-			Version: opts.Version, Status: opts.Status, Error: opts.Error, Empty: core.Msg(c, "position_table.empty")})
-		r.Table.Element.Grow(1)
+	empty := core.Msg("position_table.empty")
+	root := ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0))
+	return root.Children(func() {
+		t := data.DataTable(selected, rows, data.DataTableOptions[PositionRow, string]{Columns: cols, Key: func(p PositionRow) string { return p.ID },
+			Version: opts.Version, Status: opts.Status, Error: opts.Error, Empty: func() string { return empty },
+			Sort: opts.Sort, Filter: opts.Filter, Hidden: opts.Hidden, Layout: opts.Layout,
+			OnSubmit: opts.OnSubmit, OnSort: opts.OnSort, OnRetry: opts.OnRetry})
+		t.Style(s.Grow(1)).OnChange(func() { root.SetChanged() })
 	})
-	if r.Element.IsDisabled() {
-		r.id = ""
-	}
-	if r.id != "" {
-		slog.Debug("mujica: position_table close")
-	}
-	return r
 }
 
 // tradingSigned shows a signed amount with its arrow.
-func tradingSigned(c *ui.Context, v float64, text string) {
+func tradingSigned(v float64, text string) {
 	sign := core.TrendSign(v)
-	ui.Row(c).Gap(2).AlignItems(ui.Center).Justify(ui.End).FillWidth().TextColor(core.TrendColor(c, sign)).Children(func() {
-		ui.Icon(c, core.TrendIcon(sign)).Size(12, 12)
-		ui.Text(c, text).FontFeatures("tnum").FontWeight(600).SingleLine()
+	ui.Row().Style(s.Gap(2), s.Align(s.Center), s.Justify(s.End), s.Width(s.Fill), s.TextColor(core.TrendColor(sign))).Children(func() {
+		ui.Icon(core.TrendIcon(sign)).Style(s.Size(s.Length(12), s.Length(12)))
+		ui.Text(text).Style(s.FontFeatures("tnum"), s.FontWeight(600), s.SingleLine(true))
 	})
 }

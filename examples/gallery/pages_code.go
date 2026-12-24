@@ -1,12 +1,12 @@
-//go:build mujica_old
-
 package main
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/code"
@@ -60,59 +60,55 @@ var codePages = []page{
 }
 
 // codeDemoCheck is a switch that logs its changes.
-func codeDemoCheck(c *ui.Context, v *bool, label string, log func(string)) {
-	if input.Switch(c, v, label, input.SwitchOptions{}).Changed() {
-		log(fmt.Sprintf("%s: %v", label, *v))
-	}
+func codeDemoCheck(v *ui.Signal[bool], label string, log func(string)) {
+	input.Switch(v, label, input.SwitchOptions{}).OnChange(func() { log(fmt.Sprintf("%s: %v", label, v.Peek())) })
 }
 
-func codeDemoControls(c *ui.Context, fn func()) {
-	ui.Row(c).Gap(16).Wrap().AlignItems(ui.Center).Margin(0, 0, 16, 0).Children(fn)
+func codeDemoControls(fn func()) {
+	ui.Row().Style(s.Gap(16), s.Wrap(true), s.Align(s.Center), s.Margin(0, 0, 16, 0)).Children(fn)
 }
 
-func codeTerminalDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		term     code.TerminalState
-		line     string
-		disabled bool
-	}
-	s := ui.Local(c.Root(), "321", func() *state {
-		s := &state{}
-		s.term.Write("Welcome to the \x1b[1;35mcourt\x1b[0m shell. Type and press Enter.\r\n$ ")
-		return s
-	})
-	st := *s
-	codeDemoControls(c, func() {
-		codeDemoCheck(c, &st.disabled, "Disabled", log)
-		if input.Button(c, "Clear screen", input.ButtonOptions{Variant: input.Secondary}).Clicked() {
-			st.term.Write("\x1b[2J\x1b[H$ ")
+// codeDemoButton is a secondary button of the demo controls.
+func codeDemoButton(label string, fn func()) ui.Element {
+	return input.Button(label, fn, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Secondary }})
+}
+
+func codeTerminalDemo(log func(string)) {
+	term, line := &code.TerminalState{}, ""
+	// A body writes no signal, and Write marks the screen changed.
+	ui.Current().Post(func() { term.Write("Welcome to the \x1b[1;35mcourt\x1b[0m shell. Type and press Enter.\r\n$ ") })
+	disabled := ui.NewSignal(false)
+	codeDemoControls(func() {
+		codeDemoCheck(disabled, "Disabled", log)
+		codeDemoButton("Clear screen", func() {
+			term.Write("\x1b[2J\x1b[H$ ")
 			log("clear screen")
-		}
+		})
 	})
 	// A tiny echo shell stands in for the PTY.
-	code.Terminal(c, &st.term, code.TerminalOptions{Disabled: st.disabled,
+	code.Terminal(term, code.TerminalOptions{
 		Input: func(data string) {
 			log(fmt.Sprintf("input %q", data))
 			for _, r := range data {
 				switch r {
 				case '\r':
-					st.term.Write("\r\n" + codeShell(st.line) + "$ ")
-					st.line = ""
+					term.Write("\r\n" + codeShell(line) + "$ ")
+					line = ""
 				case 0x7f:
-					if st.line != "" {
-						st.line = st.line[:len(st.line)-1]
-						st.term.Write("\b \b")
+					if line != "" {
+						line = line[:len(line)-1]
+						term.Write("\b \b")
 					}
 				default:
 					if r >= ' ' {
-						st.line += string(r)
-						st.term.Write(string(r))
+						line += string(r)
+						term.Write(string(r))
 					}
 				}
 			}
 		},
 		Resized: func(cols, rows int) { log(fmt.Sprintf("resized %d×%d", cols, rows)) },
-	}).Size(640, 260)
+	}).Style(s.Size(640, 260)).Disabled(disabled)
 }
 
 // codeShell answers a few commands for the demo terminal.
@@ -125,125 +121,104 @@ func codeShell(line string) string {
 	case f[0] == "echo":
 		return strings.Join(f[1:], " ") + "\r\n"
 	case f[0] == "date":
-		return time.Now().Format(time.RFC1123) + "\r\n"
+		return ui.Current().Now().Format(time.RFC1123) + "\r\n"
 	}
 	return "\x1b[31m" + line + ": command not found\x1b[0m\r\n"
 }
 
-func codeTerminalTabsDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		tabs     []code.TerminalTab
-		active   string
-		next     int
-		disabled bool
-	}
-	s := ui.Local(c.Root(), "322", func() *state {
-		return &state{tabs: []code.TerminalTab{{ID: "1", Title: "zsh"}, {ID: "2", Title: "build", Busy: true}, {ID: "3", Title: "logs"}}, active: "1", next: 4}
-	})
-	st := *s
-	codeDemoControls(c, func() {
-		codeDemoCheck(c, &st.disabled, "Disabled", log)
-		if input.Button(c, "New terminal", input.ButtonOptions{Variant: input.Secondary}).Clicked() {
-			id := fmt.Sprint(st.next)
-			st.next++
-			st.tabs = append(st.tabs, code.TerminalTab{ID: id, Title: "shell " + id})
-			st.active = id
+func codeTerminalTabsDemo(log func(string)) {
+	tabs := ui.NewSignalFunc([]code.TerminalTab{{ID: "1", Title: "zsh"}, {ID: "2", Title: "build", Busy: true}, {ID: "3", Title: "logs"}}, nil)
+	active, disabled := ui.NewSignal("1"), ui.NewSignal(false)
+	next, last := 4, "1"
+	codeDemoControls(func() {
+		codeDemoCheck(disabled, "Disabled", log)
+		codeDemoButton("New terminal", func() {
+			id := fmt.Sprint(next)
+			next++
+			tabs.Set(append(slices.Clone(tabs.Peek()), code.TerminalTab{ID: id, Title: "shell " + id}))
+			active.Set(id)
+			last = id
 			log("new " + id)
+		})
+	})
+	opts := code.TerminalTabsOptions{
+		OnRename: func(id string) { log("renamed " + id) },
+		OnClose:  func(id string) { log("closed " + id) },
+	}
+	r := code.TerminalTabs(tabs, active, opts, func(id string) {
+		ui.Text("Terminal " + id + " content").Style(s.TextColor(core.Tokens().TextMuted))
+	}).Style(s.Width(560)).Disabled(disabled)
+	r.OnChange(func() {
+		if now := active.Peek(); now != last {
+			last = now
+			log("active " + now)
 		}
 	})
-	r := code.TerminalTabs(c, &st.tabs, &st.active, code.TerminalTabsOptions{Disabled: st.disabled}, func(id string) {
-		ui.Text(c, "Terminal "+id+" content").TextColor(core.Tokens(c).TextMuted)
-	})
-	r.Element.Width(560)
-	if r.Changed {
-		log("active " + st.active)
-	}
-	if r.Renamed != "" {
-		log("renamed " + r.Renamed)
-	}
-	if r.Closed != "" {
-		log("closed " + r.Closed)
-	}
 }
 
-func codeTerminalSearchDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		term     code.TerminalState
-		search   code.TerminalSearchState
-		disabled bool
-	}
-	s := ui.Local(c.Root(), "323", func() *state {
-		s := &state{}
+func codeTerminalSearchDemo(log func(string)) {
+	term := &code.TerminalState{}
+	ui.Current().Post(func() {
 		for i := range 60 {
 			if i%9 == 4 {
-				s.term.Write(fmt.Sprintf("[%02d] \x1b[31merror\x1b[0m: seal %d missing\r\n", i, i))
+				term.Write(fmt.Sprintf("[%02d] \x1b[31merror\x1b[0m: seal %d missing\r\n", i, i))
 			} else {
-				s.term.Write(fmt.Sprintf("[%02d] ledger page %d copied\r\n", i, i))
+				term.Write(fmt.Sprintf("[%02d] ledger page %d copied\r\n", i, i))
 			}
 		}
-		return s
 	})
-	st := *s
-	codeDemoControls(c, func() { codeDemoCheck(c, &st.disabled, "Disabled", log) })
-	ui.Column(c).Width(600).Gap(8).Children(func() {
-		if code.TerminalSearch(c, &st.term, &st.search, code.TerminalSearchOptions{Disabled: st.disabled}).Changed() {
-			log(fmt.Sprintf("query %q, match %d", st.search.Query, st.search.Current+1))
-		}
-		code.Terminal(c, &st.term, code.TerminalOptions{}).Height(220)
+	query, current, disabled := ui.NewSignal(""), ui.NewSignal(0), ui.NewSignal(false)
+	codeDemoControls(func() { codeDemoCheck(disabled, "Disabled", log) })
+	ui.Column().Style(s.Width(600), s.Gap(8)).Children(func() {
+		code.TerminalSearch(term, query, current).Disabled(disabled).OnChange(func() {
+			log(fmt.Sprintf("query %q, match %d", query.Peek(), current.Peek()+1))
+		})
+		code.Terminal(term, code.TerminalOptions{}).Style(s.Height(220))
 	})
 }
 
-func codeCommandHistoryDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		entries  []code.HistoryEntry
-		s        code.CommandHistoryState
-		disabled bool
+func codeCommandHistoryDemo(log func(string)) {
+	at := time.Date(2026, 10, 5, 9, 0, 0, 0, time.UTC)
+	var first []code.HistoryEntry
+	for i, cmd := range []string{"git pull", "go build ./...", "go test ./...", "make seal", "ls -la", "git status"} {
+		first = append(first, code.HistoryEntry{ID: fmt.Sprint(i), Command: cmd, Time: at.Add(time.Duration(i) * time.Minute)})
 	}
-	s := ui.Local(c.Root(), "324", func() *state {
-		at := time.Date(2026, 10, 5, 9, 0, 0, 0, time.UTC)
-		var e []code.HistoryEntry
-		for i, cmd := range []string{"git pull", "go build ./...", "go test ./...", "make seal", "ls -la", "git status"} {
-			e = append(e, code.HistoryEntry{Command: cmd, Time: at.Add(time.Duration(i) * time.Minute)})
-		}
-		e[3].ExitCode = 2
-		return &state{entries: e}
-	})
-	st := *s
-	codeDemoControls(c, func() { codeDemoCheck(c, &st.disabled, "Disabled", log) })
-	r := code.CommandHistory(c, st.entries, &st.s, code.CommandHistoryOptions{Disabled: st.disabled})
-	r.Element.Size(480, 300)
-	if r.Replayed != nil {
-		log("replay " + r.Replayed.Command)
-		st.entries = append(st.entries, code.HistoryEntry{Command: r.Replayed.Command, Time: time.Now()})
-	}
+	first[3].ExitCode = 2
+	entries := ui.NewSignalFunc(first, nil)
+	query, disabled := ui.NewSignal(""), ui.NewSignal(false)
+	codeDemoControls(func() { codeDemoCheck(disabled, "Disabled", log) })
+	code.CommandHistory(entries, query, func(e code.HistoryEntry) {
+		log("replay " + e.Command)
+		all := entries.Peek()
+		entries.Set(append(slices.Clone(all), code.HistoryEntry{ID: fmt.Sprint(len(all)), Command: e.Command, Time: ui.Current().Now()}))
+	}).Style(s.Size(480, 300)).Disabled(disabled)
 }
 
-func codeLogViewerDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		lines    []code.LogLine
-		s        code.LogViewerState
-		disabled bool
+func codeLogViewerDemo(log func(string)) {
+	at := time.Date(2026, 10, 5, 9, 0, 0, 0, time.UTC)
+	first := make([]code.LogLine, 100_000)
+	words := []string{"ledger synced", "seal applied", "herald dispatched", "archive rotated"}
+	for i := range first {
+		first[i] = code.LogLine{ID: fmt.Sprint(i), Time: at.Add(time.Duration(i) * time.Second), Level: code.LogLevel(i % 7 % 4), Text: fmt.Sprintf("%s #%d", words[i%4], i)}
 	}
-	s := ui.Local(c.Root(), "325", func() *state {
-		at := time.Date(2026, 10, 5, 9, 0, 0, 0, time.UTC)
-		lines := make([]code.LogLine, 100_000)
-		words := []string{"ledger synced", "seal applied", "herald dispatched", "archive rotated"}
-		for i := range lines {
-			lines[i] = code.LogLine{Time: at.Add(time.Duration(i) * time.Second), Level: code.LogLevel(i % 7 % 4), Text: fmt.Sprintf("%s #%d", words[i%4], i)}
-		}
-		return &state{lines: lines}
-	})
-	st := *s
-	codeDemoControls(c, func() {
-		codeDemoCheck(c, &st.disabled, "Disabled", log)
-		if input.Button(c, "Append line", input.ButtonOptions{Variant: input.Secondary}).Clicked() {
-			st.lines = append(st.lines, code.LogLine{Time: time.Now(), Level: code.LogWarn, Text: fmt.Sprintf("late seal #%d", len(st.lines))})
+	lines := ui.NewSignalFunc(first, nil)
+	hidden, query, follow := ui.NewSignal([4]bool{}), ui.NewSignal(""), ui.NewSignal(true)
+	disabled := ui.NewSignal(false)
+	codeDemoControls(func() {
+		codeDemoCheck(disabled, "Disabled", log)
+		codeDemoButton("Append line", func() {
+			all := lines.Peek()
+			lines.Set(append(slices.Clone(all), code.LogLine{ID: fmt.Sprint(len(all)), Time: ui.Current().Now(), Level: code.LogWarn, Text: fmt.Sprintf("late seal #%d", len(all))}))
 			log("append")
+		})
+	})
+	lastHidden, lastFollow := hidden.Peek(), follow.Peek()
+	r := code.LogViewer(lines, hidden, query, follow).Style(s.Size(720, 360)).Disabled(disabled)
+	// The search field reports too: only levels and Follow are logged.
+	r.OnChange(func() {
+		if h, f := hidden.Peek(), follow.Peek(); h != lastHidden || f != lastFollow {
+			lastHidden, lastFollow = h, f
+			log(fmt.Sprintf("hidden %v, follow %v", h, f))
 		}
 	})
-	r := code.LogViewer(c, st.lines, &st.s, code.LogViewerOptions{Disabled: st.disabled})
-	r.Element.Size(720, 360)
-	if r.Changed() {
-		log(fmt.Sprintf("hidden %v, follow %v", st.s.Hidden, st.s.Follow))
-	}
 }

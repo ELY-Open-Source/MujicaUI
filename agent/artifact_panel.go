@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package agent
 
 import (
@@ -7,11 +5,11 @@ import (
 	"log/slog"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/icons"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
@@ -38,34 +36,17 @@ type ArtifactPanelOptions struct {
 	// Preview renders documents and web pages; the caller supplies it.
 	Preview func()
 	// Height of the body; 320 DIPs when zero.
-	Height   float32
-	Disabled bool
-}
-
-// ArtifactPanelResult reports this frame's events.
-type ArtifactPanelResult struct {
-	Element ui.Element
-	// Copied reports the content went to the clipboard.
-	Copied bool
-	// Exported asks the caller to export the artifact.
-	Exported bool
-}
-
-type artifactPanelState struct {
-	source   bool
-	copiedAt time.Time
+	Height float32
+	// OnCopy hears that the content went to the clipboard.
+	OnCopy func()
+	// OnExport asks the caller to export the artifact.
+	OnExport func()
 }
 
 // ArtifactPanel shows an artifact, with copy and export.
-func ArtifactPanel(c *ui.Context, art Artifact, opts ArtifactPanelOptions) ArtifactPanelResult {
-	if art.Title == "" {
-		panic("mujica: ArtifactPanel needs a Title")
-	}
-	if art.Kind < ArtifactCode || art.Kind > ArtifactWeb {
-		panic(fmt.Sprintf("mujica: unknown ArtifactKind %d", int(art.Kind)))
-	}
-	if art.Kind != ArtifactCode && opts.Preview == nil {
-		panic("mujica: ArtifactPanel needs a Preview for documents and web pages")
+func ArtifactPanel(art func() Artifact, opts ArtifactPanelOptions) ui.Element {
+	if art == nil {
+		panic("mujica: ArtifactPanel requires non-nil art")
 	}
 	if opts.Height < 0 {
 		panic("mujica: ArtifactPanel Height is negative")
@@ -74,78 +55,110 @@ func ArtifactPanel(c *ui.Context, art Artifact, opts ArtifactPanelOptions) Artif
 	if h == 0 {
 		h = 320
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	var r ArtifactPanelResult
-	r.Element = AgentCard(c).Disabled(opts.Disabled).Label(art.Title)
-	st := ui.Local(r.Element, "mujica.artifact", func() artifactPanelState { return artifactPanelState{source: art.Kind == ArtifactCode} })
-	locked := r.Element.IsDisabled()
-	r.Element.Children(func() {
-		ui.Row(c).Gap(u * 2).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, art.Title).Font(theme.SerifFont).FontSize(core.FontSize(c, theme.H3Size)).FontWeight(600).SingleLine().Grow(1).Shrink(1)
+	checked := ui.NewMemo(func() Artifact {
+		v := art()
+		if v.Title == "" {
+			panic("mujica: ArtifactPanel needs a Title")
+		}
+		if v.Kind < ArtifactCode || v.Kind > ArtifactWeb {
+			panic(fmt.Sprintf("mujica: unknown ArtifactKind %d", int(v.Kind)))
+		}
+		if v.Kind != ArtifactCode && opts.Preview == nil {
+			panic("mujica: ArtifactPanel needs a Preview for documents and web pages")
+		}
+		return v
+	})
+	k := core.Tokens()
+	u := core.Density().Unit()
+	c := ui.Current()
+	title := func() string { return checked.Get().Title }
+	source := ui.NewSignal(ui.Untrack(checked.Get).Kind == ArtifactCode)
+	copied := ui.NewSignal(false)
+	stop := func() {}
+	ui.OnCleanup(func() { stop() })
+	copyLabel, copiedLabel := core.Msg("artifact_panel.copy"), core.Msg("artifact_panel.copied")
+	label := func() string {
+		if copied.Get() {
+			return copiedLabel
+		}
+		return copyLabel
+	}
+	icon := func() string {
+		if copied.Get() {
+			return "check"
+		}
+		return "copy"
+	}
+	root := AgentCard().Label(title)
+	return root.Children(func() {
+		ui.Row().Style(s.Gap(u*2), s.Align(s.Center)).Children(func() {
+			ui.Text(title).Style(s.Font(theme.SerifFont), s.FontSize(core.FontSize(theme.H3Size)), s.FontWeight(600),
+				s.SingleLine(true), s.Grow(1), s.Shrink(1))
 			if opts.Preview != nil {
-				artifactViewSwitch(c, &st.source, locked)
+				artifactViewSwitch(source)
 			}
-			copied := !st.copiedAt.IsZero() && c.Now().Sub(st.copiedAt) < 2*time.Second
-			label, icon := core.Msg(c, "artifact_panel.copy"), "copy"
-			if copied {
-				label, icon = core.Msg(c, "artifact_panel.copied"), "check"
-				c.After(2*time.Second - c.Now().Sub(st.copiedAt))
-			}
-			if AgentToggle(c, label, icon, locked) {
-				c.WriteClipboard(art.Content)
-				st.copiedAt, r.Copied = c.Now(), true
-			}
-			if AgentToggle(c, core.Msg(c, "artifact_panel.export"), "upload", locked) {
-				r.Exported = true
-			}
+			AgentToggle(label, icon, func() {
+				c.WriteClipboard(checked.Peek().Content)
+				copied.Set(true)
+				stop()
+				stop = c.After(2*time.Second, func() { copied.Set(false) })
+				slog.Debug("mujica: artifact_panel event", "title", checked.Peek().Title, "copied", true)
+				if opts.OnCopy != nil {
+					opts.OnCopy()
+				}
+			})
+			AgentToggle(core.Msg("artifact_panel.export"), "upload", func() {
+				slog.Debug("mujica: artifact_panel event", "title", checked.Peek().Title, "exported", true)
+				if opts.OnExport != nil {
+					opts.OnExport()
+				}
+			})
 		})
-		ui.Column(c).Height(h).Shrink(0).Children(func() {
-			if st.source || opts.Preview == nil {
-				AgentCode(c, art.Language, art.Content, h).Grow(1)
-				return
+		ui.Column().Style(s.Height(h), s.NoShrink(true)).Children(func() {
+			type body struct {
+				source   bool
+				language string
 			}
-			ui.Scroll(c).Grow(1).Padding(u*3).Radius(theme.ControlRadius).Background(k.Background).
-				Border(theme.BorderWidth, k.Border).Children(opts.Preview)
+			ui.DynamicOn(func() body {
+				return body{source.Get() || opts.Preview == nil, checked.Get().Language}
+			}, func(b body) {
+				if b.source {
+					AgentCode(b.language, func() string { return checked.Get().Content }, h).Style(s.Grow(1))
+					return
+				}
+				ui.ScrollView().Style(s.Grow(1), s.Padding(u*3), s.Radius(theme.ControlRadius), s.Background(k.Background),
+					s.BorderWidth(theme.BorderWidth), s.BorderColor(k.Border)).Focusable().FocusRingOffset(-2).Label(title).
+					Children(opts.Preview)
+			})
 		})
 	})
-	if r.Copied || r.Exported {
-		slog.Debug("mujica: artifact_panel event", "title", art.Title, "copied", r.Copied, "exported", r.Exported)
-	}
-	return r
 }
 
 // artifactViewSwitch is the Preview / Source segmented switch.
-func artifactViewSwitch(c *ui.Context, source *bool, locked bool) {
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	ui.Row(c).Shrink(0).FocusGroup(ui.Horizontal).Border(theme.BorderWidth, k.ControlBorder).Radius(theme.ControlRadius).
-		Role(ui.RoleRadioGroup).Children(func() {
+func artifactViewSwitch(source *ui.Signal[bool]) {
+	k := core.Tokens()
+	u := core.Density().Unit()
+	ui.Row().Style(s.NoShrink(true), s.BorderWidth(theme.BorderWidth), s.BorderColor(k.ControlBorder), s.Radius(theme.ControlRadius)).
+		FocusGroup(ui.Horizontal).Role(ui.RoleRadioGroup).Children(func() {
 		for _, src := range []bool{false, true} {
-			label, icon := core.Msg(c, "artifact_panel.preview"), "eye"
+			label, icon := core.Msg("artifact_panel.preview"), "eye"
 			if src {
-				label, icon = core.Msg(c, "artifact_panel.source"), "file-text"
+				label, icon = core.Msg("artifact_panel.source"), "file-text"
 			}
-			b := ui.ButtonBase(c).MinHeight(theme.MinHitSize).Padding(0, u*2).Gap(u).Role(ui.RoleRadio).Label(label).
-				Disabled(locked)
-			internal.Ring(b, k.Focus, theme.ControlRadius)
-			on := *source == src
-			if on {
-				b.Background(k.Selection)
-			} else if b.Hovered() {
-				b.Background(k.SurfaceHover)
-			}
-			b.Children(func() {
-				if on {
-					ui.Icon(c, icons.Must("check")).Size(12, 12).TextColor(k.AccentText)
+			on := func() bool { return source.Get() == src }
+			b := ui.ButtonBase().Style(s.MinHeight(theme.MinHitSize), s.Padding(0, u*2), s.Gap(u), s.Radius(theme.ControlRadius),
+				s.Hover(s.Background(k.SurfaceHover)), s.When(on, s.Background(k.Selection))).Role(ui.RoleRadio).Label(label).Checked(on)
+			b.OnClick(func() {
+				if source.Peek() != src {
+					source.Set(src)
+					slog.Debug("mujica: artifact_panel view", "source", src)
 				}
-				ui.Icon(c, icons.Must(icon)).Size(14, 14)
-				ui.Text(c, label).FontSize(core.FontSize(c, theme.CaptionSize+1))
 			})
-			if !b.IsDisabled() && b.Clicked() && !on {
-				*source = src
-				slog.Debug("mujica: artifact_panel view", "source", src)
-			}
+			b.Children(func() {
+				ui.Show(on, func() { ui.Icon(icons.Must("check")).Style(s.Size(12, 12), s.TextColor(k.AccentText)) })
+				ui.Icon(icons.Must(icon)).Style(s.Size(14, 14))
+				ui.Text(label).Style(s.FontSize(core.FontSize(theme.CaptionSize + 1)))
+			})
 		}
 	})
 }

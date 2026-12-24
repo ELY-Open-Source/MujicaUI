@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package chat
 
 import (
@@ -7,9 +5,8 @@ import (
 	"fmt"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 // imageGridPicture is a plain colored picture standing in for a photo.
@@ -21,20 +18,18 @@ func imageGridSet(n int) []GridImage {
 	colors := []string{"#7D2034", "#AD9164", "#355E80", "#326247", "#805714", "#6A5B55", "#9C3C53", "#D2C3AF", "#211C1D"}
 	out := make([]GridImage, n)
 	for i := range out {
-		out[i] = GridImage{Source: imageGridPicture(colors[i]), Alt: fmt.Sprintf("Photo %d", i+1)}
+		out[i] = GridImage{ID: fmt.Sprintf("p%d", i), Source: imageGridPicture(colors[i]), Alt: fmt.Sprintf("Photo %d", i+1)}
 	}
 	return out
 }
 
 func TestImageGridLayoutsByCount(t *testing.T) {
+	ran := 0
 	for n, cols := range map[int]int{1: 1, 2: 2, 3: 3, 4: 2, 5: 3, 9: 3} {
-		var xs map[float32]bool
-		tt := ui.NewTester(func(c *ui.Context) {
-			core.Use(c, core.Settings{})
-			ImageGrid(c, imageGridSet(n))
-		}, 900, 900)
+		ran++
+		tt := open(t, 900, 900, func() { ImageGrid(imageGridSet(n), ImageGridOptions{}) })
 		tt.Frame()
-		xs = map[float32]bool{}
+		xs := map[float32]bool{}
 		for i := range n {
 			r, ok := tt.Find(fmt.Sprintf("Photo %d", i+1))
 			if !ok {
@@ -46,18 +41,16 @@ func TestImageGridLayoutsByCount(t *testing.T) {
 			t.Errorf("%d images in %d columns, want %d", n, len(xs), cols)
 		}
 	}
+	if ran == 0 {
+		t.Fatal("no case ran")
+	}
 }
 
 func TestImageGridOpensViewerAndRetries(t *testing.T) {
 	imgs := imageGridSet(3)
-	imgs[1] = GridImage{Alt: "Lost", Err: errors.New("404")}
-	retried := -1
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if i, ok := ImageGrid(c, imgs).Retried(); ok {
-			retried = i
-		}
-	}, 800, 600)
+	imgs[1] = GridImage{ID: "lost", Alt: "Lost", Err: errors.New("404")}
+	retried := ""
+	tt := open(t, 800, 600, func() { ImageGrid(imgs, ImageGridOptions{OnRetry: func(id string) { retried = id }}) })
 	if err := tt.Click("Photo 3"); err != nil {
 		t.Fatal(err)
 	}
@@ -68,32 +61,24 @@ func TestImageGridOpensViewerAndRetries(t *testing.T) {
 	if err := tt.Click("Retry"); err != nil {
 		t.Fatal(err)
 	}
-	if retried != 1 {
-		t.Fatalf("retried %d, want 1", retried)
+	if retried != "lost" {
+		t.Fatalf("retried %q, want lost", retried)
 	}
 }
 
 func TestImageGridCountLimits(t *testing.T) {
 	for _, n := range []int{0, 10} {
-		func() {
-			defer func() {
-				if recover() == nil {
-					t.Errorf("%d images: no panic", n)
-				}
-			}()
-			ui.NewTester(func(c *ui.Context) {
-				core.Use(c, core.Settings{})
-				ImageGrid(c, make([]GridImage, n))
-			}, 100, 100)
-		}()
+		mustPanic(t, "mujica: ImageGrid shows 1 to 9 images", func() {
+			render(func() { ImageGrid(make([]GridImage, n), ImageGridOptions{}) })
+		})
 	}
 }
 
 func TestImageGridSnapshot(t *testing.T) {
 	imgs := imageGridSet(5)
-	imgs[3] = GridImage{Alt: "Loading", Loading: true}
-	imgs[4] = GridImage{Alt: "Lost", Err: errors.New("404")}
-	snapshot(t, "image_grid", 420, 300, func(c *ui.Context) {
-		ui.Column(c).Padding(16).Children(func() { ImageGrid(c, imgs) })
+	imgs[3] = GridImage{ID: "load", Alt: "Loading", Loading: true}
+	imgs[4] = GridImage{ID: "lost", Alt: "Lost", Err: errors.New("404")}
+	snapshot(t, "image_grid", 420, 300, func() {
+		ui.Column().Style(s.Padding(16)).Children(func() { ImageGrid(imgs, ImageGridOptions{}) })
 	})
 }

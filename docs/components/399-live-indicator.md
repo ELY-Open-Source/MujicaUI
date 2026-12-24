@@ -7,9 +7,10 @@
 ## 最小示例
 
 ```go
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	files.LiveIndicator(c, files.LiveOffline, files.LiveIndicatorOptions{})
+view := func() {
+	core.Use(nil, func() {
+		files.LiveIndicator(func() files.LiveStatus { return files.LiveOffline }, files.LiveIndicatorOptions{})
+	})
 }
 ui.Render(view, 500, 100, 1)
 ```

@@ -1,11 +1,10 @@
-//go:build mujica_old
-
 package chart
 
 import (
 	"fmt"
 	"log/slog"
 	"math"
+	"slices"
 
 	"github.com/egoist/mygo/ui"
 
@@ -13,120 +12,175 @@ import (
 	"github.com/ELY-Open-Source/MujicaUI/input"
 )
 
-// input handles pan, zoom, alerts, drawings, and keyboard following.
+// mktDrag is one primary-button press on a price plot.
+type mktDrag struct {
+	on   bool
+	grab int // alert index dragged, -1 none
+	x    float32
+	rest float32 // pan drag left over, under a candle
+}
+
+// input wires pan, zoom, alerts, drawings and keyboard following, once as the plot is made.
 func (m *mktCore) input(plot ui.Element) {
-	if plot.IsDisabled() {
-		return
-	}
-	n := len(m.candles)
-	room := m.room()
-	changed := false
-	plot.HandleInput(func(ev ui.InputEvent) bool {
-		if ev.Kind != ui.InputScroll || ev.DY == 0 {
+	n := func() int { return len(m.candles) }
+	plot.OnScroll(func(ev ui.ScrollEvent) bool {
+		if ev.DY == 0 {
 			return false
 		}
 		f := 0.9
 		if ev.DY > 0 {
 			f = 1 / 0.9
 		}
-		marketZoom(m.view, n, m.room(), f)
+		m.move(func(v *MarketView) { marketZoom(v, n(), m.room(), f) })
 		return true
 	})
-	switch {
-	case plot.Shortcut(ui.Shift, ui.KeyLeft):
-		marketPan(m.view, n, room, -max(1, (m.to-m.from)/10))
-		changed = true
-	case plot.Shortcut(ui.Shift, ui.KeyRight):
-		marketPan(m.view, n, room, max(1, (m.to-m.from)/10))
-		changed = true
-	case plot.Shortcut(0, ui.KeyEqual):
-		marketZoom(m.view, n, room, 0.8)
-		changed = true
-	case plot.Shortcut(0, ui.KeyMinus):
-		marketZoom(m.view, n, room, 1.25)
-		changed = true
-	}
-	// Keep the keyboard mark visible.
-	f := m.ch.st.focus
-	if f >= 0 && f != m.st.focus && !changed && (f < m.from || f >= m.to) {
-		if f < m.from {
-			marketPan(m.view, n, room, f-m.from)
-		} else {
-			marketPan(m.view, n, room, f-m.to+1)
+	pan := func(sign int) func() {
+		return func() {
+			m.move(func(v *MarketView) { marketPan(v, n(), m.room(), sign*max(1, (m.to-m.from)/10)) })
 		}
-		changed = true
 	}
-	m.st.focus = f
-	b := plot.Bounds()
-	g := m.geom(ui.Rect{X: b.X, Y: b.Y, W: b.W, H: b.H})
-	px, py, over := plot.PointerPosition()
-	x, y := b.X+px, b.Y+py
-	dx, dy, held := plot.Dragged()
+	zoom := func(f float64) func() {
+		return func() { m.move(func(v *MarketView) { marketZoom(v, n(), m.room(), f) }) }
+	}
+	plot.OnShortcut(ui.Shift, ui.KeyLeft, pan(-1)).OnShortcut(ui.Shift, ui.KeyRight, pan(1)).
+		OnShortcut(0, ui.KeyEqual, zoom(0.8)).OnShortcut(0, ui.KeyMinus, zoom(1.25))
+	plot.OnKey(func(ev ui.KeyEvent) bool {
+		// The chart activates on these keys too: only a key places a drawing there, a click places its own.
+		if ev.Mods == 0 && (ev.Key == ui.KeyEnter || ev.Key == ui.KeySpace) {
+			m.st.keyed = true
+		}
+		if d := m.opts.Drawings; d != nil && d.key(m, ev) {
+			plot.Repaint()
+			return true
+		}
+		return m.alertsKeyboard(plot, ev)
+	})
+	// Keep the keyboard mark visible.
+	ui.Watch(m.ch.focus.Get, func(f, _ int) {
+		switch {
+		case f < 0:
+		case f < m.from:
+			m.move(func(v *MarketView) { marketPan(v, n(), m.room(), f-m.from) })
+		case f >= m.to:
+			m.move(func(v *MarketView) { marketPan(v, n(), m.room(), f-m.to+1) })
+		}
+	})
+	drag := mktDrag{grab: -1}
+	plot.OnPointer(func(ev ui.PointerEvent) { m.pointer(plot, &drag, ev) })
+}
+
+// pointer hands a press to the drawings, then to an alert, else pans.
+func (m *mktCore) pointer(plot ui.Element, drag *mktDrag, ev ui.PointerEvent) {
+	if ev.Kind == ui.PointerPress {
+		m.st.keyed = false // a key that activated no mark
+	}
+	size := plot.Size().Peek()
+	g := m.geom(ui.Rect{W: size.Width, H: size.Height})
 	used := false
 	if d := m.opts.Drawings; d != nil {
-		used = d.input(m, plot, g, x, y, over, held, dx, dy)
-		// A click is placed by input at the pointer; only a key press lands here.
-		if i := m.act - 1; i >= 0 && !used && !d.Locked && d.Tool != ToolSelect {
-			d.place(m, DrawingPoint{m.candles[i].Time, m.candles[i].Close})
-			used = true
+		used = d.pointer(m, g, ev)
+		if used {
+			plot.Repaint()
 		}
 	}
-	if !used {
-		m.alertsKeyboard(plot)
-		used = m.alertsInput(g, x, y, held, dy)
-	}
-	if !used && held && dx != 0 && g.band.Step() > 0 {
-		m.st.dragRest += dx
-		if steps := int(m.st.dragRest / g.band.Step()); steps != 0 {
-			m.st.dragRest -= float32(steps) * g.band.Step()
-			marketPan(m.view, n, room, -steps)
-			changed = true
+	switch ev.Kind {
+	case ui.PointerPress:
+		if ev.Button == 0 {
+			*drag = mktDrag{on: true, grab: -1, x: ev.X}
+			if !used {
+				drag.grab = m.alertAt(g, ev.X, ev.Y)
+			}
 		}
-	}
-	if !held {
-		m.st.dragRest = 0
-	}
-	if changed {
-		slog.Debug("mujica: candlestick_chart view", "count", m.view.Count, "end", m.view.End)
-		m.c.Invalidate()
+	case ui.PointerMove:
+		if !drag.on || used {
+			return
+		}
+		dx := ev.X - drag.x
+		drag.x = ev.X
+		switch {
+		case drag.grab >= 0:
+			m.alertDrag(g, drag.grab, ev.Y)
+		case g.band.Step() > 0:
+			drag.rest += dx
+			if steps := int(drag.rest / g.band.Step()); steps != 0 {
+				drag.rest -= float32(steps) * g.band.Step()
+				m.move(func(v *MarketView) { marketPan(v, len(m.candles), m.room(), -steps) })
+			}
+		}
+	case ui.PointerRelease, ui.PointerCancel:
+		*drag = mktDrag{grab: -1}
 	}
 }
 
-func (m *mktCore) alertsKeyboard(plot ui.Element) {
-	if m.opts.Alerts == nil || len(*m.opts.Alerts) == 0 || m.base != 0 {
+// move edits the caller's view and reports a change.
+func (m *mktCore) move(edit func(v *MarketView)) {
+	before := m.view.Peek()
+	v := before
+	edit(&v)
+	if v == before {
 		return
 	}
-	a := *m.opts.Alerts
+	m.view.Set(v)
+	slog.Debug("mujica: candlestick_chart view", "count", v.Count, "end", v.End)
+	m.ch.root.SetChanged()
+}
+
+// activate places a drawing at the mark a key activated.
+func (m *mktCore) activate(i int) {
+	keyed := m.st.keyed
+	m.st.keyed = false
+	if d := m.opts.Drawings; keyed && d != nil && i >= 0 && !d.Locked && d.Tool != ToolSelect {
+		d.place(m, DrawingPoint{m.candles[i].Time, m.candles[i].Close})
+	}
+}
+
+// alertsKeyboard selects alerts with PageUp and PageDown and moves one with Alt and an arrow.
+func (m *mktCore) alertsKeyboard(plot ui.Element, ev ui.KeyEvent) bool {
+	if m.opts.Alerts == nil || len(m.opts.Alerts.Peek()) == 0 || m.base != 0 {
+		return false
+	}
+	a := m.opts.Alerts.Peek()
 	m.st.alertFocus = min(m.st.alertFocus, len(a)-1)
-	selected := false
-	if plot.Shortcut(0, ui.KeyPageDown) {
+	selected, delta := false, 0
+	drawn := m.opts.Drawings != nil && m.opts.Drawings.Selected() >= 0
+	switch {
+	case ev.Mods == 0 && ev.Key == ui.KeyPageDown:
 		m.st.alertFocus = (m.st.alertFocus + 1) % len(a)
 		selected = true
-	}
-	if plot.Shortcut(0, ui.KeyPageUp) {
+	case ev.Mods == 0 && ev.Key == ui.KeyPageUp:
 		m.st.alertFocus = (max(m.st.alertFocus, 0) - 1 + len(a)) % len(a)
 		selected = true
+	case ev.Mods == ui.Alt && ev.Key == ui.KeyUp && !drawn:
+		delta = 1
+	case ev.Mods == ui.Alt && ev.Key == ui.KeyDown && !drawn:
+		delta = -1
+	default:
+		return false
 	}
-	if selected && m.opts.Drawings != nil {
-		d := m.opts.Drawings
+	if d := m.opts.Drawings; selected && d != nil {
 		d.sel, d.pending, d.Tool = 0, nil, ToolSelect
 	}
-	delta := 0
-	if m.opts.Drawings == nil || m.opts.Drawings.Selected() < 0 {
-		if plot.Shortcut(ui.Alt, ui.KeyUp) {
-			delta = 1
-		}
-		if plot.Shortcut(ui.Alt, ui.KeyDown) {
-			delta = -1
-		}
-	}
-	if i := m.st.alertFocus; i >= 0 && (selected || delta != 0) {
+	if i := m.st.alertFocus; i >= 0 {
 		spec := input.NumberInputResolve(input.NumberInputOptions{Step: math.Pow10(-m.dec), Precision: m.dec})
+		price := a[i].Price
 		if delta != 0 {
-			a[i].Price = spec.StepBy(a[i].Price, delta)
-			slog.Debug("mujica: price_alert_line moved", "id", a[i].ID)
+			price = spec.StepBy(price, delta)
+			m.alertSet(i, price)
 		}
-		m.c.Announce(fmt.Sprintf(core.Msg(m.c, "price_alert_line.tag"), core.PriceUngrouped(a[i].Price, m.dec)))
-		m.c.Invalidate()
+		ui.Current().Announce(fmt.Sprintf(core.Msg("price_alert_line.tag"), core.PriceUngrouped(price, m.dec)))
+		plot.Repaint()
 	}
+	return true
+}
+
+// alertSet stores a moved threshold and reports a change.
+func (m *mktCore) alertSet(i int, price float64) {
+	a := slices.Clone(m.opts.Alerts.Peek())
+	if a[i].Price == price {
+		return
+	}
+	a[i].Price = price
+	m.opts.Alerts.Set(a)
+	slog.Debug("mujica: price_alert_line moved", "id", a[i].ID)
+	m.ch.root.SetChanged()
 }

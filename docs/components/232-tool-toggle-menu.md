@@ -7,15 +7,12 @@
 ## 最小示例
 
 ```go
-web := true
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	tools := []chat.ToolItem{{ID: "web", Label: "Web search", On: &web}}
-	if id, ok := chat.ToolToggleMenu(c, tools).Changed(); ok {
-		fmt.Println("toggled", id)
-	}
+web := ui.NewSignal(true)
+tools := []chat.ToolItem{{ID: "web", Label: "Web search", On: web}}
+view := func() {
+	chat.ToolToggleMenu(tools, chat.ToolToggleMenuOptions{}).OnChange(func() { fmt.Println("web", web.Get()) })
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

@@ -1,8 +1,7 @@
-//go:build mujica_old
-
 package chart
 
 import (
+	"fmt"
 	"math"
 
 	"github.com/egoist/mygo/ui"
@@ -79,13 +78,25 @@ func sankeyPlace(nodes []SankeyNode, links []SankeyLink) sankeyLayout {
 }
 
 // SankeyChart draws flows; reading a mark highlights its paths.
-func SankeyChart(c *ui.Context, nodes []SankeyNode, links []SankeyLink, opts SankeyChartOptions) ChartResult {
-	ch := NewChart(c, opts.Frame)
+func SankeyChart[N ui.ListValue[SankeyNode], L ui.ListValue[SankeyLink]](nodes N, links L, opts SankeyChartOptions) ui.Element {
+	ch := NewChart(opts.Frame)
+	if core.IsNil(nodes) {
+		panic(fmt.Sprintf("mujica: SankeyChart %q requires non-nil nodes", opts.Frame.Label))
+	}
+	if core.IsNil(links) {
+		panic(fmt.Sprintf("mujica: SankeyChart %q requires non-nil links", opts.Frame.Label))
+	}
+	nodeList, linkList := core.List[SankeyNode](nodes), core.List[SankeyLink](links)
+	size := core.FontSize(theme.CaptionSize)
+	in, out := core.Msg("sankey_chart.in"), core.Msg("sankey_chart.out")
+	return ch.Build(func() ChartSpec { return sankeySpec(ch, nodeList(), linkList(), opts, size, in, out) })
+}
+
+func sankeySpec(ch *chart, nodes []SankeyNode, links []SankeyLink, opts SankeyChartOptions, size float32, in, out string) ChartSpec {
 	l := ChartMemo(ch, "layout", [2]string{ChartID(nodes), ChartID(links)}, func() sankeyLayout { return sankeyPlace(nodes, links) })
-	k := core.Tokens(c)
+	k := core.Resolved()
 	pal := internal.Palette(k)
-	size := core.FontSize(c, theme.CaptionSize)
-	val := func(v float64) string { return ChartValue(c, v, opts.Format) }
+	val := func(v float64) string { return ChartValue(v, opts.Format) }
 	size1 := func(i int) float64 { return max(l.in[i], l.out[i]) }
 	// geom returns node boxes and link ends.
 	geom := func(r ui.Rect) (boxes []ui.Rect, y0, y1 []float32, scale float32) {
@@ -133,7 +144,7 @@ func SankeyChart(c *ui.Context, nodes []SankeyNode, links []SankeyLink, opts San
 	spec := ChartSpec{Marks: n}
 	spec.Readout = func(i int) string {
 		if i < len(nodes) {
-			return nodes[i].Label + " · " + core.Msg(c, "sankey_chart.in") + " " + val(l.in[i]) + " · " + core.Msg(c, "sankey_chart.out") + " " + val(l.out[i])
+			return nodes[i].Label + " · " + in + " " + val(l.in[i]) + " · " + out + " " + val(l.out[i])
 		}
 		e := links[i-len(nodes)]
 		return nodes[l.from[i-len(nodes)]].Label + " → " + nodes[l.to[i-len(nodes)]].Label + " · " + val(e.Value)
@@ -141,7 +152,7 @@ func SankeyChart(c *ui.Context, nodes []SankeyNode, links []SankeyLink, opts San
 	spec.Pick = func(r ui.Rect, x, y float32) int {
 		boxes, y0, y1, scale := geom(r)
 		for i, b := range boxes {
-			if (ui.Rect{X: b.X - 4, Y: b.Y, W: b.W + 8, H: b.H}).Contains(x, y) {
+			if (ui.Rect{X: b.X - 4, Y: b.Y, W: b.W + 8, H: b.H}).Contains(ui.Point{X: x, Y: y}) {
 				return i
 			}
 		}
@@ -192,7 +203,7 @@ func SankeyChart(c *ui.Context, nodes []SankeyNode, links []SankeyLink, opts San
 			}
 			p.Fill(b, col, 1)
 			if i == active {
-				p.Stroke(ui.Rect{X: b.X - 2, Y: b.Y - 2, W: b.W + 4, H: b.H + 4}, k.Text, 2, 1.5)
+				p.Border(ui.Rect{X: b.X - 2, Y: b.Y - 2, W: b.W + 4, H: b.H + 4}, k.Text, 1.5, 2)
 			}
 			if l.col[i] == l.cols-1 {
 				ChartText(p, nodes[i].Label, b.X-6, b.Y+b.H/2, size, k.Text, 1, 0.5)
@@ -201,8 +212,7 @@ func SankeyChart(c *ui.Context, nodes []SankeyNode, links []SankeyLink, opts San
 			}
 		}
 	}
-	res, _ := ch.Build(spec)
-	return res
+	return spec
 }
 
 // sankeyLit marks everything on paths through active; nil means all.

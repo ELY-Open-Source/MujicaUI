@@ -8,9 +8,10 @@
 
 ```go
 milestone := project.Milestone{Title: "Release", Due: core.Date{Year: 2026, Month: 10, Day: 14}, Done: 3, Total: 8}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	project.MilestoneProgress(c, milestone, project.MilestoneProgressOptions{})
+view := func() {
+	core.Use(nil, func() {
+		project.MilestoneProgress(func() project.Milestone { return milestone }, project.MilestoneProgressOptions{})
+	})
 }
 ui.Render(view, 1000, 700, 1)
 ```

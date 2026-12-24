@@ -7,14 +7,13 @@
 ## 最小示例
 
 ```go
-index := 0
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	data.Carousel(c, &index, 3, data.CarouselOptions{Label: "Windows", Autoplay: true}, func(i int) {
-		ui.Text(c, fmt.Sprintf("Rose window %d", i+1)).Padding(24)
-	}).Element.Size(360, 220)
+windows := []string{"Rose window", "Lancet window", "Oculus"}
+index := ui.NewSignal(0)
+view := func() {
+	data.Carousel(index, windows, func(name string) string { return name }, data.CarouselOptions{Label: "Windows", Autoplay: true}, func(name string) {
+		ui.Text(name).Style(s.Padding(24))
+	}).Style(s.Size(360, 220))
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

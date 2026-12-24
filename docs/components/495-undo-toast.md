@@ -7,10 +7,9 @@
 ## 最小示例
 
 ```go
-open := true
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	feedback.UndoToast(c, &open, "Note deleted", feedback.UndoToastOptions{
+open := ui.NewSignal(true)
+view := func() {
+	feedback.UndoToast(open, "Note deleted", feedback.UndoToastOptions{
 		OnUndo: func() {
 			// restore the note
 		},

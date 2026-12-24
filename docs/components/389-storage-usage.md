@@ -8,9 +8,10 @@
 
 ```go
 segments := []files.StorageSegment{{Label: "Documents", Bytes: 24 << 30}, {Label: "Photos", Bytes: 40 << 30}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	files.StorageUsage(c, segments, files.StorageUsageOptions{Capacity: 128 << 30, Label: "Court disk"})
+view := func() {
+	core.Use(nil, func() {
+		files.StorageUsage(segments, files.StorageUsageOptions{Capacity: 128 << 30, Label: "Court disk"})
+	})
 }
 ui.Render(view, 500, 240, 1)
 ```

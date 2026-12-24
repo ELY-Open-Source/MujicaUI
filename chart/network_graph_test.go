@@ -1,14 +1,13 @@
-//go:build mujica_old
-
 package chart
 
 import (
 	"math"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/ELY-Open-Source/MujicaUI/core"
+	"github.com/ELY-Open-Source/MujicaUI/internal/snaptest"
 )
 
 var graphNodes = []GraphNode{{"a", "Abbot", 0, 0}, {"b", "Prior", 10, 0}, {"c", "Cellarer", 10, 10}, {"d", "Novice", 0, 10}}
@@ -16,8 +15,8 @@ var graphEdges = []GraphEdge{{"a", "b"}, {"a", "c"}, {"c", "d"}}
 
 func TestNetworkGraphReadoutAndKeys(t *testing.T) {
 	var s NetworkGraphState
-	h := &chartHarness{build: func(c *ui.Context) ChartResult {
-		return NetworkGraph(c, &s, graphNodes, graphEdges, NetworkGraphOptions{Frame: ChartFrame{Label: "House"}})
+	h := &chartHarness{build: func(on func(int)) ui.Element {
+		return NetworkGraph(&s, graphNodes, graphEdges, NetworkGraphOptions{Frame: ChartFrame{Label: "House", OnPoint: on}})
 	}}
 	tt := ui.NewTester(h.view, 520, 420)
 	tabTo(t, tt, "House")
@@ -38,34 +37,40 @@ func TestNetworkGraphReadoutAndKeys(t *testing.T) {
 	if s.Zoom() != 1 {
 		t.Fatalf("reset zoom %v", s.Zoom())
 	}
+	snaptest.Clean(t, tt)
 }
 
 func TestNetworkGraphDragNodeAndPan(t *testing.T) {
 	var s NetworkGraphState
-	h := &chartHarness{build: func(c *ui.Context) ChartResult {
-		return NetworkGraph(c, &s, graphNodes, graphEdges, NetworkGraphOptions{Frame: ChartFrame{Label: "House"}})
+	h := &chartHarness{build: func(on func(int)) ui.Element {
+		return NetworkGraph(&s, graphNodes, graphEdges, NetworkGraphOptions{Frame: ChartFrame{Label: "House", OnPoint: on}})
 	}}
 	tt := ui.NewTester(h.view, 520, 420)
 	b := h.box(tt)
 	// The 10×10 layout fits 240-48 DIPs, centered in the plot.
 	cx, cy := b.X+b.W/2, b.Y+120
 	ax, ay := cx-96, cy-96
-	tt.Press(ax, ay)
-	tt.Move(ax+20, ay)
-	tt.Move(ax+48, ay)
-	tt.Release(ax+48, ay)
+	tt.Press(ui.Point{X: ax, Y: ay}, 0)
+	tt.MoveTo(ui.Point{X: ax + 20, Y: ay})
+	tt.MoveTo(ui.Point{X: ax + 48, Y: ay})
+	tt.Release(ui.Point{X: ax + 48, Y: ay})
 	if x, y, _ := s.Position("a"); math.Abs(x-2.5) > 0.2 || math.Abs(y) > 0.01 {
 		t.Fatalf("dragged node to %v,%v", x, y)
 	}
-	tt.Press(cx, cy) // the empty middle pans
-	tt.Move(cx+30, cy+10)
-	tt.Release(cx+30, cy+10)
+	tt.ClickAt(ui.Point{X: ax + 48, Y: ay}) // a click focuses the node
+	if got := chartReadout(tt); got != "Abbot · 2 links: Prior, Cellarer" || !tt.Focused("House") {
+		t.Fatalf("click readout %q", got)
+	}
+	tt.Press(ui.Point{X: cx, Y: cy}, 0) // the empty middle pans
+	tt.MoveTo(ui.Point{X: cx + 30, Y: cy + 10})
+	tt.Release(ui.Point{X: cx + 30, Y: cy + 10})
 	if x, _, _ := s.Position("b"); x != 10 {
 		t.Fatalf("panning moved a node: %v", x)
 	}
 	if got := s.panX; got != 30 {
 		t.Fatalf("pan %v", got)
 	}
+	snaptest.Clean(t, tt)
 }
 
 func TestNetworkGraphForceLayout(t *testing.T) {
@@ -83,23 +88,17 @@ func TestNetworkGraphForceLayout(t *testing.T) {
 }
 
 func TestNetworkGraphBad(t *testing.T) {
-	defer func() {
-		if recover() == nil {
-			t.Fatal("no panic for an unknown edge end")
-		}
-	}()
 	var s NetworkGraphState
-	ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		NetworkGraph(c, &s, graphNodes, []GraphEdge{{"a", "z"}}, NetworkGraphOptions{Frame: ChartFrame{Label: "x"}})
-	}, 300, 300)
+	marketsPanic(t, func() {
+		NetworkGraph(&s, graphNodes, []GraphEdge{{"a", "z"}}, NetworkGraphOptions{Frame: ChartFrame{Label: "x"}})
+	})
 }
 
 func TestNetworkGraphSnapshot(t *testing.T) {
-	snapshot(t, "network_graph", 520, 320, func(c *ui.Context) {
+	snapshot(t, "network_graph", 520, 320, func() {
 		var s NetworkGraphState
-		ui.Column(c).Padding(16).Children(func() {
-			NetworkGraph(c, &s, graphNodes, append(graphEdges, GraphEdge{"b", "d"}, GraphEdge{"b", "c"}), NetworkGraphOptions{Frame: ChartFrame{Label: "House"}, Force: true})
+		ui.Column().Style(style.Padding(16)).Children(func() {
+			NetworkGraph(&s, graphNodes, append(graphEdges, GraphEdge{"b", "d"}, GraphEdge{"b", "c"}), NetworkGraphOptions{Frame: ChartFrame{Label: "House"}, Force: true})
 		})
 	})
 }

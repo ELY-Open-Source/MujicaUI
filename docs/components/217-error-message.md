@@ -7,9 +7,10 @@
 ## 最小示例
 
 ```go
-opts := chat.ErrorMessageOptions{RetryAt: time.Now().Add(30 * time.Second)}
-if chat.ErrorMessage(c, "429 Too Many Requests", opts).Retried() {
-	fmt.Println("send again")
+until := time.Now().Add(30 * time.Second)
+view := func() {
+	opts := chat.ErrorMessageOptions{RetryAt: func() time.Time { return until }}
+	chat.ErrorMessage("429 Too Many Requests", func() { fmt.Println("send again") }, opts)
 }
 ```
 

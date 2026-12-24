@@ -9,13 +9,10 @@
 ```go
 pic := ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="4" height="3"/>`))
 images := []chat.PastedImage{{ID: "p1", Source: pic, Name: "screenshot"}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if id, ok := chat.PasteImagePreview(c, images).Removed(); ok {
-		fmt.Println("remove", id)
-	}
+view := func() {
+	chat.PasteImagePreview(images, func(id string) { fmt.Println("remove", id) })
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

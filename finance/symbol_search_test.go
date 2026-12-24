@@ -1,79 +1,72 @@
-//go:build mujica_old
-
 package finance
 
 import (
+	"slices"
+	"strconv"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestSymbolSearchResultsAndAsync(t *testing.T) {
-	s := SymbolSearchState{}
-	rows := []MarketSymbol{{Code: "AAPL", Name: "Apple", Market: "NASDAQ"}}
-	var got SymbolSearchView
-	opts := SymbolSearchOptions{Markets: []string{"NASDAQ", "NYSE"}, Recent: rows}
-	tt := chatTester(640, 450, func(c *ui.Context) {
-		v := SymbolSearch(c, &s, rows, opts)
-		if v.Picked || v.Changed || v.Retry {
-			got = v
-		}
+	query := ui.NewSignal("")
+	recent := []MarketSymbol{{ID: "aapl", Code: "AAPL", Name: "Apple", Market: "NASDAQ"}}
+	rows := ui.NewSignalFunc(recent, slices.Equal[[]MarketSymbol])
+	loading, failed, off := ui.NewSignal(false), ui.NewSignal(""), ui.NewSignal(false)
+	chosen, retried, changed := "", 0, 0
+	tt := chatTester(t, 640, 450, func() {
+		SymbolSearch(query, rows, func(m MarketSymbol) { chosen = m.Code }, SymbolSearchOptions{
+			Markets: []string{"NASDAQ", "NYSE"}, Recent: func() []MarketSymbol { return recent },
+			Loading: loading.Get, Error: failed.Get, OnRetry: func() { retried++ },
+		}).Disabled(off).OnChange(func() { changed++ })
 	})
 	if !tt.HasText("Recent") {
 		t.Fatal("recent missing")
 	}
-	_ = tt.Click("AAPL")
-	if !got.Picked || got.Chosen.Code != "AAPL" {
-		t.Fatalf("pick %+v", got)
+	_ = tt.Click("AAPL, Apple, NASDAQ")
+	if chosen != "AAPL" {
+		t.Fatalf("pick %q in %q", chosen, tt.Texts())
 	}
-	tt.Key(0, ui.KeyTab)
-	s.Query = "apple"
-	opts.Loading = true
-	rows = nil
+	_ = tt.Click("Search code or name")
+	tt.Type("z")
+	if query.Peek() != "z" || changed != 1 {
+		t.Fatalf("query %q changes %d", query.Peek(), changed)
+	}
+	query.Set("apple")
+	loading.Set(true)
+	rows.Set(nil)
 	tt.Frame()
 	if !tt.HasText("Searching") {
-		t.Fatal("loading missing")
+		t.Fatalf("loading missing: %q", tt.Texts())
 	}
-	opts.Loading = false
-	opts.Error = "Caller failed"
+	loading.Set(false)
+	failed.Set("Caller failed")
 	tt.Frame()
 	_ = tt.Click("Retry")
-	if !got.Retry {
+	if retried != 1 {
 		t.Fatal("retry missing")
 	}
-	opts.Error = ""
+	failed.Set("")
 	tt.Frame()
 	if !tt.HasText("No symbols match") {
-		t.Fatal("empty missing")
+		t.Fatalf("empty missing: %q", tt.Texts())
 	}
-	opts.Disabled = true
-	rows = []MarketSymbol{{Code: "AAPL"}}
-	got = SymbolSearchView{}
+	off.Set(true)
+	rows.Set([]MarketSymbol{{ID: "a", Code: "AAPL"}})
+	chosen = ""
 	tt.Frame()
 	_ = tt.Click("AAPL")
-	if got.Picked {
+	if chosen != "" {
 		t.Fatal("disabled pick")
 	}
 }
-func TestSymbolSearchSnapshot(t *testing.T) {
-	var ss SymbolSearchState
-	snapshot(t, "symbol_search", 520, 300, func(c *ui.Context) {
-		ui.Column(c).Padding(16).Gap(12).Fill().Children(func() {
-			SymbolSearch(c, &ss, nil, SymbolSearchOptions{Markets: []string{"NASDAQ", "NYSE"}, Recent: []MarketSymbol{{Code: "AAPL", Name: "Apple", Market: "NASDAQ"}}})
-
-		})
-	})
-}
 
 func TestSymbolSearchArrowNavigation(t *testing.T) {
-	s := SymbolSearchState{Query: "tech"}
-	rows := []MarketSymbol{{Code: "AAPL", Name: "Apple"}, {Code: "MSFT", Name: "Microsoft"}}
-	var chosen string
-	tt := chatTester(640, 450, func(c *ui.Context) {
-		r := SymbolSearch(c, &s, rows, SymbolSearchOptions{})
-		if r.Picked {
-			chosen = r.Chosen.Code
-		}
+	rows := []MarketSymbol{{ID: "a", Code: "AAPL", Name: "Apple"}, {ID: "m", Code: "MSFT", Name: "Microsoft"}}
+	chosen := ""
+	tt := chatTester(t, 640, 450, func() {
+		SymbolSearch(ui.NewSignal("tech"), rows, func(m MarketSymbol) { chosen = m.Code }, SymbolSearchOptions{})
 	})
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyDown)
@@ -82,4 +75,27 @@ func TestSymbolSearchArrowNavigation(t *testing.T) {
 	if chosen != "MSFT" {
 		t.Fatalf("chosen %q", chosen)
 	}
+}
+
+func TestSymbolSearchBuildsOnlyVisibleRows(t *testing.T) {
+	rows := make([]MarketSymbol, 100_000)
+	for i := range rows {
+		rows[i] = MarketSymbol{ID: strconv.Itoa(i), Code: "S" + strconv.Itoa(i)}
+	}
+	tt := chatTester(t, 640, 400, func() {
+		SymbolSearch(ui.NewSignal("company"), rows, func(MarketSymbol) {}, SymbolSearchOptions{})
+	})
+	if n := len(tt.Texts()); n > 200 {
+		t.Fatalf("built %d texts", n)
+	}
+}
+
+func TestSymbolSearchSnapshot(t *testing.T) {
+	query := ui.NewSignal("")
+	snapshot(t, "symbol_search", 520, 300, func() {
+		ui.Column().Style(s.Padding(16), s.Gap(12), s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			SymbolSearch(query, []MarketSymbol(nil), func(MarketSymbol) {}, SymbolSearchOptions{Markets: []string{"NASDAQ", "NYSE"},
+				Recent: func() []MarketSymbol { return []MarketSymbol{{ID: "a", Code: "AAPL", Name: "Apple", Market: "NASDAQ"}} }})
+		})
+	})
 }

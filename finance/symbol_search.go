@@ -1,154 +1,177 @@
-//go:build mujica_old
-
 package finance
 
 import (
 	"log/slog"
+	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
-	"github.com/ELY-Open-Source/MujicaUI/data"
 	"github.com/ELY-Open-Source/MujicaUI/icons"
 	"github.com/ELY-Open-Source/MujicaUI/input"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
-
-type SymbolSearchState struct {
-	Query, Market string
-	focusFirst    bool
-	cursor        int
-}
 
 // SymbolSearchOptions configure a SymbolSearch.
 type SymbolSearchOptions struct {
 	// Markets are the filter choices; nil hides the filter.
 	Markets []string
+	// Market is the chosen filter, empty for all; nil keeps it inside.
+	Market *ui.Signal[string]
 	// Recent shows while the query is empty.
-	Recent []MarketSymbol
+	Recent func() []MarketSymbol
 	// Loading and Error are the caller's search for the query.
-	Loading  bool
-	Error    string
-	Disabled bool
+	Loading func() bool
+	Error   func() string
+	OnRetry func()
 }
 
-// SymbolSearchView is a built SymbolSearch and this frame's events.
-type SymbolSearchView struct {
-	Element ui.Element
-	Changed bool
-	// Chosen is the symbol picked when Picked is set.
-	Chosen MarketSymbol
-	Picked bool
-	Retry  bool
-}
+const (
+	symbolFailed = iota
+	symbolSearching
+	symbolRecent
+	symbolNone
+	symbolFound
+)
 
-func SymbolSearch(c *ui.Context, s *SymbolSearchState, results []MarketSymbol, opts SymbolSearchOptions) SymbolSearchView {
-	if s == nil {
+// SymbolSearch filters the caller's symbols by query and market; onPick takes one.
+func SymbolSearch[V ui.ListValue[MarketSymbol]](query *ui.Signal[string], results V, onPick func(MarketSymbol), opts SymbolSearchOptions) ui.Element {
+	if query == nil {
 		panic("mujica: SymbolSearch needs a state")
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	var v SymbolSearchView
-	v.Element = ui.Column(c).Gap(u * 2).Disabled(opts.Disabled)
-	opts.Disabled = v.Element.IsDisabled()
-	if opts.Disabled {
-		copy := *s
-		s = &copy
+	if onPick == nil {
+		panic("mujica: SymbolSearch requires non-nil onPick")
 	}
-	v.Element.Children(func() {
-		ui.Row(c).Gap(u * 2).AlignItems(ui.Center).Children(func() {
-			in := input.SearchInput(c, &s.Query, input.SearchInputOptions{Placeholder: core.Msg(c, "symbol_search.placeholder"), Disabled: opts.Disabled})
-			in.Element.Grow(1)
-			v.Changed = in.Changed()
-			if in.Input.Shortcut(0, ui.KeyDown) && !in.Input.IsDisabled() {
-				s.focusFirst = true
+	if core.IsNil(results) {
+		panic("mujica: SymbolSearch requires non-nil results")
+	}
+	k, u := core.Tokens(), core.Density().Unit()
+	read := core.List[MarketSymbol](results)
+	market := opts.Market
+	if market == nil {
+		market = ui.NewSignal("")
+	}
+	loading := func() bool { return opts.Loading != nil && opts.Loading() }
+	errText := func() string {
+		if opts.Error == nil {
+			return ""
+		}
+		return opts.Error()
+	}
+	state := ui.NewMemo(func() int {
+		switch {
+		case errText() != "":
+			return symbolFailed
+		case loading() && len(read()) == 0:
+			return symbolSearching
+		case query.Get() == "":
+			return symbolRecent
+		case len(read()) == 0:
+			return symbolNone
+		}
+		return symbolFound
+	})
+	key := func(m MarketSymbol) string { return m.ID }
+	shown := ui.NewMemoFunc(func() []MarketSymbol {
+		var list []MarketSymbol
+		switch state.Get() {
+		case symbolFound:
+			list = read()
+		case symbolRecent:
+			if opts.Recent != nil {
+				list = opts.Recent()
 			}
+		}
+		core.Unique(list, key, "mujica: SymbolSearch")
+		return list
+	}, nil)
+	cursor := ui.NewSignal("")
+	keep := func(list []MarketSymbol) {
+		if len(list) > 0 && !slices.ContainsFunc(list, func(m MarketSymbol) bool { return m.ID == cursor.Peek() }) {
+			cursor.Set(list[0].ID)
+		}
+	}
+	ui.WatchFunc(shown.Get, func(list, _ []MarketSymbol) { keep(list) }, nil)
+	pick := func(m MarketSymbol) {
+		cursor.Set(m.ID)
+		slog.Debug("mujica: symbol_search pick", "code", m.Code)
+		onPick(m)
+	}
+	root := ui.Column().Style(s.Gap(u * 2))
+	var focusList func()
+	return root.Children(func() {
+		ui.Row().Style(s.Gap(u*2), s.Align(s.Center)).Children(func() {
+			box, in := input.SearchInput(query, input.SearchInputOptions{Placeholder: core.Msg("symbol_search.placeholder")})
+			box.Style(s.Grow(1)).OnChange(func() { root.SetChanged() })
+			in.OnShortcut(0, ui.KeyDown, func() {
+				if focusList != nil && len(shown.Get()) > 0 {
+					focusList()
+				}
+			})
 			if opts.Markets != nil {
-				items := []input.SelectOption[string]{{Value: "", Label: core.Msg(c, "symbol_search.all_markets")}}
+				items := []input.SelectOption[string]{{Value: "", Label: core.Msg("symbol_search.all_markets")}}
 				for _, m := range opts.Markets {
 					items = append(items, input.SelectOption[string]{Value: m, Label: m})
 				}
-				r := input.Select(c, &s.Market, items, input.SelectOptions{Label: core.Msg(c, "symbol_search.market"), Disabled: opts.Disabled})
-				r.Element.MinWidth(140)
-				v.Changed = v.Changed || r.Changed()
+				sel := input.Select(market, items, input.SelectOptions{Label: core.Msg("symbol_search.market")})
+				sel.Style(s.MinWidth(140)).OnChange(func() { root.SetChanged() })
 			}
 		})
-		list, title := results, ""
-		switch {
-		case opts.Error != "":
-			ui.Row(c).Gap(u * 2).AlignItems(ui.Center).TextColor(k.Danger).Children(func() {
-				ui.Icon(c, icons.Must("circle-alert")).Size(16, 16)
-				ui.Text(c, opts.Error).Role(ui.RoleStatus).Grow(1)
-				v.Retry = input.Button(c, core.Msg(c, "symbol_search.retry"), input.ButtonOptions{Variant: input.Secondary}).Clicked()
-			})
-			return
-		case opts.Loading && len(results) == 0:
-			core.Spinner(c, core.SpinnerOptions{Label: core.Msg(c, "symbol_search.searching"), ShowLabel: true})
-			return
-		case s.Query == "":
-			list, title = opts.Recent, core.Msg(c, "symbol_search.recent")
-		case len(results) == 0:
-			ui.Text(c, core.Msg(c, "symbol_search.no_results")).TextColor(k.TextMuted).Role(ui.RoleStatus)
-			return
-		}
-		if title != "" && len(list) > 0 {
-			ui.Text(c, title).Font(theme.SerifFont).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted)
-		}
-		rows := ui.Local(v.Element, "mujica.symbol.rows", func() ui.ListState { return ui.ListState{} })
-		rows.Key = func(i int) any { return list[i].Market + ":" + list[i].Code }
-		rows.Label = func(i int) string { return symbolBadgeName(list[i]) }
-		rows.Selected = &s.cursor
-		if s.focusFirst {
-			s.cursor = 0
-			rows.ScrollTo(0, ui.Start)
-		}
-		restore := data.DataSelectTheme(c, 0)
-		resultList := ui.List(c, rows, len(list), func(i int) {
-			if symbolSearchRow(c, list[i], i == s.cursor) {
-				s.cursor = i
-				v.Chosen, v.Picked = list[i], true
+		ui.DynamicOn(state.Get, func(st int) {
+			focusList = nil
+			switch st {
+			case symbolFailed:
+				ui.Row().Style(s.Gap(u*2), s.Align(s.Center), s.TextColor(k.Danger)).Children(func() {
+					ui.Icon(icons.Must("circle-alert")).Style(s.Size(16, 16))
+					ui.Text(errText).Role(ui.RoleStatus).Style(s.Grow(1))
+					input.Button(core.Msg("symbol_search.retry"), func() {
+						if opts.OnRetry != nil {
+							opts.OnRetry()
+						}
+					}, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Secondary }})
+				})
+				return
+			case symbolSearching:
+				searching := core.Msg("symbol_search.searching")
+				core.Spinner(core.SpinnerOptions{Label: func() string { return searching }, ShowLabel: true})
+				return
+			case symbolNone:
+				ui.Text(core.Msg("symbol_search.no_results")).Style(s.TextColor(k.TextMuted)).Role(ui.RoleStatus)
+				return
 			}
-		}).Height(320).MaxHeight(320)
-		restore()
-		internal.Ring(resultList, k.Focus, theme.ControlRadius)
-		if s.focusFirst || v.Picked {
-			resultList.Focus()
-		}
-		if !resultList.IsDisabled() && resultList.Submitted() && s.cursor >= 0 && s.cursor < len(list) {
-			v.Chosen, v.Picked = list[s.cursor], true
-		}
-
-		s.focusFirst = false
+			if st == symbolRecent {
+				title := core.Msg("symbol_search.recent")
+				ui.Show(func() bool { return len(shown.Get()) > 0 }, func() {
+					ui.Text(title).Style(s.Font(theme.SerifFont), s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(k.TextMuted))
+				})
+			}
+			list := ui.List(shown, key, func(m MarketSymbol, r ui.ListRow) { symbolSearchRow(m, r, pick) }).
+				Select(cursor).RowLabel(symbolBadgeName).SelectionColor(k.Selection).OnActivate(pick)
+			list.Style(s.Height(320), s.MaxHeight(320), s.Radius(theme.ControlRadius))
+			focusList = func() {
+				if rows := shown.Get(); len(rows) > 0 {
+					cursor.Set(rows[0].ID)
+					list.ScrollTo(0, s.Start)
+					list.Focus()
+				}
+			}
+		})
 	})
-	if v.Element.IsDisabled() {
-		v.Changed, v.Picked, v.Retry = false, false, false
-	}
-	if v.Picked {
-		slog.Debug("mujica: symbol_search pick", "code", v.Chosen.Code)
-	}
-	return v
 }
 
-func symbolSearchRow(c *ui.Context, sym MarketSymbol, selected bool) bool {
-	k := core.Tokens(c)
-	d := core.Density(c)
-	b := ui.ButtonBase(c.Key(sym.Market+":"+sym.Code)).MinHeight(d.ControlHeight()).Padding(0, d.Unit()*2).Gap(d.Unit() * 3).
-		Justify(ui.Start).Radius(theme.ControlRadius).Label(symbolBadgeName(sym)).Role(ui.RoleListItem)
-	internal.Ring(b, k.Focus, theme.ControlRadius)
-
-	if b.Hovered() {
-		b.Background(k.SurfaceHover)
-	}
-	b.Children(func() {
-		ui.Text(c, sym.Code).Font(theme.MonoFont).FontWeight(700).Width(80).SingleLine()
-		ui.Text(c, sym.Name).SingleLine().Grow(1).MinWidth(0).TextColor(k.Text)
-		if selected {
-			ui.Icon(c, icons.Must("check")).Size(14, 14).TextColor(k.AccentText)
-		}
+func symbolSearchRow(sym MarketSymbol, r ui.ListRow, pick func(MarketSymbol)) {
+	k, d := core.Tokens(), core.Density()
+	ui.ButtonBase().Style(s.Width(s.Fill), s.MinHeight(d.ControlHeight()), s.Padding(0, d.Unit()*2), s.Gap(d.Unit()*3),
+		s.Justify(s.Start), s.Radius(theme.ControlRadius), s.Hover(s.Background(k.SurfaceHover))).
+		Label(symbolBadgeName(sym)).Role(ui.RoleListItem).OnClick(func() { pick(sym) }).Children(func() {
+		ui.Text(sym.Code).Style(s.Font(theme.MonoFont), s.FontWeight(700), s.Width(80), s.SingleLine(true))
+		ui.Text(sym.Name).Style(s.SingleLine(true), s.Grow(1), s.MinWidth(0), s.TextColor(k.Text))
+		ui.Show(r.Selected, func() {
+			ui.Icon(icons.Must("check")).Style(s.Size(14, 14), s.TextColor(k.AccentText))
+		})
 		if sym.Market != "" {
-			ui.Text(c, sym.Market).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted)
+			ui.Text(sym.Market).Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(k.TextMuted))
 		}
 	})
-	return b.Clicked() && !b.IsDisabled()
 }

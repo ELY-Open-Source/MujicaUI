@@ -7,8 +7,9 @@
 ## 最小示例
 
 ```go
-if input.IconButton(c, icons.Must("settings"), "Settings", input.IconButtonOptions{Variant: input.Ghost}).Clicked() {
-	fmt.Println("open settings")
+view := func() {
+	open := func() { fmt.Println("open settings") }
+	input.IconButton(icons.Must("settings"), "Settings", open, input.IconButtonOptions{Variant: func() input.ButtonVariant { return input.Ghost }})
 }
 ```
 

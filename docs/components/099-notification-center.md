@@ -7,10 +7,15 @@
 ## 最小示例
 
 ```go
-r := feedback.NotificationCenter(c, &items, feedback.NotificationCenterOptions{})
-if r.Action == "a" {
-	// open the build log
-}
+items := ui.NewSignalFunc([]feedback.Notification{
+	{ID: "a", Title: "Build failed", Body: "3 tests failing", Time: "2 min ago", Action: "View log"},
+	{ID: "b", Title: "Backup complete", Time: "Yesterday", Read: true},
+}, nil)
+feedback.NotificationCenter(items, feedback.NotificationCenterOptions{OnAction: func(id string) {
+	if id == "a" {
+		// open the build log
+	}
+}})
 ```
 
 签名：`func NotificationCenter(c *ui.Context, items *[]Notification, opts NotificationCenterOptions) NotificationCenterResult`

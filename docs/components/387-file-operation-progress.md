@@ -8,9 +8,10 @@
 
 ```go
 op := files.FileOperation{Kind: files.FileCopy, Done: 2, Total: 10, Current: "seal.go"}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	files.FileOperationProgress(c, op, files.FileOperationOptions{})
+view := func() {
+	core.Use(nil, func() {
+		files.FileOperationProgress(func() files.FileOperation { return op }, files.FileOperationOptions{})
+	})
 }
 ui.Render(view, 500, 240, 1)
 ```

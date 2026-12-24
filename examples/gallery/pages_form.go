@@ -1,13 +1,13 @@
-//go:build mujica_old
-
 package main
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/icons"
@@ -15,76 +15,32 @@ import (
 )
 
 // formStates shows a component's states side by side.
-func formStates(c *ui.Context, fn func()) {
-	ui.Column(c).Gap(8).Children(func() {
-		ui.Text(c, "States").FontWeight(600)
-		ui.Row(c).Gap(24).Wrap().AlignItems(ui.Start).Children(fn)
+func formStates(fn func()) {
+	ui.Column().Style(s.Gap(8)).Children(func() {
+		ui.Text("States").Style(s.FontWeight(600))
+		ui.Row().Style(s.Gap(24), s.Wrap(true), s.Align(s.Start)).Children(fn)
 	})
 }
 
 // formToggles shows parameter check boxes in one row.
-func formToggles(c *ui.Context, names []string, values ...*bool) {
-	ui.Row(c).Gap(16).Wrap().Children(func() {
+func formToggles(names []string, values ...*ui.Signal[bool]) {
+	ui.Row().Style(s.Gap(16), s.Wrap(true)).Children(func() {
 		for i, n := range names {
-			ui.Checkbox(c, values[i], n)
+			ui.Checkbox(values[i], n)
 		}
 	})
 }
 
-type formDemo struct {
-	st                     input.FormState
-	name, email            string
-	tags                   []string
-	horizontal, slowServer bool
-}
-
-type fieldDemo struct {
-	value                string
-	required, horizontal bool
-	withError            bool
-}
-
-type groupDemo struct {
-	value                       string
-	disabled, readOnly, invalid bool
-}
-
-type pinDemo struct {
-	code              string
-	length4, disabled bool
-	invalid           bool
-}
-
-type tagsDemo struct {
-	tags            []string
-	limit, disabled bool
-}
-
-type ratingDemo struct {
-	value                    float64
-	half, readOnly, disabled bool
-}
-
-type colorDemo struct {
-	color    ui.Color
-	disabled bool
-}
-
-type pickerDemo struct {
-	paths                       []string
-	directory, multiple, filter bool
-	disabled                    bool
-}
-
-type dropDemo struct {
-	files    []input.DroppedFile
-	images   bool
-	disabled bool
-}
-
-type transferDemo struct {
-	chosen   []string
-	disabled bool
+// formAfter returns a timer whose pending calls end with the view that made it.
+func formAfter() func(d time.Duration, fn func()) {
+	c := ui.Current()
+	var cancels []func()
+	ui.OnCleanup(func() {
+		for _, cancel := range cancels {
+			cancel()
+		}
+	})
+	return func(d time.Duration, fn func()) { cancels = append(cancels, c.After(d, fn)) }
 }
 
 var transferDemoItems = []input.TransferItem{
@@ -101,320 +57,238 @@ type formAsync struct {
 var formPages = []page{
 	{ID: "041", Name: "Form", ZhName: "表单", Category: "Forms", Code: formCode["Form"],
 		Keys: "Tab moves between fields; leaving a field validates it. Enter in a field submits. A failed submit focuses the first error.",
-		Demo: func(c *ui.Context, log func(string)) {
-			d := ui.Local(c.Root(), "041", func() formDemo {
-				return formDemo{name: "Sakiko", tags: []string{"keyboard"}}
-			})
-			async := *ui.Local(c.Root(), "041.async", func() chan formAsync { return make(chan formAsync, 8) })
-			saved := *ui.Local(c.Root(), "041.save", func() chan string { return make(chan string, 1) })
-			for drained := false; !drained; {
-				select {
-				case r := <-async:
-					log(fmt.Sprintf("async name check v%d: %q, kept %v", r.version, r.err, d.st.Resolve("name", r.version, r.err)))
-				case e := <-saved:
-					d.st.EndSubmit(e)
-					log(fmt.Sprintf("submit ended, error %q", e))
-				default:
-					drained = true
-				}
-			}
-			formToggles(c, []string{"Labels beside fields", "Server rejects the submit"}, &d.horizontal, &d.slowServer)
-			res := input.Form(c, &d.st, input.FormOptions{Horizontal: d.horizontal}, func(f *input.FormScope) {
-				input.FormItem(c, f, "name", &d.name, input.FormItemOptions[string]{Label: "Stage name", Required: true, Initial: "Sakiko",
-					Description: "Checked against the archive; \"Oblivionis\" is taken.",
-					Async: func(v string, version uint64) {
-						log(fmt.Sprintf("async check started v%d", version))
-						go func() {
-							time.Sleep(700 * time.Millisecond)
-							msg := ""
-							if strings.EqualFold(v, "Oblivionis") {
-								msg = "That name is taken."
-							}
-							async <- formAsync{version, msg}
-							c.Invalidate()
-						}()
-					}}, func() ui.Element {
-					return input.InputGroup(c, &d.name, input.InputGroupOptions{Invalid: d.st.Error("name") != ""}).Input
-				})
-				input.FormItem(c, f, "email", &d.email, input.FormItemOptions[string]{Label: "Email", Required: true,
-					Validate: func(v string) string {
-						if !strings.Contains(v, "@") {
-							return "Enter an email address."
-						}
-						return ""
-					}}, func() ui.Element {
-					g := input.InputGroup(c, &d.email, input.InputGroupOptions{Invalid: d.st.Error("email") != ""})
-					if g.Submitted() {
-						d.st.Submit()
-					}
-					return g.Input
-				})
-				input.FormItem(c, f, "tags", &d.tags, input.FormItemOptions[[]string]{Label: "Roles", Required: true, Initial: []string{"keyboard"}}, func() ui.Element {
-					return input.TagsInput(c, &d.tags, input.TagsInputOptions{Max: 4, Invalid: d.st.Error("tags") != ""}).Input
-				})
-			})
-			if res.Submitted() {
-				log(fmt.Sprintf("submitted %q %q %q", d.name, d.email, d.tags))
-				fail := ""
-				if d.slowServer {
-					fail = "The archive refused the entry. Your values are kept."
-				}
-				go func() {
-					time.Sleep(900 * time.Millisecond)
-					saved <- fail
-					c.Invalidate()
-				}()
-			}
-			if res.Reset() {
-				log("reset to initial values")
-			}
-		}},
+		Demo: formFormDemo},
 	{ID: "042", Name: "FormField", ZhName: "表单字段", Category: "Forms", Code: formCode["FormField"],
-		Keys: "Clicking the label focuses the control; Tab reaches the control directly.",
-		Demo: func(c *ui.Context, log func(string)) {
-			d := ui.Local(c.Root(), "042", func() fieldDemo { return fieldDemo{} })
-			formToggles(c, []string{"Required", "Label beside", "Show error"}, &d.required, &d.horizontal, &d.withError)
-			e := ""
-			if d.withError {
-				e = "This name is already in the guest list."
-			}
-			input.FormField(c, "Guest name", input.FormFieldOptions{Required: d.required, Horizontal: d.horizontal,
-				Description: "As written on the invitation.", Error: e}, func() ui.Element {
-				g := input.InputGroup(c, &d.value, input.InputGroupOptions{Invalid: d.withError})
-				if g.Changed() {
-					log(fmt.Sprintf("value %q", d.value))
-				}
-				return g.Input
-			})
-		}},
+		Keys: "Clicking the label focuses the control; Tab reaches the control directly.", Demo: formFieldDemo},
 	{ID: "043", Name: "InputGroup", ZhName: "输入组合", Category: "Forms", Code: formCode["InputGroup"],
-		Keys: "Each button and the input are separate Tab stops. Enter in the input submits.",
-		Demo: func(c *ui.Context, log func(string)) {
-			d := ui.Local(c.Root(), "043", func() groupDemo { return groupDemo{value: "mujica"} })
-			formToggles(c, []string{"Disabled", "Read-only", "Invalid"}, &d.disabled, &d.readOnly, &d.invalid)
-			opts := input.InputGroupOptions{Prefix: "https://", Suffix: ".org", Label: "Site", Disabled: d.disabled, ReadOnly: d.readOnly, Invalid: d.invalid,
-				Buttons: []input.InputGroupButton{{Label: "Clear", Icon: icons.Must("x"), IconOnly: true}, {Label: "Copy", Icon: icons.Must("copy")}}}
-			g := input.InputGroup(c, &d.value, opts)
-			switch g.Clicked {
-			case 0:
-				d.value = ""
-				log("clear")
-			case 1:
-				c.WriteClipboard("https://" + d.value + ".org")
-				log("copied")
-			}
-			if g.Changed() {
-				log(fmt.Sprintf("value %q", d.value))
-			}
-			if g.Submitted() {
-				log("submitted")
-			}
-			formStates(c, func() {
-				for _, o := range []input.InputGroupOptions{{Label: "Disabled", Disabled: true}, {Label: "Read-only", ReadOnly: true}, {Label: "Invalid", Invalid: true}} {
-					v := o.Label
-					input.InputGroup(c, &v, o)
-				}
-			})
-		}},
+		Keys: "Each button and the input are separate Tab stops. Enter in the input submits.", Demo: formGroupDemo},
 	{ID: "044", Name: "PinInput", ZhName: "验证码输入", Category: "Forms", Code: formCode["PinInput"],
-		Keys: "Type digits to fill cells, Backspace clears the last, Cmd/Ctrl+V pastes the whole code.",
-		Demo: func(c *ui.Context, log func(string)) {
-			d := ui.Local(c.Root(), "044", func() pinDemo { return pinDemo{} })
-			formToggles(c, []string{"4 digits", "Disabled", "Invalid"}, &d.length4, &d.disabled, &d.invalid)
-			n := 6
-			if d.length4 {
-				n = 4
-			}
-			if len(d.code) > n {
-				d.code = d.code[:n]
-			}
-			p := input.PinInput(c, &d.code, input.PinInputOptions{Length: n, Disabled: d.disabled, Invalid: d.invalid})
-			if p.Changed() {
-				log(fmt.Sprintf("code %q", d.code))
-			}
-			if p.Completed() {
-				log(fmt.Sprintf("completed %q", d.code))
-			}
-			formStates(c, func() {
-				a, b := "12", "0420"
-				input.PinInput(c, &a, input.PinInputOptions{Length: 4, Disabled: true, Label: "Disabled code"})
-				input.PinInput(c, &b, input.PinInputOptions{Length: 4, Invalid: true, Label: "Invalid code"})
-			})
-		}},
+		Keys: "Type digits to fill cells, Backspace clears the last, Cmd/Ctrl+V pastes the whole code.", Demo: formPinDemo},
 	{ID: "045", Name: "TagsInput", ZhName: "标签输入", Category: "Forms", Code: formCode["TagsInput"],
-		Keys: "Enter or a comma adds a tag; Backspace in the empty input removes the last; Tab reaches each remove button.",
-		Demo: func(c *ui.Context, log func(string)) {
-			d := ui.Local(c.Root(), "045", func() tagsDemo { return tagsDemo{tags: []string{"rose", "thorn"}} })
-			formToggles(c, []string{"At most 5", "Disabled"}, &d.limit, &d.disabled)
-			opts := input.TagsInputOptions{Placeholder: "Add a flower", Label: "Flowers", Disabled: d.disabled,
-				Validate: func(s string) string {
-					if len([]rune(s)) > 16 {
-						return "Keep tags under 16 characters."
-					}
-					return ""
-				}}
-			if d.limit {
-				opts.Max = 5
-			}
-			if input.TagsInput(c, &d.tags, opts).Changed() {
-				log(fmt.Sprintf("tags %q", d.tags))
-			}
-		}},
+		Keys: "Enter or a comma adds a tag; Backspace in the empty input removes the last; Tab reaches each remove button.", Demo: formTagsDemo},
 	{ID: "046", Name: "Rating", ZhName: "评分", Category: "Forms", Code: formCode["Rating"],
-		Keys: "Arrows change by one step, Home clears, End fills.",
-		Demo: func(c *ui.Context, log func(string)) {
-			d := ui.Local(c.Root(), "046", func() ratingDemo { return ratingDemo{value: 3, half: true} })
-			formToggles(c, []string{"Half stars", "Read-only", "Disabled"}, &d.half, &d.readOnly, &d.disabled)
-			step := 1.0
-			if d.half {
-				step = 0.5
-			}
-			if !d.half {
-				d.value = float64(int(d.value + 0.5))
-			}
-			if input.Rating(c, &d.value, input.RatingOptions{Step: step, ReadOnly: d.readOnly, Disabled: d.disabled, ShowValue: true}).Changed() {
-				log(fmt.Sprintf("rating %v", d.value))
-			}
-			formStates(c, func() {
-				a, b := 4.5, 2.0
-				input.Rating(c, &a, input.RatingOptions{Step: 0.5, ReadOnly: true, Label: "Read-only rating"})
-				input.Rating(c, &b, input.RatingOptions{Disabled: true, Label: "Disabled rating"})
-			})
-		}},
+		Keys: "Arrows change by one step, Home clears, End fills.", Demo: formRatingDemo},
 	{ID: "047", Name: "ColorPicker", ZhName: "颜色选择器", Category: "Forms", Code: formCode["ColorPicker"],
-		Keys: "Enter or Space opens; arrows move in the square and sliders; Escape closes and returns focus.",
-		Demo: func(c *ui.Context, log func(string)) {
-			d := ui.Local(c.Root(), "047", func() colorDemo { return colorDemo{color: ui.Hex("#7D2034")} })
-			formToggles(c, []string{"Disabled"}, &d.disabled)
-			if input.ColorPicker(c, &d.color, input.ColorPickerOptions{Label: "Banner color", Disabled: d.disabled}).Changed() {
-				log(fmt.Sprintf("color %v", d.color))
-			}
-		}},
+		Keys: "Enter or Space opens; arrows move in the square and sliders; Escape closes and returns focus.", Demo: formColorDemo},
 	{ID: "048", Name: "FilePicker", ZhName: "文件选择", Category: "Forms", Code: formCode["FilePicker"],
-		Keys: "Enter or Space opens the system dialog; the dialog's own keys apply.",
-		Demo: func(c *ui.Context, log func(string)) {
-			d := ui.Local(c.Root(), "048", func() pickerDemo { return pickerDemo{multiple: true} })
-			formToggles(c, []string{"Folders", "Multiple", "PDF and MIDI only", "Disabled"}, &d.directory, &d.multiple, &d.filter, &d.disabled)
-			opts := input.FilePickerOptions{Directory: d.directory, Multiple: d.multiple, Disabled: d.disabled, Title: "Choose scores"}
-			if d.filter {
-				opts.Filters = []mygo.FileFilter{{Name: "Scores", Extensions: []string{"pdf", "mid"}}}
-			}
-			p := input.FilePicker(c, &d.paths, opts)
-			if p.Changed() {
-				log(fmt.Sprintf("picked %d: %q", len(d.paths), d.paths))
-			}
-			if p.Canceled() {
-				log("canceled (not an error)")
-			}
-		}},
+		Keys: "Enter or Space opens the system dialog; the dialog's own keys apply.", Demo: formPickerDemo},
 	{ID: "049", Name: "FileDropZone", ZhName: "文件拖放区", Category: "Forms", Code: formCode["FileDropZone"],
-		Keys: "Tab reaches Browse… and each remove button; dropping needs a pointer, Browse is the keyboard path.",
-		Demo: func(c *ui.Context, log func(string)) {
-			d := ui.Local(c.Root(), "049", func() dropDemo { return dropDemo{} })
-			formToggles(c, []string{"Images only", "Disabled"}, &d.images, &d.disabled)
-			opts := input.FileDropZoneOptions{MaxFiles: 4, MaxSize: 10 << 20, Disabled: d.disabled}
-			if d.images {
-				opts.Extensions = []string{"png", "jpg", "jpeg", "gif"}
-			}
-			if input.FileDropZone(c, &d.files, opts).Changed() {
-				log(fmt.Sprintf("files %d", len(d.files)))
-			}
-		}},
+		Keys: "Tab reaches Browse… and each remove button; dropping needs a pointer, Browse is the keyboard path.", Demo: formDropDemo},
 	{ID: "050", Name: "Transfer", ZhName: "穿梭框", Category: "Forms", Code: formCode["Transfer"],
-		Keys: "Up and Down move within a list, Space checks; Tab reaches the move buttons.",
-		Demo: func(c *ui.Context, log func(string)) {
-			d := ui.Local(c.Root(), "050", func() transferDemo { return transferDemo{chosen: []string{"sakiko"}} })
-			formToggles(c, []string{"Disabled"}, &d.disabled)
-			if input.Transfer(c, &d.chosen, transferDemoItems, input.TransferOptions{SourceTitle: "Auditions", TargetTitle: "Band", Disabled: d.disabled}).Changed() {
-				log(fmt.Sprintf("band %q", d.chosen))
-			}
-		}},
+		Keys: "Up and Down move within a list, Space checks; Tab reaches the move buttons.", Demo: formTransferDemo},
 }
 
-// formCode holds each page's copyable snippet, the same as its doc and Example.
-var formCode = map[string]string{
-	"Form": `var state input.FormState
-name := ""
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	res := input.Form(c, &state, input.FormOptions{}, func(f *input.FormScope) {
-		input.FormItem(c, f, "name", &name, input.FormItemOptions[string]{Label: "Name", Required: true}, func() *ui.Element {
-			return input.InputGroup(c, &name, input.InputGroupOptions{Invalid: state.Error("name") != ""}).Input
+func formFormDemo(log func(string)) {
+	var st input.FormState
+	name, email := ui.NewSignal("Sakiko"), ui.NewSignal("")
+	tags := ui.NewSignalFunc([]string{"keyboard"}, slices.Equal[[]string])
+	horizontal, slowServer := ui.NewSignal(false), ui.NewSignal(false)
+	after := formAfter()
+	formToggles([]string{"Labels beside fields", "Server rejects the submit"}, horizontal, slowServer)
+	submit := func() {
+		log(fmt.Sprintf("submitted %q %q %q", name.Peek(), email.Peek(), tags.Peek()))
+		fail := ""
+		if slowServer.Peek() {
+			fail = "The archive refused the entry. Your values are kept."
+		}
+		after(900*time.Millisecond, func() {
+			st.EndSubmit(fail)
+			log(fmt.Sprintf("submit ended, error %q", fail))
+		})
+	}
+	check := func(v string, version uint64) {
+		log(fmt.Sprintf("async check started v%d", version))
+		after(700*time.Millisecond, func() {
+			msg := ""
+			if strings.EqualFold(v, "Oblivionis") {
+				msg = "That name is taken."
+			}
+			log(fmt.Sprintf("async name check v%d: %q, kept %v", version, msg, st.Resolve("name", version, msg)))
+		})
+	}
+	invalid := func(field string) func() bool { return func() bool { return st.Error(field) != "" } }
+	ui.DynamicOn(horizontal.Get, func(beside bool) {
+		opts := input.FormOptions{Horizontal: beside, OnReset: func() { log("reset to initial values") }}
+		input.Form(&st, submit, opts, func(f *input.FormScope) {
+			input.FormItem(f, "name", name, input.FormItemOptions[string]{Label: "Stage name", Required: true, Initial: "Sakiko",
+				Description: func() string { return "Checked against the archive; \"Oblivionis\" is taken." },
+				Async:       check}, func() ui.Element {
+				_, in := input.InputGroup(name, input.InputGroupOptions{Invalid: invalid("name")})
+				return in
+			})
+			input.FormItem(f, "email", email, input.FormItemOptions[string]{Label: "Email", Required: true,
+				Validate: func(v string) string {
+					if !strings.Contains(v, "@") {
+						return "Enter an email address."
+					}
+					return ""
+				}}, func() ui.Element {
+				_, in := input.InputGroup(email, input.InputGroupOptions{Invalid: invalid("email"), OnSubmit: st.Submit})
+				return in
+			})
+			input.FormItem(f, "tags", tags, input.FormItemOptions[[]string]{Label: "Roles", Required: true, Initial: []string{"keyboard"}}, func() ui.Element {
+				_, in := input.TagsInput(tags, input.TagsInputOptions{Max: 4, Invalid: invalid("tags")})
+				return in
+			})
 		})
 	})
-	if res.Submitted() {
-		state.EndSubmit("") // after saving name
-	}
 }
-ui.Render(view, 400, 300, 1)`,
-	"FormField": `email := ""
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	input.FormField(c, "Email", input.FormFieldOptions{Required: true, Description: "For receipts."}, func() *ui.Element {
-		return input.InputGroup(c, &email, input.InputGroupOptions{}).Input
+
+func formFieldDemo(log func(string)) {
+	value := ui.NewSignal("")
+	required, horizontal, withError := ui.NewSignal(false), ui.NewSignal(false), ui.NewSignal(false)
+	formToggles([]string{"Required", "Label beside", "Show error"}, required, horizontal, withError)
+	ui.DynamicOn(func() [2]bool { return [2]bool{required.Get(), horizontal.Get()} }, func(k [2]bool) {
+		input.FormField("Guest name", input.FormFieldOptions{Required: k[0], Horizontal: k[1],
+			Description: func() string { return "As written on the invitation." },
+			Error: func() string {
+				if withError.Get() {
+					return "This name is already in the guest list."
+				}
+				return ""
+			}}, func() ui.Element {
+			root, in := input.InputGroup(value, input.InputGroupOptions{Invalid: withError.Get})
+			root.OnChange(func() { log(fmt.Sprintf("value %q", value.Peek())) })
+			return in
+		})
 	})
 }
-ui.Render(view, 400, 300, 1)`,
-	"InputGroup": `site := ""
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	g := input.InputGroup(c, &site, input.InputGroupOptions{
-		Prefix: "https://", Label: "Site",
-		Buttons: []input.InputGroupButton{{Label: "Open"}},
-	})
-	if g.Clicked == 0 {
-		c.OpenURL("https://" + site)
-	}
-}
-ui.Render(view, 400, 300, 1)`,
-	"PinInput": `code := ""
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if input.PinInput(c, &code, input.PinInputOptions{Length: 6}).Completed() {
-		fmt.Println("verify", code)
-	}
-}
-ui.Render(view, 400, 300, 1)`,
-	"TagsInput": `tags := []string{"gothic"}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	input.TagsInput(c, &tags, input.TagsInputOptions{Max: 5, Placeholder: "Add a tag", Label: "Tags"})
-}
-ui.Render(view, 400, 300, 1)`,
-	"Rating": `stars := 3.5
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	input.Rating(c, &stars, input.RatingOptions{Step: 0.5, ShowValue: true})
-}
-ui.Render(view, 400, 300, 1)`,
-	"ColorPicker": `tint := ui.Hex("#7D2034")
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	input.ColorPicker(c, &tint, input.ColorPickerOptions{Label: "Tint"})
-}
-ui.Render(view, 400, 300, 1)`,
-	"FilePicker": `var paths []string
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	input.FilePicker(c, &paths, input.FilePickerOptions{
-		Multiple: true,
-		Filters:  []mygo.FileFilter{{Name: "Scores", Extensions: []string{"pdf", "mid"}}},
+
+func formGroupDemo(log func(string)) {
+	c := ui.Current()
+	value := ui.NewSignal("mujica")
+	disabled, readOnly, invalid := ui.NewSignal(false), ui.NewSignal(false), ui.NewSignal(false)
+	formToggles([]string{"Disabled", "Read-only", "Invalid"}, disabled, readOnly, invalid)
+	g, _ := input.InputGroup(value, input.InputGroupOptions{Prefix: "https://", Suffix: ".org", Label: "Site", ReadOnly: readOnly.Get, Invalid: invalid.Get,
+		Buttons: []input.InputGroupButton{{ID: "clear", Label: "Clear", Icon: icons.Must("x"), IconOnly: true}, {ID: "copy", Label: "Copy", Icon: icons.Must("copy")}},
+		OnAction: func(id string) {
+			switch id {
+			case "clear":
+				value.Set("")
+				log("clear")
+			case "copy":
+				c.WriteClipboard("https://" + value.Peek() + ".org")
+				log("copied")
+			}
+		},
+		OnSubmit: func() { log("submitted") }})
+	g.Disabled(disabled.Get).OnChange(func() { log(fmt.Sprintf("value %q", value.Peek())) })
+	formStates(func() {
+		on := func() bool { return true }
+		off, _ := input.InputGroup(ui.NewSignal("Disabled"), input.InputGroupOptions{Label: "Disabled"})
+		off.Disabled(true)
+		input.InputGroup(ui.NewSignal("Read-only"), input.InputGroupOptions{Label: "Read-only", ReadOnly: on})
+		input.InputGroup(ui.NewSignal("Invalid"), input.InputGroupOptions{Label: "Invalid", Invalid: on})
 	})
 }
-ui.Render(view, 400, 300, 1)`,
-	"FileDropZone": `var files []input.DroppedFile
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	input.FileDropZone(c, &files, input.FileDropZoneOptions{
-		Extensions: []string{"png", "jpg"}, MaxFiles: 3, MaxSize: 5 << 20,
+
+func formPinDemo(log func(string)) {
+	code := ui.NewSignal("")
+	length4, disabled, invalid := ui.NewSignal(false), ui.NewSignal(false), ui.NewSignal(false)
+	ui.Watch(length4.Get, func(short, _ bool) {
+		if v := code.Peek(); short && len(v) > 4 {
+			code.Set(v[:4])
+		}
+	})
+	formToggles([]string{"4 digits", "Disabled", "Invalid"}, length4, disabled, invalid)
+	ui.DynamicOn(length4.Get, func(short bool) {
+		n := 6
+		if short {
+			n = 4
+		}
+		p := input.PinInput(code, input.PinInputOptions{Length: n, Invalid: invalid.Get,
+			OnComplete: func() { log(fmt.Sprintf("completed %q", code.Peek())) }})
+		p.Disabled(disabled.Get).OnChange(func() { log(fmt.Sprintf("code %q", code.Peek())) })
+	})
+	formStates(func() {
+		input.PinInput(ui.NewSignal("12"), input.PinInputOptions{Length: 4, Label: "Disabled code"}).Disabled(true)
+		input.PinInput(ui.NewSignal("0420"), input.PinInputOptions{Length: 4, Invalid: func() bool { return true }, Label: "Invalid code"})
 	})
 }
-ui.Render(view, 400, 300, 1)`,
-	"Transfer": `chosen := []string{"uika"}
-items := []input.TransferItem{{ID: "uika", Label: "Uika"}, {ID: "mutsumi", Label: "Mutsumi"}, {ID: "nyamu", Label: "Nyamu", Disabled: true}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	input.Transfer(c, &chosen, items, input.TransferOptions{})
+
+func formTagsDemo(log func(string)) {
+	tags := ui.NewSignalFunc([]string{"rose", "thorn"}, slices.Equal[[]string])
+	limit, disabled := ui.NewSignal(false), ui.NewSignal(false)
+	formToggles([]string{"At most 5", "Disabled"}, limit, disabled)
+	ui.DynamicOn(limit.Get, func(capped bool) {
+		opts := input.TagsInputOptions{Placeholder: "Add a flower", Label: "Flowers",
+			Validate: func(v string) string {
+				if len([]rune(v)) > 16 {
+					return "Keep tags under 16 characters."
+				}
+				return ""
+			}}
+		if capped {
+			opts.Max = 5
+		}
+		root, _ := input.TagsInput(tags, opts)
+		root.Disabled(disabled.Get).OnChange(func() { log(fmt.Sprintf("tags %q", tags.Peek())) })
+	})
 }
-ui.Render(view, 400, 300, 1)`,
+
+func formRatingDemo(log func(string)) {
+	value := ui.NewSignal(3.0)
+	half, readOnly, disabled := ui.NewSignal(true), ui.NewSignal(false), ui.NewSignal(false)
+	ui.Watch(half.Get, func(on, _ bool) {
+		if !on {
+			value.Set(float64(int(value.Peek() + 0.5)))
+		}
+	})
+	formToggles([]string{"Half stars", "Read-only", "Disabled"}, half, readOnly, disabled)
+	ui.DynamicOn(half.Get, func(on bool) {
+		step := 1.0
+		if on {
+			step = 0.5
+		}
+		input.Rating(value, input.RatingOptions{Step: step, ReadOnly: readOnly.Get, ShowValue: true}).
+			Disabled(disabled.Get).OnChange(func() { log(fmt.Sprintf("rating %v", value.Peek())) })
+	})
+	formStates(func() {
+		input.Rating(ui.NewSignal(4.5), input.RatingOptions{Step: 0.5, ReadOnly: func() bool { return true }, Label: "Read-only rating"})
+		input.Rating(ui.NewSignal(2.0), input.RatingOptions{Label: "Disabled rating"}).Disabled(true)
+	})
+}
+
+func formColorDemo(log func(string)) {
+	color, disabled := ui.NewSignal(s.Hex("#7D2034")), ui.NewSignal(false)
+	formToggles([]string{"Disabled"}, disabled)
+	input.ColorPicker(color, input.ColorPickerOptions{Label: "Banner color"}).
+		Disabled(disabled.Get).OnChange(func() { log(fmt.Sprintf("color %v", color.Peek())) })
+}
+
+func formPickerDemo(log func(string)) {
+	paths := ui.NewSignalFunc[[]string](nil, slices.Equal[[]string])
+	directory, multiple, filter, disabled := ui.NewSignal(false), ui.NewSignal(true), ui.NewSignal(false), ui.NewSignal(false)
+	formToggles([]string{"Folders", "Multiple", "PDF and MIDI only", "Disabled"}, directory, multiple, filter, disabled)
+	ui.DynamicOn(func() [3]bool { return [3]bool{directory.Get(), multiple.Get(), filter.Get()} }, func(k [3]bool) {
+		opts := input.FilePickerOptions{Directory: k[0], Multiple: k[1], Title: "Choose scores",
+			OnCancel: func() { log("canceled (not an error)") }}
+		if k[2] {
+			opts.Filters = []mygo.FileFilter{{Name: "Scores", Extensions: []string{"pdf", "mid"}}}
+		}
+		input.FilePicker(paths, opts).Disabled(disabled.Get).
+			OnChange(func() { log(fmt.Sprintf("picked %d: %q", len(paths.Peek()), paths.Peek())) })
+	})
+}
+
+func formDropDemo(log func(string)) {
+	files := ui.NewSignalFunc[[]input.DroppedFile](nil, nil)
+	images, disabled := ui.NewSignal(false), ui.NewSignal(false)
+	formToggles([]string{"Images only", "Disabled"}, images, disabled)
+	ui.DynamicOn(images.Get, func(only bool) {
+		opts := input.FileDropZoneOptions{MaxFiles: 4, MaxSize: 10 << 20}
+		if only {
+			opts.Extensions = []string{"png", "jpg", "jpeg", "gif"}
+		}
+		input.FileDropZone(files, opts).Disabled(disabled.Get).
+			OnChange(func() { log(fmt.Sprintf("files %d", len(files.Peek()))) })
+	})
+}
+
+func formTransferDemo(log func(string)) {
+	chosen := ui.NewSignalFunc([]string{"sakiko"}, slices.Equal[[]string])
+	disabled := ui.NewSignal(false)
+	formToggles([]string{"Disabled"}, disabled)
+	input.Transfer(chosen, transferDemoItems, input.TransferOptions{SourceTitle: "Auditions", TargetTitle: "Band"}).
+		Disabled(disabled.Get).OnChange(func() { log(fmt.Sprintf("band %q", chosen.Peek())) })
 }

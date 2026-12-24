@@ -11,12 +11,11 @@ devices := media.MediaDevices{
 	Microphones: []media.MediaDevice{{ID: "mic-1", Name: "Built-in Microphone"}},
 	Speakers:    []media.MediaDevice{{ID: "out-1", Name: "Headphones"}},
 }
-sel := media.DeviceSelection{Microphone: "mic-1"}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	media.DeviceSelector(c, &sel, devices, media.DeviceSelectorOptions{})
+sel := ui.NewSignal(media.DeviceSelection{Microphone: "mic-1"})
+view := func() {
+	media.DeviceSelector(sel, func() media.MediaDevices { return devices })
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

@@ -1,39 +1,41 @@
-//go:build mujica_old
-
 package devtools
 
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
-func jsonEditorTester(text *string, opts JsonEditorOptions, last *JsonEditorResult) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		*last = JsonEditor(c, text, opts)
+type jsonEditorSeen struct {
+	Changed, Valid bool
+	Line, Column   int
+}
+
+func jsonEditorTester(t *testing.T, text *ui.Signal[string], opts JsonEditorOptions, off bool, last *jsonEditorSeen) *ui.Tester {
+	opts.OnCheck = func(valid bool, line, column int) { last.Valid, last.Line, last.Column = valid, line, column }
+	return devtoolsTester(t, func() {
+		JsonEditor(text, opts).OnChange(func() { last.Changed = true }).Disabled(off)
 	}, 600, 460)
 }
 
 func TestJsonEditorFormatAndValid(t *testing.T) {
-	text := `{"hall":"east","guests":[1,2]}`
-	var r JsonEditorResult
-	tt := jsonEditorTester(&text, JsonEditorOptions{}, &r)
+	text := ui.NewSignal(`{"hall":"east","guests":[1,2]}`)
+	var r jsonEditorSeen
+	tt := jsonEditorTester(t, text, JsonEditorOptions{}, false, &r)
 	if !r.Valid || !tt.HasText("Valid JSON") {
 		t.Fatalf("valid: %+v", r)
 	}
 	_ = tt.Click("Format")
-	if text != "{\n  \"hall\": \"east\",\n  \"guests\": [\n    1,\n    2\n  ]\n}" {
-		t.Fatalf("formatted %q", text)
+	if !r.Changed || text.Peek() != "{\n  \"hall\": \"east\",\n  \"guests\": [\n    1,\n    2\n  ]\n}" {
+		t.Fatalf("formatted %q", text.Peek())
 	}
 }
 
 func TestJsonEditorErrorLocation(t *testing.T) {
-	text := "{\n  \"hall\": \"east\",\n  \"guests\": [1, 2,]\n}"
-	var r JsonEditorResult
-	tt := jsonEditorTester(&text, JsonEditorOptions{}, &r)
+	text := ui.NewSignal("{\n  \"hall\": \"east\",\n  \"guests\": [1, 2,]\n}")
+	var r jsonEditorSeen
+	tt := jsonEditorTester(t, text, JsonEditorOptions{}, false, &r)
 	if r.Valid || r.Line != 3 || r.Column != 19 {
 		t.Fatalf("location %+v", r)
 	}
@@ -44,7 +46,7 @@ func TestJsonEditorErrorLocation(t *testing.T) {
 	if r.Changed {
 		t.Fatal("formatted invalid JSON")
 	}
-	text = "{} {}"
+	text.Set("{} {}")
 	tt.Frame()
 	if r.Valid || r.Line != 1 {
 		t.Fatalf("trailing value: %+v", r)
@@ -52,38 +54,39 @@ func TestJsonEditorErrorLocation(t *testing.T) {
 }
 
 func TestJsonEditorTypingAndDisabled(t *testing.T) {
-	text := ""
-	var r JsonEditorResult
-	tt := jsonEditorTester(&text, JsonEditorOptions{}, &r)
+	text := ui.NewSignal("")
+	var r jsonEditorSeen
+	tt := jsonEditorTester(t, text, JsonEditorOptions{}, false, &r)
 	if r.Valid {
 		t.Fatal("empty text is valid")
 	}
 	tt.Key(0, ui.KeyTab) // Format is disabled while invalid
 	tt.Type(`[true]`)
-	if !r.Valid || text != "[true]" {
-		t.Fatalf("typed %q valid %v", text, r.Valid)
+	if !r.Valid || !r.Changed || text.Peek() != "[true]" {
+		t.Fatalf("typed %q valid %v", text.Peek(), r.Valid)
 	}
-	tt = jsonEditorTester(&text, JsonEditorOptions{Disabled: true}, &r)
+	tt = jsonEditorTester(t, text, JsonEditorOptions{}, true, &r)
 	tt.Key(0, ui.KeyTab)
 	tt.Type("x")
-	if text != "[true]" {
-		t.Fatalf("disabled edited: %q", text)
+	if text.Peek() != "[true]" {
+		t.Fatalf("disabled edited: %q", text.Peek())
 	}
 }
 
 func TestJsonEditorSnapshot(t *testing.T) {
-	snapshot(t, "json_editor", 560, 360, func(c *ui.Context) {
-		text := "{\n  \"hall\": \"east wing\",\n  \"guests\": [1, 2,]\n}"
-		ui.Column(c).Padding(16).Children(func() { JsonEditor(c, &text, JsonEditorOptions{MinHeight: 120}) })
+	snapshot(t, "json_editor", 560, 360, func() {
+		text := ui.NewSignal("{\n  \"hall\": \"east wing\",\n  \"guests\": [1, 2,]\n}")
+		ui.Column().Style(s.Padding(16)).Children(func() { JsonEditor(text, JsonEditorOptions{MinHeight: 120}) })
 	})
 }
 
 func TestJsonEditorRejectsTrailingDelimiter(t *testing.T) {
-	for _, text := range []string{"{} ]", "1 }", "true ]"} {
-		var r JsonEditorResult
-		jsonEditorTester(&text, JsonEditorOptions{}, &r)
+	for _, src := range []string{"{} ]", "1 }", "true ]"} {
+		text := ui.NewSignal(src)
+		var r jsonEditorSeen
+		jsonEditorTester(t, text, JsonEditorOptions{}, false, &r)
 		if r.Valid {
-			t.Fatalf("accepted trailing delimiter: %q", text)
+			t.Fatalf("accepted trailing delimiter: %q", src)
 		}
 	}
 }
@@ -94,46 +97,46 @@ func TestJsonEditorHeightBounds(t *testing.T) {
 			t.Fatal("reversed heights accepted")
 		}
 	}()
-	text := "{}"
-	var r JsonEditorResult
-	jsonEditorTester(&text, JsonEditorOptions{MinHeight: 300, MaxHeight: 100}, &r)
+	text := ui.NewSignal("{}")
+	var r jsonEditorSeen
+	jsonEditorTester(t, text, JsonEditorOptions{MinHeight: 300, MaxHeight: 100}, false, &r)
 }
 
 func TestJsonEditorAncestorDisabledFormat(t *testing.T) {
-	text := `{"a":1}`
-	disabled := false
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Disabled(disabled).Children(func() { JsonEditor(c, &text, JsonEditorOptions{}) })
+	text := ui.NewSignal(`{"a":1}`)
+	disabled := ui.NewSignal(false)
+	tt := devtoolsTester(t, func() {
+		ui.Column().Disabled(disabled.Get).Children(func() { JsonEditor(text, JsonEditorOptions{}) })
 	}, 600, 460)
 	tt.Key(0, ui.KeyTab)
-	disabled = true
+	disabled.Set(true)
+	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	_ = tt.Click("JSON")
 	tt.Type("x")
-	if text != `{"a":1}` {
+	if text.Peek() != `{"a":1}` {
 		t.Fatal("disabled editor changed")
 	}
 }
 
 func TestJsonEditorTrailingValueLocation(t *testing.T) {
-	text := "{}\n{}"
-	var result JsonEditorResult
-	jsonEditorTester(&text, JsonEditorOptions{}, &result)
+	text := ui.NewSignal("{}\n{}")
+	var result jsonEditorSeen
+	jsonEditorTester(t, text, JsonEditorOptions{}, false, &result)
 	if result.Valid || result.Line != 2 || result.Column != 1 {
 		t.Fatalf("trailing value at %d:%d", result.Line, result.Column)
 	}
 }
 
 func TestJsonEditorPreservesLargeNumbers(t *testing.T) {
-	text := `{"value":1e309}`
-	var result JsonEditorResult
-	tt := jsonEditorTester(&text, JsonEditorOptions{}, &result)
+	text := ui.NewSignal(`{"value":1e309}`)
+	var result jsonEditorSeen
+	tt := jsonEditorTester(t, text, JsonEditorOptions{}, false, &result)
 	if !result.Valid {
 		t.Fatal("valid large JSON number rejected")
 	}
 	_ = tt.Click("Format")
-	if text != "{\n  \"value\": 1e309\n}" {
+	if text.Peek() != "{\n  \"value\": 1e309\n}" {
 		t.Fatal("large number changed by formatting")
 	}
 }

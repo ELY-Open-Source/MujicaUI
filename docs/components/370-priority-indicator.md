@@ -7,10 +7,11 @@
 ## 最小示例
 
 ```go
-priority := project.PriorityHigh
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	project.PriorityIndicator(c, priority, project.PriorityIndicatorOptions{})
+priority := ui.NewSignal(project.PriorityHigh)
+view := func() {
+	core.Use(nil, func() {
+		project.PriorityIndicator(priority.Get, project.PriorityIndicatorOptions{})
+	})
 }
 ui.Render(view, 1000, 700, 1)
 ```

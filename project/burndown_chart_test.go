@@ -1,11 +1,10 @@
-//go:build mujica_old
-
 package project
 
 import (
 	"math"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/chart"
@@ -21,12 +20,11 @@ func burndownTester(remaining []float64, opts BurndownChartOptions, points *[]in
 	if opts.Total == 0 {
 		opts.Total = 40
 	}
-	return ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Padding(16).Width(600).Children(func() {
-			if r := BurndownChart(c, remaining, opts); r.Changed() {
-				*points = append(*points, r.Point)
-			}
+	return ui.NewTester(func() {
+		core.Use(func() core.Settings { return core.Settings{} }, func() {
+			ui.Column().Style(s.Padding(16), s.Width(600)).Children(func() {
+				BurndownChart(func() []float64 { return remaining }, opts)
+			})
 		})
 	}, 640, 400)
 }
@@ -63,7 +61,7 @@ func TestBurndownChartReadoutAndKeys(t *testing.T) {
 
 func TestBurndownChartEmptyAndInvalid(t *testing.T) {
 	var points []int
-	tt := burndownTester(nil, BurndownChartOptions{Frame: chart.ChartFrame{Status: data.DataLoading}}, &points)
+	tt := burndownTester(nil, BurndownChartOptions{Frame: chart.ChartFrame{Status: func() data.DataStatus { return data.DataLoading }}}, &points)
 	if !tt.HasText("Loading") || tt.HasText("October") {
 		t.Fatalf("loading state %v", tt.Texts())
 	}
@@ -86,9 +84,9 @@ func TestBurndownChartEmptyAndInvalid(t *testing.T) {
 }
 
 func TestBurndownChartSnapshot(t *testing.T) {
-	snapshot(t, "burndown_chart", 620, 340, func(c *ui.Context) {
-		ui.Column(c).Padding(16).Children(func() {
-			BurndownChart(c, burndownRemaining, BurndownChartOptions{Frame: chart.ChartFrame{Label: "Burndown"}, Start: oct(1), End: oct(14), Total: 40})
+	snapshot(t, "burndown_chart", 620, 340, func() {
+		ui.Column().Style(s.Padding(16)).Children(func() {
+			BurndownChart(func() []float64 { return burndownRemaining }, BurndownChartOptions{Frame: chart.ChartFrame{Label: "Burndown"}, Start: oct(1), End: oct(14), Total: 40})
 		})
 	})
 }
@@ -113,17 +111,15 @@ func TestBurndownChartEmptyFailedDisabled(t *testing.T) {
 	if !tt.HasText("No data") {
 		t.Fatal("missing empty state")
 	}
-	tt = burndownTester(nil, BurndownChartOptions{Frame: chart.ChartFrame{Status: data.DataFailed, Error: "Unavailable"}}, &points)
+	tt = burndownTester(nil, BurndownChartOptions{Frame: chart.ChartFrame{Status: func() data.DataStatus { return data.DataFailed }, Error: func() string { return "Unavailable" }}}, &points)
 	if !tt.HasText("Unavailable") {
 		t.Fatal("missing error state")
 	}
-	tt = ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Disabled(true).Children(func() {
-			r := BurndownChart(c, burndownRemaining, BurndownChartOptions{Frame: chart.ChartFrame{Label: "Burndown"}, Start: oct(1), End: oct(14), Total: 40})
-			if _, ok := r.Toggled(); ok {
-				t.Fatal("disabled legend toggled")
-			}
+	tt = ui.NewTester(func() {
+		core.Use(func() core.Settings { return core.Settings{} }, func() {
+			ui.Column().Disabled(true).Children(func() {
+				BurndownChart(func() []float64 { return burndownRemaining }, BurndownChartOptions{Frame: chart.ChartFrame{Label: "Burndown", OnToggle: func(string) { t.Fatal("disabled legend toggled") }}, Start: oct(1), End: oct(14), Total: 40})
+			})
 		})
 	}, 600, 340)
 	_ = tt.Click("Ideal")
@@ -140,7 +136,7 @@ func TestBurndownChartLargeData(t *testing.T) {
 		values[i] = float64(100000 - i)
 	}
 	opts := BurndownChartOptions{Frame: chart.ChartFrame{Label: "Large burndown"}, Start: core.Date{Year: 1900, Month: 1, Day: 1}, End: core.Date{Year: 1900, Month: 1, Day: 1}.AddDays(99999), Total: 100000}
-	ui.NewTester(func(c *ui.Context) { core.Use(c, core.Settings{}); BurndownChart(c, values, opts) }, 640, 360)
+	ui.NewTester(func() { core.Use(nil, func() { BurndownChart(func() []float64 { return values }, opts) }) }, 640, 360)
 	points := burndownSamples(values, 100000, 600)
 	if len(points) > 2404 {
 		t.Fatalf("built %d points", len(points))

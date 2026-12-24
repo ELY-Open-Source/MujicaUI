@@ -7,12 +7,10 @@
 ## 最小示例
 
 ```go
-volume := 40.0
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	input.Slider(c, &volume, input.SliderOptions{Step: 5, ShowValue: true, Label: "Volume"})
+volume := ui.NewSignal(40.0)
+view := func() {
+	input.Slider(volume, input.SliderOptions{Step: 5, ShowValue: true, Label: "Volume"})
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

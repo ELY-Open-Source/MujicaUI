@@ -1,11 +1,10 @@
-//go:build mujica_old
-
 package project
 
 import (
 	"fmt"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -13,27 +12,30 @@ import (
 )
 
 type taskListProbe struct {
-	tasks          []Task
-	filter         TaskFilter
+	tasks          *ui.Signal[[]Task]
+	filter         *ui.Signal[TaskFilter]
 	opts           TaskListOptions
+	disabled       bool
 	changed, opens []string
 }
 
 func (p *taskListProbe) tester() *ui.Tester {
 	p.opts.Members, p.opts.Statuses, p.opts.Today = projMembers, projStatuses, calendarToday
-	return ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Height(560).Padding(8).Children(func() {
-			r := TaskList(c, p.tasks, &p.filter, p.opts)
-			if id, ok := r.Changed(); ok {
-				p.changed = append(p.changed, id)
-			}
-			if id, ok := r.Opened(); ok {
-				p.opens = append(p.opens, id)
-			}
+	p.opts.OnEdit = func(id string) { p.changed = append(p.changed, id) }
+	p.opts.OnOpen = func(id string) { p.opens = append(p.opens, id) }
+	if p.filter == nil {
+		p.filter = ui.NewSignal(TaskShowAll)
+	}
+	return ui.NewTester(func() {
+		core.Use(nil, func() {
+			ui.Column().Style(s.Height(560), s.Padding(8)).Children(func() {
+				TaskList(p.tasks, p.filter, p.opts).Disabled(p.disabled)
+			})
 		})
 	}, 640, 580)
 }
+
+func groupBy(g TaskGrouping) func() TaskGrouping { return func() TaskGrouping { return g } }
 
 func textIndex(texts []string, s string) int {
 	for i, x := range texts {
@@ -45,29 +47,38 @@ func textIndex(texts []string, s string) int {
 }
 
 func TestTaskListGroupsAndFilter(t *testing.T) {
-	p := &taskListProbe{tasks: projTasks(), opts: TaskListOptions{GroupBy: TaskGroupStatus}}
+	p := &taskListProbe{tasks: sig(projTasks()), opts: TaskListOptions{GroupBy: groupBy(TaskGroupStatus)}}
 	tt := p.tester()
 	tx := tt.Texts()
-	todo, doing, review, done := textIndex(tx, "Todo"), textIndex(tx, "In Progress"), textIndex(tx, "In Review"), textIndex(tx, "Done")
+	// The sticky header is listed last, so groups are ordered by where they stand.
+	top := func(name string) int {
+		if r, ok := tt.Find(name); ok {
+			return int(r.Y)
+		}
+		return -1
+	}
+	todo, doing, review, done := top("Todo"), top("In Progress"), top("In Review"), top("Done")
 	if !(todo >= 0 && todo < doing && doing < review && review < done) || textIndex(tx, "Backlog") >= 0 {
 		t.Fatalf("groups %d %d %d %d in %v", todo, doing, review, done, tx)
 	}
 	_ = tt.Click("Open 4")
-	if p.filter != TaskShowOpen || tt.HasText("Book the hall") || !tt.HasText("Tune the organ") {
+	if p.filter.Peek() != TaskShowOpen || tt.HasText("Book the hall") || !tt.HasText("Tune the organ") {
 		t.Fatalf("open filter %v", tt.Texts())
 	}
 	_ = tt.Click("Done 1")
 	if tt.HasText("Tune the organ") || !tt.HasText("Book the hall") {
 		t.Fatal("done filter")
 	}
-	_ = tt.Click("Book the hall")
+	// The check box has the title as its name too.
+	title, _ := tt.AccessByRole(ui.RoleButton, "Book the hall")
+	tt.ClickAt(title.Bounds.Center())
 	if len(p.opens) != 1 || p.opens[0] != "AVE-5" {
 		t.Fatalf("opened %v", p.opens)
 	}
 }
 
 func TestTaskListPriorityGroupsAndEdit(t *testing.T) {
-	p := &taskListProbe{tasks: projTasks(), opts: TaskListOptions{GroupBy: TaskGroupPriority}}
+	p := &taskListProbe{tasks: sig(projTasks()), opts: TaskListOptions{GroupBy: groupBy(TaskGroupPriority)}}
 	tt := p.tester()
 	tx := tt.Texts()
 	if u, h := textIndex(tx, "Urgent"), textIndex(tx, "High"); u < 0 || u > h {
@@ -76,20 +87,20 @@ func TestTaskListPriorityGroupsAndEdit(t *testing.T) {
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeySpace)
-	if len(p.changed) != 1 || !p.tasks[1].Done {
-		t.Fatalf("keyboard check %v %+v", p.changed, p.tasks[1])
+	if len(p.changed) != 1 || !p.tasks.Peek()[1].Done {
+		t.Fatalf("keyboard check %v %+v", p.changed, p.tasks.Peek()[1])
 	}
 }
 
 func TestTaskListDisabledEmptyInvalid(t *testing.T) {
-	p := &taskListProbe{tasks: projTasks(), opts: TaskListOptions{Disabled: true}}
+	p := &taskListProbe{tasks: sig(projTasks()), disabled: true}
 	tt := p.tester()
 	_ = tt.Click("Done 1")
 	_ = tt.Click("Write the overture")
-	if p.filter != TaskShowAll || len(p.opens) != 0 {
+	if p.filter.Peek() != TaskShowAll || len(p.opens) != 0 {
 		t.Fatal("disabled list reacted")
 	}
-	q := &taskListProbe{}
+	q := &taskListProbe{tasks: sig([]Task{})}
 	if tt := q.tester(); !tt.HasText("No tasks here.") {
 		t.Fatal("no empty state")
 	}
@@ -98,15 +109,16 @@ func TestTaskListDisabledEmptyInvalid(t *testing.T) {
 			t.Fatal("expected panic")
 		}
 	}()
-	bad := &taskListProbe{filter: 7}
+	bad := &taskListProbe{tasks: sig([]Task{}), filter: ui.NewSignal(TaskFilter(7))}
 	bad.tester()
 }
 
 func TestTaskListLargeData(t *testing.T) {
-	p := &taskListProbe{opts: TaskListOptions{GroupBy: TaskGroupPriority}}
+	var many []Task
 	for i := range 100000 {
-		p.tasks = append(p.tasks, Task{ID: fmt.Sprintf("BIG-%d", i+1), Title: "Task", Status: "todo", Priority: Priority(i % 5)})
+		many = append(many, Task{ID: fmt.Sprintf("BIG-%d", i+1), Title: "Task", Status: "todo", Priority: Priority(i % 5)})
 	}
+	p := &taskListProbe{tasks: sig(many), opts: TaskListOptions{GroupBy: groupBy(TaskGroupPriority)}}
 	tt := p.tester()
 	if n := len(tt.Texts()); n > 200 {
 		t.Fatalf("built %d labels", n)
@@ -114,17 +126,16 @@ func TestTaskListLargeData(t *testing.T) {
 }
 
 func TestTaskListSnapshot(t *testing.T) {
-	tasks := projTasks()
-	filter := TaskShowAll
-	snapshot(t, "task_list", 600, 420, func(c *ui.Context) {
-		ui.Column(c).Height(420).Padding(8).Children(func() {
-			TaskList(c, tasks, &filter, TaskListOptions{GroupBy: TaskGroupStatus, Statuses: projStatuses, Members: projMembers, Today: calendarToday})
+	tasks, filter := sig(projTasks()), ui.NewSignal(TaskShowAll)
+	snapshot(t, "task_list", 600, 420, func() {
+		ui.Column().Style(s.Height(420), s.Padding(8)).Children(func() {
+			TaskList(tasks, filter, TaskListOptions{GroupBy: groupBy(TaskGroupStatus), Statuses: projStatuses, Members: projMembers, Today: calendarToday})
 		})
 	})
 }
 
 func TestTaskListCompletionRefreshesCounts(t *testing.T) {
-	p := &taskListProbe{tasks: projTasks()}
+	p := &taskListProbe{tasks: sig(projTasks())}
 	tt := p.tester()
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyTab)
@@ -136,10 +147,11 @@ func TestTaskListCompletionRefreshesCounts(t *testing.T) {
 
 func TestTaskListFilterHitAreas(t *testing.T) {
 	for _, density := range []theme.Density{theme.Compact, theme.Default, theme.Comfortable} {
-		tasks, filter := projTasks(), TaskShowAll
-		tt := ui.NewTester(func(c *ui.Context) {
-			core.Use(c, core.Settings{Density: density})
-			ui.Box(c).Height(300).Children(func() { TaskList(c, tasks, &filter, TaskListOptions{Members: projMembers}) })
+		tasks, filter := sig(projTasks()), ui.NewSignal(TaskShowAll)
+		tt := ui.NewTester(func() {
+			core.Use(func() core.Settings { return core.Settings{Density: density} }, func() {
+				ui.Box().Style(s.Height(300)).Children(func() { TaskList(tasks, filter, TaskListOptions{Members: projMembers}) })
+			})
 		}, 600, 320)
 		for _, label := range []string{"All 5", "Open 4", "Done 1"} {
 			r, ok := tt.Find(label)

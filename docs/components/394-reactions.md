@@ -8,9 +8,12 @@
 
 ```go
 items := []files.Reaction{{Emoji: "\U0001f44d", Count: 3, Mine: true}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	files.Reactions(c, items, files.ReactionsOptions{Choices: []string{"\U0001f44d", "\U0001f389"}})
+toggle := func(emoji string) {}
+add := func(emoji string) {}
+view := func() {
+	core.Use(nil, func() {
+		files.Reactions(items, toggle, add, files.ReactionsOptions{Choices: []string{"\U0001f44d", "\U0001f389"}})
+	})
 }
 ui.Render(view, 400, 100, 1)
 ```

@@ -8,13 +8,14 @@
 
 ```go
 servers := []agent.MCPServer{{ID: "fs", Name: "filesystem", Transport: "stdio", State: agent.MCPConnected, Tools: 12}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if r := agent.MCPServerList(c, servers, agent.MCPServerListOptions{}); r.Action == agent.MCPStop {
-		fmt.Println("stop", r.Server)
-	}
+view := func() {
+	agent.MCPServerList(servers, func(server string, action agent.MCPAction) {
+		if action == agent.MCPStop {
+			fmt.Println("stop", server)
+		}
+	}, agent.MCPServerListOptions{})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 签名：`func MCPServerList(c *ui.Context, servers []MCPServer, opts MCPServerListOptions) MCPServerListResult`。`ID` 为空或重复、`Name` 为空、状态未知、`Tools` 为负、`MaxHeight` 为负时 panic。

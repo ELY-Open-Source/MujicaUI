@@ -1,8 +1,7 @@
-//go:build mujica_old
-
 package messaging
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -33,9 +32,9 @@ type UserProfileCardOptions struct {
 }
 
 // UserProfileCard displays identity, presence, role and action slots.
-func UserProfileCard(c *ui.Context, prof UserProfile, opts UserProfileCardOptions) ui.Element {
-	if prof.Name == "" {
-		panic("mujica: UserProfileCard needs a Name")
+func UserProfileCard(prof func() UserProfile, opts UserProfileCardOptions) ui.Element {
+	if prof == nil {
+		panic("mujica: UserProfileCard requires non-nil prof")
 	}
 	if opts.Width < 0 {
 		panic("mujica: UserProfileCard Width must not be negative")
@@ -44,38 +43,47 @@ func UserProfileCard(c *ui.Context, prof UserProfile, opts UserProfileCardOption
 	if w == 0 {
 		w = 300
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	card := ui.Column(c).Width(w).Padding(u*4).Gap(u*3).Radius(theme.CardRadius).Background(k.Surface).
-		Border(theme.BorderWidth, k.Border).Role(ui.RoleGroup).Label(core.Msg(c, "user_profile_card.label") + ": " + prof.Name)
-	card.Children(func() {
-		ui.Row(c).Gap(u * 3).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Shrink(0).Children(func() {
-				display.Avatar(c, prof.Name, display.AvatarOptions{Image: prof.Image, Size: 56})
-				ui.Box(c).Absolute().Right(-1).Bottom(-1).Padding(2).Radius(8).Background(k.Surface).Children(func() {
-					OnlineStatus(c, prof.Presence, OnlineStatusOptions{HideText: true, Size: 12})
+	at := ui.NewMemo(func() UserProfile {
+		p := prof()
+		if p.Name == "" {
+			panic("mujica: UserProfileCard needs a Name")
+		}
+		return p
+	})
+	k := core.Tokens()
+	u := core.Density().Unit()
+	heading := core.Msg("user_profile_card.label")
+	name := func() string { return at.Get().Name }
+	presence := func() PresenceStatus { return at.Get().Presence }
+	card := ui.Column().Style(s.Width(w), s.Padding(u*4), s.Gap(u*3), s.Radius(theme.CardRadius), s.Background(k.Surface),
+		s.BorderWidth(theme.BorderWidth), s.BorderColor(k.Border)).Role(ui.RoleGroup).Label(func() string { return heading + ": " + name() })
+	return card.Children(func() {
+		ui.Row().Style(s.Gap(u*3), s.Align(s.Center)).Children(func() {
+			ui.Box().Style(s.NoShrink(true)).Children(func() {
+				display.Avatar(name, display.AvatarOptions{Image: func() *ui.Bitmap { return at.Get().Image }, Size: 56})
+				ui.Box().Style(s.Position(s.Absolute), s.Right(-1), s.Bottom(-1), s.Padding(2), s.Radius(8), s.Background(k.Surface)).Children(func() {
+					OnlineStatus(presence, OnlineStatusOptions{HideText: true, Size: 12})
 				})
 			})
-			ui.Column(c).Gap(u).MinWidth(0).Grow(1).Children(func() {
-				ui.Text(c, prof.Name).Font(theme.SerifFont).FontSize(core.FontSize(c, theme.H3Size)).FontWeight(600).SingleLine()
-				ui.Row(c).Gap(u * 2).AlignItems(ui.Center).Wrap().Children(func() {
-					OnlineStatus(c, prof.Presence, OnlineStatusOptions{})
-					if prof.Role != "" {
-						display.Badge(c, display.BadgeOptions{Text: prof.Role, Tone: display.BadgeNeutral}, nil)
-					}
+			ui.Column().Style(s.Gap(u), s.MinWidth(0), s.Grow(1)).Children(func() {
+				ui.Text(name).Style(s.Font(theme.SerifFont), s.FontSize(core.FontSize(theme.H3Size)), s.FontWeight(600), s.SingleLine(true))
+				ui.Row().Style(s.Gap(u*2), s.Align(s.Center), s.Wrap(true)).Children(func() {
+					OnlineStatus(presence, OnlineStatusOptions{})
+					ui.Show(func() bool { return at.Get().Role != "" }, func() {
+						display.Badge(display.BadgeOptions{Text: func() string { return at.Get().Role }, Tone: display.BadgeNeutral}, nil)
+					})
 				})
 			})
 		})
-		if prof.Status != "" {
-			ui.Text(c, prof.Status).MaxLines(2)
-		}
-		if prof.About != "" {
-			ui.Text(c, prof.About).TextColor(k.TextMuted).FontSize(core.FontSize(c, theme.CaptionSize)).MaxLines(4)
-		}
+		ui.Show(func() bool { return at.Get().Status != "" }, func() {
+			ui.Text(func() string { return at.Get().Status }).Style(s.MaxLines(2))
+		})
+		ui.Show(func() bool { return at.Get().About != "" }, func() {
+			ui.Text(func() string { return at.Get().About }).Style(s.TextColor(k.TextMuted), s.FontSize(core.FontSize(theme.CaptionSize)), s.MaxLines(4))
+		})
 		if opts.Actions != nil {
-			ui.Box(c).Height(1).Background(k.Border)
-			ui.Row(c).Gap(u * 2).Wrap().Children(opts.Actions)
+			ui.Box().Style(s.Height(1), s.Background(k.Border))
+			ui.Row().Style(s.Gap(u*2), s.Wrap(true)).Children(opts.Actions)
 		}
 	})
-	return card
 }

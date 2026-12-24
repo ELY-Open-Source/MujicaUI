@@ -8,9 +8,10 @@
 
 ```go
 loads := []project.Workload{{Member: project.ProjectMember{ID: "ann", Name: "Ann"}, Assigned: 46, Capacity: 40}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	project.WorkloadView(c, loads, project.WorkloadViewOptions{})
+view := func() {
+	core.Use(nil, func() {
+		project.WorkloadView(loads, project.WorkloadViewOptions{})
+	})
 }
 ui.Render(view, 1000, 700, 1)
 ```

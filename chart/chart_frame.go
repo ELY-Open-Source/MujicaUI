@@ -1,15 +1,13 @@
-//go:build mujica_old
-
 package chart
 
 import (
 	"log/slog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/data"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
@@ -19,34 +17,19 @@ type ChartFrame struct {
 	Label string
 	// Height is the plot height in DIPs; 0 means 240.
 	Height float32
-	// Status shows loading or failure in the plot's place.
-	Status data.DataStatus
-	Error  string
-	// Empty replaces the built-in "No data" text.
-	Empty string
+	// Status follows and shows loading or failure in the plot's place; nil is DataReady.
+	Status func() data.DataStatus
+	// Error follows and describes a DataFailed status.
+	Error func() string
+	// Empty follows and replaces the built-in "No data" text.
+	Empty func() string
+	// OnRetry runs on a click on a failed load's retry.
+	OnRetry func()
+	// OnPoint runs as the readout moves to another mark; -1 is none.
+	OnPoint func(i int)
+	// OnToggle runs as a legend key switches a series.
+	OnToggle func(name string)
 }
-
-// ChartResult is a built chart and this frame's events.
-type ChartResult struct {
-	Element ui.Element
-	// Point is the hovered or focused mark, -1 for none.
-	Point          int
-	changed, retry bool
-	toggled        string
-	value          bool
-}
-
-// Changed reports that the readout moved to another mark.
-func (r ChartResult) Changed() bool { return r.changed }
-
-// Retried reports a click on a failed load's retry.
-func (r ChartResult) Retried() bool { return r.retry }
-
-// ValueChanged reports a changed selection, path, year or pause.
-func (r ChartResult) ValueChanged() bool { return r.value }
-
-// Toggled returns the legend series switched in this frame.
-func (r ChartResult) Toggled() (string, bool) { return r.toggled, r.toggled != "" }
 
 // ChartSpec is a chart's marks and drawing, for Chart; r is the chart box in each callback.
 type ChartSpec struct {
@@ -55,7 +38,7 @@ type ChartSpec struct {
 	// Legend lists series keys above the plot.
 	Legend []ChartLegendItem
 	// Hidden, when set, makes legend keys check boxes switching series off.
-	Hidden *map[string]bool
+	Hidden *ui.Signal[map[string]bool]
 	// Draw paints the plot; active is the read mark, or -1.
 	Draw func(p *ui.Painter, r ui.Rect, active int)
 	// Pick returns the mark at (x, y), or -1; required.
@@ -70,175 +53,267 @@ type ChartSpec struct {
 	Anchor func(r ui.Rect, i int) (x, y float32)
 	// Tooltip writes mark i's tooltip; nil splits Readout at " · ".
 	Tooltip func(i int) []ChartTooltipLine
-	// Input takes the plot's other input, as a ChartAnnotation's drags.
-	Input func(plot ui.Element, r ui.Rect)
+	// Input wires the plot's other input, once as the plot is made; it may use OnPointer and OnShortcut.
+	Input func(plot ui.Element)
 }
 
-// Chart frames a custom chart: legend, focus, keys, readout, tooltip and empty states.
-func Chart(c *ui.Context, frame ChartFrame, spec ChartSpec) ChartResult {
-	if spec.Marks < 0 || spec.Draw == nil || spec.Pick == nil || spec.Readout == nil {
+// Chart frames a custom chart; spec runs in bindings and draws, so it reads the chart's signals.
+func Chart(frame ChartFrame, spec func() ChartSpec) ui.Element {
+	if spec == nil {
 		panic("mujica: Chart needs Marks ≥ 0, Draw, Pick and Readout")
 	}
-	res, _ := NewChart(c, frame).Build(spec)
-	return res
+	return NewChart(frame).Build(spec)
 }
 
-type chartState struct {
-	focus, last int
-	hidden      map[string]bool
+type chartPointer struct {
+	x, y float32
+	over bool
 }
 
 // chart is a chart being built.
 type chart struct {
-	c     *ui.Context
-	frame ChartFrame
-	st    *chartState
-	Res   ChartResult
+	frame  ChartFrame
+	focus  *ui.Signal[int]
+	hidden *ui.Signal[map[string]bool]
+	memo   map[string]*ChartMemoEntry
+	root   ui.Element
 }
 
 // NewChart starts a chart; ask it which series are hidden.
-func NewChart(c *ui.Context, frame ChartFrame) *chart {
+func NewChart(frame ChartFrame) *chart {
 	if frame.Label == "" || frame.Height < 0 {
 		panic("mujica: chart needs a Label and a non-negative Height")
 	}
 	if frame.Height == 0 {
 		frame.Height = 240
 	}
-	ch := &chart{c: c, frame: frame}
-	ch.Res.Element = ui.Column(c).Gap(core.Density(c).Unit() * 2).MinWidth(0)
-	ch.st = ui.Local(ch.Res.Element, "mujica.chart", func() chartState { return chartState{focus: -1, last: -1, hidden: map[string]bool{}} })
+	ch := &chart{frame: frame, focus: ui.NewSignal(-1), memo: map[string]*ChartMemoEntry{}}
+	ch.hidden = ui.NewSignalFunc(map[string]bool{}, func(a, b map[string]bool) bool { return false })
+	ch.root = ui.Column().Style(s.Gap(core.Density().Unit()*2), s.MinWidth(0))
 	return ch
 }
 
 // Toggles returns the legend's hidden set when series can be switched off.
-func (ch *chart) Toggles(on bool) *map[string]bool {
+func (ch *chart) Toggles(on bool) *ui.Signal[map[string]bool] {
 	if on {
-		return &ch.st.hidden
+		return ch.hidden
 	}
 	return nil
 }
 
-// Hidden reports whether the legend switched series name off.
-func (ch *chart) Hidden(name string) bool { return ch.st.hidden[name] }
+// Hidden reports whether the legend switched series name off; the frame follows the set.
+func (ch *chart) Hidden(name string) bool { return ch.hidden.Peek()[name] }
 
-// Build lays out legend, plot and readout; returns the plot.
-func (ch *chart) Build(spec ChartSpec) (ChartResult, ui.Element) {
-	c, k, st := ch.c, core.Tokens(ch.c), ch.st
-	u := core.Density(c).Unit()
-	var plot ui.Element
-	ch.Res.Element.Children(func() {
-		if len(spec.Legend) > 0 {
-			if name, ok := ChartLegend(c, spec.Hidden, spec.Legend, ChartLegendOptions{}).Toggled(); ok {
-				ch.Res.toggled = name
-			}
+// Root is the element Build fills and returns.
+func (ch *chart) Root() ui.Element { return ch.root }
+
+// Build lays out legend, plot and readout, and returns the root.
+func (ch *chart) Build(spec func() ChartSpec) ui.Element {
+	k, u := core.Tokens(), core.Density().Unit()
+	cur := func() ChartSpec {
+		ch.hidden.Get()
+		sp := spec()
+		if sp.Marks < 0 || sp.Draw == nil || sp.Pick == nil || sp.Readout == nil {
+			panic("mujica: Chart needs Marks ≥ 0, Draw, Pick and Readout")
 		}
-		if ch.frame.Status == data.DataLoading || ch.frame.Status == data.DataFailed || spec.Marks == 0 {
-			st.focus = -1
-			ch.Res.retry = ChartEmptyState(c, ch.frame.Status, ChartEmptyStateOptions{Height: ch.frame.Height, Error: ch.frame.Error, Empty: ch.frame.Empty}).Changed()
-			ch.Res.Point = -1
-			ui.Box(c).Height(u * 5)
-			return
+		return sp
+	}
+	status := func() data.DataStatus {
+		if ch.frame.Status == nil {
+			return data.DataReady
 		}
-		box := ui.Box(c).Height(ch.frame.Height).FillWidth().MinWidth(0)
-		plot = box.Focusable().Label(ch.frame.Label).Role(ui.RoleGroup)
-		internal.Ring(plot, k.Focus, theme.ControlRadius)
-		st.focus = min(st.focus, spec.Marks-1)
-		ch.input(plot, spec)
-		if spec.Input != nil && !plot.IsDisabled() {
-			b := plot.Bounds()
-			spec.Input(plot, ui.Rect{W: b.W, H: b.H})
-		}
-		active := -1
-		b := plot.Bounds()
-		local := ui.Rect{W: b.W, H: b.H}
-		x, y, over := plot.PointerPosition()
-		if over && !plot.IsDisabled() {
-			active = spec.Pick(local, x, y)
-		}
-		if active < 0 && plot.Focused() && st.focus >= 0 && !plot.IsDisabled() {
-			active = st.focus
-			x, y = local.W/2, 0
-			if spec.Anchor != nil {
-				x, y = spec.Anchor(local, active)
-			}
-		}
-		ch.Res.Point = active
-		if active >= 0 && b.W > 0 {
-			lines := chartTipLines(spec.Readout(active))
-			if spec.Tooltip != nil {
-				lines = spec.Tooltip(active)
-			}
-			ChartTooltip(c, b.X+x, b.Y+y, lines)
-		}
-		plot.Draw(func(p *ui.Painter, r ui.Rect) { spec.Draw(p, r, active) })
-		text, col := core.Msg(c, "chart.hint"), k.TextMuted
-		if active >= 0 {
-			text, col = spec.Readout(active), k.Text
-		}
-		ui.Text(c, text).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(col).Role(ui.RoleStatus).SingleLine().Height(u * 5)
+		return ch.frame.Status()
+	}
+	empty := ui.NewMemo(func() bool {
+		st := status()
+		return st == data.DataLoading || st == data.DataFailed || cur().Marks == 0
 	})
-	ch.Res.changed = ch.Res.Point != st.last
-	st.last = ch.Res.Point
-	return ch.Res, plot
+	return ch.root.Children(func() {
+		ui.Watch(empty.Get, func(gone, _ bool) {
+			if gone {
+				ch.focus.Set(-1)
+			}
+		})
+		ui.Show(func() bool { return len(cur().Legend) > 0 }, func() {
+			ui.DynamicOn(func() *ui.Signal[map[string]bool] { return cur().Hidden }, func(hidden *ui.Signal[map[string]bool]) {
+				ChartLegend(hidden, func() []ChartLegendItem { return cur().Legend }, ChartLegendOptions{OnToggle: ch.frame.OnToggle})
+			})
+		})
+		ui.Show(empty, func() {
+			ChartEmptyState(status, ChartEmptyStateOptions{Height: ch.frame.Height, Error: ch.frame.Error, Empty: ch.frame.Empty, OnRetry: ch.frame.OnRetry})
+			ui.Box().Style(s.Height(u * 5))
+		}, func() { ch.plot(cur, k.TextMuted, k.Text, u) })
+	})
 }
 
-// input moves the keyboard mark, and takes clicks on marks.
-func (ch *chart) input(plot ui.Element, spec ChartSpec) {
-	st := ch.st
-	if plot.IsDisabled() {
-		return
-	}
-	to := st.focus
-	for _, key := range []ui.Key{ui.KeyLeft, ui.KeyRight, ui.KeyUp, ui.KeyDown} {
-		if !plot.Shortcut(0, key) {
-			continue
+// plot builds the focusable plot, its tooltip and its readout.
+func (ch *chart) plot(cur func() ChartSpec, muted, ink s.Color, u float32) {
+	c := ui.Current()
+	ptr := ui.NewSignal(chartPointer{})
+	plot := ui.Box().Style(s.Height(ch.frame.Height), s.Width(s.Fill), s.MinWidth(0), s.Radius(theme.ControlRadius)).Focusable().Label(ch.frame.Label).Role(ui.RoleGroup)
+	off := chartOff(plot)
+	focused := func(sp ChartSpec) int {
+		if !plot.Focused() {
+			return -1
 		}
-		switch {
-		case st.focus < 0:
-			to = 0
-		case spec.Move != nil:
-			to = spec.Move(st.focus, key)
-		case key == ui.KeyLeft || key == ui.KeyUp:
-			to = max(st.focus-1, 0)
-		default:
-			to = min(st.focus+1, spec.Marks-1)
+		return min(ch.focus.Get(), sp.Marks-1)
+	}
+	// active is the mark read now, and where its tooltip stands in the plot.
+	active := func() (int, float32, float32) {
+		sp, size, at := cur(), plot.Size().Get(), ptr.Get()
+		local := ui.Rect{W: size.Width, H: size.Height}
+		i, x, y := -1, at.x, at.y
+		if at.over && !off() {
+			i = sp.Pick(local, x, y)
 		}
+		if f := focused(sp); i < 0 && f >= 0 {
+			i, x, y = f, local.W/2, 0
+			if sp.Anchor != nil {
+				x, y = sp.Anchor(local, f)
+			}
+		}
+		return min(i, sp.Marks-1), x, y
 	}
-	if plot.Shortcut(0, ui.KeyHome) {
-		to = 0
+	read := func() int {
+		i, _, _ := active()
+		return i
 	}
-	if plot.Shortcut(0, ui.KeyEnd) {
-		to = spec.Marks - 1
-	}
-	if plot.Shortcut(0, ui.KeyEscape) {
-		to = -1
-	}
-	if to != st.focus {
-		st.focus = to
+	move := func(to int) {
+		if to == ch.focus.Peek() {
+			return
+		}
+		ch.focus.Set(to)
 		if to >= 0 {
-			ch.c.Announce(spec.Readout(to))
+			c.Announce(cur().Readout(to))
 		}
 		slog.Debug("mujica: chart focus", "label", ch.frame.Label, "mark", to)
 	}
-	act := st.focus >= 0 && (plot.Shortcut(0, ui.KeyEnter) || plot.Shortcut(0, ui.KeySpace))
-	if plot.Clicked() {
-		plot.Focus()
-		x, y, _ := plot.PointerPosition()
-		b := plot.Bounds()
-		if i := spec.Pick(ui.Rect{W: b.W, H: b.H}, x, y); i >= 0 {
-			st.focus, act = i, true
+	activate := func(i int) {
+		if sp := cur(); i >= 0 && sp.Activate != nil {
+			sp.Activate(i)
 		}
 	}
-	if act && spec.Activate != nil {
-		spec.Activate(st.focus)
+	plot.OnHover(func(in bool) {
+		if !in {
+			ptr.Set(chartPointer{})
+		}
+	}).OnPointerMove(func(x, y float32) { ptr.Set(chartPointer{x, y, true}) })
+	plot.OnKey(func(ev ui.KeyEvent) bool {
+		if ev.Mods != 0 {
+			return false
+		}
+		sp := cur()
+		f := min(ch.focus.Peek(), sp.Marks-1)
+		switch ev.Key {
+		case ui.KeyLeft, ui.KeyRight, ui.KeyUp, ui.KeyDown:
+			switch {
+			case f < 0:
+				move(0)
+			case sp.Move != nil:
+				move(sp.Move(f, ev.Key))
+			case ev.Key == ui.KeyLeft || ev.Key == ui.KeyUp:
+				move(max(f-1, 0))
+			default:
+				move(min(f+1, sp.Marks-1))
+			}
+		case ui.KeyHome:
+			move(0)
+		case ui.KeyEnd:
+			move(sp.Marks - 1)
+		case ui.KeyEscape:
+			if f < 0 {
+				return false
+			}
+			move(-1)
+		case ui.KeyEnter, ui.KeySpace:
+			activate(f)
+		default:
+			return false
+		}
+		return true
+	})
+	plot.OnClick(func() {
+		plot.Focus()
+		sp, size, at := cur(), plot.Size().Peek(), ptr.Peek()
+		if !at.over {
+			return
+		}
+		if i := sp.Pick(ui.Rect{W: size.Width, H: size.Height}, at.x, at.y); i >= 0 {
+			ch.focus.Set(i)
+			activate(i)
+		}
+	})
+	// Draw peeks what the effect read last.
+	var now ChartSpec
+	mark := -1
+	plot.Draw(func(p *ui.Painter, r ui.Rect) { now.Draw(p, r, mark) })
+	ui.Effect(func() {
+		now, mark = cur(), read()
+		plot.Repaint()
+	})
+	if now.Input != nil {
+		now.Input(plot)
 	}
+	if on := ch.frame.OnPoint; on != nil {
+		last := -1
+		// A plot that goes away reads no mark.
+		ui.OnCleanup(func() {
+			if last >= 0 {
+				on(-1)
+			}
+		})
+		ui.Watch(read, func(i, _ int) {
+			if i != last {
+				last = i
+				on(i)
+			}
+		})
+	}
+	ui.Show(func() bool { return read() >= 0 && plot.Size().Get().Width > 0 }, func() {
+		at := func() (float32, float32) {
+			_, x, y := active()
+			b := plot.Bounds()
+			return b.X + x, b.Y + y
+		}
+		ChartTooltip(at, func() []ChartTooltipLine {
+			i, sp := read(), cur()
+			if i < 0 {
+				return nil
+			}
+			if sp.Tooltip != nil {
+				return sp.Tooltip(i)
+			}
+			return chartTipLines(sp.Readout(i))
+		})
+	})
+	hint := core.Msg("chart.hint")
+	ui.Text(func() string {
+		if i := read(); i >= 0 {
+			return cur().Readout(i)
+		}
+		return hint
+	}).Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.SingleLine(true), s.Height(u*5), s.TextColor(func() s.Color {
+		if read() >= 0 {
+			return ink
+		}
+		return muted
+	})).Role(ui.RoleStatus)
 }
 
-// ChartText draws s anchored at (x, y) by ax, ay.
-func ChartText(p *ui.Painter, s string, x, y, size float32, col ui.Color, ax, ay float32) (w, h float32) {
-	w, h = p.MeasureText(0, ui.Span{Text: s, Size: size})
-	p.Text(x-w*ax, y-h*ay, s, size, col)
-	return w, h
+// chartOff follows whether el is disabled, by itself or from around it.
+func chartOff(el ui.Element) func() bool {
+	var probe ui.Element
+	el.Children(func() {
+		probe = ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Size(0, 0), s.Disabled(s.Width(1))).PassThrough(true)
+	})
+	return func() bool { return probe.Size().Get().Width > 0 }
+}
+
+// ChartText draws str anchored at (x, y) by ax, ay.
+func ChartText(p *ui.Painter, str string, x, y, size float32, col s.Color, ax, ay float32) (w, h float32) {
+	l := p.ShapeText(str, s.FontSize(size), 0)
+	p.Text(l, x-l.Width*ax, y-l.Height*ay, col)
+	return l.Width, l.Height
 }
 
 // ChartInset is r less room for axis labels.
@@ -246,8 +321,8 @@ func ChartInset(r ui.Rect, left, bottom float32) ui.Rect {
 	return ui.Rect{X: r.X + left, Y: r.Y + 8, W: max(r.W-left-12, 1), H: max(r.H-bottom-8, 1)}
 }
 
-// ChartInk is Text or Surface, whichever reads better on bg.
-func ChartInk(k theme.Tokens, bg ui.Color) ui.Color {
+// ChartInk is Text or Surface of the resolved tokens k, whichever reads better on bg.
+func ChartInk(k theme.Tokens, bg s.Color) s.Color {
 	if theme.Contrast(k.Text, bg) >= theme.Contrast(k.Surface, bg) {
 		return k.Text
 	}

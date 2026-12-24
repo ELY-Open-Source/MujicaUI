@@ -1,29 +1,24 @@
-//go:build mujica_old
-
 package chat
 
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 func TestScrollToBottomButtonShowsWhenAway(t *testing.T) {
-	away, unread, clicks := false, 0, 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Box(c).Fill().Children(func() {
-			if ScrollToBottomButton(c, away, unread).Clicked() {
-				clicks++
-			}
+	away, unread, clicks := ui.NewSignal(false), ui.NewSignal(0), 0
+	tt := open(t, 300, 200, func() {
+		ui.Box().Style(s.Size(s.Fill, s.Fill)).Children(func() {
+			ScrollToBottomButton(away.Get, unread.Get, func() { clicks++ })
 		})
-	}, 300, 200)
+	})
 	if _, ok := tt.Find("Scroll to latest"); ok {
 		t.Fatal("shown while at the bottom")
 	}
-	away, unread = true, 4
+	away.Set(true)
+	unread.Set(4)
 	tt.Frame()
 	if !tt.HasText("4") {
 		t.Fatalf("unread count missing: %q", tt.Texts())
@@ -37,19 +32,17 @@ func TestScrollToBottomButtonShowsWhenAway(t *testing.T) {
 }
 
 func TestScrollToBottomButtonNegativeUnread(t *testing.T) {
-	defer func() {
-		if recover() == nil {
-			t.Fatal("no panic for negative unread")
-		}
-	}()
-	ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ScrollToBottomButton(c, true, -1)
-	}, 100, 100)
+	mustPanic(t, "mujica: ScrollToBottomButton unread must not be negative", func() {
+		render(func() {
+			ScrollToBottomButton(func() bool { return true }, func() int { return -1 }, func() {})
+		})
+	})
 }
 
 func TestScrollToBottomButtonSnapshot(t *testing.T) {
-	snapshot(t, "scroll_to_bottom_button", 240, 80, func(c *ui.Context) {
-		ui.Box(c).Fill().Children(func() { ScrollToBottomButton(c, true, 12) })
+	snapshot(t, "scroll_to_bottom_button", 240, 80, func() {
+		ui.Box().Style(s.Size(s.Fill, s.Fill)).Children(func() {
+			ScrollToBottomButton(func() bool { return true }, func() int { return 12 }, func() {})
+		})
 	})
 }

@@ -1,11 +1,11 @@
-//go:build mujica_old
-
 package main
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/code"
@@ -13,32 +13,18 @@ import (
 	"github.com/ELY-Open-Source/MujicaUI/input"
 )
 
-func codeProcessListDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		procs    []code.Process
-		s        code.ProcessListState
-		disabled bool
-	}
-	s := ui.Local(c.Root(), "326", func() *state {
-		return &state{procs: []code.Process{
-			{PID: 101, Name: "chancellor", CPU: 3.5, Memory: 200 << 20}, {PID: 7, Name: "archivist", CPU: 42.1, Memory: 50 << 20},
-			{PID: 330, Name: "herald", CPU: 0.2, Memory: 2 << 30}, {PID: 412, Name: "scribe", CPU: 12.8, Memory: 96 << 20},
-		}}
-	})
-	st := *s
-	codeDemoControls(c, func() { codeDemoCheck(c, &st.disabled, "Disabled", log) })
-	r := code.ProcessList(c, st.procs, &st.s, code.ProcessListOptions{Disabled: st.disabled})
-	r.Element.Size(560, 260)
-	if r.End != nil {
-		log(fmt.Sprintf("end %s (PID %d)", r.End.Name, r.End.PID))
-		var kept []code.Process
-		for _, p := range st.procs {
-			if p.PID != r.End.PID {
-				kept = append(kept, p)
-			}
-		}
-		st.procs = kept
-	}
+func codeProcessListDemo(log func(string)) {
+	procs := ui.NewSignalFunc([]code.Process{
+		{PID: 101, Name: "chancellor", CPU: 3.5, Memory: 200 << 20}, {PID: 7, Name: "archivist", CPU: 42.1, Memory: 50 << 20},
+		{PID: 330, Name: "herald", CPU: 0.2, Memory: 2 << 30}, {PID: 412, Name: "scribe", CPU: 12.8, Memory: 96 << 20},
+	}, nil)
+	sort := ui.NewSignal(ui.SortOrder{Column: "cpu", Descending: true})
+	disabled := ui.NewSignal(false)
+	codeDemoControls(func() { codeDemoCheck(disabled, "Disabled", log) })
+	code.ProcessList(procs, sort, code.ProcessListOptions{OnEnd: func(end code.Process) {
+		log(fmt.Sprintf("end %s (PID %d)", end.Name, end.PID))
+		procs.Set(slices.DeleteFunc(slices.Clone(procs.Peek()), func(p code.Process) bool { return p.PID == end.PID }))
+	}}).Style(s.Size(560, 260)).Disabled(disabled)
 }
 
 var codeDemoSource = strings.Split(`package court
@@ -73,120 +59,105 @@ func Herald(ds []Decree) int {
 	return n
 }`, "\n")
 
-func codeCodeViewerDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		s        code.CodeViewerState
-		lang     string
-		disabled bool
-	}
-	s := ui.Local(c.Root(), "327", func() *state { return &state{lang: "go"} })
-	st := *s
-	codeDemoControls(c, func() {
-		codeDemoCheck(c, &st.disabled, "Disabled", log)
+func codeCodeViewerDemo(log func(string)) {
+	state := ui.NewSignalFunc(code.CodeViewerState{Line: -1}, nil)
+	lang, disabled := ui.NewSignal("go"), ui.NewSignal(false)
+	last := -1
+	codeDemoControls(func() {
+		codeDemoCheck(disabled, "Disabled", log)
 		langs := []input.SelectOption[string]{{Value: "go", Label: "Go"}, {Value: "", Label: "Plain"}}
-		if input.Select(c, &st.lang, langs, input.SelectOptions{Label: "Language"}).Changed() {
-			log("language " + st.lang)
-		}
-		if input.Button(c, "Go to line 20", input.ButtonOptions{Variant: input.Secondary}).Clicked() {
-			st.s.GoTo(19)
+		input.Select(lang, langs, input.SelectOptions{Label: "Language"}).OnChange(func() { log("language " + lang.Peek()) })
+		codeDemoButton("Go to line 20", func() {
+			st := state.Peek()
+			st.Line, st.Top, last = 19, 19, 19
+			state.Set(st)
 			log("go to 20")
-		}
+		})
 	})
-	r := code.CodeViewer(c, codeDemoSource, &st.s, code.CodeViewerOptions{Language: st.lang, Label: "Source", Disabled: st.disabled})
-	r.Element.Size(600, 360)
-	if r.Changed() {
-		log(fmt.Sprintf("line %d", st.s.Line()+1))
-	}
-}
-
-func codeMinimapDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		s        code.CodeViewerState
-		view     code.MinimapView
-		lines    []string
-		disabled bool
-	}
-	s := ui.Local(c.Root(), "328", func() *state {
-		var lines []string
-		for range 12 {
-			lines = append(lines, codeDemoSource...)
-		}
-		return &state{lines: lines}
-	})
-	st := *s
-	codeDemoControls(c, func() { codeDemoCheck(c, &st.disabled, "Disabled", log) })
-	first, last := st.s.Visible()
-	st.view = code.MinimapView{Top: first, Visible: max(last-first+1, 1)}
-	ui.Row(c).Gap(8).Height(360).AlignItems(ui.Stretch).Children(func() {
-		code.CodeViewer(c, st.lines, &st.s, code.CodeViewerOptions{Language: "go"}).Element.Width(520)
-		if code.Minimap(c, st.lines, &st.view, code.MinimapOptions{Language: "go", Disabled: st.disabled}).Changed() {
-			st.s.ScrollTo(st.view.Top)
-			log(fmt.Sprintf("jump to line %d", st.view.Top+1))
+	r := code.CodeViewer(codeDemoSource, state, code.CodeViewerOptions{Language: lang.Get, Label: "Source"}).Style(s.Size(600, 360)).Disabled(disabled)
+	r.OnChange(func() {
+		if line := state.Peek().Line; line != last {
+			last = line
+			log(fmt.Sprintf("line %d", line+1))
 		}
 	})
 }
 
-func codeFindWidgetDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		text               string
-		s                  code.FindState
-		readOnly, disabled bool
+func codeMinimapDemo(log func(string)) {
+	var lines []string
+	for range 12 {
+		lines = append(lines, codeDemoSource...)
 	}
-	s := ui.Local(c.Root(), "329", func() *state {
-		return &state{text: "The seal of the court; seals are kept sealed. Seal 42 and seal 7.", s: code.FindState{Query: "seal"}}
+	state := ui.NewSignalFunc(code.CodeViewerState{Line: -1}, nil)
+	at, disabled := ui.NewSignal(code.MinimapView{Visible: 1}), ui.NewSignal(false)
+	codeDemoControls(func() { codeDemoCheck(disabled, "Disabled", log) })
+	// The minimap follows the lines the viewer has in view.
+	ui.Watch(func() code.MinimapView {
+		st := state.Get()
+		return code.MinimapView{Top: st.Top, Visible: max(st.Visible, 1)}
+	}, func(now, _ code.MinimapView) { at.Set(now) })
+	ui.Row().Style(s.Gap(8), s.Height(360), s.Align(s.Stretch)).Children(func() {
+		code.CodeViewer(lines, state, code.CodeViewerOptions{Language: func() string { return "go" }}).Style(s.Width(520))
+		code.Minimap(lines, at, code.MinimapOptions{Language: "go"}).Disabled(disabled).OnChange(func() {
+			top := at.Peek().Top
+			st := state.Peek()
+			st.Top = top
+			state.Set(st)
+			log(fmt.Sprintf("jump to line %d", top+1))
+		})
 	})
-	st := *s
-	codeDemoControls(c, func() {
-		codeDemoCheck(c, &st.readOnly, "Read-only", log)
-		codeDemoCheck(c, &st.disabled, "Disabled", log)
+}
+
+func codeFindWidgetDemo(log func(string)) {
+	text := ui.NewSignal("The seal of the court; seals are kept sealed. Seal 42 and seal 7.")
+	state := ui.NewSignal(code.FindState{Query: "seal"})
+	readOnly, disabled := ui.NewSignal(false), ui.NewSignal(false)
+	codeDemoControls(func() {
+		codeDemoCheck(readOnly, "Read-only", log)
+		codeDemoCheck(disabled, "Disabled", log)
 	})
-	ui.Column(c).Width(620).Gap(12).Children(func() {
-		r := code.FindWidget(c, &st.text, &st.s, code.FindWidgetOptions{ReadOnly: st.readOnly, Disabled: st.disabled})
-		if r.Moved {
-			log(fmt.Sprintf("%d matches, at %d", len(st.s.Matches()), st.s.Current+1))
-		}
-		if r.Replaced > 0 {
-			log(fmt.Sprintf("replaced %d", r.Replaced))
-		}
-		var spans []ui.Span
-		at := 0
-		for i, m := range st.s.Matches() {
-			spans = append(spans, ui.Span{Text: st.text[at:m[0]]})
-			sp := ui.Span{Text: st.text[m[0]:m[1]], Background: core.Tokens(c).Selection, Underline: true}
-			if i == st.s.Current {
-				sp.Weight = 700
+	k := core.Tokens()
+	ui.Column().Style(s.Width(620), s.Gap(12)).Children(func() {
+		code.FindWidget(text, state, code.FindWidgetOptions{ReadOnly: readOnly.Get,
+			OnMove: func() {
+				st := state.Peek()
+				log(fmt.Sprintf("%d matches, at %d", len(st.Matches(text.Peek())), st.Current+1))
+			},
+			OnReplace: func(n int) { log(fmt.Sprintf("replaced %d", n)) },
+		}).Disabled(disabled)
+		ui.Spans(func() []ui.Span {
+			st, full := state.Get(), text.Get()
+			var spans []ui.Span
+			at := 0
+			for i, m := range st.Matches(full) {
+				spans = append(spans, ui.Span{Text: full[at:m[0]]})
+				look := s.Of(s.Background(k.Selection), s.Underline(true))
+				if i == st.Current {
+					look = s.Of(look, s.FontWeight(700))
+				}
+				spans = append(spans, ui.Span{Text: full[m[0]:m[1]], Style: look})
+				at = m[1]
 			}
-			spans = append(spans, sp)
-			at = m[1]
-		}
-		spans = append(spans, ui.Span{Text: st.text[at:]})
-		ui.RichText(c, spans...)
+			return append(spans, ui.Span{Text: full[at:]})
+		})
 	})
 }
 
-func codeSearchPanelDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		s        code.SearchPanelState
-		results  []code.SearchFileResult
-		disabled bool
-	}
-	s := ui.Local(c.Root(), "330", func() *state { return &state{s: code.SearchPanelState{Query: "seal"}} })
-	st := *s
-	codeDemoControls(c, func() { codeDemoCheck(c, &st.disabled, "Disabled", log) })
+func codeSearchPanelDemo(log func(string)) {
 	// The demo searches its own two files.
 	files := map[string][]string{"court/seal.go": codeDemoSource, "docs/ledger.md": {"# Ledger", "The seal is kept by the chancellor.", "Seals expire after a year."}}
-	if st.results == nil || st.s.Query != "" && len(st.results) == 0 {
-		st.results = codeDemoSearch(files, st.s.Query, st.s.Include, st.s.Exclude)
-	}
-	r := code.SearchPanel(c, st.results, &st.s, code.SearchPanelOptions{Disabled: st.disabled})
-	r.Element.Size(560, 380)
-	if r.Changed {
-		st.results = codeDemoSearch(files, st.s.Query, st.s.Include, st.s.Exclude)
-		log(fmt.Sprintf("search %q include %q exclude %q", st.s.Query, st.s.Include, st.s.Exclude))
-	}
-	if r.Opened != nil {
-		log(fmt.Sprintf("open %s:%d", r.Opened.Path, r.Opened.Line))
-	}
+	state := ui.NewSignalFunc(code.SearchPanelState{Query: "seal"}, nil)
+	results := ui.NewSignalFunc(codeDemoSearch(files, "seal", "", ""), nil)
+	disabled := ui.NewSignal(false)
+	codeDemoControls(func() { codeDemoCheck(disabled, "Disabled", log) })
+	code.SearchPanel(results, state, code.SearchPanelOptions{
+		OnSearch: func() {
+			st := state.Peek()
+			results.Set(codeDemoSearch(files, st.Query, st.Include, st.Exclude))
+			log(fmt.Sprintf("search %q include %q exclude %q", st.Query, st.Include, st.Exclude))
+		},
+		OnOpen: func(o code.SearchOpen) { log(fmt.Sprintf("open %s:%d", o.Path, o.Line)) },
+	}).Style(s.Size(560, 380)).Disabled(disabled)
 }
 
 // codeDemoSearch finds q in the demo files.
@@ -212,57 +183,55 @@ func codeDemoSearch(files map[string][]string, q, include, exclude string) []cod
 	return out
 }
 
-func codeProblemsDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		s        code.ProblemsPanelState
-		disabled bool
-	}
-	s := ui.Local(c.Root(), "331", func() *state { return &state{} })
-	st := *s
-	codeDemoControls(c, func() { codeDemoCheck(c, &st.disabled, "Disabled", log) })
+func codeProblemsDemo(log func(string)) {
+	hidden, collapsed, disabled := ui.NewSignal([3]bool{}), ui.NewSet[string](), ui.NewSignal(false)
+	codeDemoControls(func() { codeDemoCheck(disabled, "Disabled", log) })
 	problems := []code.Problem{
-		{Severity: code.ProblemError, File: "court/seal.go", Line: 12, Col: 5, Message: "undefined: Decree", Source: "compiler"},
-		{Severity: code.ProblemWarning, File: "court/seal.go", Line: 30, Col: 2, Message: "unused variable wax", Source: "vet"},
-		{Severity: code.ProblemInfo, File: "docs/ledger.md", Line: 4, Col: 1, Message: "line is longer than 80", Source: "lint"},
-		{Severity: code.ProblemError, File: "main.go", Line: 9, Col: 14, Message: "missing return", Source: "compiler"},
+		{ID: "decree", Severity: code.ProblemError, File: "court/seal.go", Line: 12, Col: 5, Message: "undefined: Decree", Source: "compiler"},
+		{ID: "wax", Severity: code.ProblemWarning, File: "court/seal.go", Line: 30, Col: 2, Message: "unused variable wax", Source: "vet"},
+		{ID: "long", Severity: code.ProblemInfo, File: "docs/ledger.md", Line: 4, Col: 1, Message: "line is longer than 80", Source: "lint"},
+		{ID: "return", Severity: code.ProblemError, File: "main.go", Line: 9, Col: 14, Message: "missing return", Source: "compiler"},
 	}
-	r := code.ProblemsPanel(c, problems, &st.s, code.ProblemsPanelOptions{Disabled: st.disabled})
-	r.Element.Size(620, 320)
-	if r.Opened != nil {
-		log(fmt.Sprintf("go to %s:%d:%d", r.Opened.File, r.Opened.Line, r.Opened.Col))
-	}
+	code.ProblemsPanel(problems, hidden, collapsed, code.ProblemsPanelOptions{OnOpen: func(p code.Problem) {
+		log(fmt.Sprintf("go to %s:%d:%d", p.File, p.Line, p.Col))
+	}}).Style(s.Size(620, 320)).Disabled(disabled)
 }
 
-func codeOutputDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		channels []code.OutputChannel
-		s        code.OutputPanelState
-		disabled bool
+func codeOutputDemo(log func(string)) {
+	var build []string
+	for i := range 300 {
+		build = append(build, fmt.Sprintf("compiling unit %d of 300", i+1))
 	}
-	s := ui.Local(c.Root(), "332", func() *state {
-		var build []string
-		for i := range 300 {
-			build = append(build, fmt.Sprintf("compiling unit %d of 300", i+1))
-		}
-		return &state{channels: []code.OutputChannel{{Name: "Build", Lines: build},
-			{Name: "Tests", Lines: []string{"\x1b[32mPASS\x1b[0m court/seal", "\x1b[31mFAIL\x1b[0m court/ledger: expected 3 seals", "\x1b[1mok\x1b[0m  2 of 3 packages"}}}}
+	channels := ui.NewSignalFunc([]code.OutputChannel{{ID: "build", Name: "Build", Lines: build},
+		{ID: "tests", Name: "Tests", Lines: []string{"\x1b[32mPASS\x1b[0m court/seal", "\x1b[31mFAIL\x1b[0m court/ledger: expected 3 seals", "\x1b[1mok\x1b[0m  2 of 3 packages"}}}, nil)
+	channel, follow, disabled := ui.NewSignal("build"), ui.NewSignal(true), ui.NewSignal(false)
+	// edit changes the channel that match picks and returns its name.
+	edit := func(match func(code.OutputChannel) bool, set func(*code.OutputChannel)) string {
+		all := slices.Clone(channels.Peek())
+		i := slices.IndexFunc(all, match)
+		set(&all[i])
+		channels.Set(all)
+		return all[i].Name
+	}
+	shown := func(ch code.OutputChannel) bool { return ch.ID == channel.Peek() }
+	codeDemoControls(func() {
+		codeDemoCheck(disabled, "Disabled", log)
+		codeDemoButton("Write line", func() {
+			log("write to " + edit(shown, func(ch *code.OutputChannel) {
+				ch.Lines = append(slices.Clone(ch.Lines), fmt.Sprintf("line %d", len(ch.Lines)+1))
+			}))
+		})
 	})
-	st := *s
-	codeDemoControls(c, func() {
-		codeDemoCheck(c, &st.disabled, "Disabled", log)
-		if input.Button(c, "Write line", input.ButtonOptions{Variant: input.Secondary}).Clicked() {
-			ch := &st.channels[st.s.Channel]
-			ch.Lines = append(ch.Lines, fmt.Sprintf("line %d", len(ch.Lines)+1))
-			log("write to " + ch.Name)
+	last := channel.Peek()
+	r := code.OutputPanel(channels, channel, follow, code.OutputPanelOptions{OnClear: func(name string) {
+		edit(func(ch code.OutputChannel) bool { return ch.Name == name }, func(ch *code.OutputChannel) { ch.Lines = nil })
+		log("cleared " + name)
+	}}).Style(s.Size(560, 300)).Disabled(disabled)
+	r.OnChange(func() {
+		if now := channel.Peek(); now != last {
+			last = now
+			all := channels.Peek()
+			log("channel " + all[slices.IndexFunc(all, shown)].Name)
 		}
 	})
-	r := code.OutputPanel(c, st.channels, &st.s, code.OutputPanelOptions{Disabled: st.disabled})
-	r.Element.Size(560, 300)
-	if r.Changed {
-		log("channel " + st.channels[st.s.Channel].Name)
-	}
-	if r.Cleared != "" {
-		st.channels[st.s.Channel].Lines = nil
-		log("cleared " + r.Cleared)
-	}
 }

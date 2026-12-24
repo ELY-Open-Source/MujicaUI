@@ -7,14 +7,13 @@
 ## 最小示例
 
 ```go
-mode := chat.ModeChat
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if chat.ModeSelector(c, &mode, chat.ModeSelectorOptions{}).Changed() {
-		fmt.Println("mode", mode)
-	}
+mode := ui.NewSignal(chat.ModeChat)
+view := func() {
+	chat.ModeSelector(mode, chat.ModeSelectorOptions{}).OnChange(func() {
+		fmt.Println("mode", mode.Peek())
+	})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

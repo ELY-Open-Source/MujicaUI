@@ -7,10 +7,10 @@
 ## 最小示例
 
 ```go
-ui.Row(c).Padding(16).Gap(12).Children(func() {
-	feedback.Skeleton(c, feedback.SkeletonOptions{Shape: feedback.SkeletonCircle})
-	ui.Column(c).Grow(1).Children(func() {
-		feedback.Skeleton(c, feedback.SkeletonOptions{Lines: 2})
+ui.Row().Style(s.Padding(16), s.Gap(12)).Children(func() {
+	feedback.Skeleton(feedback.SkeletonOptions{Shape: feedback.SkeletonCircle})
+	ui.Column().Style(s.Grow(1)).Children(func() {
+		feedback.Skeleton(feedback.SkeletonOptions{Lines: 2})
 	})
 })
 ```

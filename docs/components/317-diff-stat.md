@@ -7,9 +7,10 @@
 ## 最小示例
 
 ```go
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	git.DiffStat(c, 120, 8, git.DiffStatOptions{})
+view := func() {
+	core.Use(nil, func() {
+		git.DiffStat(func() int { return 120 }, func() int { return 8 }, git.DiffStatOptions{})
+	})
 }
 ui.Render(view, 400, 300, 1)
 ```

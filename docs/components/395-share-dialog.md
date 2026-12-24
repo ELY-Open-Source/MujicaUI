@@ -7,14 +7,13 @@
 ## 最小示例
 
 ```go
-open := false
-members := []files.ShareMember{{ID: "ada", Name: "Ada", Permission: files.PermissionEdit, Owner: true}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if input.Button(c, "Share", input.ButtonOptions{}).Clicked() {
-		open = true
-	}
-	files.ShareDialog(c, &open, &members, files.ShareDialogOptions{Title: "Ledger", Link: "https://court.org/ledger"})
+open := ui.NewSignal(false)
+members := ui.NewSignalFunc([]files.ShareMember{{ID: "ada", Name: "Ada", Permission: files.PermissionEdit, Owner: true}}, nil)
+view := func() {
+	core.Use(nil, func() {
+		input.Button("Share", func() { open.Set(true) }, input.ButtonOptions{})
+		files.ShareDialog(open, members, files.ShareDialogOptions{Title: "Ledger", Link: "https://court.org/ledger"})
+	})
 }
 ui.Render(view, 600, 400, 1)
 ```

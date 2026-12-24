@@ -8,11 +8,13 @@
 
 ```go
 id := "ENG-123"
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if project.IssueIdBadge(c, id, project.IssueIdBadgeOptions{Copyable: true}).Changed() {
-		log.Println("copied", id)
-	}
+view := func() {
+	core.Use(nil, func() {
+		project.IssueIdBadge(id, project.IssueIdBadgeOptions{
+			Copyable: true,
+			OnCopy:   func() { log.Println("copied", id) },
+		})
+	})
 }
 ui.Render(view, 1000, 700, 1)
 ```

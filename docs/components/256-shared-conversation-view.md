@@ -8,13 +8,12 @@
 
 ```go
 msgs := []chat.SessionMessage{{Role: chat.SessionUser, Text: "Hello"}, {Role: chat.SessionAssistant, Text: "Good day."}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if chat.SharedConversationView(c, msgs, chat.SharedConversationViewOptions{Title: "Greeting", SharedBy: "Ann"}).Changed() {
-		c.WriteClipboard("https://example.com/share/1")
-	}
+view := func() {
+	c := ui.Current()
+	chat.SharedConversationView(msgs, func() { c.WriteClipboard("https://example.com/share/1") },
+		chat.SharedConversationViewOptions{Title: "Greeting", SharedBy: "Ann"})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

@@ -7,11 +7,11 @@
 ## 最小示例
 
 ```go
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	chat.CostEstimator(c, chat.CostEstimatorOptions{InputTokens: 12000, OutputTokens: 3400, InputPrice: 3, OutputPrice: 15})
+view := func() {
+	chat.CostEstimator(chat.CostEstimatorOptions{InputTokens: func() int { return 12000 }, OutputTokens: func() int { return 3400 },
+		InputPrice: 3, OutputPrice: 15})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

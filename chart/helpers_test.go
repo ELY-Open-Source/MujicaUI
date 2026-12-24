@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package chart
 
 import (
@@ -37,6 +35,11 @@ func toRGBA(c s.Color) color.RGBA { return color.RGBA{c.R, c.G, c.B, c.A} }
 func encode(t *testing.T, img image.Image) []byte {
 	t.Helper()
 	return snaptest.Encode(t, img)
+}
+
+// used wraps view in the default look.
+func used(view func()) func() {
+	return func() { core.Use(func() core.Settings { return core.Settings{} }, view) }
 }
 
 func mktHeat() HeatNode {

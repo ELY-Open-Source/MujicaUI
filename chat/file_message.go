@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package chat
 
 import (
@@ -8,11 +6,11 @@ import (
 	"path"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/icons"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
@@ -24,63 +22,52 @@ type FileMessageOptions struct {
 	Size int64
 	// Type is the MIME type; empty guesses from the name's extension.
 	Type string
+	// OnOpen runs on a click or Enter on the file.
+	OnOpen func()
+	// OnDownload runs on a click on the download button.
+	OnDownload func()
 }
-
-// FileMessageResult is a FileMessage's element and this frame's actions.
-type FileMessageResult struct {
-	Element            ui.Element
-	opened, downloaded bool
-}
-
-// Opened reports a click or Enter on the file.
-func (r FileMessageResult) Opened() bool { return r.opened }
-
-// Downloaded reports a click on the download button.
-func (r FileMessageResult) Downloaded() bool { return r.downloaded }
 
 // FileMessage shows a file's type icon, name and size, with open and download actions.
-func FileMessage(c *ui.Context, opts FileMessageOptions) FileMessageResult {
+func FileMessage(opts FileMessageOptions) ui.Element {
 	if opts.Name == "" {
 		panic("mujica: FileMessage needs a Name")
 	}
 	if opts.Size < 0 {
 		panic("mujica: FileMessage Size must not be negative")
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	size := fileMessageSize(c, opts.Size)
-	var r FileMessageResult
-	r.Element = ui.Row(c).Gap(u).AlignItems(ui.Center).Padding(u, u, u, u*2).MaxWidth(360).
-		Radius(theme.CardRadius).Background(k.Surface).Border(theme.BorderWidth, k.Border)
-	disabled := r.Element.IsDisabled()
-	r.Element.Children(func() {
-		open := ui.ButtonBase(c).Grow(1).MinWidth(0).Gap(u * 3).Padding(u).Justify(ui.Start).Radius(theme.ControlRadius).
-			Label(fmt.Sprintf(core.Msg(c, "file_message.open"), opts.Name, size))
-		internal.Ring(open, k.Focus, theme.ControlRadius)
-		if open.Hovered() {
-			open.Background(k.SurfaceHover)
-		}
+	k := core.Tokens()
+	u := core.Density().Unit()
+	size := fileMessageSize(opts.Size)
+	root := ui.Row().Style(s.Gap(u), s.Align(s.Center), s.Padding(u, u, u, u*2), s.MaxWidth(360),
+		s.Radius(theme.CardRadius), s.Background(k.Surface), s.BorderWidth(theme.BorderWidth), s.BorderColor(k.Border))
+	return root.Children(func() {
+		open := ui.ButtonBase().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Grow(1), s.MinWidth(0), s.Gap(u*3), s.Padding(u),
+			s.Justify(s.Start), s.Radius(theme.ControlRadius), s.Hover(s.Background(k.SurfaceHover))).Label(fmt.Sprintf(core.Msg("file_message.open"), opts.Name, size))
+		open.OnClick(func() {
+			slog.Debug("mujica: file_message open")
+			if opts.OnOpen != nil {
+				opts.OnOpen()
+			}
+		})
 		open.Children(func() {
-			ui.Icon(c, icons.Must(fileMessageIcon(opts.Name, opts.Type))).Size(24, 24).Shrink(0).TextColor(k.AccentText)
-			ui.Column(c).MinWidth(0).Grow(1).Children(func() {
-				ui.Text(c, opts.Name).SingleLine().FontWeight(600)
-				ui.Text(c, size).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted).SingleLine()
+			ui.Icon(icons.Must(fileMessageIcon(opts.Name, opts.Type))).Style(s.Size(24, 24), s.NoShrink(true), s.TextColor(k.AccentText))
+			ui.Column().Style(s.MinWidth(0), s.Grow(1)).Children(func() {
+				ui.Text(opts.Name).Style(s.SingleLine(true), s.FontWeight(600))
+				ui.Text(size).Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(k.TextMuted), s.SingleLine(true))
 			})
 		})
-		if open.Clicked() && !disabled {
-			r.opened = true
-			slog.Debug("mujica: file_message open")
-		}
-		if core.IconAction(c, icons.Must("download"), fmt.Sprintf(core.Msg(c, "file_message.download"), opts.Name)).Clicked() && !disabled {
-			r.downloaded = true
+		core.IconAction(icons.Must("download"), fmt.Sprintf(core.Msg("file_message.download"), opts.Name), func() {
 			slog.Debug("mujica: file_message download")
-		}
+			if opts.OnDownload != nil {
+				opts.OnDownload()
+			}
+		})
 	})
-	return r
 }
 
 // fileMessageSize formats n bytes in binary units.
-func fileMessageSize(c *ui.Context, n int64) string {
+func fileMessageSize(n int64) string {
 	units := []string{"B", "KB", "MB", "GB", "TB"}
 	v, i := float64(n), 0
 	for v >= 1024 && i < len(units)-1 {
@@ -88,7 +75,7 @@ func fileMessageSize(c *ui.Context, n int64) string {
 		i++
 	}
 	if i == 0 {
-		return fmt.Sprintf(core.Msg(c, "file_message.bytes"), n)
+		return fmt.Sprintf(core.Msg("file_message.bytes"), n)
 	}
 	return fmt.Sprintf("%.1f %s", v, units[i])
 }

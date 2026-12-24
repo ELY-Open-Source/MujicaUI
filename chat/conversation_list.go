@@ -1,17 +1,17 @@
-//go:build mujica_old
-
 package chat
 
 import (
 	"cmp"
+	"fmt"
 	"log/slog"
 	"slices"
+	"strconv"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
-	"github.com/ELY-Open-Source/MujicaUI/data"
 	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
@@ -28,156 +28,130 @@ type ConversationListOptions struct {
 	// Now dates the groups; zero uses the window clock.
 	Now time.Time
 	// Label names the list for assistive technology.
-	Label    string
-	Disabled bool
+	Label string
+	// OnSubmit runs on Enter or a double click on a conversation.
+	OnSubmit func(id string)
 }
 
-// ConversationListState is the chosen conversation and the list's place.
-type ConversationListState struct {
-	// Selected is the chosen conversation's ID; empty for none.
-	Selected string
-	rows     ui.ListState
-	cursor   int
-	plan     conversationListPlan
-}
-
-// conversationListPlan holds grouped rows, rebuilt on new data or day.
-type conversationListPlan struct {
-	src   []ChatConversation
-	day   core.Date
-	rows  []conversationListRow
-	built bool
-}
-
-// conversationListRow is a header (item < 0) or item index.
+// conversationListRow is a header (header true) or a conversation.
 type conversationListRow struct {
-	group, item int
+	group  int
+	header bool
+	conv   ChatConversation
 }
 
-// ConversationListView is a built ConversationList and this frame's events.
-type ConversationListView struct {
-	Element   ui.Element
-	changed   bool
-	submitted bool
+func (r conversationListRow) key() string {
+	if r.header {
+		return "\x00" + strconv.Itoa(r.group)
+	}
+	return r.conv.ID
 }
 
-// Changed reports a newly chosen conversation, in State.Selected.
-func (v ConversationListView) Changed() bool { return v.changed }
+func (r conversationListRow) title() string {
+	if r.header {
+		return core.Msg(conversationListGroups[r.group])
+	}
+	return cmp.Or(r.conv.Title, core.Msg("conversation_list.untitled"))
+}
 
-// Submitted reports Enter or a double click on the choice.
-func (v ConversationListView) Submitted() bool { return v.submitted }
-
-// ConversationList groups conversations by recency, building only visible rows.
-func ConversationList(c *ui.Context, s *ConversationListState, items []ChatConversation, opts ConversationListOptions, row func(conv ChatConversation)) ConversationListView {
-	if s == nil {
-		panic("mujica: ConversationList needs a state")
+// ConversationList groups conversations by recency, building only visible rows; selected is the chosen conversation's ID, empty for none.
+func ConversationList[V ui.ListValue[ChatConversation]](selected *ui.Signal[string], items V, opts ConversationListOptions, row func(conv ChatConversation)) ui.Element {
+	name := "mujica: ConversationList"
+	if opts.Label != "" {
+		name = fmt.Sprintf("%s %q", name, opts.Label)
 	}
-	now := opts.Now
-	if now.IsZero() {
-		now = c.Now()
+	if selected == nil {
+		panic(name + " requires non-nil selected")
 	}
-	conversationListPlanRows(&s.plan, items, core.DateOf(now))
-	rows := s.plan.rows
-	s.cursor = slices.IndexFunc(rows, func(r conversationListRow) bool { return r.item >= 0 && items[r.item].ID == s.Selected })
-	before := s.cursor
-	k := core.Tokens(c)
-	d := core.Density(c)
-	cursor := &s.cursor
-	if opts.Disabled {
-		// A disabled list moves a copy of the cursor.
-		cp := s.cursor
-		cursor = &cp
+	read := core.List[ChatConversation](items)
+	if _, fixed := any(items).([]ChatConversation); read == nil && !fixed {
+		panic(name + " requires non-nil items")
 	}
-	s.rows.Key = func(i int) any {
-		if r := rows[i]; r.item >= 0 {
-			return items[r.item].ID
-		}
-		return conversationListGroups[rows[i].group]
+	var fixed core.Date
+	if !opts.Now.IsZero() {
+		fixed = core.DateOf(opts.Now)
 	}
-	s.rows.Header = func(i int) bool { return rows[i].item < 0 }
-	s.rows.Label = func(i int) string { return conversationListTitle(c, items, rows[i]) }
-	s.rows.Selected = cursor
-	var list ui.Element
-	wrap := ui.Column(c).MinHeight(0).Disabled(opts.Disabled)
-	wrap.Children(func() {
-		restore := data.DataSelectTheme(c, 0)
-		list = ui.List(c, &s.rows, len(rows), func(i int) {
-			r := rows[i]
-			if r.item < 0 {
-				conversationListHeader(c, k, core.Msg(c, conversationListGroups[r.group]))
+	today := core.DatetimeToday(fixed)
+	rows := ui.NewMemoFunc(func() []conversationListRow {
+		list := read()
+		core.Unique(list, func(c ChatConversation) string { return c.ID }, name)
+		return conversationListPlanRows(list, today())
+	}, func(_, _ []conversationListRow) bool { return false })
+	k := core.Tokens()
+	d := core.Density()
+	wrap := ui.Column().Style(s.MinHeight(0))
+	return wrap.Children(func() {
+		list := ui.List(rows, conversationListRow.key, func(r conversationListRow, _ ui.ListRow) {
+			if r.header {
+				conversationListHeader(r.title())
 				return
 			}
-			conv := items[r.item]
-			ui.Row(c).MinHeight(d.ControlHeight()).Padding(0, d.Unit()*2).Gap(d.Unit() * 2).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Size(8, 8).Shrink(0).Draw(func(p *ui.Painter, b ui.Rect) {
-					if conv.ID == s.Selected {
+			ui.Row().Style(s.MinHeight(d.ControlHeight()), s.Padding(0, d.Unit()*2), s.Gap(d.Unit()*2), s.Align(s.Center)).Children(func() {
+				mark := ui.Box().Style(s.Size(8, 8), s.NoShrink(true))
+				mark.Draw(func(p *ui.Painter, b ui.Rect) {
+					if r.conv.ID == selected.Peek() {
 						p.FillPath(internal.Diamond(b.X+b.W/2, b.Y+b.H/2, 8), k.AccentText)
 					}
 				})
+				ui.Effect(func() {
+					selected.Get()
+					mark.Repaint()
+				})
 				if row != nil {
-					ui.Row(c).Grow(1).MinWidth(0).Children(func() { row(conv) })
+					ui.Row().Style(s.Grow(1), s.MinWidth(0)).Children(func() { row(r.conv) })
 					return
 				}
-				ui.Text(c, conversationListTitle(c, items, r)).SingleLine().Grow(1).MinWidth(0)
+				ui.Text(r.title()).Style(s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 			})
-		}).Grow(1).MinHeight(0).Padding(d.Unit()).Background(k.Surface).Border(theme.BorderWidth, k.Border).
-			Radius(theme.ControlRadius).Label(opts.Label)
-		restore()
-		internal.Ring(list, k.Focus, theme.ControlRadius)
-	})
-	v := ConversationListView{Element: wrap}
-	if !wrap.IsDisabled() {
-		if s.cursor != before && s.cursor >= 0 && rows[s.cursor].item >= 0 {
-			s.Selected, v.changed = items[rows[s.cursor].item].ID, true
-			slog.Debug("mujica: conversation_list select", "id", s.Selected)
-		}
-		v.submitted = list.Submitted() && s.Selected != ""
-	}
-	return v
-}
-
-func conversationListTitle(c *ui.Context, items []ChatConversation, r conversationListRow) string {
-	if r.item < 0 {
-		return core.Msg(c, conversationListGroups[r.group])
-	}
-	return cmp.Or(items[r.item].Title, core.Msg(c, "conversation_list.untitled"))
-}
-
-func conversationListHeader(c *ui.Context, k theme.Tokens, title string) {
-	d := core.Density(c)
-	ui.Row(c).MinHeight(d.ControlHeight()).Padding(0, d.Unit()*2).AlignItems(ui.Center).Background(k.Surface).Children(func() {
-		ui.Text(c, title).Font(theme.SerifFont).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.Ornament.Mix(k.Text, 0.35)).SingleLine()
+		})
+		list.Header(func(r conversationListRow) bool { return r.header }).RowLabel(conversationListRow.title).
+			Select(selected).SelectionColor(k.Selection)
+		list.Style(s.Grow(1), s.MinHeight(0), s.Padding(d.Unit()), s.Background(k.Surface), s.BorderWidth(theme.BorderWidth),
+			s.BorderColor(k.Border), s.Radius(theme.ControlRadius)).Label(opts.Label)
+		list.OnChange(func() {
+			slog.Debug("mujica: conversation_list select", "id", selected.Peek())
+			wrap.SetChanged()
+		})
+		list.OnActivate(func(r conversationListRow) {
+			if opts.OnSubmit != nil {
+				opts.OnSubmit(r.conv.ID)
+			}
+		})
 	})
 }
 
-// conversationListPlanRows regroups items when the slice or the day changed.
-func conversationListPlanRows(p *conversationListPlan, items []ChatConversation, today core.Date) {
-	same := p.built && p.day == today && len(p.src) == len(items) && (len(items) == 0 || &p.src[0] == &items[0])
-	if same {
-		return
+func conversationListHeader(title string) {
+	k := core.Tokens()
+	d := core.Density()
+	ui.Row().Style(s.MinHeight(d.ControlHeight()), s.Padding(0, d.Unit()*2), s.Align(s.Center), s.Background(k.Surface)).Children(func() {
+		ui.Text(title).Style(s.Font(theme.SerifFont), s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(conversationHeaderColor), s.SingleLine(true))
+	})
+}
+
+// conversationHeaderColor is the ornament color leaned toward the text.
+var conversationHeaderColor = s.LightDark(theme.Light().Ornament.Mix(theme.Light().Text, 0.35), theme.Dark().Ornament.Mix(theme.Dark().Text, 0.35))
+
+// conversationListPlanRows groups items by recency, newest first.
+func conversationListPlanRows(items []ChatConversation, today core.Date) []conversationListRow {
+	sorted := slices.Clone(items)
+	slices.SortStableFunc(sorted, func(a, b ChatConversation) int { return b.Updated.Compare(a.Updated) })
+	groups := [5][]ChatConversation{}
+	for _, conv := range sorted {
+		g := conversationListGroup(conv, today)
+		groups[g] = append(groups[g], conv)
 	}
-	p.src, p.day, p.built = items, today, true
-	order := make([]int, len(items))
-	for i := range order {
-		order[i] = i
-	}
-	slices.SortStableFunc(order, func(a, b int) int { return items[b].Updated.Compare(items[a].Updated) })
-	groups := [5][]int{}
-	for _, i := range order {
-		g := conversationListGroup(items[i], today)
-		groups[g] = append(groups[g], i)
-	}
-	p.rows = p.rows[:0]
-	for g, idx := range groups {
-		if len(idx) == 0 {
+	var rows []conversationListRow
+	for g, list := range groups {
+		if len(list) == 0 {
 			continue
 		}
-		p.rows = append(p.rows, conversationListRow{group: g, item: -1})
-		for _, i := range idx {
-			p.rows = append(p.rows, conversationListRow{item: i})
+		rows = append(rows, conversationListRow{group: g, header: true})
+		for _, conv := range list {
+			rows = append(rows, conversationListRow{group: g, conv: conv})
 		}
 	}
 	slog.Debug("mujica: conversation_list regroup", "count", len(items))
+	return rows
 }
 
 var conversationListGroups = [5]string{

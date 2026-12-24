@@ -7,16 +7,15 @@
 ## 最小示例
 
 ```go
-items := []agent.PlanItem{
+items := ui.NewSignalFunc([]agent.PlanItem{
 	{ID: "a", Text: "Read the guest list", State: agent.AgentDone},
 	{ID: "b", Text: "Assign the seats", State: agent.AgentRunning},
 	{ID: "c", Text: "Order the flowers"},
+}, nil)
+view := func() {
+	agent.AgentPlan(items, agent.AgentPlanOptions{})
 }
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	agent.AgentPlan(c, &items, agent.AgentPlanOptions{})
-}
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 签名：`func AgentPlan(c *ui.Context, items *[]PlanItem, opts AgentPlanOptions) ChoiceResult`。`items` 为 nil、项 `ID` 重复或状态不是待办、进行中、完成、跳过之一时 panic。

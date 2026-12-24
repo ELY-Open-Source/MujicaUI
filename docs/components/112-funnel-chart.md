@@ -8,9 +8,10 @@
 
 ```go
 stages := []chart.ChartSlice{{Label: "Visitors", Value: 1000}, {Label: "Novices", Value: 400}, {Label: "Vows", Value: 100}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	chart.FunnelChart(c, stages, chart.FunnelChartOptions{Frame: chart.ChartFrame{Label: "Order"}})
+view := func() {
+	core.Use(func() core.Settings { return core.Settings{} }, func() {
+		chart.FunnelChart(stages, chart.FunnelChartOptions{Frame: chart.ChartFrame{Label: "Order"}})
+	})
 }
 ui.Render(view, 400, 300, 1)
 ```

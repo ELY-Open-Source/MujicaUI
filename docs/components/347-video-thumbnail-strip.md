@@ -7,15 +7,14 @@
 ## 最小示例
 
 ```go
-frames := []media.StripFrame{{At: 0}, {At: 10 * time.Second}, {At: 20 * time.Second}}
-current := 0
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if media.VideoThumbnailStrip(c, &current, frames, media.VideoThumbnailStripOptions{}).Changed() {
-		_ = frames[current].At // seek the player there
-	}
+frames := []media.StripFrame{{ID: "a", At: 0}, {ID: "b", At: 10 * time.Second}, {ID: "c", At: 20 * time.Second}}
+current := ui.NewSignal(0)
+view := func() {
+	media.VideoThumbnailStrip(current, frames, media.VideoThumbnailStripOptions{}).OnChange(func() {
+		_ = frames[current.Peek()].At // seek the player there
+	})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

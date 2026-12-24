@@ -1,11 +1,10 @@
-//go:build mujica_old
-
 package account
 
 import (
 	"fmt"
 	"log/slog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -14,85 +13,135 @@ import (
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
-// CoachmarkStep uses an anchor built in the current frame.
+// CoachmarkDone is the OnAction id of Done on the last step.
+const CoachmarkDone = "done"
+
+// CoachmarkStep points a tip at an anchor built beside the Coachmark.
 type CoachmarkStep struct {
 	Anchor      ui.Element
 	Title, Body string
 }
 
-// CoachmarkResult reports tour completion or dismissal.
-type CoachmarkResult struct {
-	Element             ui.Element
-	finished, dismissed bool
+// CoachmarkOptions configure a Coachmark.
+type CoachmarkOptions struct {
+	// OnAction runs with CoachmarkDone as the user finishes the tour.
+	OnAction func(id string)
+	// OnClose runs as the user dismisses it: Escape, a click outside or Skip.
+	OnClose func()
 }
 
-// Finished reports Done on the last step.
-func (r CoachmarkResult) Finished() bool { return r.finished }
-
-// Dismissed reports Escape, a click outside or Skip.
-func (r CoachmarkResult) Dismissed() bool { return r.dismissed }
-
 // Coachmark provides anchored tips and keyboard-accessible step navigation.
-func Coachmark(c *ui.Context, open *bool, step *int, steps []CoachmarkStep) CoachmarkResult {
-	if len(steps) == 0 || *step < 0 || *step >= len(steps) {
-		panic(fmt.Sprintf("mujica: Coachmark step %d outside %d steps", *step, len(steps)))
+func Coachmark(open *ui.Signal[bool], step *ui.Signal[int], steps []CoachmarkStep, opts CoachmarkOptions) {
+	if open == nil {
+		panic(fmt.Sprintf("mujica: %s requires non-nil %s", "Coachmark", "open signal"))
 	}
-	var r CoachmarkResult
-	if !*open {
-		return r
+	if step == nil {
+		panic(fmt.Sprintf("mujica: %s requires non-nil %s", "Coachmark", "step signal"))
 	}
-	cur := steps[*step]
-	if !cur.Anchor.Valid() || cur.Title == "" {
-		panic("mujica: CoachmarkStep needs an Anchor and a Title")
+	check := func(i int) int {
+		if i < 0 || i >= len(steps) {
+			panic(fmt.Sprintf("mujica: Coachmark step %d outside %d steps", i, len(steps)))
+		}
+		return i
 	}
-	if cur.Anchor.IsDisabled() {
-		*open = false
-		return r
+	check(step.Peek())
+	for _, cur := range steps {
+		if !cur.Anchor.Valid() || cur.Title == "" {
+			panic("mujica: CoachmarkStep needs an Anchor and a Title")
+		}
 	}
-	k := core.Tokens(c)
-	d := core.Density(c)
-	if b := cur.Anchor.Bounds(); b.W > 0 {
-		const pad = 4
-		ui.Overlay(c, func() {
-			ui.Box(c).Absolute().Left(b.X-pad).Top(b.Y-pad).Size(b.W+2*pad, b.H+2*pad).PassThrough().Role(ui.RoleNone).
-				Border(2, k.AccentText).Radius(theme.CardRadius)
-		})
+	at := ui.NewMemo(func() int { return check(step.Get()) })
+	ui.Effect(func() { at.Get() })
+	for i := range steps {
+		coachmarkTip(open, step, steps, i, opts)
 	}
-	from := *step
-	r.Element = overlay.Popover(c, cur.Anchor, open, overlay.PopoverOptions{Title: cur.Title, Width: 300}, func() {
-		ui.Column(c).Gap(d.Unit() * 3).Children(func() {
+	coachmarkRing(open, at, steps)
+}
+
+func coachmarkTip(open *ui.Signal[bool], step *ui.Signal[int], steps []CoachmarkStep, i int, opts CoachmarkOptions) {
+	cur := steps[i]
+	here := func() bool { return open.Get() && step.Get() == i }
+	off := core.Disabled(cur.Anchor)
+	// A disabled anchor ends the tour without telling the caller it was dismissed.
+	ui.AfterFrame(func() {
+		if open.Peek() && step.Peek() == i && off() {
+			open.Set(false)
+		}
+	})
+	shown := ui.NewSignal(ui.Untrack(func() bool { return here() && !off() }))
+	closed := func() {
+		open.Set(false)
+		slog.Debug("mujica: coachmark step", "step", i, "open", false)
+		if opts.OnClose != nil {
+			opts.OnClose()
+		}
+	}
+	ui.Watch(here, func(on, _ bool) { shown.Set(on) })
+	ui.Watch(shown.Get, func(on, _ bool) {
+		switch {
+		case on || !open.Peek() || step.Peek() != i:
+		case off():
+			open.Set(false)
+		default:
+			closed()
+		}
+	})
+	overlay.Popover(cur.Anchor, shown, overlay.PopoverOptions{Title: func() string { return cur.Title }, Width: 300}, func() {
+		k, d := core.Tokens(), core.Density()
+		last := i == len(steps)-1
+		turn := func(to int) {
+			step.Set(to)
+			slog.Debug("mujica: coachmark step", "step", to, "open", true)
+		}
+		ui.Column().Style(s.Gap(d.Unit()*3), s.Align(s.Stretch)).Children(func() {
 			if cur.Body != "" {
-				ui.Text(c, cur.Body)
+				ui.Text(cur.Body)
 			}
-			ui.Row(c).Gap(d.Unit() * 2).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, fmt.Sprintf(core.Msg(c, "coachmark.count"), *step+1, len(steps))).TextColor(k.TextMuted).
-					FontSize(core.FontSize(c, theme.CaptionSize)).Grow(1)
-				if *step < len(steps)-1 && input.Button(c, core.Msg(c, "coachmark.skip"), input.ButtonOptions{Variant: input.Ghost}).Clicked() {
-					*open, r.dismissed = false, true
+			ui.Row().Style(s.Gap(d.Unit()*2), s.Align(s.Center)).Children(func() {
+				ui.Text(fmt.Sprintf(core.Msg("coachmark.count"), i+1, len(steps))).
+					Style(s.TextColor(k.TextMuted), s.FontSize(core.FontSize(theme.CaptionSize)), s.Grow(1))
+				if !last {
+					input.Button(core.Msg("coachmark.skip"), closed, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Ghost }})
 				}
-				if *step > 0 && input.Button(c, core.Msg(c, "coachmark.back"), input.ButtonOptions{Variant: input.Secondary}).Clicked() {
-					*step--
+				if i > 0 {
+					input.Button(core.Msg("coachmark.back"), func() { turn(i - 1) },
+						input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Secondary }})
 				}
-				last := *step == len(steps)-1
-				next := core.Msg(c, "coachmark.next")
+				next := core.Msg("coachmark.next")
 				if last {
-					next = core.Msg(c, "coachmark.done")
+					next = core.Msg("coachmark.done")
 				}
-				if core.AutoFocus(c, input.Button(c, next, input.ButtonOptions{})).Clicked() {
-					if last {
-						*open, r.finished = false, true
-					} else {
-						*step++
+				input.Button(next, func() {
+					if !last {
+						turn(i + 1)
+						return
 					}
-				}
+					open.Set(false)
+					slog.Debug("mujica: coachmark step", "step", i, "open", false)
+					if opts.OnAction != nil {
+						opts.OnAction(CoachmarkDone)
+					}
+				}, input.ButtonOptions{}).AutoFocus()
 			})
 		})
 	})
-	if !*open && !r.finished {
-		r.dismissed = true
-	}
-	if *step != from || !*open {
-		slog.Debug("mujica: coachmark step", "step", *step, "open", *open)
-	}
-	return r
+}
+
+// coachmarkRing outlines the anchor of the step shown.
+func coachmarkRing(open *ui.Signal[bool], at *ui.Memo[int], steps []CoachmarkStep) {
+	ui.Show(open.Get, func() {
+		ui.Overlay(func() {
+			k := core.Tokens()
+			ring := ui.Box().PassThrough(true).Role(ui.RoleNone).Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Width(s.Fill), s.Height(s.Fill))
+			ring.Draw(func(p *ui.Painter, _ ui.Rect) {
+				if i := at.Peek(); i >= 0 && i < len(steps) {
+					if b := steps[i].Anchor.Bounds(); b.W > 0 {
+						const pad = 4
+						p.Border(ui.Rect{X: b.X - pad, Y: b.Y - pad, W: b.W + 2*pad, H: b.H + 2*pad}, k.AccentText, 2, theme.CardRadius)
+					}
+				}
+			})
+			ui.Effect(func() { at.Get(); ring.Repaint() })
+		})
+	})
 }

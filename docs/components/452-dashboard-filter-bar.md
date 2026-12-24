@@ -7,15 +7,12 @@
 ## 最小示例
 
 ```go
-var filters devtools.DashboardFilters
 opts := devtools.DashboardFilterBarOptions{Envs: []string{"production", "staging"}, Tags: []string{"api", "db"}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if devtools.DashboardFilterBar(c, &filters, opts).Changed() {
-		fmt.Println("filters changed")
-	}
+view := func() {
+	filters := ui.NewSignalFunc(devtools.DashboardFilters{}, nil)
+	devtools.DashboardFilterBar(filters, opts).OnChange(func() { fmt.Println("filters changed") })
 }
-ui.Render(view, 720, 480, 1)
+ui.Render(func() { core.Use(nil, view) }, 720, 480, 1)
 ```
 
 ## 参数

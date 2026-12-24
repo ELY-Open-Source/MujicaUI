@@ -9,17 +9,18 @@
 ## 最小示例
 
 ```go
-open := true
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := finance.OrderConfirmDialog(c, &open, finance.OrderConfirmDialogOptions{
-		Lines:       []finance.OrderSummaryLine{{Label: "Symbol", Value: "MUJC"}, {Label: "Quantity", Value: "100"}},
-		Risk:        "Leveraged products can lose more than the deposit.",
-		Acknowledge: "I understand the risk",
+open := ui.NewSignal(true)
+view := func() {
+	core.Use(nil, func() {
+		finance.OrderConfirmDialog(open, finance.OrderConfirmDialogOptions{
+			Lines: func() []finance.OrderSummaryLine {
+				return []finance.OrderSummaryLine{{Label: "Symbol", Value: "MUJC"}, {Label: "Quantity", Value: "100"}}
+			},
+			Risk:        func() string { return "Leveraged products can lose more than the deposit." },
+			Acknowledge: func() string { return "I understand the risk" },
+			OnAction:    func(string) { fmt.Println("send order") },
+		})
 	})
-	if r.Confirmed {
-		fmt.Println("send order")
-	}
 }
 ui.Render(view, 400, 300, 1)
 ```

@@ -1,15 +1,15 @@
-//go:build mujica_old
-
 package media
 
 import (
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -20,6 +20,8 @@ import (
 
 // SubtitleCue is one subtitle: shown from Start until End.
 type SubtitleCue struct {
+	// ID identifies the cue; unique.
+	ID         string
 	Start, End time.Duration
 	Text       string
 }
@@ -57,21 +59,26 @@ func CheckSubtitles(cues []SubtitleCue) []SubtitleIssue {
 // SubtitleEditorOptions configure a SubtitleEditor.
 type SubtitleEditorOptions struct {
 	// Height is the visible list's height; zero means 360.
-	Height   float32
-	Disabled bool
+	Height float32
 }
 
-type subtitleState struct {
-	scroll ui.ScrollState
-	drafts map[subtitleField]string
+type subtitleField struct {
+	id   string
+	part int
 }
 
-type subtitleField struct{ row, part int }
-
-type subtitleKey struct{}
+// subtitles is one editor: its cues and the times still being typed.
+type subtitles struct {
+	root   ui.Element
+	cues   *ui.Signal[[]SubtitleCue]
+	all    *ui.Memo[[]SubtitleCue]
+	issues *ui.Memo[map[string]string]
+	// drafts are the typed times that do not read yet.
+	drafts *ui.Signal[map[subtitleField]string]
+}
 
 // SubtitleEditor edits cue times and text, building visible rows.
-func SubtitleEditor(c *ui.Context, cues *[]SubtitleCue, opts SubtitleEditorOptions) core.ChoiceResult {
+func SubtitleEditor(cues *ui.Signal[[]SubtitleCue], opts SubtitleEditorOptions) ui.Element {
 	if opts.Height < 0 {
 		panic("mujica: SubtitleEditor Height must not be negative")
 	}
@@ -79,129 +86,203 @@ func SubtitleEditor(c *ui.Context, cues *[]SubtitleCue, opts SubtitleEditorOptio
 	if h == 0 {
 		h = 360
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	rowH := core.Density(c).ControlHeight() + core.FontSize(c, theme.CaptionSize)*theme.LineHeight + u*3
-	col := ui.Column(c).Gap(u * 2).Disabled(opts.Disabled)
-	st := ui.Local(col, subtitleKey{}, func() *subtitleState { return &subtitleState{drafts: map[subtitleField]string{}} })
-	s := *st
-	issues := map[int]string{}
-	for _, is := range CheckSubtitles(*cues) {
-		if is.Kind == SubtitleOverlap {
-			issues[is.Index] = fmt.Sprintf(core.Msg(c, "subtitle_editor.overlap"), is.Index)
-		} else {
-			issues[is.Index] = core.Msg(c, "subtitle_editor.order")
+	need(cues, "mujica: SubtitleEditor requires non-nil value signal")
+	k := core.Tokens()
+	u := core.Density().Unit()
+	rowH := core.Density().ControlHeight() + core.FontSize(theme.CaptionSize)*theme.LineHeight + u*3
+	e := &subtitles{cues: cues, drafts: ui.NewSignalFunc(map[subtitleField]string{}, nil)}
+	id := func(q SubtitleCue) string { return q.ID }
+	e.all = checked(cues.Get, func(list []SubtitleCue) { core.Unique(list, id, "mujica: SubtitleEditor") })
+	ui.Untrack(e.all.Get)
+	overlap, order := core.Msg("subtitle_editor.overlap"), core.Msg("subtitle_editor.order")
+	e.issues = ui.NewMemoFunc(func() map[string]string {
+		list, out := e.all.Get(), map[string]string{}
+		for _, is := range CheckSubtitles(list) {
+			if is.Kind == SubtitleOverlap {
+				out[list[is.Index].ID] = fmt.Sprintf(overlap, is.Index)
+			} else {
+				out[list[is.Index].ID] = order
+			}
 		}
-	}
-	changed := false
-	col.Children(func() {
-		list := ui.Scroll(c).Height(h).TrackScroll(&s.scroll).Background(k.Surface).
-			Border(theme.BorderWidth, k.Border).Radius(theme.ControlRadius)
-		list.Children(func() {
-			n := len(*cues)
-			// The container keeps Y inside the content; match it.
-			y := max(0, min(s.scroll.Y, float32(n)*rowH-h))
-			first := max(0, int(y/rowH)-1)
-			last := min(n, int((y+h)/rowH)+2)
-			ui.Box(c).Height(float32(n) * rowH).Children(func() {
-				for i := first; i < last; i++ {
-					before := len(*cues)
-					if subtitleRow(c, k, cues, s, i, rowH, issues[i]) {
-						changed = true
-					}
-					if len(*cues) != before {
-						// A removal shifts rows below; the next frame builds them.
-						c.AnimationFrame()
-						return
-					}
-				}
+		return out
+	}, nil)
+	e.root = ui.Column().Style(s.Gap(u * 2))
+	empty := core.Msg("subtitle_editor.empty")
+	// The list goes over IDs, so that an edited cue keeps its row and the focus.
+	ids := ui.NewMemoFunc(func() []string {
+		all := e.all.Get()
+		out := make([]string, len(all))
+		for i, q := range all {
+			out[i] = q.ID
+		}
+		return out
+	}, slices.Equal[[]string])
+	same := func(key string) string { return key }
+	return e.root.Children(func() {
+		var list *ui.ListElement[string, string]
+		box := ui.Column().Style(s.Height(h), s.Background(k.Surface), s.BorderWidth(theme.BorderWidth), s.BorderColor(k.Border), s.Radius(theme.ControlRadius))
+		box.Children(func() {
+			ui.Show(func() bool { return len(e.all.Get()) == 0 }, func() {
+				ui.Text(empty).Style(s.TextColor(k.TextMuted), s.Padding(u*3))
+			}, func() {
+				list = ui.List(ids, same, func(key string, _ ui.ListRow) { e.row(k, key, rowH) }).RowHeight(rowH)
+				list.Style(s.Grow(1), s.MinHeight(0))
+				ui.OnCleanup(func() { list = nil })
 			})
-			if n == 0 {
-				ui.Text(c, core.Msg(c, "subtitle_editor.empty")).TextColor(k.TextMuted).Padding(u * 3)
-			}
 		})
-		if input.Button(c, core.Msg(c, "subtitle_editor.add"), input.ButtonOptions{Variant: input.Secondary, Icon: icons.Must("plus")}).Clicked() && !col.IsDisabled() {
+		input.Button(core.Msg("subtitle_editor.add"), func() {
+			now := cues.Peek()
 			var at time.Duration
-			if n := len(*cues); n > 0 {
-				at = (*cues)[n-1].End
+			if n := len(now); n > 0 {
+				at = now[n-1].End
 			}
-			*cues = append(*cues, SubtitleCue{Start: at, End: at + 2*time.Second})
-			s.scroll.Y = float32(len(*cues)) * rowH
-			changed = true
-		}
+			e.set(append(slices.Clone(now), SubtitleCue{ID: subtitleID(now), Start: at, End: at + 2*time.Second}))
+			if list != nil {
+				list.ScrollToEnd()
+			}
+		}, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Secondary }, Icon: func() *ui.SVG { return icons.Must("plus") }})
 	})
-	if changed {
-		slog.Debug("mujica: subtitle_editor changed", "cues", len(*cues))
-	}
-	return core.NewChoiceResult(col, changed)
 }
 
-// subtitleRow edits cue i; true means changed or removed.
-func subtitleRow(c *ui.Context, k theme.Tokens, cues *[]SubtitleCue, s *subtitleState, i int, rowH float32, issue string) bool {
-	u := core.Density(c).Unit()
-	q := &(*cues)[i]
-	changed, removed := false, false
-	row := ui.Column(c.Key(i)).Absolute().Left(0).Right(0).Top(float32(i)*rowH).Height(rowH).Padding(u*1.5, u*2).Gap(2).
-		BorderWidth(0, 0, 1, 0).BorderColor(k.Border)
+// subtitleID is an ID no cue has.
+func subtitleID(cues []SubtitleCue) string {
+	for n := len(cues) + 1; ; n++ {
+		id := fmt.Sprintf("cue-%d", n)
+		if !slices.ContainsFunc(cues, func(q SubtitleCue) bool { return q.ID == id }) {
+			return id
+		}
+	}
+}
+
+// set stores list as the user's edit.
+func (e *subtitles) set(list []SubtitleCue) {
+	if slices.Equal(list, e.cues.Peek()) {
+		return
+	}
+	e.cues.Set(list)
+	slog.Debug("mujica: subtitle_editor changed", "cues", len(list))
+	e.root.SetChanged()
+}
+
+// update edits the cue with id.
+func (e *subtitles) update(id string, edit func(*SubtitleCue)) {
+	list := slices.Clone(e.cues.Peek())
+	if i := slices.IndexFunc(list, func(q SubtitleCue) bool { return q.ID == id }); i >= 0 {
+		edit(&list[i])
+		e.set(list)
+	}
+}
+
+// keep stores the draft of f, or drops it.
+func (e *subtitles) keep(f subtitleField, draft string, typed bool) {
+	next := maps.Clone(e.drafts.Peek())
+	if !typed {
+		delete(next, f)
+	} else {
+		next[f] = draft
+	}
+	e.drafts.Set(next)
+}
+
+// badDraft reports whether drafts hold a time for f that cannot be read.
+func badDraft(drafts map[subtitleField]string, f subtitleField) bool {
+	d, typed := drafts[f]
+	_, ok := subtitleParse(d)
+	return typed && !ok
+}
+
+// row edits one cue.
+func (e *subtitles) row(k theme.Tokens, id string, rowH float32) {
+	u := core.Density().Unit()
+	var last SubtitleCue
+	at := func() int { return slices.IndexFunc(e.all.Get(), func(q SubtitleCue) bool { return q.ID == id }) }
+	cue := func() SubtitleCue {
+		if i := at(); i >= 0 {
+			last = e.all.Get()[i]
+		}
+		return last
+	}
+	issue := func() string { return e.issues.Get()[id] }
+	badTime := core.Msg("subtitle_editor.badTime")
+	named := func(name string) func() string {
+		return func() string { return fmt.Sprintf("%s %d", name, at()+1) }
+	}
+	row := ui.Column().Style(s.Width(s.Fill), s.Height(rowH), s.Padding(u*1.5, u*2), s.Gap(2), s.BorderWidth(0, 0, 1, 0), s.BorderColor(k.Border))
 	row.Children(func() {
-		ui.Row(c).Gap(u * 2).AlignItems(ui.Center).Children(func() {
-			ui.Textf(c, "%d", i+1).Width(28).TextColor(k.TextMuted).FontFeatures("tnum")
-			for part, t := range []*time.Duration{&q.Start, &q.End} {
-				f := subtitleField{i, part}
-				text, editing := s.drafts[f]
-				if !editing {
-					text = subtitleClock(*t)
-				}
-				name := core.Msg(c, []string{"subtitle_editor.start", "subtitle_editor.end"}[part])
-				in := input.TextInput(c, &text, input.TextInputOptions{Label: fmt.Sprintf("%s %d", name, i+1)})
-				in.Element.Width(112)
-				bad := false
-				if in.Changed() {
-					if v, ok := subtitleParse(text); ok {
-						*t, changed = v, true
-						delete(s.drafts, f)
-					} else {
-						s.drafts[f], bad = text, true
-					}
-				} else if editing {
-					_, ok := subtitleParse(text)
-					bad = !ok
-				}
-				if bad {
-					in.Input.Error(core.Msg(c, "subtitle_editor.badTime"))
-				} else if issue != "" {
-					in.Input.Error(issue)
-				}
+		ui.Row().Style(s.Gap(u*2), s.Align(s.Center)).Children(func() {
+			ui.Text(func() string { return fmt.Sprintf("%d", at()+1) }).Style(s.Width(28), s.TextColor(k.TextMuted), s.FontFeatures("tnum"))
+			for part, key := range []string{"subtitle_editor.start", "subtitle_editor.end"} {
+				e.time(subtitleField{id, part}, cue, issue, named(core.Msg(key)))
 			}
-			txt := input.TextInput(c, &q.Text, input.TextInputOptions{Label: fmt.Sprintf("%s %d", core.Msg(c, "subtitle_editor.text"), i+1)})
-			txt.Element.Grow(1)
-			if txt.Changed() {
-				changed = true
-			}
-			if b := core.IconAction(c, icons.Must("trash-2"), fmt.Sprintf("%s %d", core.Msg(c, "subtitle_editor.remove"), i+1)); b.Clicked() && !b.IsDisabled() {
-				removed = true
-			}
+			text := mirror(func() string { return cue().Text })
+			field, in := input.TextInput(text, input.TextInputOptions{})
+			in.Label(named(core.Msg("subtitle_editor.text")))
+			field.Style(s.Grow(1))
+			field.OnChange(func() { e.update(id, func(q *SubtitleCue) { q.Text = text.Peek() }) })
+			core.IconAction(icons.Must("trash-2"), named(core.Msg("subtitle_editor.remove")), func() {
+				e.keep(subtitleField{id, 0}, "", false)
+				e.keep(subtitleField{id, 1}, "", false)
+				e.set(slices.DeleteFunc(slices.Clone(e.cues.Peek()), func(q SubtitleCue) bool { return q.ID == id }))
+			})
 		})
-		ui.Row(c).Gap(u).PaddingX(28 + u*2).Children(func() {
-			note := issue
-			for part := range 2 {
-				if d, ok := s.drafts[subtitleField{i, part}]; ok {
-					if _, valid := subtitleParse(d); !valid {
-						note = core.Msg(c, "subtitle_editor.badTime")
-					}
-				}
+		note := func() string {
+			drafts := e.drafts.Get()
+			if badDraft(drafts, subtitleField{id, 0}) || badDraft(drafts, subtitleField{id, 1}) {
+				return badTime
 			}
-			if note != "" {
-				ui.Text(c, note).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.Danger).SingleLine()
-			}
+			return issue()
+		}
+		ui.Row().Style(s.Gap(u), s.PaddingX(28+u*2)).Children(func() {
+			ui.Show(func() bool { return note() != "" }, func() {
+				ui.Text(note).Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(k.Danger), s.SingleLine(true))
+			})
 		})
 	})
-	if removed {
-		*cues = slices.Delete(*cues, i, i+1)
-		clear(s.drafts)
-		return true
+}
+
+// time is the field of a cue's start (part 0) or end.
+func (e *subtitles) time(f subtitleField, cue func() SubtitleCue, issue, label func() string) {
+	value := func() time.Duration {
+		if f.part == 0 {
+			return cue().Start
+		}
+		return cue().End
 	}
-	return changed
+	draft, typed := e.drafts.Peek()[f]
+	if !typed {
+		draft = subtitleClock(ui.Untrack(value))
+	}
+	text := ui.NewSignal(draft)
+	ui.Watch(value, func(v, _ time.Duration) {
+		if _, typed := e.drafts.Peek()[f]; !typed {
+			text.Set(subtitleClock(v))
+		}
+	})
+	badTime := core.Msg("subtitle_editor.badTime")
+	field, in := input.TextInput(text, input.TextInputOptions{})
+	// The row below shows the message once; the field only tells it.
+	in.Label(label).Error(func() string {
+		if badDraft(e.drafts.Get(), f) {
+			return badTime
+		}
+		return issue()
+	})
+	field.Style(s.Width(112))
+	field.OnChange(func() {
+		v, ok := subtitleParse(text.Peek())
+		if !ok {
+			e.keep(f, text.Peek(), true)
+		} else {
+			e.keep(f, "", false)
+			e.update(f.id, func(q *SubtitleCue) {
+				if f.part == 0 {
+					q.Start = v
+				} else {
+					q.End = v
+				}
+			})
+		}
+	})
 }
 
 // subtitleClock writes d as m:ss.mmm.

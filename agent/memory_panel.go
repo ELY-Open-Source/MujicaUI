@@ -1,12 +1,12 @@
-//go:build mujica_old
-
 package agent
 
 import (
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -27,27 +27,16 @@ type MemoryEntry struct {
 type MemoryPanelOptions struct {
 	// MaxHeight caps the scrolling list; zero means 360.
 	MaxHeight float32
-	Disabled  bool
-}
-
-// MemoryPanelResult reports this frame's in-place edits.
-type MemoryPanelResult struct {
-	Element ui.Element
-	// Edited and Deleted are changed IDs, else "".
-	Edited  string
-	Deleted string
+	// OnEdit and OnDelete hear the ID the user changed.
+	OnEdit, OnDelete func(id string)
 }
 
 type memoryPanelState struct {
-	query, editing, draft string
-	confirm               string
-	// The filter reruns only when query or entries change.
-	key   string
-	shown []int
+	editing, draft *ui.Signal[string]
 }
 
 // MemoryPanel lists memories with search, inline edit and confirmed delete.
-func MemoryPanel(c *ui.Context, entries *[]MemoryEntry, opts MemoryPanelOptions) MemoryPanelResult {
+func MemoryPanel(entries *ui.Signal[[]MemoryEntry], opts MemoryPanelOptions) ui.Element {
 	if entries == nil {
 		panic("mujica: MemoryPanel needs entries")
 	}
@@ -58,107 +47,108 @@ func MemoryPanel(c *ui.Context, entries *[]MemoryEntry, opts MemoryPanelOptions)
 	if maxH == 0 {
 		maxH = 360
 	}
-	u := core.Density(c).Unit()
-	var r MemoryPanelResult
-	r.Element = AgentCard(c).Disabled(opts.Disabled).Label(core.Msg(c, "memory_panel.title"))
-	st := ui.Local(r.Element, "mujica.memory", func() memoryPanelState { return memoryPanelState{} })
-	locked := r.Element.IsDisabled()
-	r.Element.Children(func() {
-		ui.Row(c).Gap(u * 2).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, core.Msg(c, "memory_panel.title")).Font(theme.SerifFont).FontSize(core.FontSize(c, theme.H3Size)).FontWeight(600).Grow(1)
-			AgentCaption(c, fmt.Sprintf(core.Msg(c, "memory_panel.count"), len(*entries)))
-		})
-		input.SearchInput(c, &st.query, input.SearchInputOptions{Placeholder: core.Msg(c, "memory_panel.search"), Disabled: locked})
-		memoryFilter(st, *entries)
-		if len(st.shown) == 0 {
-			AgentCaption(c, core.Msg(c, "memory_panel.empty"))
-			return
-		}
-		AgentRows(c, len(st.shown), func(i int) {
-			idx := st.shown[i]
-			ui.Column(c.Key((*entries)[idx].ID)).Children(func() { memoryRow(c, entries, idx, st, locked, &r) })
-		}).Shrink(1).MaxHeight(maxH).Dividers(theme.BorderWidth, core.Tokens(c).Border)
-	})
-	if r.Deleted != "" {
-		for i, e := range *entries {
-			if e.ID == r.Deleted {
-				*entries = append((*entries)[:i:i], (*entries)[i+1:]...)
-				break
+	checked := ui.NewMemoFunc(func() []MemoryEntry {
+		v := entries.Get()
+		for i, e := range v {
+			if e.ID == "" {
+				panic(fmt.Sprintf("mujica: MemoryPanel entry %d needs an ID", i))
 			}
 		}
-		st.key = "" // refilter
-	}
-	if r.Edited != "" || r.Deleted != "" {
-		slog.Debug("mujica: memory_panel change", "edited", r.Edited, "deleted", r.Deleted)
-	}
-	return r
-}
-
-// memoryFilter recomputes matches when inputs change.
-func memoryFilter(st *memoryPanelState, entries []MemoryEntry) {
-	key := fmt.Sprintf("%s\x00%d", st.query, len(entries))
-	if len(entries) > 0 {
-		key += fmt.Sprintf("\x00%p", &entries[0])
-	}
-	if key == st.key && st.shown != nil {
-		return
-	}
-	st.key = key
-	q := strings.ToLower(strings.TrimSpace(st.query))
-	st.shown = st.shown[:0]
-	for i, e := range entries {
-		if q == "" || strings.Contains(strings.ToLower(e.Text), q) || strings.Contains(strings.ToLower(e.Source), q) {
-			st.shown = append(st.shown, i)
+		core.Unique(v, func(e MemoryEntry) string { return e.ID }, "mujica: MemoryPanel")
+		return v
+	}, nil)
+	_, at := agentByID(checked.Get, func(e MemoryEntry) string { return e.ID })
+	query := ui.NewSignal("")
+	st := memoryPanelState{ui.NewSignal(""), ui.NewSignal("")}
+	shown := ui.NewMemoFunc(func() []string { return memoryFilter(query.Get(), checked.Get()) }, slices.Equal[[]string])
+	u := core.Density().Unit()
+	title := core.Msg("memory_panel.title")
+	count := core.Msg("memory_panel.count")
+	root := AgentCard().Label(title)
+	change := func(event, id string, next []MemoryEntry, hear func(string)) {
+		entries.Set(next)
+		slog.Debug("mujica: memory_panel change", event, id)
+		root.SetChanged()
+		if hear != nil {
+			hear(id)
 		}
 	}
-	if st.shown == nil {
-		st.shown = []int{}
+	return root.Children(func() {
+		ui.Row().Style(s.Gap(u*2), s.Align(s.Center)).Children(func() {
+			ui.Text(title).Style(s.Font(theme.SerifFont), s.FontSize(core.FontSize(theme.H3Size)), s.FontWeight(600), s.Grow(1))
+			AgentCaption(func() string { return fmt.Sprintf(count, len(checked.Get())) })
+		})
+		input.SearchInput(query, input.SearchInputOptions{Placeholder: core.Msg("memory_panel.search")})
+		ui.Show(func() bool { return len(shown.Get()) == 0 }, func() {
+			AgentCaption(core.Msg("memory_panel.empty"))
+		}, func() {
+			AgentRows(shown.Get, agentSame, func(id string) {
+				memoryRow(id, at(id), st, func(text string) {
+					next := slices.Clone(entries.Peek())
+					for i := range next {
+						if next[i].ID == id {
+							next[i].Text = text
+						}
+					}
+					change("edited", id, next, opts.OnEdit)
+				}, func() {
+					next := slices.DeleteFunc(slices.Clone(entries.Peek()), func(e MemoryEntry) bool { return e.ID == id })
+					change("deleted", id, next, opts.OnDelete)
+				})
+			}).Style(s.Shrink(1), s.MaxHeight(maxH)).Dividers(s.Rule{Width: theme.BorderWidth, Color: core.Tokens().Border})
+		})
+	})
+}
+
+// memoryFilter returns the IDs of the entries that match query.
+func memoryFilter(query string, entries []MemoryEntry) []string {
+	q := strings.ToLower(strings.TrimSpace(query))
+	ids := []string{}
+	for _, e := range entries {
+		if q == "" || strings.Contains(strings.ToLower(e.Text), q) || strings.Contains(strings.ToLower(e.Source), q) {
+			ids = append(ids, e.ID)
+		}
 	}
+	return ids
 }
 
 // memoryRow shows one entry or its editor.
-func memoryRow(c *ui.Context, entries *[]MemoryEntry, idx int, st *memoryPanelState, locked bool, r *MemoryPanelResult) {
-	e := &(*entries)[idx]
-	if e.ID == "" {
-		panic(fmt.Sprintf("mujica: MemoryPanel entry %d needs an ID", idx))
-	}
-	u := core.Density(c).Unit()
-	ui.Column(c).Gap(u).Padding(u*2, 0).Children(func() {
-		if st.editing == e.ID && !locked {
-			core.AutoFocus(c, input.TextArea(c, &st.draft, input.TextAreaOptions{Label: core.Msg(c, "memory_panel.edit"), MinHeight: 60}).Input)
-			ui.Row(c).Gap(u * 2).Justify(ui.End).Children(func() {
-				if input.Button(c, core.Msg(c, "memory_panel.cancel"), input.ButtonOptions{Variant: input.Secondary}).Clicked() {
-					st.editing = ""
-				}
-				blank := strings.TrimSpace(st.draft) == ""
-				if input.Button(c, core.Msg(c, "memory_panel.save"), input.ButtonOptions{Disabled: blank}).Clicked() && !blank {
-					e.Text, st.editing, st.key = strings.TrimSpace(st.draft), "", ""
-					r.Edited = e.ID
-				}
+func memoryRow(id string, entry func() MemoryEntry, st memoryPanelState, save func(string), remove func()) {
+	u := core.Density().Unit()
+	text := func() string { return entry().Text }
+	row := ui.Column().Style(s.Gap(u), s.Padding(u*2, 0))
+	locked := core.Disabled(row)
+	row.Children(func() {
+		ui.Show(func() bool { return st.editing.Get() == id && !locked() }, func() {
+			_, in := input.TextArea(st.draft, input.TextAreaOptions{Label: core.Msg("memory_panel.edit"), MinHeight: 60})
+			in.AutoFocus()
+			ui.Row().Style(s.Gap(u*2), s.Justify(s.End)).Children(func() {
+				blank := func() bool { return strings.TrimSpace(st.draft.Get()) == "" }
+				input.Button(core.Msg("memory_panel.cancel"), func() { st.editing.Set("") },
+					input.ButtonOptions{Variant: agentVariant(input.Secondary)})
+				input.Button(core.Msg("memory_panel.save"), func() {
+					next := strings.TrimSpace(st.draft.Peek())
+					st.editing.Set("")
+					save(next)
+				}, input.ButtonOptions{}).Disabled(blank)
 			})
-			return
-		}
-		ui.Text(c, e.Text).Selectable()
-		ui.Row(c).Gap(u * 2).AlignItems(ui.Center).Children(func() {
-			AgentCaption(c, e.Source).Grow(1)
-			if AgentToggle(c, core.Msg(c, "memory_panel.edit"), "", locked) {
-				st.editing, st.draft = e.ID, e.Text
-			}
-			del := ui.Row(c)
-			del.Children(func() {
-				if AgentToggle(c, core.Msg(c, "memory_panel.delete"), "trash-2", locked) {
-					st.confirm = e.ID
-				}
+		}, func() {
+			ui.Text(text).Selectable()
+			ui.Row().Style(s.Gap(u*2), s.Align(s.Center)).Children(func() {
+				AgentCaption(func() string { return entry().Source }).Style(s.Grow(1))
+				AgentToggle(core.Msg("memory_panel.edit"), "", func() {
+					st.draft.Set(entry().Text)
+					st.editing.Set(id)
+				})
+				open := ui.NewSignal(false)
+				del := ui.Row()
+				del.Children(func() {
+					AgentToggle(core.Msg("memory_panel.delete"), "trash-2", func() { open.Set(true) })
+				})
+				title, label := core.Msg("memory_panel.confirm"), core.Msg("memory_panel.delete")
+				overlay.Popconfirm(del, open, overlay.PopconfirmOptions{Title: func() string { return title }, Description: text,
+					ConfirmLabel: func() string { return label }, Danger: true, OnAction: func(string) { remove() }})
 			})
-			open := st.confirm == e.ID && !locked
-			res := overlay.Popconfirm(c, del, &open, overlay.PopconfirmOptions{Title: core.Msg(c, "memory_panel.confirm"), Description: e.Text,
-				ConfirmLabel: core.Msg(c, "memory_panel.delete"), Danger: true})
-			if st.confirm == e.ID && !open {
-				st.confirm = ""
-			}
-			if res.Confirmed {
-				r.Deleted = e.ID
-			}
 		})
 	})
 }

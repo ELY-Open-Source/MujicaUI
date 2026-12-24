@@ -1,11 +1,11 @@
-//go:build mujica_old
-
 package agent
 
 import (
 	"fmt"
 	"log/slog"
+	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -25,99 +25,109 @@ type Checkpoint struct {
 type CheckpointListOptions struct {
 	// MaxHeight caps the scrolling list; zero means 360.
 	MaxHeight float32
-	Disabled  bool
-}
-
-type checkpointListState struct {
-	asking bool
-	target string
 }
 
 // CheckpointList marks the current point and confirms rollbacks.
-func CheckpointList(c *ui.Context, current *string, points []Checkpoint, opts CheckpointListOptions) core.ChoiceResult {
+func CheckpointList[V ui.ListValue[Checkpoint]](current *ui.Signal[string], points V, opts CheckpointListOptions) ui.Element {
 	if current == nil {
 		panic("mujica: CheckpointList needs current")
 	}
+	read := core.List[Checkpoint](points)
+	if read == nil {
+		panic("mujica: CheckpointList requires non-nil points")
+	}
 	if opts.MaxHeight < 0 {
 		panic("mujica: CheckpointList MaxHeight is negative")
-	}
-	seen := map[string]bool{}
-	for i, p := range points {
-		if p.ID == "" || p.Label == "" || seen[p.ID] {
-			panic(fmt.Sprintf("mujica: CheckpointList point %d needs a unique ID and a Label", i))
-		}
-		seen[p.ID] = true
 	}
 	maxH := opts.MaxHeight
 	if maxH == 0 {
 		maxH = 360
 	}
-	k := core.Tokens(c)
-	var r core.ChoiceResult
-	r.Element = ui.Column(c).Shrink(0).Disabled(opts.Disabled).Label(core.Msg(c, "checkpoint_list.label"))
-	st := ui.Local(r.Element, "mujica.checkpoints", func() checkpointListState { return checkpointListState{} })
-	locked := r.Element.IsDisabled()
-	if locked {
-		st.asking = false // a disabled list closes its confirmation
+	checked := ui.NewMemoFunc(func() []Checkpoint {
+		v := read()
+		seen := map[string]bool{}
+		for i, p := range v {
+			if p.ID == "" || p.Label == "" || seen[p.ID] {
+				panic(fmt.Sprintf("mujica: CheckpointList point %d needs a unique ID and a Label", i))
+			}
+			seen[p.ID] = true
+		}
+		return v
+	}, nil)
+	ids, at := agentByID(checked.Get, func(p Checkpoint) string { return p.ID })
+	k := core.Tokens()
+	asking, target := ui.NewSignal(false), ui.NewSignal("")
+	format := core.Msg("checkpoint_list.confirm")
+	warning, rollback := core.Msg("checkpoint_list.warning"), core.Msg("checkpoint_list.rollback")
+	root := ui.Column().Style(s.NoShrink(true)).Label(core.Msg("checkpoint_list.label"))
+	title := func() string {
+		label := target.Get()
+		for _, p := range checked.Get() {
+			if p.ID == label {
+				return fmt.Sprintf(format, p.Label)
+			}
+		}
+		return fmt.Sprintf(format, label)
 	}
-	r.Element.Children(func() {
-		if len(points) == 0 {
-			AgentCaption(c, core.Msg(c, "checkpoint_list.empty"))
-			return
-		}
-		AgentRows(c, len(points), func(i int) {
-			if checkpointRow(c, points[i], points[i].ID == *current, locked) {
-				st.asking, st.target = true, points[i].ID
-			}
-		}).Shrink(1).MaxHeight(maxH).Background(k.Surface).Border(theme.BorderWidth, k.Border).
-			Radius(theme.CardRadius).Dividers(theme.BorderWidth, k.Border)
-		label := st.target
-		for _, p := range points {
-			if p.ID == st.target {
-				label = p.Label
-			}
-		}
-		res := overlay.AlertDialog(c, &st.asking, overlay.AlertDialogOptions{Title: fmt.Sprintf(core.Msg(c, "checkpoint_list.confirm"), label),
-			Description: core.Msg(c, "checkpoint_list.warning"), ConfirmLabel: core.Msg(c, "checkpoint_list.rollback")})
-		if res.Confirmed && !locked && seen[st.target] {
-			*current, r = st.target, core.NewChoiceResult(r.Element, true)
-			slog.Debug("mujica: checkpoint_list rollback", "to", st.target)
-		}
+	return root.Children(func() {
+		ui.Show(func() bool { return len(checked.Get()) == 0 }, func() {
+			AgentCaption(core.Msg("checkpoint_list.empty"))
+		}, func() {
+			AgentRows(ids, agentSame, func(id string) {
+				checkpointRow(at(id), func() bool { return current.Get() == id }, func() {
+					target.Set(id)
+					asking.Set(true)
+				})
+			}).Style(s.Shrink(1), s.MaxHeight(maxH), s.Background(k.Surface), s.BorderWidth(theme.BorderWidth), s.BorderColor(k.Border),
+				s.Radius(theme.CardRadius)).Dividers(s.Rule{Width: theme.BorderWidth, Color: k.Border})
+		})
+		// A disabled list closes its confirmation.
+		core.CloseBlocked(root, asking, nil, func() {
+			overlay.AlertDialog(asking, overlay.AlertDialogOptions{Title: title, Description: func() string { return warning },
+				ConfirmLabel: func() string { return rollback }, OnAction: func(string) {
+					to := target.Peek()
+					if current.Peek() != to && slices.Contains(ui.Untrack(ids), to) {
+						current.Set(to)
+						slog.Debug("mujica: checkpoint_list rollback", "to", to)
+						root.SetChanged()
+					}
+				}})
+		})
 	})
-	return r
 }
 
-// checkpointRow shows one checkpoint and reports a rollback request.
-func checkpointRow(c *ui.Context, p Checkpoint, current, locked bool) bool {
-	k := core.Tokens(c)
-	d := core.Density(c)
+// checkpointRow shows one checkpoint; ask requests a rollback.
+func checkpointRow(point func() Checkpoint, current func() bool, ask func()) {
+	k := core.Tokens()
+	d := core.Density()
 	u := d.Unit()
-	asked := false
-	row := ui.Row(c.Key(p.ID)).Gap(u*3).AlignItems(ui.Center).MinHeight(d.ControlHeight()+u*2).Padding(u*2, u*3)
-	if current {
-		row.Background(k.Selection)
-	}
+	label := func() string { return point().Label }
+	row := ui.Row().Style(s.Gap(u*3), s.Align(s.Center), s.MinHeight(d.ControlHeight()+u*2), s.Padding(u*2, u*3),
+		s.When(current, s.Background(k.Selection))).Label(label)
 	row.Children(func() {
-		ui.Box(c).Size(14, 14).Shrink(0).Draw(func(pt *ui.Painter, r ui.Rect) {
-			cx, cy := internal.Snap(pt, r.X+r.W/2), internal.Snap(pt, r.Y+r.H/2)
-			if current {
+		mark := ui.Box().Style(s.Size(14, 14), s.NoShrink(true))
+		mark.Draw(func(pt *ui.Painter, r ui.Rect) {
+			cx, cy := agentSnap(pt, r.X+r.W/2), agentSnap(pt, r.Y+r.H/2)
+			if ui.Untrack(current) {
 				pt.FillPath(internal.Diamond(cx, cy, 12), k.AccentText)
 				return
 			}
 			pt.StrokePath(internal.Diamond(cx, cy, 10), 1.5, k.ControlBorder)
 		})
-		ui.Column(c).Grow(1).Shrink(1).Gap(u / 2).Children(func() {
-			ui.Text(c, p.Label).FontWeight(600).SingleLine()
-			if p.Note != "" {
-				AgentCaption(c, p.Note)
-			}
+		ui.Effect(func() {
+			current()
+			mark.Repaint()
 		})
-		if current {
-			AgentCaption(c, core.Msg(c, "checkpoint_list.current"))
-			return
-		}
-		asked = AgentToggle(c, core.Msg(c, "checkpoint_list.rollback"), "refresh-cw", locked)
+		ui.Column().Style(s.Grow(1), s.Shrink(1), s.Gap(u/2)).Children(func() {
+			ui.Text(label).Style(s.FontWeight(600), s.SingleLine(true))
+			ui.Show(func() bool { return point().Note != "" }, func() {
+				AgentCaption(func() string { return point().Note })
+			})
+		})
+		ui.Show(current, func() {
+			AgentCaption(core.Msg("checkpoint_list.current"))
+		}, func() {
+			AgentToggle(core.Msg("checkpoint_list.rollback"), "refresh-cw", ask)
+		})
 	})
-	row.Label(p.Label)
-	return asked
 }

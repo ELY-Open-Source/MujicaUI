@@ -10,12 +10,11 @@
 root := &code.FlameNode{Name: "main", Value: 100, Children: []code.FlameNode{
 	{Name: "court.Seal", Value: 60}, {Name: "ledger.Write", Value: 30},
 }}
-var state code.FlamegraphState
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	code.Flamegraph(c, root, &state, code.FlamegraphOptions{Unit: "ms"})
+state := ui.NewSignalFunc(code.FlamegraphState{}, nil)
+view := func() {
+	code.Flamegraph(func() *code.FlameNode { return root }, state, code.FlamegraphOptions{Unit: "ms"})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

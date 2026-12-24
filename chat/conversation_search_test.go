@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package chat
 
 import (
@@ -7,49 +5,46 @@ import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-// chatSearchBackend answers queries one frame late, as an async caller does.
+// chatSearchBackend answers each query change, as an async caller does.
 type chatSearchBackend struct {
-	query, asked string
-	hits         []ConversationSearchHit
-	loading      bool
-	queries      []string
-	chosen       string
-	err          string
-	retries      int
+	query   *ui.Signal[string]
+	hits    *ui.Signal[[]ConversationSearchHit]
+	err     *ui.Signal[string]
+	queries []string
+	chosen  string
+	retries int
 }
 
-func (b *chatSearchBackend) view(opts ConversationSearchOptions) func(c *ui.Context) {
-	return func(c *ui.Context) {
-		if b.loading && b.err == "" {
-			b.loading, b.hits = false, nil
-			for _, conv := range chatConversations() {
-				if strings.Contains(strings.ToLower(conv.Title), strings.ToLower(b.asked)) {
-					b.hits = append(b.hits, ConversationSearchHit{ID: conv.ID, Title: conv.Title, Snippet: "about " + conv.Title})
-				}
-			}
+func newSearchBackend(query string, hits ...ConversationSearchHit) *chatSearchBackend {
+	return &chatSearchBackend{query: ui.NewSignal(query), hits: ui.NewSignalFunc(hits, nil), err: ui.NewSignal("")}
+}
+
+func (b *chatSearchBackend) answer() {
+	b.queries = append(b.queries, b.query.Peek())
+	var hits []ConversationSearchHit
+	for _, conv := range chatConversations() {
+		if strings.Contains(strings.ToLower(conv.Title), strings.ToLower(b.query.Peek())) {
+			hits = append(hits, ConversationSearchHit{ID: conv.ID, Title: conv.Title, Snippet: "about " + conv.Title})
 		}
-		opts.Loading, opts.Error = b.loading, b.err
-		v := ConversationSearch(c, &b.query, b.hits, opts)
-		if v.QueryChanged {
-			b.queries = append(b.queries, b.query)
-			b.asked, b.loading = b.query, true
-			c.Invalidate()
-		}
-		if v.Chosen != "" {
-			b.chosen = v.Chosen
-		}
-		if v.Retry {
-			b.retries++
-		}
+	}
+	b.hits.Set(hits)
+}
+
+func (b *chatSearchBackend) view(label string, off bool) func() {
+	return func() {
+		ConversationSearch(b.query, b.hits, func(id string) { b.chosen = id },
+			ConversationSearchOptions{Label: label, Error: b.err.Get, OnRetry: func() { b.retries++ }}).
+			Disabled(func() bool { return off }).OnChange(b.answer)
 	}
 }
 
 func TestConversationSearchAsyncAndChoose(t *testing.T) {
-	b := &chatSearchBackend{}
-	tt := chatTester(420, 400, b.view(ConversationSearchOptions{Label: "Search conversations"}))
+	b := newSearchBackend("")
+	tt := chatTester(420, 400, b.view("Search conversations", false))
 	tt.Key(0, ui.KeyTab)
 	tt.Type("garden")
 	tt.Frame()
@@ -63,33 +58,33 @@ func TestConversationSearchAsyncAndChoose(t *testing.T) {
 	if !ok {
 		t.Fatal("no Garden maze row")
 	}
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	if b.chosen != "f" {
 		t.Fatalf("chose %q", b.chosen)
 	}
 }
 
 func TestConversationSearchKeyboard(t *testing.T) {
-	b := &chatSearchBackend{}
-	tt := chatTester(420, 400, b.view(ConversationSearchOptions{Label: "Search conversations"}))
+	b := newSearchBackend("")
+	tt := chatTester(420, 400, b.view("Search conversations", false))
 	tt.Key(0, ui.KeyTab)
 	tt.Type("o")
 	tt.Frame()
 	tt.Key(0, ui.KeyDown)
 	tt.Key(0, ui.KeyDown)
 	tt.Key(0, ui.KeyEnter)
-	if b.chosen == "" || b.chosen != b.hits[1].ID {
-		t.Fatalf("keys chose %q of %v", b.chosen, b.hits)
+	if hits := b.hits.Peek(); b.chosen == "" || b.chosen != hits[1].ID {
+		t.Fatalf("keys chose %q of %v", b.chosen, hits)
 	}
 }
 
 func TestConversationSearchStates(t *testing.T) {
-	b := &chatSearchBackend{query: "zzz", asked: "zzz"}
-	tt := chatTester(420, 400, b.view(ConversationSearchOptions{}))
+	b := newSearchBackend("zzz")
+	tt := chatTester(420, 400, b.view("", false))
 	if !tt.HasText("No conversations match") {
 		t.Fatalf("texts %q", tt.Texts())
 	}
-	b.err = "Search is down"
+	b.err.Set("Search is down")
 	tt.Frame()
 	if !tt.HasText("Search is down") {
 		t.Fatal("error missing")
@@ -97,6 +92,12 @@ func TestConversationSearchStates(t *testing.T) {
 	_ = tt.Click("Retry")
 	if b.retries != 1 {
 		t.Fatalf("retries %d", b.retries)
+	}
+	b.err.Set("")
+	b.query.Set("seat")
+	tt.Frame()
+	if !tt.HasText("No conversations match") || len(b.queries) != 0 {
+		t.Fatalf("set from outside: %q queries %q", tt.Texts(), b.queries)
 	}
 }
 
@@ -114,24 +115,23 @@ func TestConversationSearchHighlights(t *testing.T) {
 }
 
 func TestConversationSearchDisabled(t *testing.T) {
-	b := &chatSearchBackend{query: "o", hits: []ConversationSearchHit{{ID: "x", Title: "Royal"}}}
-	tt := chatTester(420, 400, b.view(ConversationSearchOptions{Disabled: true}))
+	b := newSearchBackend("o", ConversationSearchHit{ID: "x", Title: "Royal"})
+	tt := chatTester(420, 400, b.view("", true))
 	_ = tt.Click("Royal")
 	tt.Key(0, ui.KeyTab)
 	tt.Type("q")
-	if b.chosen != "" || b.query != "o" || len(b.queries) != 0 {
-		t.Fatalf("disabled search acted: %q %q %v", b.chosen, b.query, b.queries)
+	if b.chosen != "" || b.query.Peek() != "o" || len(b.queries) != 0 {
+		t.Fatalf("disabled search acted: %q %q %v", b.chosen, b.query.Peek(), b.queries)
 	}
 }
 
 func TestConversationSearchSnapshot(t *testing.T) {
-	snapshot(t, "conversation_search", 420, 260, func(c *ui.Context) {
-		q := "seat"
-		ui.Column(c).Padding(16).Children(func() {
-			ConversationSearch(c, &q, []ConversationSearchHit{
+	snapshot(t, "conversation_search", 420, 260, func() {
+		ui.Column().Style(s.Padding(16)).Children(func() {
+			ConversationSearch(ui.NewSignal("seat"), []ConversationSearchHit{
 				{ID: "b", Title: "Ballroom seating plan", Snippet: "…where to seat the duke…"},
 				{ID: "c", Title: "Theatre seats", Snippet: "Box seats for the opera"},
-			}, ConversationSearchOptions{})
+			}, func(string) {}, ConversationSearchOptions{})
 		})
 	})
 }

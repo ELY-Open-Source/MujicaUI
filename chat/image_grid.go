@@ -1,21 +1,22 @@
-//go:build mujica_old
-
 package chat
 
 import (
+	"fmt"
 	"log/slog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/data"
 	"github.com/ELY-Open-Source/MujicaUI/display"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
 // GridImage is one picture of an ImageGrid; the caller loads it.
 type GridImage struct {
+	// ID identifies the picture; required, unique.
+	ID     string
 	Source ui.ImageSource
 	Alt    string
 	// Loading and Err show the caller's load in progress or failure.
@@ -23,86 +24,115 @@ type GridImage struct {
 	Err     error
 }
 
-// ImageGridResult is an ImageGrid's element and a retry the user asked for.
-type ImageGridResult struct {
-	Element ui.Element
-	retry   int
+// ImageGridOptions configure an ImageGrid.
+type ImageGridOptions struct {
+	// OnRetry runs as the user retries the failed picture with this ID.
+	OnRetry func(id string)
 }
 
-// Retried returns the index of the failed picture whose retry was pressed this frame.
-func (r ImageGridResult) Retried() (int, bool) { return r.retry, r.retry >= 0 }
-
-// imageGridState is the viewer opened from the grid.
-type imageGridState struct {
-	open  bool
-	index int
-}
+func (im GridImage) loaded() bool { return im.Source != nil && !im.Loading && im.Err == nil }
 
 // ImageGrid lays out 1 to 9 pictures; a click on a loaded one opens the ImageViewer.
-func ImageGrid(c *ui.Context, images []GridImage) ImageGridResult {
-	n := len(images)
-	if n < 1 || n > 9 {
-		panic("mujica: ImageGrid shows 1 to 9 images")
+func ImageGrid[V ui.ListValue[GridImage]](images V, opts ImageGridOptions) ui.Element {
+	if core.IsNil(images) {
+		panic("mujica: ImageGrid requires non-nil images")
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	cols := 3
-	switch n {
-	case 1:
-		cols = 1
-	case 2, 4:
-		cols = 2
-	}
-	cell := float32(120)
-	if n == 1 {
-		cell = 280
-	}
-	r := ImageGridResult{retry: -1}
-	r.Element = ui.Grid(c).Columns(cols).Gap(u).AlignSelf(ui.Start)
-	st := ui.Local(r.Element, "viewer", func() imageGridState { return imageGridState{} })
-	var viewable []data.ViewerImage
-	var at []int
-	for i, im := range images {
-		if im.Source != nil && !im.Loading && im.Err == nil {
-			at = append(at, i)
-			viewable = append(viewable, data.ViewerImage{Source: im.Source, Alt: im.Alt})
+	read := core.List[GridImage](images)
+	key := func(im GridImage) string { return im.ID }
+	all := ui.NewMemoFunc(func() []GridImage {
+		list := read()
+		if len(list) < 1 || len(list) > 9 {
+			panic("mujica: ImageGrid shows 1 to 9 images")
 		}
-	}
-	disabled := r.Element.IsDisabled()
-	r.Element.Children(func() {
-		for i, im := range images {
-			loaded := im.Source != nil && !im.Loading && im.Err == nil
-			// Only a loaded picture is a button; a failed one keeps its retry.
-			var b ui.Element
-			if loaded {
-				b = ui.ButtonBase(c).Label(im.Alt)
-				internal.Ring(b, k.Focus, theme.ControlRadius)
-			} else {
-				b = ui.Box(c)
+		core.Unique(list, key, "mujica: ImageGrid")
+		return list
+	}, func(_, _ []GridImage) bool { return false })
+	viewable := ui.NewMemoFunc(func() []data.ViewerImage {
+		var out []data.ViewerImage
+		for _, im := range all.Get() {
+			if im.loaded() {
+				out = append(out, data.ViewerImage{ID: im.ID, Source: im.Source, Alt: im.Alt})
 			}
-			b.Size(cell, cell).Radius(theme.ControlRadius).Clip().Children(func() {
-				v := display.Image(c, im.Source, display.ImageOptions{Width: cell, Height: cell, Crop: true, Alt: im.Alt, Loading: im.Loading, Err: im.Err})
-				if v.Retry && !disabled {
-					r.retry = i
-					slog.Debug("mujica: image_grid retry", "index", i)
-				}
-			})
-			if loaded && b.Clicked() && !disabled {
-				for vi, ii := range at {
-					if ii == i {
-						st.open, st.index = true, vi
+		}
+		return out
+	}, func(_, _ []data.ViewerImage) bool { return false })
+	count := func() int { return len(all.Get()) }
+	k := core.Tokens()
+	u := core.Density().Unit()
+	open, index := ui.NewSignal(false), ui.NewSignal(0)
+	columns := func() s.TrackList {
+		switch count() {
+		case 1:
+			return s.Repeat(1, s.FitContent())
+		case 2, 4:
+			return s.Repeat(2, s.FitContent())
+		}
+		return s.Repeat(3, s.FitContent())
+	}
+	root := ui.Box().Style(s.Columns(columns), s.Gap(u), s.AlignSelf(s.Start))
+	off := core.Disabled(root)
+	return root.Children(func() {
+		ui.For(all, key, func(first GridImage) {
+			id := first.ID
+			now := func() GridImage {
+				for _, im := range all.Get() {
+					if im.ID == id {
+						return im
 					}
 				}
-				slog.Debug("mujica: image_grid open", "index", i)
+				return first
 			}
-		}
+			side := func() float32 {
+				if count() == 1 {
+					return 280
+				}
+				return 120
+			}
+			// Only a loaded picture is a button; a failed one keeps its retry.
+			ui.DynamicOn(func() bool { return now().loaded() }, func(loaded bool) {
+				var b ui.Element
+				if loaded {
+					b = ui.ButtonBase().Label(func() string { return now().Alt })
+					b.OnClick(func() {
+						for i, v := range viewable.Peek() {
+							if v.ID == id {
+								index.Set(i)
+								open.Set(true)
+							}
+						}
+						slog.Debug("mujica: image_grid open", "id", id)
+					})
+				} else {
+					b = ui.Box()
+				}
+				b.Style(s.Width(side), s.Height(side), s.Radius(theme.ControlRadius), s.Overflow(s.Clip), s.BorderColor(k.Border)).Children(func() {
+					ui.DynamicOn(func() string { return fmt.Sprint(count() == 1, now().Alt) }, func(string) {
+						w, alt := float32(120), ui.Untrack(func() string { return now().Alt })
+						if ui.Untrack(count) == 1 {
+							w = 280
+						}
+						display.Image(func() ui.ImageSource { return now().Source }, display.ImageOptions{Width: w, Height: w, Crop: true, Alt: alt,
+							Loading: func() bool { return now().Loading }, Err: func() error { return now().Err },
+							OnRetry: func() {
+								slog.Debug("mujica: image_grid retry", "id", id)
+								if opts.OnRetry != nil {
+									opts.OnRetry(id)
+								}
+							}})
+					})
+				})
+			})
+		})
+		ui.Watch(func() bool { return off() || len(viewable.Get()) == 0 }, func(shut, _ bool) {
+			if shut {
+				open.Set(false)
+			}
+		})
+		ui.Watch(func() int { return len(viewable.Get()) }, func(n, _ int) {
+			if n > 0 && index.Peek() >= n {
+				index.Set(n - 1)
+			}
+		})
+		data.ImageViewer(open, index, viewable, data.ImageViewerOptions{})
 	})
-	if disabled {
-		st.open = false
-	}
-	if st.open && len(viewable) > 0 {
-		st.index = min(st.index, len(viewable)-1)
-		data.ImageViewer(c, &st.open, &st.index, viewable)
-	}
-	return r
 }

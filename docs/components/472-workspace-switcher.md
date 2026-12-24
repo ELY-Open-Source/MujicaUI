@@ -9,13 +9,9 @@
 ## 最小示例
 
 ```go
-current := "ave"
+current := ui.NewSignal("ave")
 spaces := []account.Workspace{{ID: "ave", Name: "Ave Mujica"}, {ID: "mygo", Name: "MyGO!!!!!"}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	account.WorkspaceSwitcher(c, &current, spaces, account.WorkspaceSwitcherOptions{})
-}
-ui.Render(view, 400, 300, 1)
+render(func() { account.WorkspaceSwitcher(current, spaces) })
 ```
 
 ## 参数

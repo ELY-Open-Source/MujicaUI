@@ -1,10 +1,9 @@
-//go:build mujica_old
-
 package chart
 
 import (
 	"math"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -27,48 +26,59 @@ type TrendIndicatorOptions struct {
 	Format func(v float64) string
 }
 
-// TrendIndicator shows signed change, direction, and semantic color.
-func TrendIndicator(c *ui.Context, change float64, opts TrendIndicatorOptions) ui.Element {
-	if opts.Precision < 0 || math.IsNaN(change) || math.IsInf(change, 0) {
-		panic("mujica: TrendIndicator needs a number and Precision ≥ 0")
+// TrendIndicator shows a followed signed change, its direction, and semantic color.
+func TrendIndicator[V ui.FloatValue](change V, opts TrendIndicatorOptions) ui.Element {
+	const bad = "mujica: TrendIndicator needs a number and Precision ≥ 0"
+	if opts.Precision < 0 || core.IsNil(change) {
+		panic(bad)
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	word, text := trendWords(c, change, opts)
-	col, icon := k.TextMuted, "minus"
-	switch {
-	case change > 0:
-		col, icon = k.Success, "arrow-up"
-	case change < 0:
-		col, icon = k.Danger, "arrow-down"
+	num := core.Num(change)
+	value := func() float64 {
+		v := num()
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			panic(bad)
+		}
+		return v
 	}
-	if opts.Invert && change != 0 {
-		col = map[bool]ui.Color{true: k.Danger, false: k.Success}[change > 0]
+	k := core.Tokens()
+	u := core.Density().Unit()
+	words := map[int]string{-1: core.Msg("trend_indicator.down"), 0: core.Msg("trend_indicator.flat"), 1: core.Msg("trend_indicator.up")}
+	text := func() string { return trendText(value(), opts) }
+	col := func() s.Color {
+		switch v := value(); {
+		case v == 0:
+			return k.TextMuted
+		case (v > 0) != opts.Invert:
+			return k.Success
+		}
+		return k.Danger
 	}
-	e := ui.Row(c).Gap(u).AlignItems(ui.Center).Wrap().Role(ui.RoleText).Label(word + " " + text)
-	e.Children(func() {
-		ui.Row(c).Gap(u / 2).AlignItems(ui.Center).TextColor(col).Children(func() {
-			ui.Icon(c, icons.Must(icon)).Size(14, 14)
-			ui.Text(c, text).FontWeight(600).SingleLine()
+	sign := func() int {
+		switch v := value(); {
+		case v > 0:
+			return 1
+		case v < 0:
+			return -1
+		}
+		return 0
+	}
+	e := ui.Row().Style(s.Gap(u), s.Align(s.Center), s.Wrap(true)).Role(ui.RoleText).Label(func() string { return words[sign()] + " " + text() })
+	return e.Children(func() {
+		ui.Row().Style(s.Gap(u/2), s.Align(s.Center), s.TextColor(col)).Children(func() {
+			marks := map[int]*ui.SVG{-1: icons.Must("arrow-down"), 0: icons.Must("minus"), 1: icons.Must("arrow-up")}
+			ui.Icon(func() *ui.SVG { return marks[sign()] }).Style(s.Size(14, 14))
+			ui.Text(text).Style(s.FontWeight(s.Semibold), s.SingleLine(true))
 		})
 		if opts.Note != "" {
-			ui.Text(c, opts.Note).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted)
+			ui.Text(opts.Note).Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(k.TextMuted))
 		}
 	})
-	return e
 }
 
-// trendWords formats direction and signed change.
-func trendWords(c *ui.Context, change float64, opts TrendIndicatorOptions) (word, text string) {
-	word = core.Msg(c, "trend_indicator.flat")
-	switch {
-	case change > 0:
-		word = core.Msg(c, "trend_indicator.up")
-	case change < 0:
-		word = core.Msg(c, "trend_indicator.down")
-	}
+// trendText formats the signed change.
+func trendText(change float64, opts TrendIndicatorOptions) string {
 	if opts.Format != nil {
-		return word, opts.Format(change)
+		return opts.Format(change)
 	}
-	return word, data.StatisticSigned(change, opts.Precision) + opts.Unit
+	return data.StatisticSigned(change, opts.Precision) + opts.Unit
 }

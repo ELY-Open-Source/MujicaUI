@@ -1,60 +1,54 @@
-//go:build mujica_old
-
 package chat
 
 import (
 	"log/slog"
 	"runtime"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/display"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
 // StopGeneratingButtonOptions configure a StopGeneratingButton.
 type StopGeneratingButtonOptions struct {
-	// Generating shows the button; it hides once generation ends.
-	Generating bool
-	Disabled   bool
+	// Generating shows the button; it hides once generation ends. Nil is not generating.
+	Generating func() bool
 }
 
 // StopGeneratingButton asks to stop generating; Mod+. does too.
-func StopGeneratingButton(c *ui.Context, opts StopGeneratingButtonOptions) core.ChoiceResult {
-	if !opts.Generating {
-		return core.ChoiceResult{}
+func StopGeneratingButton(onStop func(), opts StopGeneratingButtonOptions) ui.Element {
+	if onStop == nil {
+		panic("mujica: StopGeneratingButton requires non-nil onStop")
 	}
-	k := core.Tokens(c)
-	d := core.Density(c)
+	k := core.Tokens()
+	d := core.Density()
 	mods := ui.Ctrl
 	if runtime.GOOS == "darwin" {
 		mods = ui.Cmd
 	}
-	var b ui.Element
-	wrap := ui.Row(c).Shrink(0).Disabled(opts.Disabled)
-	wrap.Children(func() {
-		b = ui.ButtonBase(c).MinHeight(max(theme.MinHitSize, d.ControlHeight()-4)).Padding(0, d.Unit()*3).Gap(d.Unit()*2).
-			Radius(theme.ControlRadius).Background(k.Surface).Border(theme.BorderWidth, k.ControlBorder).Label(core.Msg(c, "stop_generating_button.stop"))
+	root := ui.Row().Style(s.NoShrink(true))
+	off := core.Disabled(root)
+	stop := func() {
+		if !off() {
+			slog.Debug("mujica: stop_generating_button stop")
+			onStop()
+		}
+	}
+	return root.Children(func() {
+		ui.Show(func() bool { return opts.Generating != nil && opts.Generating() }, func() {
+			ui.Shortcut(mods, ui.KeyPeriod, stop)
+			b := ui.ButtonBase().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.Center), s.MinHeight(max(theme.MinHitSize, d.ControlHeight()-4)),
+				s.Padding(0, d.Unit()*3), s.Gap(d.Unit()*2), s.Radius(theme.ControlRadius), s.Background(k.Surface), s.BorderWidth(theme.BorderWidth),
+				s.BorderColor(k.ControlBorder), s.Hover(s.Background(k.SurfaceHover)), core.ColorFade).Label(core.Msg("stop_generating_button.stop"))
+			b.OnClick(stop)
+			b.Children(func() {
+				ui.Box().Style(s.Size(10, 10), s.NoShrink(true), s.Background(k.Text), s.Radius(1))
+				ui.Text(core.Msg("stop_generating_button.stop")).Style(s.SingleLine(true))
+				display.Kbd([]string{"Mod", "."})
+			})
+		})
 	})
-	internal.Ring(b, k.Focus, theme.ControlRadius)
-	if b.Hovered() {
-		b.Background(k.SurfaceHover)
-	}
-	b.Transition(core.ColorFade)
-	b.Children(func() {
-		ui.Box(c).Size(10, 10).Shrink(0).Background(k.Text).Radius(1)
-		ui.Text(c, core.Msg(c, "stop_generating_button.stop")).SingleLine()
-		display.Kbd(c, "Mod", ".")
-	})
-	stop := b.Clicked()
-	if c.Shortcut(mods, ui.KeyPeriod) {
-		stop = true
-	}
-	stop = stop && !b.IsDisabled()
-	if stop {
-		slog.Debug("mujica: stop_generating_button stop")
-	}
-	return core.NewChoiceResult(b, stop)
 }

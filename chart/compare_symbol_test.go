@@ -1,32 +1,26 @@
-//go:build mujica_old
-
 package chart
 
 import (
 	"strings"
 	"testing"
 
+	st "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 func TestCompareSymbolPercentAndRemove(t *testing.T) {
 	candles := sampleCandles(100)
-	view := MarketView{Count: 50}
+	view := ui.NewSignal(MarketView{Count: 50})
 	eth := make([]float64, 100)
 	for i := range eth {
 		eth[i] = 20 + float64(i)*0.1
 	}
-	cmp := []CompareSymbol{{Name: "ETH", Closes: eth}}
+	cmp := ui.NewSignalFunc([]CompareSymbol{{Name: "ETH", Closes: eth}}, nil)
 	removed := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if CompareLegend(c, &cmp).Changed() {
-			removed++
-		}
-		CandlestickChart(c, candles, &view, CandlestickOptions{Frame: ChartFrame{Label: "BTC"}, Compare: &cmp})
-	}, 800, 420)
+	tt := ui.NewTester(used(func() {
+		CompareLegend(cmp).OnChange(func() { removed++ })
+		CandlestickChart(candles, view, CandlestickOptions{Frame: ChartFrame{Label: "BTC"}, Compare: cmp})
+	}), 800, 420)
 	tt.Key(0, ui.KeyTab) // remove ETH
 	tt.Key(0, ui.KeyTab) // the chart
 	tt.Key(0, ui.KeyEnd)
@@ -42,34 +36,33 @@ func TestCompareSymbolPercentAndRemove(t *testing.T) {
 	if err := tt.Click("Remove ETH"); err != nil {
 		t.Fatal(err)
 	}
-	if len(cmp) != 0 || removed != 1 {
-		t.Fatalf("remove: %v %d", cmp, removed)
+	if len(cmp.Peek()) != 0 || removed != 1 {
+		t.Fatalf("remove: %v %d", cmp.Peek(), removed)
 	}
 	defer func() {
 		if recover() == nil {
 			t.Fatal("short closes accepted")
 		}
 	}()
-	bad := []CompareSymbol{{Name: "X", Closes: []float64{1}}}
-	ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		CandlestickChart(c, candles, &view, CandlestickOptions{Frame: ChartFrame{Label: "x"}, Compare: &bad})
-	}, 300, 200)
+	bad := ui.NewSignalFunc([]CompareSymbol{{Name: "X", Closes: []float64{1}}}, nil)
+	ui.NewTester(used(func() {
+		CandlestickChart(candles, view, CandlestickOptions{Frame: ChartFrame{Label: "x"}, Compare: bad})
+	}), 300, 200)
 }
 
 func TestCompareSymbolSnapshot(t *testing.T) {
 	candles := sampleCandles(100)
-	view := MarketView{Count: 80}
+	view := ui.NewSignal(MarketView{Count: 80})
 	eth, sol := make([]float64, 100), make([]float64, 100)
 	for i := range eth {
 		eth[i] = 20 + float64(i)*0.08 + float64(i%7)*0.2
 		sol[i] = 5 - float64(i)*0.01 + float64(i%5)*0.05
 	}
-	cmp := []CompareSymbol{{Name: "ETH", Closes: eth}, {Name: "SOL", Closes: sol}}
-	snapshot(t, "compare_symbol", 640, 360, func(c *ui.Context) {
-		ui.Column(c).Padding(12).Gap(8).Children(func() {
-			CompareLegend(c, &cmp)
-			CandlestickChart(c, candles, &view, CandlestickOptions{Frame: ChartFrame{Label: "BTC", Height: 240}, Type: ChartLine, Compare: &cmp})
+	cmp := ui.NewSignalFunc([]CompareSymbol{{Name: "ETH", Closes: eth}, {Name: "SOL", Closes: sol}}, nil)
+	snapshot(t, "compare_symbol", 640, 360, func() {
+		ui.Column().Style(st.Padding(12), st.Gap(8)).Children(func() {
+			CompareLegend(cmp)
+			CandlestickChart(candles, view, CandlestickOptions{Frame: ChartFrame{Label: "BTC", Height: 240}, Type: ChartLine, Compare: cmp})
 		})
 	})
 }

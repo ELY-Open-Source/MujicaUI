@@ -1,10 +1,9 @@
-//go:build mujica_old
-
 package main
 
 import (
 	"fmt"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/account"
@@ -58,8 +57,13 @@ var accountPages = []page{
 }
 
 type accountSettingsState struct {
-	page, query           string
-	sound, digest, report bool
+	page, query           *ui.Signal[string]
+	sound, digest, report *ui.Signal[bool]
+}
+
+func accountSettings() accountSettingsState {
+	return accountSettingsState{page: ui.NewSignal(""), query: ui.NewSignal(""),
+		sound: ui.NewSignal(true), digest: ui.NewSignal(false), report: ui.NewSignal(false)}
 }
 
 var accountSettingPages = []account.SettingsPage{{ID: "general", Label: "General"}, {ID: "privacy", Label: "Privacy"}}
@@ -71,89 +75,74 @@ var accountSettingEntries = []account.SettingEntry{
 }
 
 // accountSettingsPage builds the demo pages shared by 461 and 462.
-func accountSettingsPage(c *ui.Context, d *accountSettingsState, log func(string)) {
-	ui.Box(c).Width(900).Height(320).Children(func() {
-		if account.SettingsLayout(c, &d.page, accountSettingPages, account.SettingsLayoutOptions{}, func(id string) {
+func accountSettingsPage(d accountSettingsState, log func(string)) {
+	ui.Box().Style(s.Width(900), s.Height(320)).Children(func() {
+		account.SettingsLayout(d.page, accountSettingPages, account.SettingsLayoutOptions{}, func(id string) {
 			switch id {
 			case "general":
-				account.SettingsSection(c, "Notifications", func() {
-					accountSwitchRow(c, "sound", "Sound", "Chime on new messages.", &d.sound, log)
-					accountSwitchRow(c, "digest", "Weekly digest", "A summary every Monday.", &d.digest, log)
+				account.SettingsSection("Notifications", func() {
+					accountSwitchRow("sound", "Sound", "Chime on new messages.", d.sound, log)
+					accountSwitchRow("digest", "Weekly digest", "A summary every Monday.", d.digest, log)
 				})
 			case "privacy":
-				account.SettingsSection(c, "Data", func() {
-					accountSwitchRow(c, "report", "Usage reports", "Send anonymous usage.", &d.report, log)
+				account.SettingsSection("Data", func() {
+					accountSwitchRow("report", "Usage reports", "Send anonymous usage.", d.report, log)
 				})
 			}
-		}).Changed() {
-			log("page " + d.page)
-		}
+		}).OnChange(func() { log("page " + d.page.Peek()) })
 	})
 }
 
 // accountSwitchRow is a settings row with a switch.
-func accountSwitchRow(c *ui.Context, id, label, desc string, v *bool, log func(string)) {
-	account.SettingsRow(c, label, account.SettingsRowOptions{ID: id, Description: desc}, func() ui.Element {
-		sw := input.Switch(c, v, "", input.SwitchOptions{})
-		if sw.Changed() {
-			log(fmt.Sprintf("%s %v", label, *v))
-		}
+func accountSwitchRow(id, label, desc string, v *ui.Signal[bool], log func(string)) {
+	account.SettingsRow(label, account.SettingsRowOptions{ID: id, Description: desc}, func() ui.Element {
+		sw := input.Switch(v, "", input.SwitchOptions{})
+		sw.OnChange(func() { log(fmt.Sprintf("%s %v", label, v.Peek())) })
 		return sw
 	})
 }
 
-func accountSettingsDemo(c *ui.Context, log func(string)) {
-	d := ui.Local(c.Root(), "461", func() accountSettingsState { return accountSettingsState{sound: true} })
-	accountSettingsPage(c, d, log)
+func accountSettingsDemo(log func(string)) { accountSettingsPage(accountSettings(), log) }
+
+func accountSearchDemo(log func(string)) {
+	d := accountSettings()
+	ui.Box().Style(s.Width(320)).Children(func() {
+		account.SettingsSearch(d.query, accountSettingEntries, account.SettingsSearchOptions{OnChoose: func(e account.SettingEntry) {
+			d.page.Set(e.Page)
+			log("jump to " + e.ID)
+		}})
+	})
+	accountSettingsPage(d, log)
 }
 
-func accountSearchDemo(c *ui.Context, log func(string)) {
-	d := ui.Local(c.Root(), "462", func() accountSettingsState { return accountSettingsState{sound: true} })
-	ui.Box(c).Width(320).Children(func() {
-		if e, ok := account.SettingsSearch(c, &d.query, accountSettingEntries, account.SettingsSearchOptions{}).Chosen(); ok {
-			d.page = e.Page
-			log("jump to " + e.ID)
+func accountThemeDemo(log func(string)) {
+	mode, disabled := ui.NewSignal(core.System), ui.NewSignal(false)
+	accountToggles(log, []string{"Disabled"}, disabled)
+	account.ThemeSelector(mode).Disabled(disabled).OnChange(func() { log("theme " + mode.Peek().String()) })
+}
+
+func accountAccentDemo(log func(string)) {
+	color, disabled := ui.NewSignal(s.Hex("#7D2034")), ui.NewSignal(false)
+	accountToggles(log, []string{"Disabled"}, disabled)
+	account.AccentColorPicker(color, account.AccentColorPickerOptions{}).Disabled(disabled).
+		OnChange(func() { log(fmt.Sprintf("accent %v", color.Peek())) })
+	input.Button("Preview button", func() {}, input.ButtonOptions{}).
+		Style(s.Dynamic(func() s.Attr { return s.Background(color.Get()) }))
+}
+
+// accountToggles shows parameter check boxes in one row and logs their changes.
+func accountToggles(log func(string), labels []string, values ...*ui.Signal[bool]) {
+	ui.Row().Style(s.Gap(16), s.Wrap(true)).Children(func() {
+		for i, label := range labels {
+			v := values[i]
+			input.Checkbox(v, label, input.CheckboxOptions{}).OnChange(func() { log(fmt.Sprintf("%s %v", label, v.Peek())) })
 		}
 	})
-	accountSettingsPage(c, d, log)
 }
 
-type accountThemeState struct {
-	mode     core.Mode
-	disabled bool
-}
-
-func accountThemeDemo(c *ui.Context, log func(string)) {
-	d := ui.Local(c.Root(), "463", func() accountThemeState { return accountThemeState{} })
-	accountToggles(c, log, []string{"Disabled"}, &d.disabled)
-	if account.ThemeSelector(c, &d.mode, account.ThemeSelectorOptions{Disabled: d.disabled}).Changed() {
-		log("theme " + d.mode.String())
-	}
-}
-
-type accountAccentState struct {
-	color    ui.Color
-	disabled bool
-}
-
-func accountAccentDemo(c *ui.Context, log func(string)) {
-	d := ui.Local(c.Root(), "464", func() accountAccentState { return accountAccentState{color: ui.Hex("#7D2034")} })
-	accountToggles(c, log, []string{"Disabled"}, &d.disabled)
-	if account.AccentColorPicker(c, &d.color, account.AccentColorPickerOptions{Disabled: d.disabled}).Changed() {
-		log(fmt.Sprintf("accent %v", d.color))
-	}
-	input.Button(c, "Preview button", input.ButtonOptions{}).Background(d.color)
-}
-
-func accountToggles(c *ui.Context, log func(string), labels []string, values ...*bool) {
-	before := make([]bool, len(values))
-	for i, v := range values {
-		before[i] = *v
-	}
-	formToggles(c, labels, values...)
-	for i, v := range values {
-		if before[i] != *v {
-			log(fmt.Sprintf("%s %v", labels[i], *v))
-		}
-	}
+// accountAction is a demo button at its natural width.
+func accountAction(label string, onClick func()) {
+	ui.Row().Children(func() {
+		input.Button(label, onClick, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Secondary }})
+	})
 }

@@ -7,14 +7,20 @@
 ## 最小示例
 
 ```go
-	state := chart.MultiChartState{Count: 2}
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		chart.MultiChartLayout(c, &state, chart.MultiChartLayoutOptions{Height: 200}, func(i int, cell *chart.ChartCell) {
-			input.TextInput(c, &cell.Symbol, input.TextInputOptions{Label: "Symbol"})
+state := ui.NewSignal(chart.MultiChartState{Count: 2})
+view := func() {
+	chart.MultiChartLayout(state, chart.MultiChartLayoutOptions{Height: 200}, func(i int, cell *ui.Signal[chart.ChartCell]) {
+		symbol := ui.NewSignal(cell.Peek().Symbol)
+		ui.Watch(func() string { return cell.Get().Symbol }, func(v, _ string) { symbol.Set(v) })
+		field, _ := input.TextInput(symbol, input.TextInputOptions{Label: "Symbol"})
+		field.OnChange(func() {
+			v := cell.Peek()
+			v.Symbol = symbol.Peek()
+			cell.Set(v)
 		})
-	}
-	ui.Render(view, 640, 400, 1)
+	})
+}
+ui.Render(func() { core.Use(nil, view) }, 640, 400, 1)
 ```
 
 ## 参数

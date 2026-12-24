@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package feedback
 
 import (
@@ -9,6 +7,7 @@ import (
 	"math"
 	"strconv"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -28,50 +27,44 @@ type EvalCase struct {
 type EvalResultTableOptions struct {
 	// Decimals of scores; zero means 2.
 	Decimals int
-	Status   data.DataStatus
-	Error    string
-	// Version changes when cases are edited in place.
-	Version int
+	// Status and Error follow, as a DataTable's.
+	Status func() data.DataStatus
+	Error  func() string
+	// OnRetry runs on a click on a failed load's retry.
+	OnRetry func()
+	// Version follows and changes when cases are edited in place.
+	Version func() int
+	// Sort is the table's order; nil is the table's own.
+	Sort *ui.Signal[ui.SortOrder]
+	// OnDiff runs with the case to show differences for.
+	OnDiff func(id string)
 }
 
-// EvalResultTableResult is a built EvalResultTable and its events.
-type EvalResultTableResult struct {
-	Element ui.Element
-	Table   data.DataTableView
-	diff    string
-}
-
-// Diff returns the case to show differences for.
-func (r EvalResultTableResult) Diff() (string, bool) { return r.diff, r.diff != "" }
-
-type evalSummary struct {
-	src                *EvalCase
-	n, version, passed int
-	built              bool
-}
-
-// EvalResultTable lists scored cases with a pass summary.
-func EvalResultTable(c *ui.Context, s *data.DataTableState[string], cases []EvalCase, opts EvalResultTableOptions) EvalResultTableResult {
+// EvalResultTable lists scored cases with a pass summary; selected is the chosen case.
+func EvalResultTable[V ui.ListValue[EvalCase]](selected *ui.Signal[string], cases V, opts EvalResultTableOptions) ui.Element {
 	if opts.Decimals < 0 {
 		panic("mujica: EvalResultTable Decimals is negative")
+	}
+	if selected == nil {
+		panic("mujica: EvalResultTable requires non-nil selected")
+	}
+	if core.IsNil(cases) {
+		panic("mujica: EvalResultTable requires non-nil cases")
 	}
 	dec := opts.Decimals
 	if dec == 0 {
 		dec = 2
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	col := ui.Column(c).AlignItems(ui.Stretch).Gap(u * 2)
-	res := EvalResultTableResult{Element: col}
-	summary := ui.Local(col, "summary", func() evalSummary { return evalSummary{} })
-	var first *EvalCase
-	if len(cases) > 0 {
-		first = &cases[0]
+	read, version := core.List[EvalCase](cases), option(opts.Version)
+	type summary struct {
+		all    []EvalCase
+		passed int
 	}
-	if !summary.built || summary.src != first || summary.n != len(cases) || summary.version != opts.Version {
-		passed := 0
-		seen := make(map[string]bool, len(cases))
-		for _, ec := range cases {
+	sum := ui.NewMemoFunc(func() *summary {
+		version()
+		all, passed := read(), 0
+		seen := make(map[string]bool, len(all))
+		for _, ec := range all {
 			if ec.ID == "" || seen[ec.ID] || math.IsNaN(ec.Score) || math.IsInf(ec.Score, 0) {
 				panic("mujica: EvalCase needs a unique ID and finite Score")
 			}
@@ -80,55 +73,71 @@ func EvalResultTable(c *ui.Context, s *data.DataTableState[string], cases []Eval
 				passed++
 			}
 		}
-		*summary = evalSummary{src: first, n: len(cases), version: opts.Version, passed: passed, built: true}
-	}
-	passed := summary.passed
+		return &summary{all, passed}
+	}, nil)
+	k := core.Tokens()
+	u := core.Density().Unit()
+	pass, fail := core.Msg("eval_result_table.pass"), core.Msg("eval_result_table.fail")
 	verdict := func(ec EvalCase) string {
 		if ec.Passed {
-			return core.Msg(c, "eval_result_table.pass")
+			return pass
 		}
-		return core.Msg(c, "eval_result_table.fail")
+		return fail
 	}
+	diff, view := core.Msg("eval_result_table.diff"), core.Msg("eval_result_table.view")
 	cols := []data.DataColumn[EvalCase]{
-		{ID: "name", Title: core.Msg(c, "eval_result_table.case"), Sortable: true, Compare: func(a, b EvalCase) int { return cmp.Compare(a.Name, b.Name) }, Text: func(e EvalCase) string { return e.Name }},
-		{ID: "score", Title: core.Msg(c, "eval_result_table.score"), Width: 90, Align: ui.End, Sortable: true, Compare: func(a, b EvalCase) int { return cmp.Compare(a.Score, b.Score) },
+		{ID: "name", Title: core.Msg("eval_result_table.case"), Sortable: true, Compare: func(a, b EvalCase) int { return cmp.Compare(a.Name, b.Name) }, Text: func(e EvalCase) string { return e.Name }},
+		{ID: "score", Title: core.Msg("eval_result_table.score"), Width: 90, Align: s.End, Sortable: true, Compare: func(a, b EvalCase) int { return cmp.Compare(a.Score, b.Score) },
 			Text: func(e EvalCase) string { return strconv.FormatFloat(e.Score, 'f', dec, 64) }},
-		{ID: "result", Title: core.Msg(c, "eval_result_table.result"), Width: 110, Sortable: true,
+		{ID: "result", Title: core.Msg("eval_result_table.result"), Width: 110, Sortable: true,
 			Compare: func(a, b EvalCase) int { return cmp.Compare(evalRank(a), evalRank(b)) }, Text: verdict,
 			Cell: func(e EvalCase) {
 				icon, col := "circle-check", k.Success
 				if !e.Passed {
 					icon, col = "circle-x", k.Danger
 				}
-				ui.Row(c).Gap(u).AlignItems(ui.Center).TextColor(col).Children(func() {
-					ui.Icon(c, icons.Must(icon)).Size(14, 14)
-					ui.Text(c, verdict(e)).FontWeight(600)
+				ui.Row().Style(s.Gap(u), s.Align(s.Center), s.TextColor(col)).Children(func() {
+					ui.Icon(icons.Must(icon)).Style(s.Size(14, 14))
+					ui.Text(verdict(e)).Style(s.FontWeight(600))
 				})
 			}},
 		{ID: "diff", Title: "", Width: 48, Text: func(EvalCase) string { return "" },
 			Cell: func(e EvalCase) {
-				b := core.IconAction(c, icons.Must("arrow-left-right"), fmt.Sprintf(core.Msg(c, "eval_result_table.diff"), e.Name)).Tooltip(core.Msg(c, "eval_result_table.view"))
-				if b.Clicked() && !b.IsDisabled() {
-					res.diff = e.ID
+				core.IconAction(icons.Must("arrow-left-right"), fmt.Sprintf(diff, e.Name), func() {
 					slog.Debug("mujica: eval result diff", "case", e.ID)
-				}
+					if opts.OnDiff != nil {
+						opts.OnDiff(e.ID)
+					}
+				}).Tooltip(view)
 			}},
 	}
-	col.Children(func() {
-		if len(cases) > 0 {
-			ui.Row(c).Gap(u * 3).AlignItems(ui.Center).Role(ui.RoleStatus).Children(func() {
-				ui.Text(c, fmt.Sprintf(core.Msg(c, "eval_result_table.summary"), passed, len(cases))).FontWeight(600)
-				ui.Box(c).Height(6).Width(160).Radius(1).Background(k.Danger.Mix(k.Surface, 0.6)).Role(ui.RoleNone).Draw(func(p *ui.Painter, r ui.Rect) {
-					p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W * float32(passed) / float32(len(cases)), H: r.H}, k.Success, 1)
+	line, empty := core.Msg("eval_result_table.summary"), core.Msg("eval_result_table.empty")
+	col := ui.Column().Style(s.Align(s.Stretch), s.Gap(u*2))
+	return col.Children(func() {
+		ui.Show(func() bool { return len(sum.Get().all) > 0 }, func() {
+			ui.Row().Style(s.Gap(u*3), s.Align(s.Center)).Role(ui.RoleStatus).Children(func() {
+				ui.Text(func() string { return fmt.Sprintf(line, sum.Get().passed, len(sum.Get().all)) }).Style(s.FontWeight(600))
+				bar := ui.Box().Style(s.Height(6), s.Width(160), s.Radius(1)).Role(ui.RoleNone)
+				bar.Draw(func(p *ui.Painter, r ui.Rect) {
+					th := p.Theme()
+					p.Fill(r, th.Resolve(k.Danger).Mix(th.Resolve(k.Surface), 0.6), 1)
+					now := ui.Untrack(sum.Get)
+					if len(now.all) > 0 {
+						p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W * float32(now.passed) / float32(len(now.all)), H: r.H}, k.Success, 1)
+					}
+				})
+				ui.Effect(func() {
+					sum.Get()
+					bar.Repaint()
 				})
 			})
-		}
-		res.Table = data.DataTable(c, s, cases, data.DataTableOptions[EvalCase, string]{Columns: cols, Key: func(e EvalCase) string { return e.ID },
-			Empty: core.Msg(c, "eval_result_table.empty"), Status: opts.Status, Error: opts.Error, Version: opts.Version})
-		res.Table.Element.Grow(1)
+		})
+		t := data.DataTable(selected, func() []EvalCase { return sum.Get().all }, data.DataTableOptions[EvalCase, string]{Columns: cols,
+			Key: func(e EvalCase) string { return e.ID }, Empty: func() string { return empty }, Status: opts.Status, Error: opts.Error, OnRetry: opts.OnRetry,
+			Version: opts.Version, Sort: opts.Sort})
+		t.Style(s.Grow(1))
+		t.OnChange(func() { col.SetChanged() })
 	})
-	res.Table.Element = col
-	return res
 }
 
 func evalRank(e EvalCase) int {

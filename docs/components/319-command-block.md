@@ -7,14 +7,14 @@
 ## 最小示例
 
 ```go
-open := true
-run := agent.CommandRun{Command: "go test ./...", Output: "\x1b[32mok\x1b[0m  example  0.4s", Duration: 400 * time.Millisecond}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := git.CommandBlock(c, run, &open, git.CommandBlockOptions{})
-	if what, ok := r.Copied(); ok {
-		_ = what // "command" or "output" is on the clipboard
-	}
+open := ui.NewSignal(true)
+run := ui.NewSignal(agent.CommandRun{Command: "go test ./...", Output: "\x1b[32mok\x1b[0m  example  0.4s", Duration: 400 * time.Millisecond})
+view := func() {
+	core.Use(nil, func() {
+		git.CommandBlock(run.Get, open, git.CommandBlockOptions{OnCopy: func(what string) {
+			_ = what // "command" or "output" is on the clipboard
+		}})
+	})
 }
 ui.Render(view, 400, 300, 1)
 ```

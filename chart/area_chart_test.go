@@ -1,11 +1,10 @@
-//go:build mujica_old
-
 package chart
 
 import (
 	"math"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -28,8 +27,8 @@ func TestAreaBands(t *testing.T) {
 }
 
 func TestAreaChartStackedReadout(t *testing.T) {
-	h := &chartHarness{build: func(c *ui.Context) ChartResult {
-		return AreaChart(c, lineSeries(), AreaChartOptions{Frame: ChartFrame{Label: "Nave"}, Stacked: true, Baseline: 1})
+	h := &chartHarness{build: func(on func(int)) ui.Element {
+		return AreaChart(lineSeries(), AreaChartOptions{Frame: ChartFrame{Label: "Nave", OnPoint: on}, Stacked: true, Baseline: 1})
 	}}
 	tt := ui.NewTester(h.view, 520, 420)
 	tabTo(t, tt, "Nave")
@@ -38,16 +37,16 @@ func TestAreaChartStackedReadout(t *testing.T) {
 		t.Fatalf("readout shows the series values, not the stack: %q", got)
 	}
 	b := h.box(tt)
-	tt.Move(b.X+52+(b.W-64)*0.5, b.Y+b.H/2)
-	if got := chartReadout(tt); got != "2 · Pews no value · Candles 6" || h.res.Point != 2 {
+	tt.MoveTo(ui.Point{X: b.X + 52 + (b.W-64)*0.5, Y: b.Y + b.H/2})
+	if got := chartReadout(tt); got != "2 · Pews no value · Candles 6" || h.point() != 2 {
 		t.Fatalf("hover %q", got)
 	}
 }
 
 func TestAreaChartSnapshot(t *testing.T) {
-	snapshot(t, "area_chart", 520, 340, func(c *ui.Context) {
-		ui.Column(c).Padding(16).Children(func() {
-			AreaChart(c, []ChartSeries{
+	snapshot(t, "area_chart", 520, 340, func() {
+		ui.Column().Style(s.Padding(16)).Children(func() {
+			AreaChart([]ChartSeries{
 				{Name: "Matins", Values: []float64{3, 4, 6, 5, 7, 8}},
 				{Name: "Vespers", Values: []float64{2, 3, 2, 4, 3, 5}},
 			}, AreaChartOptions{Frame: ChartFrame{Label: "Attendance"}, Stacked: true})

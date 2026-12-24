@@ -8,14 +8,12 @@
 
 ```go
 photo := ui.NewBitmap(examplePhoto)
-selected := false
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if media.ImageThumbnail(c, photo, media.ImageThumbnailOptions{Alt: "Grand hall", Aspect: 4.0 / 3, Selected: selected}).Changed() {
-		selected = !selected
-	}
+selected := ui.NewSignal(false)
+view := func() {
+	media.ImageThumbnail(photo, media.ImageThumbnailOptions{Alt: "Grand hall", Aspect: 4.0 / 3, Selected: selected.Get,
+		OnClick: func() { selected.Set(!selected.Peek()) }})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

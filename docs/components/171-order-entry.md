@@ -10,12 +10,14 @@
 
 ```go
 var state finance.OrderEntryState
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if order, ok := finance.OrderEntry(c, &state, finance.OrderEntryOptions{Symbol: "MUJC", Last: 100.2}).Submitted(); ok {
-		fmt.Println("place", order.Quantity)
-		state.EndSubmit("")
-	}
+draft := ui.NewSignal(finance.OrderDraft{})
+view := func() {
+	core.Use(nil, func() {
+		finance.OrderEntry(draft, &state, func(order finance.OrderDraft) {
+			fmt.Println("place", order.Quantity)
+			state.EndSubmit("")
+		}, finance.OrderEntryOptions{Symbol: "MUJC", Last: func() float64 { return 100.2 }})
+	})
 }
 ui.Render(view, 400, 300, 1)
 ```

@@ -7,13 +7,11 @@
 ## 最小示例
 
 ```go
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if chat.ArtifactCard(c, chat.ArtifactCardOptions{Title: "seating.go", Detail: "Go · 120 lines"}).Changed() {
-		log.Println("open artifact panel")
-	}
+view := func() {
+	chat.ArtifactCard(func() { log.Println("open artifact panel") },
+		chat.ArtifactCardOptions{Title: "seating.go", Detail: func() string { return "Go · 120 lines" }})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

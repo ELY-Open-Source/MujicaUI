@@ -7,18 +7,21 @@
 ## 最小示例
 
 ```go
-var state data.ListState[string]
-tools := []feedback.AgentTool{{Name: "web_search", Description: "Search the web", Enabled: true,
-	Params: []feedback.ToolParam{{Name: "query", Type: "string", Required: true}}}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := feedback.ToolRegistryPanel(c, &state, tools, feedback.ToolRegistryPanelOptions{})
-	r.Element.Height(260)
-	if name, on, ok := r.Toggled(); ok && name == tools[0].Name {
-		tools[0].Enabled = on
-	}
+selected := ui.NewSignal("")
+tools := ui.NewSignalFunc([]feedback.AgentTool{{Name: "web_search", Description: "Search the web", Enabled: true,
+	Params: []feedback.ToolParam{{Name: "query", Type: "string", Required: true}}}}, nil)
+view := func() {
+	feedback.ToolRegistryPanel(selected, tools, feedback.ToolRegistryPanelOptions{OnToggle: func(name string, on bool) {
+		next := slices.Clone(tools.Peek())
+		for i := range next {
+			if next[i].Name == name {
+				next[i].Enabled = on
+			}
+		}
+		tools.Set(next)
+	}}).Style(s.Height(260))
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 签名：`func ToolRegistryPanel(c *ui.Context, s *ListState[string], tools []AgentTool, opts ToolRegistryPanelOptions) ToolRegistryResult`

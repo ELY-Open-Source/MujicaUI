@@ -13,14 +13,13 @@
 		{Time: at.Add(time.Hour), Open: 102, High: 104, Low: 100, Close: 101, Volume: 1600},
 		{Time: at.Add(2 * time.Hour), Open: 101, High: 105, Low: 100, Close: 104, Volume: 900},
 	}
-	var window chart.MarketView
+	window := ui.NewSignal(chart.MarketView{})
 	var sync chart.ChartSync
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		sync.Link(c, "price")
-		chart.CandlestickChart(c, candles, &window, chart.CandlestickOptions{Frame: chart.ChartFrame{Label: "BTC", Height: 200}, Sync: &sync, SyncID: "price"})
+	view := func() {
+		sync.Link("price")
+		chart.CandlestickChart(candles, window, chart.CandlestickOptions{Frame: chart.ChartFrame{Label: "BTC", Height: 200}, Sync: &sync, SyncID: "price"})
 	}
-	ui.Render(view, 640, 400, 1)
+	ui.Render(func() { core.Use(nil, view) }, 640, 400, 1)
 ```
 
 ## 参数

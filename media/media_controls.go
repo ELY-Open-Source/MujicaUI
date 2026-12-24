@@ -1,11 +1,10 @@
-//go:build mujica_old
-
 package media
 
 import (
 	"fmt"
 	"log/slog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -37,45 +36,47 @@ type MediaControlsOptions struct {
 	OnPrevious, OnPlay, OnPause, OnNext func()
 	OnLoop                              func(LoopMode)
 	OnShuffle                           func(bool)
-	Disabled                            bool
 }
 
-// MediaControls are previous, play, next, loop and shuffle buttons.
-func MediaControls(c *ui.Context, st MediaControlsState, opts MediaControlsOptions) ui.Element {
+// MediaControls are previous, play, next, loop and shuffle buttons following state.
+func MediaControls(state func() MediaControlsState, opts MediaControlsOptions) ui.Element {
 	if opts.OnPrevious == nil || opts.OnPlay == nil || opts.OnPause == nil || opts.OnNext == nil || opts.OnLoop == nil || opts.OnShuffle == nil {
 		panic("mujica: MediaControls needs every callback")
 	}
-	if st.Loop < LoopOff || st.Loop > LoopOne {
-		panic(fmt.Sprintf("mujica: unknown LoopMode %d", st.Loop))
-	}
-	row := ui.Row(c).Gap(core.Density(c).Unit()).AlignItems(ui.Center).FocusGroup(ui.Horizontal).Role(ui.RoleToolbar).
-		Label(core.Msg(c, "media_controls.label")).Disabled(opts.Disabled)
-	row.Children(func() {
-		shuffle := MediaToggleAction(c, core.MediaShuffle, core.Msg(c, "media_controls.shuffle"), st.Shuffle)
-		if shuffle.Clicked() && !shuffle.IsDisabled() {
-			slog.Debug("mujica: media_controls shuffle", "on", !st.Shuffle)
-			opts.OnShuffle(!st.Shuffle)
-		}
-		prev := core.IconAction(c, core.MediaPrev, core.Msg(c, "media_controls.previous")).Disabled(st.NoPrevious)
-		if prev.Clicked() && !prev.IsDisabled() {
-			slog.Debug("mujica: media_controls previous")
-			opts.OnPrevious()
-		}
-		mediaPlayToggle(c, st.Playing, opts.OnPlay, opts.OnPause)
-		next := core.IconAction(c, core.MediaNext, core.Msg(c, "media_controls.next")).Disabled(st.NoNext)
-		if next.Clicked() && !next.IsDisabled() {
-			slog.Debug("mujica: media_controls next")
-			opts.OnNext()
-		}
-		icon := core.MediaRepeat
-		if st.Loop == LoopOne {
-			icon = core.MediaRepeatOne
-		}
-		loop := MediaToggleAction(c, icon, core.Msg(c, []string{"media_controls.loopOff", "media_controls.loopAll", "media_controls.loopOne"}[st.Loop]), st.Loop != LoopOff)
-		if loop.Clicked() && !loop.IsDisabled() {
-			slog.Debug("mujica: media_controls loop", "mode", st.Loop.next())
-			opts.OnLoop(st.Loop.next())
+	need(state, "mujica: MediaControls requires non-nil state")
+	st := checked(state, func(v MediaControlsState) {
+		if v.Loop < LoopOff || v.Loop > LoopOne {
+			panic(fmt.Sprintf("mujica: unknown LoopMode %d", v.Loop))
 		}
 	})
-	return row
+	row := ui.Row().FocusGroup(ui.Horizontal).Role(ui.RoleToolbar).Label(core.Msg("media_controls.label"))
+	row.Style(s.Gap(core.Density().Unit()), s.Align(s.Center))
+	loops := []string{core.Msg("media_controls.loopOff"), core.Msg("media_controls.loopAll"), core.Msg("media_controls.loopOne")}
+	return row.Children(func() {
+		MediaToggleAction(core.MediaShuffle, core.Msg("media_controls.shuffle"), func() bool { return st.Get().Shuffle }, func() {
+			on := !st.Get().Shuffle
+			slog.Debug("mujica: media_controls shuffle", "on", on)
+			opts.OnShuffle(on)
+		})
+		core.IconAction(core.MediaPrev, core.Msg("media_controls.previous"), func() {
+			slog.Debug("mujica: media_controls previous")
+			opts.OnPrevious()
+		}).Disabled(func() bool { return st.Get().NoPrevious })
+		mediaPlayToggle(func() bool { return st.Get().Playing }, opts.OnPlay, opts.OnPause)
+		core.IconAction(core.MediaNext, core.Msg("media_controls.next"), func() {
+			slog.Debug("mujica: media_controls next")
+			opts.OnNext()
+		}).Disabled(func() bool { return st.Get().NoNext })
+		icon := func() *ui.SVG {
+			if st.Get().Loop == LoopOne {
+				return core.MediaRepeatOne
+			}
+			return core.MediaRepeat
+		}
+		MediaToggleAction(icon, func() string { return loops[st.Get().Loop] }, func() bool { return st.Get().Loop != LoopOff }, func() {
+			mode := st.Get().Loop.next()
+			slog.Debug("mujica: media_controls loop", "mode", mode)
+			opts.OnLoop(mode)
+		})
+	})
 }

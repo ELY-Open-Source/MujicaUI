@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package chart
 
 import (
@@ -7,29 +5,29 @@ import (
 	"math"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
 func TestChartCrosshairSnapsAndFollowsKeys(t *testing.T) {
-	h := &chartHarness{build: func(c *ui.Context) ChartResult { return partsChart(c, nil, true) }}
+	h := &chartHarness{build: func(on func(int)) ui.Element { return partsChart(noteSignal(), true, on) }}
 	tt := ui.NewTester(h.view, 520, 420)
 	b := h.box(tt)
 	plot := ChartInset(ui.Rect{X: b.X, Y: b.Y, W: b.W, H: 240}, 52, 26)
 	// Point 1 is ten DIPs from the pointer.
 	px, py := plot.X+plot.W/2, plot.Y+plot.H*0.2
-	tt.Move(px+10, py-6)
-	if h.res.Point != 1 || chartReadout(tt) != "x 5 · y 80" {
-		t.Fatalf("snap: point %d %q", h.res.Point, chartReadout(tt))
+	tt.MoveTo(ui.Point{X: px + 10, Y: py - 6})
+	if h.point() != 1 || chartReadout(tt) != "x 5 · y 80" {
+		t.Fatalf("snap: point %d %q", h.point(), chartReadout(tt))
 	}
 	if !crosshairAt(tt, int(px), int(plot.Y+plot.H-2)) {
 		t.Fatal("vertical line does not pass through the snapped point")
 	}
-	tt.Move(px+60, py+60)
-	if h.res.Point != -1 {
-		t.Fatalf("snapped from too far: %d", h.res.Point)
+	tt.MoveTo(ui.Point{X: px + 60, Y: py + 60})
+	if h.point() != -1 {
+		t.Fatalf("snapped from too far: %d", h.point())
 	}
 	tabTo(t, tt, "Parts")
 	tt.Key(0, ui.KeyEnd)
@@ -55,15 +53,15 @@ func TestChartCrosshairBad(t *testing.T) {
 			t.Fatal("no panic without axes")
 		}
 	}()
-	ui.NewTester(func(c *ui.Context) { core.Use(c, core.Settings{}); ChartCrosshair(c, ChartCrosshairOptions{}) }, 100, 100)
+	ui.NewTester(used(func() { ChartCrosshair(ChartCrosshairOptions{}) }), 100, 100)
 }
 
 func TestChartCrosshairSnapshot(t *testing.T) {
-	snapshot(t, "chart_crosshair", 420, 240, func(c *ui.Context) {
-		x := ChartAxis(c, ChartAxisOptions{Min: 0, Max: 10})
-		y := ChartAxis(c, ChartAxisOptions{Side: SideLeft, Min: 0, Max: 100})
-		hair := ChartCrosshair(c, ChartCrosshairOptions{X: &x, Y: &y})
-		ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) {
+	snapshot(t, "chart_crosshair", 420, 240, func() {
+		x := ChartAxis(ChartAxisOptions{Min: 0, Max: 10})
+		y := ChartAxis(ChartAxisOptions{Side: SideLeft, Min: 0, Max: 100})
+		hair := ChartCrosshair(ChartCrosshairOptions{X: &x, Y: &y})
+		ui.Box().Style(s.Size(s.Fill, s.Fill)).Draw(func(p *ui.Painter, r ui.Rect) {
 			plot := ui.Rect{X: r.X + 48, Y: r.Y + 16, W: r.W - 64, H: r.H - 48}
 			x.Draw(p, plot)
 			y.Draw(p, plot)
@@ -73,20 +71,20 @@ func TestChartCrosshairSnapshot(t *testing.T) {
 }
 
 func TestChartCrosshairDisablesFocusedReadout(t *testing.T) {
-	h := &chartHarness{build: func(c *ui.Context) ChartResult { return partsChart(c, nil, true) }}
+	h := &chartHarness{build: func(on func(int)) ui.Element { return partsChart(noteSignal(), true, on) }}
 	tt := ui.NewTester(h.view, 520, 420)
 	tabTo(t, tt, "Parts")
 	tt.Key(0, ui.KeyRight)
-	h.disabled = true
+	h.el.Disabled(true)
 	tt.Frame()
-	if h.res.Point != -1 {
-		t.Fatalf("disabled readout %d", h.res.Point)
+	if h.point() != -1 {
+		t.Fatalf("disabled readout %d", h.point())
 	}
 }
 
 func TestChartCrosshairFiniteReach(t *testing.T) {
-	charts2MustPanic(t, func(c *ui.Context) {
-		a := ChartAxis(c, ChartAxisOptions{Max: 1})
-		ChartCrosshair(c, ChartCrosshairOptions{X: &a, Reach: float32(math.NaN())})
+	charts2MustPanic(t, func() {
+		a := ChartAxis(ChartAxisOptions{Max: 1})
+		ChartCrosshair(ChartCrosshairOptions{X: &a, Reach: float32(math.NaN())})
 	})
 }

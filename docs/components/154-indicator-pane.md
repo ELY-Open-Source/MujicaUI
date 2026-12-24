@@ -13,13 +13,12 @@
 		{Time: at.Add(time.Hour), Open: 102, High: 104, Low: 100, Close: 101, Volume: 1600},
 		{Time: at.Add(2 * time.Hour), Open: 101, High: 105, Low: 100, Close: 104, Volume: 900},
 	}
-	var window chart.MarketView
-	panes := chart.IndicatorPanes{Panes: []chart.IndicatorPaneSpec{{Kind: chart.IndicatorRSI, Params: []float64{2}}}}
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		chart.IndicatorPane(c, candles, &window, &panes, chart.IndicatorPaneOptions{Height: 200, Label: "BTC"})
+	window := ui.NewSignal(chart.MarketView{})
+	panes := ui.NewSignalFunc(chart.IndicatorPanes{Panes: []chart.IndicatorPaneSpec{{Kind: chart.IndicatorRSI, Params: []float64{2}}}}, nil)
+	view := func() {
+		chart.IndicatorPane(candles, window, panes, chart.IndicatorPaneOptions{Height: 200, Label: "BTC"})
 	}
-	ui.Render(view, 640, 400, 1)
+	ui.Render(func() { core.Use(nil, view) }, 640, 400, 1)
 ```
 
 ## 参数

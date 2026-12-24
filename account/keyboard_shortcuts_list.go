@@ -1,12 +1,10 @@
-//go:build mujica_old
-
 package account
 
 import (
-	"reflect"
-	"slices"
+	"fmt"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -17,6 +15,7 @@ import (
 
 // ShortcutGroup is a titled group of bindings in a KeyboardShortcutsList.
 type ShortcutGroup struct {
+	ID       string
 	Title    string
 	Bindings []ShortcutBinding
 }
@@ -27,62 +26,66 @@ type KeyboardShortcutsListOptions struct {
 	Label string
 }
 
-type shortcutsListRow struct{ group, binding int }
+type shortcutsListKey struct {
+	group, binding string
+	header         bool
+}
 
-type shortcutsListState struct {
-	groups []ShortcutGroup
-	query  string
-	rows   []shortcutsListRow
-	ready  bool
+type shortcutsListRow struct {
+	key     shortcutsListKey
+	title   string
+	binding ShortcutBinding
 }
 
 // KeyboardShortcutsList displays searchable, grouped shortcuts using visible rows.
-func KeyboardShortcutsList(c *ui.Context, query *string, groups []ShortcutGroup, opts KeyboardShortcutsListOptions) ui.Element {
-	k := core.Tokens(c)
-	d := core.Density(c)
+func KeyboardShortcutsList[V ui.ListValue[ShortcutGroup]](query *ui.Signal[string], groups V, opts KeyboardShortcutsListOptions) ui.Element {
 	label := opts.Label
 	if label == "" {
-		label = core.Msg(c, "keyboard_shortcuts_list.search")
+		label = core.Msg("keyboard_shortcuts_list.search")
 	}
-	e := ui.Column(c).Gap(d.Unit() * 4).MinWidth(320)
-	st := ui.Local(e, "shortcuts", func() shortcutsListState { return shortcutsListState{} })
-	e.Children(func() {
-		input.SearchInput(c, query, input.SearchInputOptions{Placeholder: label, Label: label})
-		shortcutsListPlan(st, groups, strings.ToLower(strings.TrimSpace(*query)))
-		if len(st.rows) == 0 {
-			feedback.EmptyState(c, feedback.EmptyStateOptions{Kind: feedback.EmptyNoResults, Query: *query})
-			return
-		}
-		accountRows(c, len(st.rows), func(i int) any { return st.rows[i] }, func(i int) {
-			r := st.rows[i]
-			g := groups[r.group]
-			if r.binding < 0 {
-				ui.Text(c, g.Title).Font(theme.SerifFont).FontWeight(600).TextColor(k.Text).Padding(d.Unit()*2, 0).Role(ui.RoleGroup).Label(g.Title)
-				return
-			}
-			b := g.Bindings[r.binding]
-			ui.Row(c).MinHeight(d.ControlHeight()).AlignItems(ui.Center).Gap(d.Unit()*4).
-				BorderWidth(0, 0, theme.BorderWidth, 0).BorderColor(k.Border).Role(ui.RoleRow).
-				Label(b.Action + ", " + b.Shortcut.String()).Children(func() {
-				ui.Text(c, b.Action).Grow(1).MinWidth(0).Role(ui.RoleNone)
-				shortcutKbd(c, b.Shortcut)
+	name := fmt.Sprintf("mujica: KeyboardShortcutsList %q", label)
+	if query == nil {
+		panic(fmt.Sprintf("mujica: %s requires non-nil %s", "KeyboardShortcutsList", "query signal"))
+	}
+	if core.IsNil(groups) {
+		panic(fmt.Sprintf("mujica: %s requires non-nil %s", "KeyboardShortcutsList", "groups"))
+	}
+	read, d, k := core.List[ShortcutGroup](groups), core.Density(), core.Tokens()
+	rows := ui.NewMemoFunc(func() []shortcutsListRow {
+		return shortcutsListPlan(read(), strings.ToLower(strings.TrimSpace(query.Get())), name)
+	}, nil)
+	root := ui.Column().Style(s.Gap(d.Unit()*4), s.MinWidth(320), s.Align(s.Stretch))
+	return root.Children(func() {
+		_, in := input.SearchInput(query, input.SearchInputOptions{Placeholder: label, Label: label})
+		in.OnChange(func() { root.SetChanged() })
+		ui.Show(func() bool { return len(rows.Get()) == 0 }, func() {
+			feedback.EmptyState(feedback.EmptyStateOptions{Kind: feedback.EmptyNoResults, Query: query.Get})
+		}, func() {
+			accountRows(rows.Get, func(r shortcutsListRow) shortcutsListKey { return r.key }, func(r shortcutsListRow) {
+				if r.key.header {
+					ui.Text(r.title).Style(s.Font(theme.SerifFont), s.FontWeight(600), s.TextColor(k.Text), s.Padding(d.Unit()*2, 0)).
+						Role(ui.RoleGroup).Label(r.title)
+					return
+				}
+				b := r.binding
+				ui.Row().Style(s.MinHeight(d.ControlHeight()), s.Align(s.Center), s.Gap(d.Unit()*4),
+					s.BorderWidth(0, 0, theme.BorderWidth, 0), s.BorderColor(k.Border)).Role(ui.RoleRow).
+					Label(b.Action + ", " + b.Shortcut.String()).Children(func() {
+					ui.Text(b.Action).Style(s.Grow(1), s.MinWidth(0)).Role(ui.RoleNone)
+					shortcutKbd(func() Shortcut { return b.Shortcut })
+				})
 			})
 		})
 	})
-	return e
 }
 
-func shortcutsListPlan(st *shortcutsListState, groups []ShortcutGroup, q string) {
-	if st.ready && st.query == q && reflect.DeepEqual(st.groups, groups) {
-		return
-	}
-	st.ready, st.query = true, q
-	st.groups = slices.Clone(groups)
-	st.rows = st.rows[:0]
-	for gi, g := range groups {
-		st.groups[gi].Bindings = slices.Clone(g.Bindings)
+func shortcutsListPlan(groups []ShortcutGroup, q, name string) []shortcutsListRow {
+	core.Unique(groups, func(g ShortcutGroup) string { return g.ID }, name)
+	var rows []shortcutsListRow
+	for _, g := range groups {
+		core.Unique(g.Bindings, func(b ShortcutBinding) string { return b.ID }, name)
 		header := false
-		for bi, b := range g.Bindings {
+		for _, b := range g.Bindings {
 			if b.Action == "" {
 				panic("mujica: KeyboardShortcutsList binding needs an Action")
 			}
@@ -90,25 +93,11 @@ func shortcutsListPlan(st *shortcutsListState, groups []ShortcutGroup, q string)
 				continue
 			}
 			if !header && g.Title != "" {
-				st.rows = append(st.rows, shortcutsListRow{gi, -1})
+				rows = append(rows, shortcutsListRow{key: shortcutsListKey{group: g.ID, header: true}, title: g.Title})
 				header = true
 			}
-			st.rows = append(st.rows, shortcutsListRow{gi, bi})
+			rows = append(rows, shortcutsListRow{key: shortcutsListKey{group: g.ID, binding: b.ID}, binding: b})
 		}
 	}
-}
-
-func accountRows(c *ui.Context, n int, key func(int) any, row func(int)) ui.Element {
-	if n <= 8 {
-		return ui.Column(c).Children(func() {
-			for i := range n {
-				ui.Column(c.Key(key(i))).Children(func() { row(i) })
-			}
-		})
-	}
-	site := ui.Column(c).MinHeight(0).Shrink(1)
-	st := ui.Local(site, "rows", func() ui.ListState { return ui.ListState{} })
-	st.Key = key
-	site.Children(func() { ui.List(c, st, n, row).Height(320).MinHeight(0).Shrink(1) })
-	return site
+	return rows
 }

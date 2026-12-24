@@ -12,13 +12,12 @@ steps := []agent.AgentStep{
 	{ID: "seat", Title: "Assign the seats", State: agent.AgentFailed, Detail: "Table 4 is full."},
 	{ID: "send", Title: "Send invitations", State: agent.AgentPending},
 }
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if r := agent.AgentStepList(c, steps, agent.AgentStepListOptions{}); r.Retry != "" {
-		fmt.Println("retry", r.Retry)
-	}
+view := func() {
+	agent.AgentStepList(steps, agent.AgentStepListOptions{
+		OnRetry: func(id string) { fmt.Println("retry", id) },
+	})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 签名：`func AgentStepList(c *ui.Context, steps []AgentStep, opts AgentStepListOptions) AgentStepListResult`。步骤 `ID` 为空或重复、`Title` 为空时 panic。

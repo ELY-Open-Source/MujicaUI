@@ -9,10 +9,11 @@
 ```go
 now := time.Date(2026, 10, 5, 12, 0, 0, 0, time.UTC)
 recent := []files.RecentFile{{Path: "/court/seal.go", Opened: now}}
-var state files.RecentFilesState
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	files.RecentFiles(c, recent, &state, files.RecentFilesOptions{Now: now}).Element.Height(240)
+chosen := ui.NewSignal("")
+view := func() {
+	core.Use(nil, func() {
+		files.RecentFiles(recent, chosen, files.RecentFilesOptions{Now: func() time.Time { return now }}).Style(s.Height(240))
+	})
 }
 ui.Render(view, 500, 300, 1)
 ```

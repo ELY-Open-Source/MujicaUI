@@ -7,22 +7,17 @@
 ## 最小示例
 
 ```go
-open := true
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if input.Button(c, "Delete archive", input.ButtonOptions{Variant: input.Danger}).Clicked() {
-		open = true
-	}
-	r := overlay.AlertDialog(c, &open, overlay.AlertDialogOptions{
-		Title:       "Delete the archive?",
-		Description: "Twelve letters will be destroyed.",
-		ConfirmText: "archive",
+open := ui.NewSignal(true)
+view := func() {
+	input.Button("Delete archive", func() { open.Set(true) }, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Danger }})
+	overlay.AlertDialog(open, overlay.AlertDialogOptions{
+		Title:       func() string { return "Delete the archive?" },
+		Description: func() string { return "Twelve letters will be destroyed." },
+		ConfirmText: func() string { return "archive" },
+		OnAction:    func(string) { fmt.Println("deleted") },
 	})
-	if r.Confirmed {
-		fmt.Println("deleted")
-	}
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 签名：`func AlertDialog(c *ui.Context, open *bool, opts AlertDialogOptions) AlertDialogResult`。

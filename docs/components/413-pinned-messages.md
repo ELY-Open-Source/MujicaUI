@@ -7,15 +7,13 @@
 ## 最小示例
 
 ```go
-pins := []messaging.ChatEntry{{ID: "a", Author: "Sakiko", Text: "Rehearsal moves to nine."}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := messaging.PinnedMessages(c, pins, messaging.PinnedMessagesOptions{})
-	if r.Unpinned != "" {
-		pins = pins[:0] // unpin it
-	}
+pins := ui.NewSignalFunc([]messaging.ChatEntry{{ID: "a", Author: "Sakiko", Text: "Rehearsal moves to nine."}}, nil)
+view := func() {
+	messaging.PinnedMessages(pins, messaging.PinnedMessagesOptions{
+		OnUnpin: func(id string) { pins.Set(nil) }, // unpin it
+	})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

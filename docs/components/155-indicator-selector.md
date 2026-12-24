@@ -7,13 +7,12 @@
 ## 最小示例
 
 ```go
-	var overlays []chart.IndicatorOverlay
-	var panes chart.IndicatorPanes
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		chart.IndicatorSelector(c, &overlays, &panes, chart.IndicatorSelectorOptions{})
+	overlays := ui.NewSignalFunc[[]chart.IndicatorOverlay](nil, nil)
+	panes := ui.NewSignalFunc(chart.IndicatorPanes{}, nil)
+	view := func() {
+		chart.IndicatorSelector(overlays, panes)
 	}
-	ui.Render(view, 640, 400, 1)
+	ui.Render(func() { core.Use(nil, view) }, 640, 400, 1)
 ```
 
 ## 参数

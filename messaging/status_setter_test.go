@@ -1,14 +1,11 @@
-//go:build mujica_old
-
 package messaging
 
 import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 func TestStatusUntil(t *testing.T) {
@@ -27,27 +24,17 @@ func TestStatusUntil(t *testing.T) {
 }
 
 func TestStatusSetterEditAndClear(t *testing.T) {
-	st := CustomStatus{}
+	st := ui.NewSignal(CustomStatus{})
 	n := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Padding(20).Width(420).Children(func() {
-			if StatusSetter(c, &st, StatusSetterOptions{Location: time.UTC}).Changed() {
-				n++
-			}
+	tt := mediaOpen(t, 520, 600, func() {
+		ui.Column().Style(s.Padding(20), s.Width(420)).Children(func() {
+			StatusSetter(st, StatusSetterOptions{Location: time.UTC}).OnChange(func() { n++ })
 		})
-	}, 520, 600)
-	if err := tt.Click("Choose an emoji"); err != nil {
-		t.Fatal(err)
-	}
-	if err := tt.Click("Activities"); err != nil {
-		t.Fatal(err)
-	}
-	if err := tt.Click("violin"); err != nil {
-		t.Fatal(err)
-	}
-	if err := tt.Click("Status text"); err != nil {
-		t.Fatal(err)
+	})
+	for _, label := range []string{"Choose an emoji", "Activities", "violin", "Status text"} {
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
 	}
 	tt.Type("Rehearsing")
 	if err := tt.Click("Don't clear"); err != nil {
@@ -56,31 +43,51 @@ func TestStatusSetterEditAndClear(t *testing.T) {
 	if err := tt.Click("1 hour"); err != nil {
 		t.Fatal(err)
 	}
-	if st.Emoji != "🎻" || st.Text != "Rehearsing" || st.Until.IsZero() || n < 3 {
-		t.Fatalf("status %+v changes %d", st, n)
+	if v := st.Peek(); v.Emoji != "🎻" || v.Text != "Rehearsing" || v.Until.IsZero() || n < 3 {
+		t.Fatalf("status %+v changes %d", v, n)
 	}
+	before := n
 	if err := tt.Click("Clear status"); err != nil {
 		t.Fatal(err)
 	}
-	if st != (CustomStatus{}) {
-		t.Fatalf("not cleared: %+v", st)
+	if st.Peek() != (CustomStatus{}) || n != before+1 || tt.HasText("Rehearsing") || !tt.HasText("Don't clear") {
+		t.Fatalf("not cleared: %+v %v", st.Peek(), tt.Texts())
+	}
+	st.Set(CustomStatus{Emoji: "🎭", Text: "On stage"})
+	tt.Frame()
+	if !tt.HasText("🎭") || !tt.HasText("On stage") || n != before+1 {
+		t.Fatalf("outside set not shown: %v", tt.Texts())
+	}
+	if err := tt.Click("Status text"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Command("selectAll")
+	tt.Type("Break")
+	if v := st.Peek(); v.Text != "Break" || v.Emoji != "🎭" {
+		t.Fatalf("typing after an outside set: %+v", v)
+	}
+	before = n
+	if err := tt.Click("Clear"); err != nil {
+		t.Fatal(err)
+	}
+	if st.Peek().Text != "" || n != before+1 {
+		t.Fatalf("field clear: %+v changes %d", st.Peek(), n)
 	}
 }
 
 func TestStatusSetterSnapshot(t *testing.T) {
-	st := CustomStatus{Emoji: "🎻", Text: "Rehearsing the second act"}
-	snapshot(t, "status_setter", 460, 140, func(c *ui.Context) {
-		ui.Column(c).Padding(20).Width(420).Children(func() { StatusSetter(c, &st, StatusSetterOptions{Location: time.UTC}) })
+	st := ui.NewSignal(CustomStatus{Emoji: "🎻", Text: "Rehearsing the second act"})
+	snapshot(t, "status_setter", 460, 140, func() {
+		ui.Column().Style(s.Padding(20), s.Width(420)).Children(func() { StatusSetter(st, StatusSetterOptions{Location: time.UTC}) })
 	})
 }
 
 func TestStatusSetterLoadedExpiryAndDisabledPopup(t *testing.T) {
-	st := CustomStatus{Until: time.Date(2026, 10, 6, 15, 0, 0, 0, time.UTC)}
-	disabled := false
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Disabled(disabled).Children(func() { StatusSetter(c, &st, StatusSetterOptions{Location: time.UTC}) })
-	}, 600, 400)
+	st := ui.NewSignal(CustomStatus{Until: time.Date(2026, 10, 6, 15, 0, 0, 0, time.UTC)})
+	disabled := ui.NewSignal(false)
+	tt := mediaOpen(t, 600, 400, func() {
+		ui.Column().Disabled(disabled.Get).Children(func() { StatusSetter(st, StatusSetterOptions{Location: time.UTC}) })
+	})
 	if tt.HasText("Don't clear") {
 		t.Fatal("loaded expiry appears as never")
 	}
@@ -90,18 +97,18 @@ func TestStatusSetterLoadedExpiryAndDisabledPopup(t *testing.T) {
 	if err := tt.Click("Don't clear"); err != nil {
 		t.Fatal(err)
 	}
-	if !st.Until.IsZero() {
+	if !st.Peek().Until.IsZero() {
 		t.Fatal("loaded expiry was not cleared")
 	}
 	if err := tt.Click("Don't clear"); err != nil {
 		t.Fatal(err)
 	}
-	disabled = true
+	disabled.Set(true)
 	tt.Frame()
 	if tt.HasText("30 minutes") {
 		t.Fatal("disabled expiry popup remains visible")
 	}
-	disabled = false
+	disabled.Set(false)
 	tt.Frame()
 	if tt.HasText("30 minutes") {
 		t.Fatal("expiry popup reopened after enabling")

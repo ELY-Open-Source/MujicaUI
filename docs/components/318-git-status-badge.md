@@ -7,9 +7,10 @@
 ## 最小示例
 
 ```go
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	git.GitStatusBadge(c, git.GitModified, git.GitStatusBadgeOptions{ShowLabel: true})
+view := func() {
+	core.Use(nil, func() {
+		git.GitStatusBadge(git.GitModified, git.GitStatusBadgeOptions{ShowLabel: true})
+	})
 }
 ui.Render(view, 400, 300, 1)
 ```

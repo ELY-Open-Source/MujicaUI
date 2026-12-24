@@ -7,16 +7,12 @@
 ## 最小示例
 
 ```go
-var layout input.DockLayout
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := input.DockPanel(c, &layout, []input.DockItem{
-		{ID: "files", Title: "Files", Build: func() { ui.Text(c, "Files") }},
-		{ID: "terminal", Title: "Terminal", Build: func() { ui.Text(c, "$") }},
-	}, input.DockPanelOptions{})
-	if r.Changed() {
-		// save layout
-	}
+layout := ui.NewSignalFunc(input.DockLayout{}, nil)
+view := func() {
+	input.DockPanel(layout, []input.DockItem{
+		{ID: "files", Title: "Files", Build: func() { ui.Text("Files") }},
+		{ID: "terminal", Title: "Terminal", Build: func() { ui.Text("$") }},
+	}).OnChange(func() { fmt.Println("save", layout.Peek()) })
 }
 ```
 

@@ -7,7 +7,9 @@
 ## 最小示例
 
 ```go
-chat.CodeBlock(c, "func bow() {}", chat.CodeBlockOptions{Language: "go", LineNumbers: true})
+view := func() {
+	chat.CodeBlock("func bow() {}", chat.CodeBlockOptions{Language: "go", LineNumbers: true})
+}
 ```
 
 签名：`func CodeBlock(c *ui.Context, code string, opts CodeBlockOptions) CopyResult`

@@ -7,11 +7,10 @@
 ## 最小示例
 
 ```go
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if input.HoldToConfirm(c, "Delete project", input.HoldToConfirmOptions{}).Changed() {
+view := func() {
+	input.HoldToConfirm("Delete project", func() {
 		// delete the project
-	}
+	}, input.HoldToConfirmOptions{})
 }
 ```
 

@@ -1,8 +1,7 @@
-//go:build mujica_old
-
 package git
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -40,28 +39,27 @@ type GitStatusBadgeOptions struct {
 }
 
 // GitStatusBadge marks a status by letter, outline and color.
-func GitStatusBadge(c *ui.Context, status GitStatus, opts GitStatusBadgeOptions) ui.Element {
-	k := core.Tokens(c)
-	name := core.Msg(c, "git_status_badge."+gitStatusKeys[gitStatusIndex(status)])
+func GitStatusBadge(status GitStatus, opts GitStatusBadgeOptions) ui.Element {
+	k := core.Tokens()
+	name := core.Msg("git_status_badge." + gitStatusKeys[gitStatusIndex(status)])
 	col := gitStatusColor(k, status)
-	row := ui.Row(c).AlignItems(ui.Center).Gap(core.Density(c).Unit() * 1.5).Shrink(0).Label(name).Role(ui.RoleImage)
+	row := ui.Row().Style(s.Align(s.Center), s.Gap(core.Density().Unit()*1.5), s.NoShrink(true)).Label(name).Role(ui.RoleImage)
 	if !opts.ShowLabel {
 		row.Tooltip(name)
 	}
-	row.Children(func() {
-		ui.Box(c).Size(18, 18).Shrink(0).Center().Radius(theme.ControlRadius).Border(theme.BorderWidth, col).
-			Children(func() {
-				ui.Text(c, status.Letter()).Font(theme.MonoFont).FontWeight(700).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(col)
-			})
+	return row.Children(func() {
+		ui.Box().Style(s.Size(18, 18), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Radius(theme.ControlRadius),
+			s.BorderWidth(theme.BorderWidth), s.BorderColor(col)).Children(func() {
+			ui.Text(status.Letter()).Style(s.Font(theme.MonoFont), s.FontWeight(700), s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(col))
+		})
 		if opts.ShowLabel {
-			ui.Text(c, name).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted).SingleLine()
+			ui.Text(name).Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(k.TextMuted), s.SingleLine(true))
 		}
 	})
-	return row
 }
 
-func gitStatusColor(k theme.Tokens, s GitStatus) ui.Color {
-	switch s {
+func gitStatusColor(k theme.Tokens, st GitStatus) s.Color {
+	switch st {
 	case GitAdded:
 		return k.Success
 	case GitDeleted:

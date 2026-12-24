@@ -7,9 +7,9 @@
 ## 最小示例
 
 ```go
-items := []input.ButtonGroupItem{{Label: "Day"}, {Label: "Week"}, {Label: "Month"}}
-if i := input.ButtonGroup(c, items, input.ButtonGroupOptions{Label: "Range"}).ClickedItem(); i >= 0 {
-	fmt.Println("chose", items[i].Label)
+view := func() {
+	items := []input.ButtonGroupItem{{ID: "day", Label: "Day"}, {ID: "week", Label: "Week"}, {ID: "month", Label: "Month"}}
+	input.ButtonGroup(items, func(id string) { fmt.Println("chose", id) }, input.ButtonGroupOptions{Label: "Range"})
 }
 ```
 

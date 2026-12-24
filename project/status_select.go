@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package project
 
 import (
@@ -7,6 +5,7 @@ import (
 	"log/slog"
 	"math"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -17,65 +16,56 @@ import (
 
 // StatusSelectOptions configure a StatusSelect.
 type StatusSelectOptions struct {
-	Disabled bool
-	Label    string
+	Label string
 }
 
 var statusGroupKeys = [...]string{"status_select.backlog", "status_select.unstarted", "status_select.started",
 	"status_select.completed", "status_select.canceled"}
 
 // StatusSelect chooses a status grouped by workflow stage.
-func StatusSelect(c *ui.Context, value *string, statuses []WorkflowStatus, opts StatusSelectOptions) core.ChoiceResult {
+func StatusSelect(value *ui.Signal[string], statuses []WorkflowStatus, opts StatusSelectOptions) ui.Element {
+	projectRequire("StatusSelect", opts.Label, "value", value)
 	if len(statuses) == 0 {
 		panic("mujica: StatusSelect needs statuses")
 	}
-	for i, s := range statuses {
-		if s.Group < StatusBacklog || s.Group > StatusCanceled || s.ID == "" {
-			panic(fmt.Sprintf("mujica: StatusSelect status %+v is not valid", s))
+	for i, st := range statuses {
+		if st.Group < StatusBacklog || st.Group > StatusCanceled || st.ID == "" {
+			panic(fmt.Sprintf("mujica: StatusSelect status %+v is not valid", st))
 		}
 		for _, o := range statuses[:i] {
-			if o.ID == s.ID {
-				panic(fmt.Sprintf("mujica: StatusSelect status %q repeats", s.ID))
+			if o.ID == st.ID {
+				panic(fmt.Sprintf("mujica: StatusSelect status %q repeats", st.ID))
 			}
 		}
 	}
-	cur := projectStatus(statuses, *value)
-	k := core.Tokens(c)
-	old := *value
-	pick := old
-	var s ui.SelectParts[string]
-	root := ui.Row(c).Shrink(0).Disabled(opts.Disabled)
-	epoch := ui.Local(root, "status-epoch", func() struct {
-		disabled   bool
-		generation int
-	} {
-		return struct {
-			disabled   bool
-			generation int
-		}{}
-	})
-	if disabled := root.IsDisabled(); disabled != epoch.disabled {
-		epoch.disabled = disabled
-		epoch.generation++
-	}
-	root.Children(func() {
-		ui.Row(c.Key(epoch.generation)).Children(func() { s = ui.SelectBase(c, &pick) })
-	})
-	tr := s.Trigger
+	current := ui.NewMemo(func() WorkflowStatus { return projectStatus(statuses, value.Get()) })
+	ui.Effect(func() { current.Get() })
+	c := ui.Current()
+	k := core.Tokens()
+	d := core.Density()
 	label := opts.Label
 	if label == "" {
-		label = core.Msg(c, "status_select.label")
+		label = core.Msg("status_select.label")
 	}
-	tr.Label(label).Description(cur.Name)
-	input.SelectField(c, tr, s.Open(), func() {
-		statusGlyphBox(c, cur.Group)
-		ui.Text(c, cur.Name).SingleLine().Grow(1).Shrink(1).TextColor(k.Text)
+	open := ui.NewSignal(false)
+	parts := ui.SelectBaseOpen(value, open)
+	tr := parts.Trigger
+	tr.Label(label).Description(func() string { return current.Get().Name })
+	tr.Style(s.Width(s.MaxContent), s.NoShrink(true))
+	last := value.Peek()
+	tr.OnChange(func() {
+		slog.Debug("mujica: status_select change", "from", last, "to", value.Peek())
+		last = value.Peek()
 	})
-	if !tr.IsDisabled() {
-		s.Popup(func(panel ui.Element) {
-			input.SelectPanel(c, panel)
-			_, wh := c.Size()
-			ui.Scroll(c).MaxHeight(min(320, wh/2)).Children(func() {
+	input.SelectField(tr, open.Get, func() {
+		ui.DynamicOn(func() StatusGroup { return current.Get().Group }, statusGlyphBox)
+		ui.Text(func() string { return current.Get().Name }).Style(s.SingleLine(true), s.Grow(1), s.Shrink(1), s.TextColor(k.Text))
+	})
+	core.CloseBlocked(tr, open, nil, func() {
+		parts.Popup(func(panel ui.Element) {
+			input.SelectPanel(panel, label).Style(s.MinWidth(tr.LayoutBounds().W))
+			wh := c.Size().Peek().Height
+			ui.Column().Style(s.MaxHeight(min(320, wh/2)), s.Overflow(s.Scroll)).Children(func() {
 				for g := StatusBacklog; g <= StatusCanceled; g++ {
 					first := true
 					for _, st := range statuses {
@@ -83,41 +73,33 @@ func StatusSelect(c *ui.Context, value *string, statuses []WorkflowStatus, opts 
 							continue
 						}
 						if first {
-							ui.Text(c, core.Msg(c, statusGroupKeys[g])).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted).
-								Padding(core.Density(c).Unit(), core.Density(c).Unit()*2).Role(ui.RoleColumnHeader)
+							projectCaption(core.Msg(statusGroupKeys[g]), k.TextMuted).Style(s.Padding(d.Unit(), d.Unit()*2)).Role(ui.RoleColumnHeader)
 							first = false
 						}
-						it := s.Item(st.ID)
-						input.SelectRow(c, it, it.Highlighted(), st.ID == *value, "")
-						it.Label(st.Name).Children(func() {
-							statusGlyphBox(c, st.Group)
-							ui.Text(c, st.Name).SingleLine()
+						row := parts.Item(st.ID)
+						input.SelectRow(row, row.Focused, func() bool { return value.Get() == st.ID }, st.Name)
+						row.Children(func() {
+							statusGlyphBox(st.Group)
+							ui.Text(st.Name).Style(s.SingleLine(true))
 						})
 					}
 				}
 			})
 		})
-	}
-	if pick != *value && !tr.IsDisabled() {
-		*value = pick
-	}
-	changed := *value != old
-	if changed {
-		slog.Debug("mujica: status_select change", "from", old, "to", *value)
-	}
-	return core.NewChoiceResult(tr, changed)
+	})
+	return tr
 }
 
 // statusGlyphBox reserves 14 DIPs for a status glyph.
-func statusGlyphBox(c *ui.Context, g StatusGroup) {
-	k := core.Tokens(c)
-	ui.Box(c).Size(14, 14).Shrink(0).Draw(func(p *ui.Painter, r ui.Rect) { statusGlyph(p, r, g, k) })
+func statusGlyphBox(g StatusGroup) {
+	k := core.Tokens()
+	ui.Box().Style(s.Size(14, 14), s.NoShrink(true)).Draw(func(p *ui.Painter, r ui.Rect) { statusGlyph(p, r, g, k) })
 }
 
 // statusGlyph draws a distinct shape for each workflow stage.
 func statusGlyph(p *ui.Painter, r ui.Rect, g StatusGroup, k theme.Tokens) {
 	cx, cy, rad := r.X+r.W/2, r.Y+r.H/2, r.W/2-1
-	ring := func(col ui.Color) {
+	ring := func(col s.Color) {
 		var path ui.Path
 		internal.Arc(&path, cx, cy, rad, 0, 2*math.Pi, true)
 		p.StrokePath(&path, 1.5, col)

@@ -1,17 +1,14 @@
-//go:build mujica_old
-
 package project
 
 import (
 	"fmt"
 	"log/slog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/datetime"
-	"github.com/ELY-Open-Source/MujicaUI/display"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
@@ -20,74 +17,92 @@ type IssueCardOptions struct {
 	Statuses []WorkflowStatus
 	Members  []ProjectMember
 	Labels   []TaskLabel
-	Selected bool
-	Disabled bool
+	// Selected follows and marks the card; nil is unselected.
+	Selected func() bool
+	// OnOpen runs as the user activates the card.
+	OnOpen func()
 }
 
 // IssueCard displays task fields in a selectable card.
-func IssueCard(c *ui.Context, task Task, opts IssueCardOptions) ui.Element {
-	projectCheckPriority(task.Priority)
-	st := projectStatus(opts.Statuses, task.Status)
-	k := core.Tokens(c)
-	d := core.Density(c)
-	small := core.FontSize(c, theme.CaptionSize)
-	b := ui.ButtonBase(c).Column().AlignItems(ui.Stretch).Justify(ui.Start).Padding(d.Unit()*3).Gap(d.Unit()*2).
-		Radius(theme.CardRadius).Border(theme.BorderWidth, k.Border).Background(k.Surface).
-		Label(task.ID + " " + task.Title).Description(fmt.Sprintf(core.Msg(c, "issue_card.description"), st.Name, PriorityName(c, task.Priority))).Disabled(opts.Disabled)
-	internal.Ring(b, k.Focus, theme.CardRadius)
-	switch {
-	case opts.Selected:
-		b.Background(k.Selection)
-	case b.Hovered():
-		b.Background(k.SurfaceHover).Border(theme.BorderWidth, k.ControlBorder)
+func IssueCard(task func() Task, opts IssueCardOptions) ui.Element {
+	projectRequire("IssueCard", "", "task", task)
+	k := core.Tokens()
+	d := core.Density()
+	status := func() WorkflowStatus {
+		t := task()
+		projectCheckPriority(t.Priority)
+		return projectStatus(opts.Statuses, t.Status)
 	}
-	selected := opts.Selected
-	b.Transition(core.ColorFade).Draw(func(p *ui.Painter, r ui.Rect) {
-		if selected {
+	selected := func() bool { return opts.Selected != nil && opts.Selected() }
+	b := ui.ButtonBase().OnClick(func() {
+		slog.Debug("mujica: issue_card open", "id", task().ID)
+		if opts.OnOpen != nil {
+			opts.OnOpen()
+		}
+	})
+	b.Style(s.Direction(s.Vertical), s.Align(s.Stretch), s.Justify(s.Start), s.Padding(d.Unit()*3), s.Gap(d.Unit()*2), s.Radius(theme.CardRadius),
+		s.BorderWidth(theme.BorderWidth), s.BorderColor(k.Border), s.Background(k.Surface), core.ColorFade,
+		s.When(selected, s.Background(k.Selection)),
+		s.When(func() bool { return !selected() }, s.Hover(s.Background(k.SurfaceHover), s.BorderColor(k.ControlBorder)))).
+		Label(func() string { t := task(); return t.ID + " " + t.Title }).
+		Description(func() string {
+			return fmt.Sprintf(core.Msg("issue_card.description"), status().Name, PriorityName(task().Priority))
+		})
+	b.Draw(func(p *ui.Painter, r ui.Rect) {
+		if selected() {
 			core.DatetimeSelectedMark(p, r, k.AccentText)
 		}
 	})
-	b.Children(func() {
-		ui.Row(c).Gap(d.Unit() * 2).AlignItems(ui.Center).Children(func() {
-			statusGlyphBox(c, st.Group)
-			ui.Text(c, task.ID).Font(theme.MonoFont).FontSize(small).TextColor(k.TextMuted).Grow(1)
-			PriorityIndicator(c, task.Priority, PriorityIndicatorOptions{IconOnly: true})
+	if opts.Selected != nil {
+		marked := ui.NewMemo(selected)
+		ui.Effect(func() {
+			marked.Get()
+			b.Repaint()
 		})
-		t := ui.Text(c, task.Title).TextColor(k.Text).MaxLines(2).Ellipsis("…")
-		if st.Group == StatusCanceled {
-			t.Strikethrough().TextColor(k.TextMuted)
-		}
-		if len(task.Labels) == 0 && len(task.Assignees) == 0 {
-			return
-		}
-		ui.Row(c).Gap(d.Unit()).AlignItems(ui.Center).Wrap().Children(func() {
-			for _, id := range task.Labels {
-				issueLabelChip(c, projectLabel(opts.Labels, id))
-			}
-			ui.Spacer(c)
-			if len(task.Assignees) > 0 {
-				items := make([]display.AvatarItem, len(task.Assignees))
-				for i, id := range task.Assignees {
-					items[i] = display.AvatarItem{Name: projectMember(opts.Members, id).Name}
-				}
-				display.AvatarGroup(c, items, display.AvatarGroupOptions{Max: 3, Size: 22})
-			}
-		})
-	})
-	if b.Clicked() && !b.IsDisabled() {
-		slog.Debug("mujica: issue_card open", "id", task.ID)
 	}
-	return b
+	return b.Children(func() {
+		var shown Task
+		var at WorkflowStatus
+		ui.DynamicOn(func() string {
+			shown, at = task(), status()
+			return fmt.Sprintf("%#v%#v", shown, at)
+		}, func(string) { issueCardBody(shown, at, opts) })
+	})
+}
+
+// issueCardBody builds the fields of one version of a task.
+func issueCardBody(task Task, st WorkflowStatus, opts IssueCardOptions) {
+	k := core.Tokens()
+	d := core.Density()
+	ui.Row().Style(s.Gap(d.Unit()*2), s.Align(s.Center)).Children(func() {
+		statusGlyphBox(st.Group)
+		ui.Text(task.ID).Style(s.Font(theme.MonoFont), s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(k.TextMuted), s.Grow(1))
+		PriorityIndicator(func() Priority { return task.Priority }, PriorityIndicatorOptions{IconOnly: true})
+	})
+	title := ui.Text(task.Title).Style(s.TextColor(k.Text), s.MaxLines(2), s.Ellipsis("…"))
+	if st.Group == StatusCanceled {
+		title.Style(s.Strikethrough(true), s.TextColor(k.TextMuted))
+	}
+	if len(task.Labels) == 0 && len(task.Assignees) == 0 {
+		return
+	}
+	ui.Row().Style(s.Gap(d.Unit()), s.Align(s.Center), s.Wrap(true)).Children(func() {
+		for _, id := range task.Labels {
+			issueLabelChip(projectLabel(opts.Labels, id))
+		}
+		ui.Spacer()
+		projectAvatars(func() []string { return task.Assignees }, opts.Members, 3, 22)
+	})
 }
 
 // issueLabelChip displays a label with its color dot.
-func issueLabelChip(c *ui.Context, l TaskLabel) {
-	k := core.Tokens(c)
-	d := core.Density(c)
+func issueLabelChip(l TaskLabel) {
+	k := core.Tokens()
+	d := core.Density()
 	col := datetime.EventTone(k, l.Color)
-	ui.Row(c).Gap(d.Unit()).AlignItems(ui.Center).Padding(1, d.Unit()*1.5).Radius(theme.ControlRadius).
-		Border(theme.BorderWidth, k.Border).Children(func() {
-		ui.Box(c).Size(8, 8).Radius(4).Background(col)
-		ui.Text(c, l.Name).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.Text).SingleLine()
+	ui.Row().Style(s.Gap(d.Unit()), s.Align(s.Center), s.Padding(1, d.Unit()*1.5), s.Radius(theme.ControlRadius),
+		s.BorderWidth(theme.BorderWidth), s.BorderColor(k.Border)).Children(func() {
+		ui.Box().Style(s.Size(8, 8), s.Radius(4), s.Background(col))
+		projectCaption(l.Name, k.Text).Style(s.SingleLine(true))
 	})
 }

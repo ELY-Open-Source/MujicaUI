@@ -7,13 +7,11 @@
 ## 最小示例
 
 ```go
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	ui.Box(c).Size(200, 240).Children(func() {
-		datetime.CurrentTimeIndicator(c, datetime.CurrentTimeIndicatorOptions{Location: time.Local})
+view := func() {
+	ui.Box().Style(s.Size(200, 240)).Children(func() {
+		datetime.CurrentTimeIndicator(datetime.CurrentTimeIndicatorOptions{Location: time.Local})
 	})
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

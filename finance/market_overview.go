@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package finance
 
 import (
@@ -7,6 +5,7 @@ import (
 	"log/slog"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -18,76 +17,121 @@ type MarketBreadth struct{ Advancing, Declining, Unchanged int }
 
 // MarketOverviewOptions configure a MarketOverview.
 type MarketOverviewOptions struct {
-	Breadth  MarketBreadth
-	AsOf     time.Time
+	Breadth  func() MarketBreadth
+	AsOf     func() time.Time
 	Decimals int
-	Disabled bool
+	// OnChoose runs with the ID of the index clicked.
+	OnChoose func(id string)
 }
 
-type MarketOverviewView struct {
-	Element ui.Element
-	Chosen  int
-}
-
-func MarketOverview(c *ui.Context, indices []IndexQuote, opts MarketOverviewOptions) MarketOverviewView {
-	b := opts.Breadth
-	if b.Advancing < 0 || b.Declining < 0 || b.Unchanged < 0 {
-		panic("mujica: MarketOverview breadth counts must not be negative")
+// MarketOverview shows index cards over the market's breadth.
+func MarketOverview[V ui.ListValue[IndexQuote]](indices V, opts MarketOverviewOptions) ui.Element {
+	if core.IsNil(indices) {
+		panic("mujica: MarketOverview requires non-nil indices")
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	v := MarketOverviewView{Chosen: -1}
-	v.Element = ui.Column(c).Gap(u * 3).Disabled(opts.Disabled)
-	v.Element.Children(func() {
-		ui.Row(c).Wrap().Gap(u * 3).Children(func() {
-			for i, q := range indices {
-				ui.Column(c.Key(q.Name)).Children(func() {
-					if IndexCard(c, q, IndexCardOptions{Decimals: opts.Decimals, Clickable: true, Disabled: opts.Disabled}).Changed() {
-						v.Chosen = i
-					}
-				})
-			}
-		})
-		if total := b.Advancing + b.Declining + b.Unchanged; total > 0 {
-			marketBreadthBar(c, b, total)
+	read := core.List[IndexQuote](indices)
+	id := func(q IndexQuote) string { return q.ID }
+	list := ui.NewMemoFunc(func() []IndexQuote {
+		all := read()
+		core.Unique(all, id, "mujica: MarketOverview")
+		return all
+	}, nil)
+	breadth := ui.NewMemo(func() MarketBreadth {
+		var b MarketBreadth
+		if opts.Breadth != nil {
+			b = opts.Breadth()
 		}
-		if !opts.AsOf.IsZero() {
-			ui.Text(c, fmt.Sprintf(core.Msg(c, "market_overview.as_of"), opts.AsOf.Format("2006-01-02 15:04"))).
-				FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted)
+		if b.Advancing < 0 || b.Declining < 0 || b.Unchanged < 0 {
+			panic("mujica: MarketOverview breadth counts must not be negative")
 		}
+		return b
 	})
-	if v.Chosen >= 0 {
-		slog.Debug("mujica: market_overview choose", "index", indices[v.Chosen].Name)
+	ui.Effect(func() { list.Get(); breadth.Get() })
+	asOf := func() time.Time {
+		if opts.AsOf == nil {
+			return time.Time{}
+		}
+		return opts.AsOf()
 	}
-	return v
+	k := core.Tokens()
+	u := core.Density().Unit()
+	stamp := core.Msg("market_overview.as_of")
+	return ui.Column().Style(s.Gap(u * 3)).Children(func() {
+		ui.Row().Style(s.Wrap(true), s.Gap(u*3)).Children(func() {
+			ui.For(list, id, func(q IndexQuote) {
+				key := q.ID
+				ui.Column().Children(func() {
+					now := func() IndexQuote {
+						for _, it := range list.Get() {
+							if it.ID == key {
+								return it
+							}
+						}
+						return q
+					}
+					IndexCard(now, IndexCardOptions{Decimals: opts.Decimals, OnClick: func() {
+						slog.Debug("mujica: market_overview choose", "index", now().Name)
+						if opts.OnChoose != nil {
+							opts.OnChoose(key)
+						}
+					}})
+				})
+			})
+		})
+		ui.Show(func() bool { b := breadth.Get(); return b.Advancing+b.Declining+b.Unchanged > 0 }, func() {
+			marketBreadthBar(breadth)
+		})
+		ui.Show(func() bool { return !asOf().IsZero() }, func() {
+			ui.Text(func() string { return fmt.Sprintf(stamp, asOf().Format("2006-01-02 15:04")) }).
+				Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(k.TextMuted))
+		})
+	})
 }
 
-func marketBreadthBar(c *ui.Context, b MarketBreadth, total int) {
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	up, down := core.TrendColor(c, 1), core.TrendColor(c, -1)
-	label := fmt.Sprintf(core.Msg(c, "market_overview.breadth"), b.Advancing, b.Declining, b.Unchanged)
-	ui.Column(c).Gap(u).MaxWidth(640).FillWidth().Role(ui.RoleMeter).Label(label).Children(func() {
-		ui.Box(c).FillWidth().Height(10).Draw(func(p *ui.Painter, r ui.Rect) {
+func marketBreadthBar(breadth *ui.Memo[MarketBreadth]) {
+	k := core.Tokens()
+	u := core.Density().Unit()
+	up, down := core.TrendColor(1), core.TrendColor(-1)
+	format := core.Msg("market_overview.breadth")
+	label := func() string {
+		b := breadth.Get()
+		return fmt.Sprintf(format, b.Advancing, b.Declining, b.Unchanged)
+	}
+	ui.Column().Style(s.Gap(u), s.MaxWidth(640), s.Width(s.Fill)).Role(ui.RoleMeter).Label(label).Children(func() {
+		bar := ui.Box().Style(s.Width(s.Fill), s.Height(10))
+		bar.Draw(func(p *ui.Painter, r ui.Rect) {
+			b := breadth.Peek()
+			total := b.Advancing + b.Declining + b.Unchanged
+			if total == 0 {
+				return
+			}
 			x := r.X
 			for _, part := range []struct {
 				n   int
-				col ui.Color
+				col s.Color
 			}{{b.Advancing, up}, {b.Unchanged, k.Border}, {b.Declining, down}} {
 				w := r.W * float32(part.n) / float32(total)
 				p.Fill(ui.Rect{X: x, Y: r.Y, W: max(w-1, 0), H: r.H}, part.col, 1)
 				x += w
 			}
 		})
-		ui.Row(c).Gap(u * 4).Children(func() {
+		ui.Effect(func() {
+			breadth.Get()
+			bar.Repaint()
+		})
+		ui.Row().Style(s.Gap(u * 4)).Children(func() {
 			for _, part := range []struct {
-				n    int
+				n    func(MarketBreadth) int
 				sign int
 				key  string
-			}{{b.Advancing, 1, "market_overview.up"}, {b.Unchanged, 0, "market_overview.flat"}, {b.Declining, -1, "market_overview.down"}} {
-				ui.Row(c).Gap(u).AlignItems(ui.Center).TextColor(core.TrendColor(c, part.sign)).Children(func() {
-					ui.Icon(c, core.TrendIcon(part.sign)).Size(12, 12)
-					ui.Text(c, fmt.Sprintf(core.Msg(c, part.key), part.n)).FontSize(core.FontSize(c, theme.CaptionSize)).FontFeatures("tnum")
+			}{{func(b MarketBreadth) int { return b.Advancing }, 1, "market_overview.up"},
+				{func(b MarketBreadth) int { return b.Unchanged }, 0, "market_overview.flat"},
+				{func(b MarketBreadth) int { return b.Declining }, -1, "market_overview.down"}} {
+				word := core.Msg(part.key)
+				ui.Row().Style(s.Gap(u), s.Align(s.Center), s.TextColor(core.TrendColor(part.sign))).Children(func() {
+					ui.Icon(core.TrendIcon(part.sign)).Style(s.Size(12, 12))
+					ui.Text(func() string { return fmt.Sprintf(word, part.n(breadth.Get())) }).
+						Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.FontFeatures("tnum"))
 				})
 			}
 		})

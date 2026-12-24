@@ -9,14 +9,13 @@
 ```go
 var term code.TerminalState
 term.Write("\x1b[1m~/court\x1b[0m $ ls\r\n\x1b[34mdecrees\x1b[0m  ledger.txt\r\n$ ")
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	code.Terminal(c, &term, code.TerminalOptions{
+view := func() {
+	code.Terminal(&term, code.TerminalOptions{
 		Input:   func(data string) { fmt.Printf("to pty: %q\n", data) },
 		Resized: func(cols, rows int) { fmt.Println("pty size", cols, rows) },
-	}).Size(380, 200)
+	}).Style(s.Size(380, 200))
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

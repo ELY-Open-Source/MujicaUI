@@ -1,11 +1,10 @@
-//go:build mujica_old
-
 package main
 
 import (
 	"fmt"
 	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -22,157 +21,139 @@ var projectsStatuses = []project.WorkflowStatus{
 var projectsMembers = []project.ProjectMember{{ID: "ann", Name: "Ann"}, {ID: "ben", Name: "Ben"}, {ID: "cy", Name: "Cy"}}
 var projectsLabels = []project.TaskLabel{{ID: "ui", Name: "UI", Color: datetime.EventInfo}, {ID: "release", Name: "Release", Color: datetime.EventSuccess}}
 
-func projectsCheck(c *ui.Context, log func(string), value *bool, label string) {
-	if input.Checkbox(c, value, label, input.CheckboxOptions{}).Changed() {
-		log(fmt.Sprintf("%s = %v", label, *value))
-	}
+func projectsCheck(log func(string), value *ui.Signal[bool], label string) {
+	input.Checkbox(value, label, input.CheckboxOptions{}).OnChange(func() { log(fmt.Sprintf("%s = %v", label, value.Peek())) })
 }
 
-func projectsChoice[T comparable](c *ui.Context, log func(string), value *T, options []input.SelectOption[T], label string) {
-	if input.Select(c, value, options, input.SelectOptions{Label: label}).Changed() {
-		log(fmt.Sprintf("%s = %v", label, *value))
-	}
+func projectsChoice[T comparable](log func(string), value *ui.Signal[T], options []input.SelectOption[T], label string) ui.Element {
+	el := input.Select(value, options, input.SelectOptions{Label: label})
+	el.OnChange(func() { log(fmt.Sprintf("%s = %v", label, value.Peek())) })
+	return el
 }
 
 type projectsTaskState struct {
-	tasks    []project.Task
-	disabled bool
-	version  int
-	group    project.TaskGrouping
-	filter   project.TaskFilter
-	wip      float64
-	closed   bool
+	tasks    *ui.Signal[[]project.Task]
+	disabled *ui.Signal[bool]
+	wip      *ui.Signal[float64]
 }
 
-func projectsTasks(c *ui.Context, key string) *projectsTaskState {
-	return *ui.Local(c.Root(), key, func() *projectsTaskState {
-		return &projectsTaskState{wip: 2, tasks: []project.Task{
-			{ID: "ENG-1", Title: "Plan the release", Status: "todo", Priority: project.PriorityHigh, Due: core.Date{Year: 2026, Month: 10, Day: 3}, Assignees: []string{"ann"}, Labels: []string{"ui"}, Subtasks: []project.Subtask{{ID: "one", Title: "Review", Done: true}, {ID: "two", Title: "Ship"}}},
-			{ID: "ENG-2", Title: "Check keyboard paths", Status: "doing", Priority: project.PriorityUrgent, Assignees: []string{"ben"}, Labels: []string{"release"}},
-			{ID: "ENG-3", Title: "Publish docs", Status: "done", Done: true, Priority: project.PriorityLow},
-		}}
+func projectsSampleTasks() []project.Task {
+	return []project.Task{
+		{ID: "ENG-1", Title: "Plan the release", Status: "todo", Priority: project.PriorityHigh, Due: core.Date{Year: 2026, Month: 10, Day: 3}, Assignees: []string{"ann"}, Labels: []string{"ui"}, Subtasks: []project.Subtask{{ID: "one", Title: "Review", Done: true}, {ID: "two", Title: "Ship"}}},
+		{ID: "ENG-2", Title: "Check keyboard paths", Status: "doing", Priority: project.PriorityUrgent, Assignees: []string{"ben"}, Labels: []string{"release"}},
+		{ID: "ENG-3", Title: "Publish docs", Status: "done", Done: true, Priority: project.PriorityLow},
+	}
+}
+
+func projectsTasks() projectsTaskState {
+	return projectsTaskState{tasks: ui.NewSignalFunc(projectsSampleTasks(), nil), disabled: ui.NewSignal(false), wip: ui.NewSignal(2.0)}
+}
+
+func projectsBoardOptions(st projectsTaskState, log func(string)) project.KanbanBoardOptions {
+	return project.KanbanBoardOptions{Columns: func() []project.KanbanColumn {
+		return []project.KanbanColumn{{Status: "todo"}, {Status: "doing", WIP: int(st.wip.Get())}, {Status: "done"}}
+	}, Statuses: projectsStatuses, Members: projectsMembers, Labels: projectsLabels,
+		OnMove: func(move project.KanbanMove) {
+			log(fmt.Sprintf("move %s: %s -> %s at %d", move.ID, move.From, move.To, move.Index))
+		},
+		OnOpen: func(id string) { log("open " + id) }}
+}
+
+func projectsDemoKanbanBoard(log func(string)) {
+	st := projectsTasks()
+	projectsCheck(log, st.disabled, "Disabled")
+	wip, _ := input.NumberInput(st.wip, input.NumberInputOptions{Min: 0, Max: 10, Step: 1, Label: "WIP limit"})
+	wip.OnChange(func() { log(fmt.Sprintf("WIP = %g", st.wip.Peek())) })
+	ui.ScrollView().Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Height(420), s.Width(s.Fill)).Children(func() {
+		ui.Box().Style(s.Width(880), s.Height(420)).Children(func() {
+			project.KanbanBoard(st.tasks, projectsBoardOptions(st, log)).Disabled(st.disabled)
+		})
 	})
 }
 
-func projectsBoardOptions(s *projectsTaskState) project.KanbanBoardOptions {
-	return project.KanbanBoardOptions{Columns: []project.KanbanColumn{{Status: "todo"}, {Status: "doing", WIP: int(s.wip)}, {Status: "done"}}, Statuses: projectsStatuses, Members: projectsMembers, Labels: projectsLabels, Version: s.version, Disabled: s.disabled}
-}
-
-func projectsLogBoard(s *projectsTaskState, r project.KanbanResult, log func(string)) {
-	if move, ok := r.Moved(); ok {
-		s.version++
-		log(fmt.Sprintf("move %s: %s -> %s at %d", move.ID, move.From, move.To, move.Index))
-	}
-	if id, ok := r.Opened(); ok {
-		log("open " + id)
-	}
-}
-
-func projectsDemoKanbanBoard(c *ui.Context, log func(string)) {
-	s := projectsTasks(c, "361")
-	projectsCheck(c, log, &s.disabled, "Disabled")
-	if input.NumberInput(c, &s.wip, input.NumberInputOptions{Min: 0, Max: 10, Step: 1, Label: "WIP limit"}).Changed() {
-		log(fmt.Sprintf("WIP = %g", s.wip))
-	}
-	ui.ScrollHorizontal(c).Height(420).FillWidth().Children(func() {
-		ui.Box(c).Width(880).Height(420).Children(func() { projectsLogBoard(s, project.KanbanBoard(c, &s.tasks, projectsBoardOptions(s)), log) })
+func projectsDemoTaskList(log func(string)) {
+	st := projectsTasks()
+	group, filter := ui.NewSignal(project.TaskGroupNone), ui.NewSignal(project.TaskShowAll)
+	projectsCheck(log, st.disabled, "Disabled")
+	projectsChoice(log, group, []input.SelectOption[project.TaskGrouping]{{Value: project.TaskGroupNone, Label: "Ungrouped"}, {Value: project.TaskGroupStatus, Label: "By status"}, {Value: project.TaskGroupPriority, Label: "By priority"}}, "Grouping")
+	last := filter.Peek()
+	ui.Watch(filter.Get, func(v, _ project.TaskFilter) {
+		if v != last {
+			last = v
+			log(fmt.Sprintf("filter = %d", v))
+		}
+	})
+	ui.Box().Style(s.Height(360), s.Width(s.Fill)).Children(func() {
+		project.TaskList(st.tasks, filter, project.TaskListOptions{Statuses: projectsStatuses, Members: projectsMembers, GroupBy: group.Get,
+			OnEdit: func(id string) { log("edit " + id) },
+			OnOpen: func(id string) { log("open " + id) }}).Disabled(st.disabled)
 	})
 }
 
-func projectsDemoTaskList(c *ui.Context, log func(string)) {
-	s := projectsTasks(c, "362")
-	projectsCheck(c, log, &s.disabled, "Disabled")
-	projectsChoice(c, log, &s.group, []input.SelectOption[project.TaskGrouping]{{Value: project.TaskGroupNone, Label: "Ungrouped"}, {Value: project.TaskGroupStatus, Label: "By status"}, {Value: project.TaskGroupPriority, Label: "By priority"}}, "Grouping")
-	ui.Box(c).Height(360).FillWidth().Children(func() {
-		before := s.filter
-		r := project.TaskList(c, s.tasks, &s.filter, project.TaskListOptions{Statuses: projectsStatuses, Members: projectsMembers, GroupBy: s.group, Version: s.version, Disabled: s.disabled})
-		if s.filter != before {
-			log(fmt.Sprintf("filter = %d", s.filter))
-		}
-		if id, ok := r.Changed(); ok {
-			s.version++
-			log("edit " + id)
-		}
-		if id, ok := r.Opened(); ok {
-			log("open " + id)
-		}
+func projectsDemoTaskItem(log func(string)) {
+	task := ui.NewSignalFunc(projectsSampleTasks()[0], nil)
+	disabled, priority := ui.NewSignal(false), ui.NewSignal(task.Peek().Priority)
+	projectsCheck(log, disabled, "Disabled")
+	choice := projectsChoice(log, priority, []input.SelectOption[project.Priority]{{Value: project.PriorityLow, Label: "Low"}, {Value: project.PriorityHigh, Label: "High"}, {Value: project.PriorityUrgent, Label: "Urgent"}}, "Priority")
+	choice.OnChange(func() {
+		t := task.Peek()
+		t.Priority = priority.Peek()
+		task.Set(t)
 	})
+	project.TaskItem(task, project.TaskItemOptions{Members: projectsMembers, OnOpen: func() { log("open " + task.Peek().ID) }}).
+		Disabled(disabled).OnChange(func() { log("edit " + task.Peek().ID) })
 }
 
-func projectsDemoTaskItem(c *ui.Context, log func(string)) {
-	s := projectsTasks(c, "363")
-	projectsCheck(c, log, &s.disabled, "Disabled")
-	projectsChoice(c, log, &s.tasks[0].Priority, []input.SelectOption[project.Priority]{{Value: project.PriorityLow, Label: "Low"}, {Value: project.PriorityHigh, Label: "High"}, {Value: project.PriorityUrgent, Label: "Urgent"}}, "Priority")
-	r := project.TaskItem(c, &s.tasks[0], project.TaskItemOptions{Members: projectsMembers, Disabled: s.disabled})
-	if id, ok := r.Changed(); ok {
-		log("edit " + id)
-	}
-	if id, ok := r.Opened(); ok {
-		log("open " + id)
-	}
-}
-
-func projectsDemoTaskDetailPanel(c *ui.Context, log func(string)) {
-	s := projectsTasks(c, "364")
-	projectsCheck(c, log, &s.disabled, "Disabled")
-	if s.closed {
-		if input.Button(c, "Open details", input.ButtonOptions{}).Clicked() {
-			s.closed = false
+func projectsDemoTaskDetailPanel(log func(string)) {
+	task := ui.NewSignalFunc(projectsSampleTasks()[0], nil)
+	disabled, closed := ui.NewSignal(false), ui.NewSignal(false)
+	projectsCheck(log, disabled, "Disabled")
+	ui.Show(closed.Get, func() {
+		input.Button("Open details", func() {
+			closed.Set(false)
 			log("open details")
-		}
-		return
-	}
-	ui.Scroll(c).Height(620).FillWidth().Children(func() {
-		ui.Box(c).MaxWidth(500).FillWidth().Children(func() {
-			r := project.TaskDetailPanel(c, &s.tasks[0], project.TaskDetailPanelOptions{Statuses: projectsStatuses, Members: projectsMembers, Labels: projectsLabels, Disabled: s.disabled, Activity: func() { ui.Text(c, "Ann created this task") }})
-			if r.Changed() {
-				log("task fields changed")
-			}
-			if r.Closed() {
-				s.closed = true
-				log("close details")
-			}
+		}, input.ButtonOptions{})
+	}, func() {
+		ui.ScrollView().Style(s.Height(620), s.Width(s.Fill)).Children(func() {
+			ui.Box().Style(s.MaxWidth(500), s.Width(s.Fill)).Children(func() {
+				project.TaskDetailPanel(task, project.TaskDetailPanelOptions{Statuses: projectsStatuses, Members: projectsMembers, Labels: projectsLabels,
+					Activity: func() { ui.Text("Ann created this task") },
+					OnClose: func() {
+						closed.Set(true)
+						log("close details")
+					}}).Disabled(disabled).OnChange(func() { log("task fields changed") })
+			})
 		})
 	})
 }
 
-func projectsDemoSubtaskList(c *ui.Context, log func(string)) {
-	s := projectsTasks(c, "365")
-	projectsCheck(c, log, &s.disabled, "Disabled")
-	if input.Button(c, "Clear subtasks", input.ButtonOptions{Disabled: s.disabled}).Clicked() {
-		s.tasks[0].Subtasks = nil
+func projectsDemoSubtaskList(log func(string)) {
+	subs := ui.NewSignalFunc(projectsSampleTasks()[0].Subtasks, nil)
+	disabled := ui.NewSignal(false)
+	projectsCheck(log, disabled, "Disabled")
+	input.Button("Clear subtasks", func() {
+		subs.Set(nil)
 		log("clear subtasks")
-	}
-	if project.SubtaskList(c, &s.tasks[0].Subtasks, project.SubtaskListOptions{Disabled: s.disabled}).Changed() {
-		log("subtasks changed")
-	}
+	}, input.ButtonOptions{}).Disabled(disabled)
+	project.SubtaskList(subs, project.SubtaskListOptions{}).Disabled(disabled).OnChange(func() { log("subtasks changed") })
 }
 
-func projectsDemoSprintBoard(c *ui.Context, log func(string)) {
-	s := projectsTasks(c, "368")
-	projectsCheck(c, log, &s.disabled, "Disabled")
+func projectsDemoSprintBoard(log func(string)) {
+	st := projectsTasks()
+	projectsCheck(log, st.disabled, "Disabled")
 	sprint := project.Sprint{Name: "Release sprint", Goal: "Ship the first release", Start: core.Date{Year: 2026, Month: 10, Day: 1}, End: core.Date{Year: 2026, Month: 10, Day: 14}}
-	ui.ScrollHorizontal(c).Height(540).FillWidth().Children(func() {
-		ui.Box(c).Width(880).Height(540).Children(func() {
-			projectsLogBoard(s, project.SprintBoard(c, sprint, &s.tasks, project.SprintBoardOptions{Board: projectsBoardOptions(s)}), log)
+	ui.ScrollView().Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Height(540), s.Width(s.Fill)).Children(func() {
+		ui.Box().Style(s.Width(880), s.Height(540)).Children(func() {
+			project.SprintBoard(sprint, st.tasks, project.SprintBoardOptions{Board: projectsBoardOptions(st, log)}).Disabled(st.disabled)
 		})
 	})
 }
 
-func projectsDemoLabelManager(c *ui.Context, log func(string)) {
-	s := *ui.Local(c.Root(), "374", func() *struct {
-		labels   []project.TaskLabel
-		selected []string
-		disabled bool
-	} {
-		return &struct {
-			labels   []project.TaskLabel
-			selected []string
-			disabled bool
-		}{labels: slices.Clone(projectsLabels)}
-	})
-	projectsCheck(c, log, &s.disabled, "Disabled")
-	if project.LabelManager(c, &s.labels, &s.selected, project.LabelManagerOptions{Disabled: s.disabled}).Changed() {
-		log(fmt.Sprintf("labels changed: %d, selected %v", len(s.labels), s.selected))
-	}
+func projectsDemoLabelManager(log func(string)) {
+	labels := ui.NewSignalFunc(slices.Clone(projectsLabels), nil)
+	selected := ui.NewSignalFunc([]string(nil), nil)
+	disabled := ui.NewSignal(false)
+	projectsCheck(log, disabled, "Disabled")
+	project.LabelManager(labels, selected, project.LabelManagerOptions{}).Disabled(disabled).
+		OnChange(func() { log(fmt.Sprintf("labels changed: %d, selected %v", len(labels.Peek()), selected.Peek())) })
 }

@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package agent
 
 import (
@@ -12,13 +10,16 @@ import (
 )
 
 // snapshot compares view in both themes with testdata/snapshots/<os>/<name>-<mode>.png.
-func snapshot(t *testing.T, name string, w, h float32, view func()) {
+func snapshot(t *testing.T, name string, w, h float32, body func()) {
 	t.Helper()
-	snapshotAfter(t, name, w, h, view, nil)
+	snapshotAfter(t, name, w, h, body, nil)
 }
 
 // snapshotAfter is snapshot with drive sending input before the capture.
-func snapshotAfter(t *testing.T, name string, w, h float32, view func(), drive func(tt *ui.Tester)) {
+func snapshotAfter(t *testing.T, name string, w, h float32, body func(), drive func(tt *ui.Tester)) {
 	t.Helper()
-	snaptest.Run(t, name, w, h, func() { core.Use(func() core.Settings { return core.Settings{} }, view) }, drive)
+	snaptest.Run(t, name, w, h, view(body), drive)
 }
+
+// view wraps fn as an app does.
+func view(fn func()) func() { return func() { core.Use(nil, fn) } }

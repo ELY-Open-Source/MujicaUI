@@ -7,15 +7,14 @@
 ## 最小示例
 
 ```go
-model := "herald"
+model := ui.NewSignal("herald")
 models := []chat.ModelOption{{ID: "herald", Name: "Herald 2", Capabilities: []string{"Vision"}, ContextTokens: 200000}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if chat.ModelSelector(c, &model, models, chat.ModelSelectorOptions{}).Changed() {
-		fmt.Println("model", model)
-	}
+view := func() {
+	chat.ModelSelector(model, models, chat.ModelSelectorOptions{}).OnChange(func() {
+		fmt.Println("model", model.Peek())
+	})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

@@ -9,12 +9,11 @@
 ## 最小示例
 
 ```go
-items := []finance.TickerItem{{Symbol: "MUJC", Price: 412.08, ChangePercent: -1.35}, {Symbol: "AVE", Price: 88.2, ChangePercent: 2.1}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	finance.TickerTape(c, items, finance.TickerTapeOptions{})
+items := []finance.TickerItem{{ID: "MUJC", Symbol: "MUJC", Price: 412.08, ChangePercent: -1.35}, {ID: "AVE", Symbol: "AVE", Price: 88.2, ChangePercent: 2.1}}
+view := func() {
+	finance.TickerTape(items, finance.TickerTapeOptions{})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

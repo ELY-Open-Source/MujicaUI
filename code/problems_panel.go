@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package code
 
 import (
@@ -8,6 +6,7 @@ import (
 	"log/slog"
 	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -24,105 +23,106 @@ const (
 	ProblemInfo
 )
 
-// Problem is one diagnostic.
+// Problem is one diagnostic; ID lasts as long as the problem.
 type Problem struct {
+	ID              string
 	Severity        ProblemSeverity
 	File            string
 	Line, Col       int
 	Message, Source string
 }
 
-// ProblemsPanelState is a ProblemsPanel's filters, folded files and place.
-type ProblemsPanelState struct {
-	// Hidden severities are filtered out.
-	Hidden [3]bool
-	// Collapsed holds folded file paths.
-	Collapsed ui.Selection[string]
-	rows      ui.ListState
-	selected  int
-	flat      []problemRow
-	data      *Problem
-	n, folded int
-	hidden    [3]bool
-	started   bool
-}
-
-// problemRow is a file header or a problem.
+// problemRow is a file header or a problem, which alone has an id to go by.
 type problemRow struct {
-	file    string
-	problem int
+	file, id string
+	head     bool
 }
 
 // ProblemsPanelOptions configure a ProblemsPanel.
 type ProblemsPanelOptions struct {
-	Disabled bool
+	// OnOpen runs with the problem the user opened.
+	OnOpen func(Problem)
 }
 
-// ProblemsPanelResult carries the problem opened.
-type ProblemsPanelResult struct {
-	Element ui.Element
-	Opened  *Problem
+// problemsData is the problems by ID, their counts and the rows that show.
+type problemsData struct {
+	at     map[string]Problem
+	counts [3]int
+	rows   []problemRow
 }
 
-// ProblemsPanel lists diagnostics grouped by file.
-func ProblemsPanel(c *ui.Context, problems []Problem, s *ProblemsPanelState, opts ProblemsPanelOptions) ProblemsPanelResult {
-	if s == nil {
+// ProblemsPanel lists diagnostics grouped by file, without the hidden severities and the folded files' problems.
+func ProblemsPanel[V ui.ListValue[Problem]](problems V, hidden *ui.Signal[[3]bool], collapsed *ui.Set[string], opts ProblemsPanelOptions) ui.Element {
+	read := core.List[Problem](problems)
+	if read == nil {
+		panic("mujica: ProblemsPanel requires non-nil problems")
+	}
+	if hidden == nil || collapsed == nil {
 		panic("mujica: ProblemsPanel needs a state")
 	}
-	if !s.started {
-		s.started, s.selected = true, -1
+	data := ui.NewMemoFunc(func() problemsData {
+		collapsed.Len()
+		return problemsGroup(read(), hidden.Get(), collapsed)
+	}, nil)
+	ui.Effect(func() { data.Get() })
+	d := core.Density()
+	root := CodePanel()
+	fold := func(file string) {
+		collapsed.Toggle(file)
+		root.SetChanged()
+		slog.Debug("mujica: problems_panel fold", "folded", collapsed.PeekHas(file))
 	}
-	var counts [3]int
-	for _, p := range problems {
-		if p.Severity < ProblemError || p.Severity > ProblemInfo {
-			panic("mujica: Problem severity out of range")
-		}
-		counts[p.Severity]++
-	}
-	var res ProblemsPanelResult
-	res.Element = CodePanel(c).Disabled(opts.Disabled)
-	disabled := res.Element.IsDisabled()
-	res.Element.Children(func() {
-		CodeHeader(c, func() {
+	return root.Children(func() {
+		CodeHeader(func() {
 			for sv := ProblemError; sv <= ProblemInfo; sv++ {
-				on := !s.Hidden[sv]
-				name := fmt.Sprintf(core.Msg(c, problemsKeys[sv]), counts[sv])
-				if input.Toggle(c, &on, name, input.ToggleOptions{Icon: icons.Must(problemsIcons[sv]), Disabled: opts.Disabled}).Changed() {
-					s.Hidden[sv] = !on
-					slog.Debug("mujica: problems_panel filter", "severity", sv, "shown", on)
-				}
+				on := ui.NewSignal(!hidden.Peek()[sv])
+				ui.Watch(func() bool { return !hidden.Get()[sv] }, func(now, _ bool) { on.Set(now) })
+				name := func() string { return fmt.Sprintf(core.Msg(problemsKeys[sv]), data.Get().counts[sv]) }
+				input.Toggle(on, name, input.ToggleOptions{Icon: icons.Must(problemsIcons[sv])}).OnChange(func() {
+					off := hidden.Peek()
+					off[sv] = !on.Peek()
+					hidden.Set(off)
+					root.SetChanged()
+					slog.Debug("mujica: problems_panel filter", "severity", sv, "shown", on.Peek())
+				})
 			}
 		})
-		problemsGroup(problems, s)
-		if len(s.flat) == 0 {
-			CodeCaption(c, core.Msg(c, "problems_panel.empty")).Padding(core.Density(c).Unit() * 4)
-			return
-		}
-		s.rows.Selected = &s.selected
-		s.rows.Key = func(i int) any { return s.flat[i] }
-		s.rows.Label = func(i int) string {
-			if r := s.flat[i]; r.problem >= 0 {
-				return problems[r.problem].Message
-			}
-			return s.flat[i].file
-		}
-		list := CodeRows(c, &s.rows, len(s.flat), func(i int) { problemsRow(c, problems, s, s.flat[i], disabled) })
-		if disabled || s.selected < 0 {
-			return
-		}
-		r := s.flat[s.selected]
-		switch {
-		case list.Submitted() && r.problem >= 0:
-			p := problems[r.problem]
-			res.Opened = &p
-			slog.Debug("mujica: problems_panel open", "line", p.Line)
-		case list.Submitted(),
-			r.problem < 0 && !s.Collapsed.Has(r.file) && list.Shortcut(0, ui.KeyLeft),
-			r.problem < 0 && s.Collapsed.Has(r.file) && list.Shortcut(0, ui.KeyRight):
-			problemsFold(s, r.file)
-		}
+		ui.Show(func() bool { return len(data.Get().rows) == 0 }, func() {
+			CodeCaption(core.Msg("problems_panel.empty")).Style(s.Padding(d.Unit() * 4))
+		}, func() {
+			chosen := ui.NewSignal(problemRow{})
+			list := CodeRows(func() []problemRow { return data.Get().rows }, func(r problemRow) problemRow { return r }, chosen,
+				func(r problemRow) { problemsRow(r, data, collapsed, fold) })
+			list.RowLabel(func(r problemRow) string {
+				if !r.head {
+					return data.Peek().at[r.id].Message
+				}
+				return r.file
+			})
+			list.OnActivate(func(r problemRow) {
+				if r.head {
+					fold(r.file)
+					return
+				}
+				p := data.Peek().at[r.id]
+				slog.Debug("mujica: problems_panel open", "line", p.Line)
+				if opts.OnOpen != nil {
+					opts.OnOpen(p)
+				}
+			})
+			list.OnKey(func(ev ui.KeyEvent) bool {
+				r := chosen.Peek()
+				if ev.Mods != 0 || !r.head || !slices.Contains(data.Peek().rows, r) {
+					return false
+				}
+				if folded := collapsed.PeekHas(r.file); folded && ev.Key == ui.KeyRight || !folded && ev.Key == ui.KeyLeft {
+					fold(r.file)
+					return true
+				}
+				return false
+			})
+		})
 	})
-	return res
 }
 
 var (
@@ -130,69 +130,75 @@ var (
 	problemsIcons = [3]string{"circle-x", "triangle-alert", "info"}
 )
 
-func problemsFold(s *ProblemsPanelState, file string) {
-	if s.Collapsed.Has(file) {
-		s.Collapsed.Remove(file)
-	} else {
-		s.Collapsed.Add(file)
-	}
-	s.folded = -1
-	slog.Debug("mujica: problems_panel fold", "folded", s.Collapsed.Has(file))
-}
-
-// problemsGroup regroups when data or filters change.
-func problemsGroup(problems []Problem, s *ProblemsPanelState) {
-	var first *Problem
-	if len(problems) > 0 {
-		first = &problems[0]
-	}
-	if s.data == first && s.n == len(problems) && s.folded == s.Collapsed.Len() && s.hidden == s.Hidden {
-		return
-	}
-	s.data, s.n, s.folded, s.hidden = first, len(problems), s.Collapsed.Len(), s.Hidden
-	var idx []int
-	for i, p := range problems {
-		if !s.Hidden[p.Severity] {
-			idx = append(idx, i)
+// problemsGroup counts problems and lists the rows by file, line and column.
+func problemsGroup(problems []Problem, hidden [3]bool, collapsed *ui.Set[string]) problemsData {
+	core.Unique(problems, func(p Problem) string { return p.ID }, "mujica: ProblemsPanel")
+	out := problemsData{at: make(map[string]Problem, len(problems))}
+	var shown []Problem
+	for _, p := range problems {
+		if p.Severity < ProblemError || p.Severity > ProblemInfo {
+			panic("mujica: Problem severity out of range")
+		}
+		out.counts[p.Severity]++
+		out.at[p.ID] = p
+		if !hidden[p.Severity] {
+			shown = append(shown, p)
 		}
 	}
-	slices.SortStableFunc(idx, func(a, b int) int {
-		pa, pb := problems[a], problems[b]
-		return cmp.Or(cmp.Compare(pa.File, pb.File), cmp.Compare(pa.Line, pb.Line), cmp.Compare(pa.Col, pb.Col))
+	slices.SortStableFunc(shown, func(a, b Problem) int {
+		return cmp.Or(cmp.Compare(a.File, b.File), cmp.Compare(a.Line, b.Line), cmp.Compare(a.Col, b.Col))
 	})
-	s.flat = s.flat[:0]
-	for j, i := range idx {
-		f := problems[i].File
-		if j == 0 || problems[idx[j-1]].File != f {
-			s.flat = append(s.flat, problemRow{f, -1})
+	for i, p := range shown {
+		if i == 0 || shown[i-1].File != p.File {
+			out.rows = append(out.rows, problemRow{file: p.File, head: true})
 		}
-		if !s.Collapsed.Has(f) {
-			s.flat = append(s.flat, problemRow{f, i})
+		if !collapsed.Has(p.File) {
+			out.rows = append(out.rows, problemRow{file: p.File, id: p.ID})
 		}
 	}
-	s.selected = min(s.selected, len(s.flat)-1)
+	return out
 }
 
-func problemsRow(c *ui.Context, problems []Problem, s *ProblemsPanelState, r problemRow, disabled bool) {
-	k := core.Tokens(c)
-	if r.problem < 0 {
-		chev, key := "chevron-down", "search_panel.fold"
-		if s.Collapsed.Has(r.file) {
-			chev, key = "chevron-right", "search_panel.unfold"
+func problemsRow(r problemRow, data *ui.Memo[problemsData], collapsed *ui.Set[string], fold func(string)) {
+	k := core.Tokens()
+	if r.head {
+		folded := func() bool { return collapsed.Has(r.file) }
+		icon := func() *ui.SVG {
+			if folded() {
+				return icons.Must("chevron-right")
+			}
+			return icons.Must("chevron-down")
 		}
-		if core.IconAction(c, icons.Must(chev), fmt.Sprintf(core.Msg(c, key), r.file)).Clicked() && !disabled {
-			problemsFold(s, r.file)
+		name := func() string {
+			if folded() {
+				return fmt.Sprintf(core.Msg("search_panel.unfold"), r.file)
+			}
+			return fmt.Sprintf(core.Msg("search_panel.fold"), r.file)
 		}
-		ui.Text(c, r.file).FontWeight(600).SingleLine().Grow(1).MinWidth(0)
+		core.IconAction(icon, name, func() { fold(r.file) })
+		ui.Text(r.file).Style(s.FontWeight(600), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 		return
 	}
-	p := problems[r.problem]
-	col := [3]ui.Color{k.Danger, k.Warning, k.Info}[p.Severity]
-	ui.Icon(c, icons.Must(problemsIcons[p.Severity])).Size(16, 16).Shrink(0).TextColor(col).Margin(0, 0, 0, 28).
-		Label(core.Msg(c, [3]string{"problems_panel.error", "problems_panel.warning", "problems_panel.info"}[p.Severity]))
-	ui.Text(c, p.Message).SingleLine().Grow(1).MinWidth(0)
-	if p.Source != "" {
-		CodeCaption(c, p.Source).Shrink(0)
+	type shown struct {
+		p  Problem
+		ok bool
 	}
-	CodeCaption(c, fmt.Sprintf(core.Msg(c, "problems_panel.at"), p.Line, p.Col)).FontFeatures("tnum").Shrink(0)
+	ui.DynamicOn(func() shown {
+		p, ok := data.Get().at[r.id]
+		return shown{p, ok}
+	}, func(now shown) {
+		// A problem that is gone has no row to draw.
+		if !now.ok {
+			return
+		}
+		p := now.p
+		col := [3]s.Color{k.Danger, k.Warning, k.Info}[p.Severity]
+		ui.Icon(icons.Must(problemsIcons[p.Severity])).Style(s.Size(16, 16), s.NoShrink(true), s.TextColor(col), s.Margin(0, 0, 0, 28)).
+			Label(core.Msg([3]string{"problems_panel.error", "problems_panel.warning", "problems_panel.info"}[p.Severity]))
+		ui.Text(p.Message).Style(s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+		if p.Source != "" {
+			CodeCaption(p.Source).Style(s.NoShrink(true))
+		}
+		CodeCaption(fmt.Sprintf(core.Msg("problems_panel.at"), p.Line, p.Col)).Style(s.FontFeatures("tnum"), s.NoShrink(true))
+	})
 }

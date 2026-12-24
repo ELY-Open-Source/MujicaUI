@@ -9,13 +9,11 @@
 ## 最小示例
 
 ```go
-chosen := []string{"uika"}
+chosen := ui.NewSignalFunc([]string{"uika"}, slices.Equal)
 items := []input.TransferItem{{ID: "uika", Label: "Uika"}, {ID: "mutsumi", Label: "Mutsumi"}, {ID: "nyamu", Label: "Nyamu", Disabled: true}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	input.Transfer(c, &chosen, items, input.TransferOptions{})
+view := func() {
+	input.Transfer(chosen, items, input.TransferOptions{})
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

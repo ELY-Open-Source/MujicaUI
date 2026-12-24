@@ -8,14 +8,13 @@
 
 ```go
 var state chat.ConversationExportState
-msgs := []chat.SessionMessage{{Role: chat.SessionUser, Text: "Hello"}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if v := chat.ConversationExport(c, &state, msgs, chat.ConversationExportOptions{Title: "Greeting"}); v.Exported {
-		log.Println(len(v.Content), "bytes to save")
-	}
+msgs := []chat.SessionMessage{{Role: chat.SessionUser, Text: "Hi"}}
+view := func() {
+	chat.ConversationExport(&state, msgs, func(content string, _ chat.ExportFormat) {
+		fmt.Println(content)
+	}, chat.ConversationExportOptions{Title: "Chat"})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

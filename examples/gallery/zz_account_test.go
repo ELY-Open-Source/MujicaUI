@@ -1,15 +1,15 @@
-//go:build mujica_old
-
 package main
 
 import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/account"
 	"github.com/ELY-Open-Source/MujicaUI/core"
+	"github.com/ELY-Open-Source/MujicaUI/internal/snaptest"
 )
 
 func accountClick(t *testing.T, tt *ui.Tester, label string) {
@@ -90,11 +90,13 @@ func TestAccountPagesInteractiveEvents(t *testing.T) {
 				t.Fatal("incomplete gallery metadata")
 			}
 			var events []string
-			tt := ui.NewTester(func(c *ui.Context) {
-				core.Use(c, core.Settings{})
-				ui.Column(c).Padding(20).Gap(16).Children(func() { p.Demo(c, func(s string) { events = append(events, s) }) })
+			tt := ui.NewTester(func() {
+				core.Use(nil, func() {
+					ui.Column().Style(s.Padding(20), s.Gap(16)).Children(func() { p.Demo(func(s string) { events = append(events, s) }) })
+				})
 			}, 1100, 800)
 			actions[p.ID](t, tt)
+			snaptest.Clean(t, tt)
 			if len(events) == 0 {
 				t.Fatal("interaction has no gallery event")
 			}

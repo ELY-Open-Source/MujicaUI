@@ -1,26 +1,26 @@
-//go:build mujica_old
-
 package chat
 
 import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 const markdownViewSample = "# Decree\n\nBy order of **the Queen**, *all* guests use `the east door`.\n\n" +
 	"- Arrive at nine\n- Wear [court dress](https://example.com/dress)\n\n> Silence in the hall.\n\n" +
 	"```go\nfunc bow() {}\n```\n\n| Room | Floor |\n|---|--:|\n| Hall | 1 |\n\n---\n\nEnd."
 
+func markdownTester(t *testing.T, src *ui.Signal[string]) *ui.Tester {
+	t.Helper()
+	return open(t, 600, 900, func() {
+		ui.ScrollView().Style(s.Size(s.Fill, s.Fill)).Children(func() { MarkdownView(src, MarkdownViewOptions{}) })
+	})
+}
+
 func TestMarkdownViewRendersSubset(t *testing.T) {
-	src := markdownViewSample
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Scroll(c).Fill().Children(func() { MarkdownView(c, src) })
-	}, 600, 900)
+	tt := markdownTester(t, ui.NewSignal(markdownViewSample))
 	for _, s := range []string{"Decree", "the Queen", "all", "the east door", "Arrive at nine", "court dress",
 		"Silence in the hall.", "func", "bow", "Room", "Hall", "End."} {
 		if !tt.HasText(s) {
@@ -31,12 +31,9 @@ func TestMarkdownViewRendersSubset(t *testing.T) {
 
 func TestMarkdownViewLinkByClickAndKeyboard(t *testing.T) {
 	var got []string
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if url, ok := MarkdownView(c, "See [the guide](https://x.io/guide).").Link(); ok {
-			got = append(got, url)
-		}
-	}, 400, 200)
+	tt := open(t, 400, 200, func() {
+		MarkdownView("See [the guide](https://x.io/guide).", MarkdownViewOptions{OnLink: func(url string) { got = append(got, url) }})
+	})
 	if err := tt.Click("the guide"); err != nil {
 		t.Fatal(err)
 	}
@@ -47,13 +44,10 @@ func TestMarkdownViewLinkByClickAndKeyboard(t *testing.T) {
 }
 
 func TestMarkdownViewStreamsWithoutReparsingFinishedBlocks(t *testing.T) {
-	src := ""
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Scroll(c).Fill().Children(func() { MarkdownView(c, src) })
-	}, 600, 900)
+	src := ui.NewSignal("")
+	tt := markdownTester(t, src)
 	for _, chunk := range strings.SplitAfter(markdownViewSample, " ") {
-		src += chunk
+		src.Set(src.Peek() + chunk)
 		tt.Frame()
 	}
 	if !tt.HasText("End.") || !tt.HasText("Decree") {
@@ -62,7 +56,7 @@ func TestMarkdownViewStreamsWithoutReparsingFinishedBlocks(t *testing.T) {
 }
 
 func TestMarkdownViewSnapshot(t *testing.T) {
-	snapshot(t, "markdown_view", 560, 720, func(c *ui.Context) {
-		ui.Column(c).Padding(16).Children(func() { MarkdownView(c, markdownViewSample) })
+	snapshot(t, "markdown_view", 560, 720, func() {
+		ui.Column().Style(s.Padding(16)).Children(func() { MarkdownView(markdownViewSample, MarkdownViewOptions{}) })
 	})
 }

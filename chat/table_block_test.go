@@ -1,13 +1,9 @@
-//go:build mujica_old
-
 package chat
 
 import (
-	"testing"
-
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
+	"testing"
 )
 
 var (
@@ -17,19 +13,14 @@ var (
 
 func TestTableBlockCopiesTSVAndScrolls(t *testing.T) {
 	copies := 0
-	var w float32
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Width(160).Children(func() {
-			r := TableBlock(c, tableBlockHeader, tableBlockRows, TableBlockOptions{Align: []ui.Align{ui.Start, ui.Start, ui.End}})
-			w = r.Element.Bounds().W
-			if r.Copied() {
-				copies++
-			}
+	var block ui.Element
+	tt := open(t, 400, 300, func() {
+		ui.Column().Style(s.Width(160)).Children(func() {
+			block = TableBlock(tableBlockHeader, tableBlockRows, TableBlockOptions{Align: []s.Alignment{s.Start, s.Start, s.End}, OnCopy: func() { copies++ }})
 		})
-	}, 400, 300)
+	})
 	tt.Frame()
-	if w > 160 {
+	if w := block.Bounds().W; w > 160 {
 		t.Fatalf("table widened its message to %v", w)
 	}
 	if err := tt.Click("Copy as TSV"); err != nil {
@@ -42,21 +33,15 @@ func TestTableBlockCopiesTSVAndScrolls(t *testing.T) {
 }
 
 func TestTableBlockBadRows(t *testing.T) {
-	defer func() {
-		if recover() == nil {
-			t.Fatal("no panic for a short row")
-		}
-	}()
-	ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		TableBlock(c, []string{"a", "b"}, [][]string{{"1"}}, TableBlockOptions{})
-	}, 100, 100)
+	mustPanic(t, "mujica: TableBlock row width differs from the header", func() {
+		render(func() { TableBlock([]string{"a", "b"}, [][]string{{"1"}}, TableBlockOptions{}) })
+	})
 }
 
 func TestTableBlockSnapshot(t *testing.T) {
-	snapshot(t, "table_block", 400, 220, func(c *ui.Context) {
-		ui.Column(c).Padding(16).Children(func() {
-			TableBlock(c, tableBlockHeader, tableBlockRows, TableBlockOptions{Align: []ui.Align{ui.Start, ui.Start, ui.End}})
+	snapshot(t, "table_block", 400, 220, func() {
+		ui.Column().Style(s.Padding(16)).Children(func() {
+			TableBlock(tableBlockHeader, tableBlockRows, TableBlockOptions{Align: []s.Alignment{s.Start, s.Start, s.End}})
 		})
 	})
 }

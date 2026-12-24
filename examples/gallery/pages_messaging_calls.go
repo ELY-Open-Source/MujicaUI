@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package main
 
 import (
@@ -11,69 +9,86 @@ import (
 	"github.com/ELY-Open-Source/MujicaUI/messaging"
 )
 
-func callControlsDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		call     messaging.CallState
-		disabled bool
-		ended    bool
+func messagingSecondary() input.ButtonOptions {
+	return input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Secondary }}
+}
+
+func callControlsDemo(log func(string)) {
+	call := ui.NewSignal(messaging.CallState{})
+	disabled, ended := ui.NewSignal(false), ui.NewSignal(false)
+	set := func(change func(*messaging.CallState)) {
+		v := call.Peek()
+		change(&v)
+		call.Set(v)
 	}
-	s := ui.Local(c.Root(), "409", func() state { return state{} })
-	mediaCheck(c, log, &s.disabled, "Disabled")
-	if input.Button(c, "Reconnect", input.ButtonOptions{Variant: input.Secondary}).Clicked() {
-		s.ended = false
+	mediaCheck(log, disabled, "Disabled")
+	input.Button("Reconnect", func() {
+		ended.Set(false)
 		log("call joined")
-	}
-	messaging.CallControls(c, s.call, messaging.CallControlsOptions{
-		Disabled: s.disabled || s.ended,
-		OnMute:   func(on bool) { s.call.Muted = on; log(fmt.Sprintf("mute %v", on)) },
-		OnCamera: func(off bool) { s.call.CameraOff = off; log(fmt.Sprintf("camera off %v", off)) },
-		OnShare:  func(on bool) { s.call.Sharing = on; log(fmt.Sprintf("sharing %v", on)) },
-		OnHangUp: func() { s.ended = true; log("call left") },
+	}, messagingSecondary())
+	messaging.CallControls(call.Get, messaging.CallControlsOptions{
+		OnMute: func(on bool) { set(func(v *messaging.CallState) { v.Muted = on }); log(fmt.Sprintf("mute %v", on)) },
+		OnCamera: func(off bool) {
+			set(func(v *messaging.CallState) { v.CameraOff = off })
+			log(fmt.Sprintf("camera off %v", off))
+		},
+		OnShare: func(on bool) {
+			set(func(v *messaging.CallState) { v.Sharing = on })
+			log(fmt.Sprintf("sharing %v", on))
+		},
+		OnHangUp: func() { ended.Set(true); log("call left") },
+	}).Disabled(func() bool { return disabled.Get() || ended.Get() })
+	ui.Text(func() string {
+		v := call.Get()
+		return fmt.Sprintf("Muted: %v; camera off: %v; sharing: %v; ended: %v", v.Muted, v.CameraOff, v.Sharing, ended.Get())
 	})
-	ui.Text(c, fmt.Sprintf("Muted: %v; camera off: %v; sharing: %v; ended: %v", s.call.Muted, s.call.CameraOff, s.call.Sharing, s.ended))
 }
 
-func videoCallGridDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		speaking, muted, cameraOff, frame bool
-		columns                           float64
-	}
-	s := ui.Local(c.Root(), "410", func() state { return state{speaking: true, frame: true, columns: 2} })
-	mediaCheck(c, log, &s.speaking, "Speaking")
-	mediaCheck(c, log, &s.muted, "Muted")
-	mediaCheck(c, log, &s.cameraOff, "Camera off")
-	mediaCheck(c, log, &s.frame, "Caller-provided frame")
-	if input.NumberInput(c, &s.columns, input.NumberInputOptions{Min: 0, Max: 3, Step: 1, Label: "Columns (0 = auto)"}).Changed() {
-		log(fmt.Sprintf("columns %.0f", s.columns))
-	}
-	people := []messaging.CallParticipant{
-		{ID: "1", Name: "Sakiko", Speaking: s.speaking, Muted: s.muted, CameraOff: s.cameraOff},
-		{ID: "2", Name: "Uika", Muted: true}, {ID: "3", Name: "Mutsumi", CameraOff: true}, {ID: "4", Name: "Umiri"},
-	}
-	if s.frame {
-		people[0].Frame = mediaBitmaps[0]
-		people[3].Frame = mediaBitmaps[1]
-	}
-	messaging.VideoCallGrid(c, people, messaging.VideoCallGridOptions{Columns: int(s.columns)})
+func videoCallGridDemo(log func(string)) {
+	speaking, muted := ui.NewSignal(true), ui.NewSignal(false)
+	cameraOff, frame := ui.NewSignal(false), ui.NewSignal(true)
+	columns := ui.NewSignal(2.0)
+	mediaCheck(log, speaking, "Speaking")
+	mediaCheck(log, muted, "Muted")
+	mediaCheck(log, cameraOff, "Camera off")
+	mediaCheck(log, frame, "Caller-provided frame")
+	root, _ := input.NumberInput(columns, input.NumberInputOptions{Min: 0, Max: 3, Step: 1, Label: "Columns (0 = auto)"})
+	root.OnChange(func() { log(fmt.Sprintf("columns %.0f", columns.Peek())) })
+	messaging.VideoCallGrid(func() []messaging.CallParticipant {
+		people := []messaging.CallParticipant{
+			{ID: "1", Name: "Sakiko", Speaking: speaking.Get(), Muted: muted.Get(), CameraOff: cameraOff.Get()},
+			{ID: "2", Name: "Uika", Muted: true}, {ID: "3", Name: "Mutsumi", CameraOff: true}, {ID: "4", Name: "Umiri"},
+		}
+		if frame.Get() {
+			people[0].Frame = mediaBitmaps[0]
+			people[3].Frame = mediaBitmaps[1]
+		}
+		return people
+	}, messaging.VideoCallGridOptions{Columns: func() int { return int(columns.Get()) }})
 }
 
-func incomingCallDialogDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		open, video, focusAccept, disabled bool
-		result                             string
-	}
-	s := ui.Local(c.Root(), "411", func() state { return state{video: true} })
-	mediaCheck(c, log, &s.video, "Video call")
-	mediaCheck(c, log, &s.focusAccept, "Focus Accept")
-	mediaCheck(c, log, &s.disabled, "Disabled")
-	if input.Button(c, "Incoming call", input.ButtonOptions{Disabled: s.disabled}).Clicked() {
-		s.open = true
+func incomingCallDialogDemo(log func(string)) {
+	open, video := ui.NewSignal(false), ui.NewSignal(true)
+	focusAccept, disabled := ui.NewSignal(false), ui.NewSignal(false)
+	result := ui.NewSignal("")
+	mediaCheck(log, video, "Video call")
+	mediaCheck(log, focusAccept, "Focus Accept")
+	mediaCheck(log, disabled, "Disabled")
+	input.Button("Incoming call", func() {
+		open.Set(true)
 		log("incoming call")
+	}, input.ButtonOptions{}).Disabled(disabled)
+	answer := func(text string) {
+		result.Set(text)
+		log(text)
 	}
-	messaging.IncomingCallDialog(c, &s.open, messaging.IncomingCall{Caller: "Sakiko Togawa", Video: s.video}, messaging.IncomingCallOptions{
-		Disabled: s.disabled, FocusAccept: s.focusAccept,
-		OnAccept:  func(video bool) { s.result = fmt.Sprintf("Accepted, video: %v", video); log(s.result) },
-		OnDecline: func() { s.result = "Declined"; log(s.result) },
+	ui.DynamicOn(focusAccept.Get, func(accept bool) {
+		messaging.IncomingCallDialog(open, func() messaging.IncomingCall {
+			return messaging.IncomingCall{Caller: "Sakiko Togawa", Video: video.Get()}
+		}, messaging.IncomingCallOptions{Disabled: disabled.Get, FocusAccept: accept,
+			OnAccept:  func(video bool) { answer(fmt.Sprintf("Accepted, video: %v", video)) },
+			OnDecline: func() { answer("Declined") },
+		})
 	})
-	ui.Text(c, s.result)
+	ui.Text(result)
 }

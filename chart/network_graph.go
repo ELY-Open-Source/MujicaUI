@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package chart
 
 import (
@@ -33,14 +31,14 @@ type NetworkGraphOptions struct {
 
 // NetworkGraphState holds node positions, zoom and pan.
 type NetworkGraphState struct {
-	pos      map[string][2]float64
-	lo, hi   [2]float64
-	layout   string
-	zoom     float32
-	panX     float32
-	panY     float32
-	drag     string
-	dragging bool
+	pos    map[string][2]float64
+	lo, hi [2]float64
+	layout string
+	zoom   float32
+	panX   float32
+	panY   float32
+	drag   string
+	rev    *ui.Signal[int]
 }
 
 // Position returns where node id is, in layout units.
@@ -53,13 +51,53 @@ func (s *NetworkGraphState) Position(id string) (x, y float64, ok bool) {
 func (s *NetworkGraphState) Zoom() float32 { return max(s.zoom, 0) }
 
 // ResetView fits the graph again.
-func (s *NetworkGraphState) ResetView() { s.zoom, s.panX, s.panY = 1, 0, 0 }
+func (s *NetworkGraphState) ResetView() {
+	s.zoom, s.panX, s.panY = 1, 0, 0
+	s.changed()
+}
+
+// changed redraws the chart that shows this state.
+func (s *NetworkGraphState) changed() {
+	if s.rev != nil {
+		s.rev.Set(s.rev.Peek() + 1)
+	}
+}
 
 // networkForceLimit bounds the nodes the O(n²) force layout takes.
 const networkForceLimit = 500
 
 // NetworkGraph draws nodes and edges; drag, pan and zoom.
-func NetworkGraph(c *ui.Context, s *NetworkGraphState, nodes []GraphNode, edges []GraphEdge, opts NetworkGraphOptions) ChartResult {
+func NetworkGraph[N ui.ListValue[GraphNode], E ui.ListValue[GraphEdge]](s *NetworkGraphState, nodes N, edges E, opts NetworkGraphOptions) ui.Element {
+	ch := NewChart(opts.Frame)
+	if s == nil {
+		panic(fmt.Sprintf("mujica: NetworkGraph %q requires non-nil state", opts.Frame.Label))
+	}
+	if core.IsNil(nodes) {
+		panic(fmt.Sprintf("mujica: NetworkGraph %q requires non-nil nodes", opts.Frame.Label))
+	}
+	if core.IsNil(edges) {
+		panic(fmt.Sprintf("mujica: NetworkGraph %q requires non-nil edges", opts.Frame.Label))
+	}
+	if s.rev == nil {
+		s.rev = ui.NewSignal(0)
+	}
+	nodeList, edgeList := core.List[GraphNode](nodes), core.List[GraphEdge](edges)
+	size := core.FontSize(theme.CaptionSize)
+	readout := core.Msg("network_graph.readout")
+	return ch.Build(func() ChartSpec {
+		list := nodeList()
+		spec := networkSpec(s, list, edgeList(), opts, size, readout)
+		// The input outlives this spec, so it picks among the nodes as they are then.
+		pick := func(r ui.Rect, x, y float32) int {
+			return networkSpec(s, nodeList(), edgeList(), opts, size, readout).Pick(r, x, y)
+		}
+		spec.Input = func(plot ui.Element) { networkInput(plot, s, ch.focus, nodeList, pick) }
+		return spec
+	})
+}
+
+func networkSpec(s *NetworkGraphState, nodes []GraphNode, edges []GraphEdge, opts NetworkGraphOptions, size float32, readout string) ChartSpec {
+	s.rev.Get()
 	at := map[string]int{}
 	for i, n := range nodes {
 		if _, dup := at[n.ID]; dup || n.ID == "" || n.Label == "" {
@@ -91,10 +129,8 @@ func NetworkGraph(c *ui.Context, s *NetworkGraphState, nodes []GraphNode, edges 
 		}
 		slog.Debug("mujica: network_graph layout", "nodes", len(nodes))
 	}
-	ch := NewChart(c, opts.Frame)
-	k := core.Tokens(c)
+	k := core.Resolved()
 	pal := internal.Palette(k)
-	size := core.FontSize(c, theme.CaptionSize)
 	lo, hi := s.lo, s.hi
 	// screen maps a layout point into r, zoomed and panned.
 	screen := func(r ui.Rect, p [2]float64) (float32, float32) {
@@ -104,9 +140,6 @@ func NetworkGraph(c *ui.Context, s *NetworkGraphState, nodes []GraphNode, edges 
 		x := float32((p[0]-cx)*fit)*s.zoom + r.X + r.W/2 + s.panX
 		y := float32((p[1]-cy)*fit)*s.zoom + r.Y + r.H/2 + s.panY
 		return x, y
-	}
-	unit := func(r ui.Rect) float64 {
-		return max(hi[0]-lo[0], hi[1]-lo[1], 1e-9) / float64(min(r.W, r.H)-48) / float64(s.zoom)
 	}
 	pt := func(r ui.Rect, i int) (float32, float32) { return screen(r, s.pos[nodes[i].ID]) }
 	spec := ChartSpec{Marks: len(nodes)}
@@ -120,7 +153,7 @@ func NetworkGraph(c *ui.Context, s *NetworkGraphState, nodes []GraphNode, edges 
 				near = append(near, nodes[l[0]].Label)
 			}
 		}
-		return fmt.Sprintf(core.Msg(c, "network_graph.readout"), nodes[i].Label, len(near), strings.Join(near, ", "))
+		return fmt.Sprintf(readout, nodes[i].Label, len(near), strings.Join(near, ", "))
 	}
 	spec.Pick = func(r ui.Rect, x, y float32) int {
 		return internal.Nearest(len(nodes), func(i int) (float32, float32) { return pt(r, i) }, x, y, 12, false)
@@ -131,7 +164,7 @@ func NetworkGraph(c *ui.Context, s *NetworkGraphState, nodes []GraphNode, edges 
 				x0, y0 := pt(r, l[0])
 				x1, y1 := pt(r, l[1])
 				var line ui.Path
-				line.MoveTo(internal.Snap(p, x0), internal.Snap(p, y0)).LineTo(internal.Snap(p, x1), internal.Snap(p, y1))
+				line.MoveTo(x0, y0).LineTo(x1, y1)
 				w, col := float32(1.25), k.ControlBorder
 				if active == l[0] || active == l[1] {
 					w, col = 2.5, k.Text
@@ -144,54 +177,68 @@ func NetworkGraph(c *ui.Context, s *NetworkGraphState, nodes []GraphNode, edges 
 				internal.Marker(p, 0, x, y, 11, pal[i%len(pal)])
 				if i == active {
 					var ring ui.Path
-					ring.Circle(internal.Snap(p, x), internal.Snap(p, y), 10)
+					ring.Circle(x, y, 10)
 					p.StrokePath(&ring, 2, k.Text)
 				}
 				ChartText(p, n.Label, x, y+9, size, k.Text, 0.5, 0)
 			}
 		})
 	}
-	res, plot := ch.Build(spec)
-	if !plot.Valid() || plot.IsDisabled() {
-		return res
-	}
-	hit := func(x, y float32) string {
-		b := plot.Bounds()
-		if i := spec.Pick(ui.Rect{W: b.W, H: b.H}, x, y); i >= 0 {
-			return nodes[i].ID
-		}
-		return ""
-	}
-	networkInput(plot, s, ch.st.focus, nodes, unit, hit)
-	return res
+	return spec
+}
+
+// networkUnit is the layout distance of one DIP in r.
+func networkUnit(s *NetworkGraphState, r ui.Rect) float64 {
+	return max(s.hi[0]-s.lo[0], s.hi[1]-s.lo[1], 1e-9) / float64(min(r.W, r.H)-48) / float64(s.zoom)
 }
 
 // networkInput drags, pans, zooms and moves the focused node.
-func networkInput(plot ui.Element, s *NetworkGraphState, focus int, nodes []GraphNode, unit func(ui.Rect) float64, hit func(x, y float32) string) {
-	b := plot.Bounds()
-	r := ui.Rect{W: b.W, H: b.H}
+func networkInput(plot ui.Element, s *NetworkGraphState, focus *ui.Signal[int], nodes func() []GraphNode, pick func(r ui.Rect, x, y float32) int) {
+	box := func() ui.Rect {
+		size := plot.Size().Peek()
+		return ui.Rect{W: size.Width, H: size.Height}
+	}
 	move := func(id string, dx, dy float32) {
-		p := s.pos[id]
-		s.pos[id] = [2]float64{p[0] + float64(dx)*unit(r), p[1] + float64(dy)*unit(r)}
+		p, unit := s.pos[id], networkUnit(s, box())
+		s.pos[id] = [2]float64{p[0] + float64(dx)*unit, p[1] + float64(dy)*unit}
 	}
-	zoom := func(f float32) { s.zoom = max(0.25, min(8, s.zoom*f)) }
-	if dx, dy, held := plot.Dragged(); held {
-		if !s.dragging {
-			x, y, _ := plot.PointerPosition()
-			s.dragging, s.drag = true, hit(x, y)
-		}
-		if s.drag != "" {
-			move(s.drag, dx, dy)
-		} else {
-			s.panX, s.panY = s.panX+dx, s.panY+dy
-		}
-	} else if s.dragging {
-		s.dragging = false
-		slog.Debug("mujica: network_graph drag", "node", s.drag)
+	zoom := func(f float32) {
+		s.zoom = max(0.25, min(8, s.zoom*f))
+		s.changed()
 	}
-	disabled := plot.IsDisabled()
-	plot.HandleInput(func(ev ui.InputEvent) bool {
-		if ev.Kind != ui.InputScroll || ev.DY == 0 || disabled {
+	var lastX, lastY float32
+	held, moved := false, false
+	plot.OnPointer(func(ev ui.PointerEvent) {
+		switch ev.Kind {
+		case ui.PointerPress:
+			if ev.Button != 0 {
+				return
+			}
+			held, moved, lastX, lastY, s.drag = true, false, ev.X, ev.Y, ""
+			if i := pick(box(), ev.X, ev.Y); i >= 0 {
+				s.drag = nodes()[i].ID
+			}
+		case ui.PointerMove:
+			dx, dy := ev.X-lastX, ev.Y-lastY
+			if !held || dx == 0 && dy == 0 {
+				return
+			}
+			lastX, lastY, moved = ev.X, ev.Y, true
+			if s.drag != "" {
+				move(s.drag, dx, dy)
+			} else {
+				s.panX, s.panY = s.panX+dx, s.panY+dy
+			}
+			s.changed()
+		case ui.PointerRelease, ui.PointerCancel:
+			if held && moved {
+				slog.Debug("mujica: network_graph drag", "node", s.drag)
+			}
+			held = false
+		}
+	})
+	plot.OnScroll(func(ev ui.ScrollEvent) bool {
+		if ev.DY == 0 {
 			return false
 		}
 		if ev.DY < 0 {
@@ -201,21 +248,17 @@ func networkInput(plot ui.Element, s *NetworkGraphState, focus int, nodes []Grap
 		}
 		return true
 	})
-	switch {
-	case plot.Shortcut(0, ui.KeyEqual), plot.Shortcut(ui.Shift, ui.KeyEqual):
-		zoom(1.2)
-	case plot.Shortcut(0, ui.KeyMinus):
-		zoom(1 / 1.2)
-	case plot.Shortcut(0, ui.Key0):
-		s.ResetView()
-	}
-	if focus < 0 || focus >= len(nodes) {
-		return
-	}
+	plot.OnShortcut(0, ui.KeyEqual, func() { zoom(1.2) })
+	plot.OnShortcut(ui.Shift, ui.KeyEqual, func() { zoom(1.2) })
+	plot.OnShortcut(0, ui.KeyMinus, func() { zoom(1 / 1.2) })
+	plot.OnShortcut(0, ui.Key0, s.ResetView)
 	for key, d := range map[ui.Key][2]float32{ui.KeyLeft: {-12, 0}, ui.KeyRight: {12, 0}, ui.KeyUp: {0, -12}, ui.KeyDown: {0, 12}} {
-		if plot.Shortcut(ui.Shift, key) {
-			move(nodes[focus].ID, d[0], d[1])
-		}
+		plot.OnShortcut(ui.Shift, key, func() {
+			if i, list := focus.Peek(), nodes(); i >= 0 && i < len(list) {
+				move(list[i].ID, d[0], d[1])
+				s.changed()
+			}
+		})
 	}
 }
 

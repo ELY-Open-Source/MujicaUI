@@ -7,17 +7,17 @@
 ## 最小示例
 
 ```go
-st := media.RecorderState{}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	media.ScreenRecorderControls(c, st, media.ScreenRecorderControlsOptions{
-		OnStart:  func() { st.Status = media.RecorderRecording },
-		OnPause:  func() { st.Status = media.RecorderPaused },
-		OnResume: func() { st.Status = media.RecorderRecording },
-		OnStop:   func() { st = media.RecorderState{} },
+st := ui.NewSignal(media.RecorderState{})
+status := func(s media.RecorderStatus) { v := st.Peek(); v.Status = s; st.Set(v) }
+view := func() {
+	media.ScreenRecorderControls(st.Get, media.ScreenRecorderControlsOptions{
+		OnStart:  func() { status(media.RecorderRecording) },
+		OnPause:  func() { status(media.RecorderPaused) },
+		OnResume: func() { status(media.RecorderRecording) },
+		OnStop:   func() { st.Set(media.RecorderState{}) },
 	})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

@@ -9,13 +9,11 @@
 ## 最小示例
 
 ```go
-open, hide := true, false
-releases := []account.Release{{Version: "1.1", Changes: []account.ReleaseChange{{Kind: account.ChangeNew, Text: "500 components."}}}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	account.WhatsNewDialog(c, &open, &hide, releases, account.WhatsNewDialogOptions{})
-}
-ui.Render(view, 400, 300, 1)
+open, hide := ui.NewSignal(true), ui.NewSignal(false)
+releases := []account.Release{{ID: "1.1", Version: "1.1", Changes: []account.ReleaseChange{{ID: "c", Kind: account.ChangeNew, Text: "500 components."}}}}
+render(func() {
+	account.WhatsNewDialog(open, hide, releases, account.WhatsNewDialogOptions{})
+})
 ```
 
 ## 参数

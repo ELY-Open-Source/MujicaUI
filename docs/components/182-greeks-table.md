@@ -7,10 +7,11 @@
 ## 最小示例
 
 ```go
-rows := []finance.GreeksRow{{Label: "AAPL 100 C", Greeks: finance.OptionGreeks{Delta: 0.5, Gamma: 0.03, Theta: -0.1, Vega: 0.2, Rho: 0.05}}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	finance.GreeksTable(c, rows, finance.GreeksTableOptions{Notes: true})
+rows := []finance.GreeksRow{{ID: "c100", Label: "AAPL 100 C", Greeks: finance.OptionGreeks{Delta: 0.5, Gamma: 0.03, Theta: -0.1, Vega: 0.2, Rho: 0.05}}}
+view := func() {
+	core.Use(nil, func() {
+		finance.GreeksTable(rows, finance.GreeksTableOptions{Notes: true})
+	})
 }
 ui.Render(view, 960, 440, 1)
 ```

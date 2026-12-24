@@ -1,10 +1,9 @@
-//go:build mujica_old
-
 package finance
 
 import (
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -12,12 +11,16 @@ import (
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
+// TradingSession is one phase of a day, in minutes of local time.
 type TradingSession struct {
 	Phase      MarketPhase
 	Start, End int
 }
 
+// SessionMarket is a market with its zone and sessions.
 type SessionMarket struct {
+	// ID identifies the market in the clock; unique.
+	ID       string
 	Name     string
 	Location *time.Location
 	Sessions []TradingSession
@@ -27,53 +30,96 @@ type SessionMarket struct {
 
 // TradingSessionClockOptions configure a TradingSessionClock.
 type TradingSessionClockOptions struct {
-	// Now is the instant shown; zero uses the window clock.
-	Now time.Time
+	// Now is the instant shown; nil or zero uses the window clock.
+	Now func() time.Time
 }
 
-func TradingSessionClock(c *ui.Context, markets []SessionMarket, opts TradingSessionClockOptions) ui.Element {
-	now := opts.Now
-	if now.IsZero() {
-		now = c.Now()
+// TradingSessionClock shows each market's local time, phase and day bar.
+func TradingSessionClock[V ui.ListValue[SessionMarket]](markets V, opts TradingSessionClockOptions) ui.Element {
+	if core.IsNil(markets) {
+		panic("mujica: TradingSessionClock requires non-nil markets")
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	size := core.FontSize(c, theme.CaptionSize)
-	g := ui.Grid(c).ColumnTracks(ui.FitContent(), ui.FitContent(), ui.Fr(1)).GapX(u * 4).GapY(u * 3).AlignItems(ui.Center)
-	g.Children(func() {
-		for _, m := range markets {
+	read := core.List[SessionMarket](markets)
+	id := func(m SessionMarket) string { return m.ID }
+	all := ui.NewMemoFunc(func() []SessionMarket {
+		list := read()
+		for _, m := range list {
 			tradingSessionCheck(m)
-			local := now.In(m.Location)
-			phase, next, nextPhase := tradingSessionPhase(m, local)
-			ui.Column(c.Key(m.Name)).Gap(2).Children(func() {
-				ui.Text(c, m.Name).Font(theme.SerifFont).FontWeight(600)
-				ui.Text(c, local.Format("15:04 MST")).FontSize(size).TextColor(k.TextMuted).FontFeatures("tnum")
+		}
+		core.Unique(list, id, "mujica: TradingSessionClock")
+		return list
+	}, nil)
+	all.Peek()
+	c := ui.Current()
+	clock := ui.NewSignal(c.Now())
+	stop := func() {}
+	// Times and phases move on the minute.
+	var tick func()
+	tick = func() {
+		stop = c.After(time.Minute-time.Duration(c.Now().Second())*time.Second, func() {
+			clock.Set(c.Now())
+			tick()
+		})
+	}
+	if opts.Now == nil || ui.Untrack(opts.Now).IsZero() {
+		tick()
+	}
+	ui.OnCleanup(func() { stop() })
+	now := func() time.Time {
+		if opts.Now != nil {
+			if t := opts.Now(); !t.IsZero() {
+				return t
+			}
+		}
+		return clock.Get()
+	}
+	k, u := core.Tokens(), core.Density().Unit()
+	size := core.FontSize(theme.CaptionSize)
+	var phases [5]string
+	for i, p := range marketPhases {
+		phases[i] = core.Msg(p.key)
+	}
+	root := ui.Box().Style(s.Columns(s.Tracks(s.FitContent(), s.FitContent(), s.Fr(1))), s.GapX(u*4), s.GapY(u*3), s.Align(s.Center))
+	return root.Children(func() {
+		ui.For(all, id, func(m SessionMarket) {
+			local := func() time.Time { return now().In(m.Location) }
+			phase := func() MarketPhase { p, _, _ := tradingSessionPhase(m, local()); return p }
+			ui.Column().Style(s.Gap(2)).Children(func() {
+				ui.Text(m.Name).Style(s.Font(theme.SerifFont), s.FontWeight(600))
+				ui.Text(func() string { return local().Format("15:04 MST") }).Style(s.FontSize(size), s.TextColor(k.TextMuted), s.FontFeatures("tnum"))
 			})
-			MarketStatus(c, phase, MarketStatusOptions{Next: next, NextPhase: nextPhase, Now: now})
-			minute := float32(local.Hour()*60 + local.Minute())
-			ui.Box(c).MinWidth(160).Height(22).Draw(func(p *ui.Painter, r ui.Rect) {
+			MarketStatus(phase, MarketStatusOptions{
+				Next:      func() time.Time { _, t, _ := tradingSessionPhase(m, local()); return t },
+				NextPhase: func() MarketPhase { _, _, p := tradingSessionPhase(m, local()); return p },
+				Now:       now,
+			})
+			day := ui.Box().Style(s.MinWidth(160), s.Height(22)).Role(ui.RoleImage).Label(func() string { return m.Name + " " + phases[phase()] })
+			day.Draw(func(p *ui.Painter, r ui.Rect) {
+				at := ui.Untrack(local)
+				minute := float32(at.Hour()*60 + at.Minute())
 				bar := ui.Rect{X: r.X, Y: r.Y + 4, W: r.W, H: 10}
 				p.Fill(bar, k.Background, 2)
-				p.Stroke(bar, k.Border, 2, 1)
-				for _, s := range m.Sessions {
+				p.Border(bar, k.Border, 1, 2)
+				for _, sess := range m.Sessions {
 					col := k.Info.Alpha(0.45)
-					if s.Phase == MarketOpen {
+					if sess.Phase == MarketOpen {
 						col = k.Success
 					}
-					x0, x1 := bar.X+bar.W*float32(s.Start)/1440, bar.X+bar.W*float32(s.End)/1440
+					x0, x1 := bar.X+bar.W*float32(sess.Start)/1440, bar.X+bar.W*float32(sess.End)/1440
 					p.Fill(ui.Rect{X: x0, Y: bar.Y + 1, W: x1 - x0, H: bar.H - 2}, col, 1)
 				}
-				x := internal.Snap(p, bar.X+bar.W*minute/1440)
+				x := financeSnap(p, bar.X+bar.W*minute/1440)
 				p.FillPath(internal.Diamond(x, bar.Y+bar.H+3, 8), k.Text)
 				p.Line(x, bar.Y-2, x, bar.Y+bar.H, 1.5, k.Text)
-			}).Role(ui.RoleImage).Label(m.Name + " " + core.Msg(c, marketPhases[phase].key))
-		}
+			})
+			ui.Effect(func() {
+				// Now may be fixed; the clock is a signal either way.
+				clock.Get()
+				now()
+				day.Repaint()
+			})
+		})
 	})
-	// Times and phases move on the minute.
-	if opts.Now.IsZero() && len(markets) > 0 {
-		g.DrawOver(func(p *ui.Painter, _ ui.Rect) { c.After(time.Minute - time.Duration(p.Now().Second())*time.Second) })
-	}
-	return g
 }
 
 func tradingSessionCheck(m SessionMarket) {

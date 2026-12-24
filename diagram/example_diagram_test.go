@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package diagram_test
 
 import (
@@ -11,9 +9,10 @@ import (
 
 func ExampleMermaid() {
 	source := "flowchart LR\n  Score[Write score] --> Rehearse[Rehearse]\n  Rehearse --> Stage([Take the stage])"
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		diagram.Mermaid(c, source, diagram.MermaidOptions{Label: "Concert plan"})
+	view := func() {
+		core.Use(nil, func() {
+			diagram.Mermaid(source, diagram.MermaidOptions{Label: "Concert plan"})
+		})
 	}
 	ui.Render(view, 480, 200, 1)
 }

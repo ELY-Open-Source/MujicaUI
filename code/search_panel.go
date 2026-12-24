@@ -1,12 +1,12 @@
-//go:build mujica_old
-
 package code
 
 import (
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -22,33 +22,29 @@ type SearchMatch struct {
 	Start, End int
 }
 
-// SearchFileResult is a file and its hits.
+// SearchFileResult is a file and its hits; Path identifies it.
 type SearchFileResult struct {
 	Path    string
 	Matches []SearchMatch
 }
 
-// SearchPanelState is a SearchPanel's query, patterns, folded files and place.
+// SearchPanelState is a SearchPanel's query, patterns and folded files.
 type SearchPanelState struct {
 	Query, Include, Exclude string
 	// Collapsed holds the paths of folded files.
-	Collapsed ui.Selection[string]
-	rows      ui.ListState
-	selected  int
-	flat      []searchRow
-	data      *SearchFileResult
-	n, folded int
-	started   bool
+	Collapsed []string
 }
-
-type searchRow struct{ file, match int }
 
 // SearchPanelOptions configure a SearchPanel.
 type SearchPanelOptions struct {
-	// Status shows a search in progress or failed.
-	Status   data.DataStatus
-	Error    string
-	Disabled bool
+	// Status follows and shows a search in progress or failed; nil is DataReady.
+	Status func() data.DataStatus
+	// Error follows and describes a failed search.
+	Error func() string
+	// OnSearch asks the caller to search again.
+	OnSearch func()
+	// OnOpen runs on a hit the user opened.
+	OnOpen func(SearchOpen)
 }
 
 // SearchOpen is a hit the user opened.
@@ -57,151 +53,192 @@ type SearchOpen struct {
 	Line int
 }
 
-// SearchPanelResult is a SearchPanel and what happened in this frame.
-type SearchPanelResult struct {
-	Element ui.Element
-	// Changed asks the caller to search again.
-	Changed bool
-	Opened  *SearchOpen
+// searchKey names a row; match is -1 for a file's header.
+type searchKey struct {
+	path  string
+	match int
 }
 
-// SearchPanel shows search results grouped by file.
-func SearchPanel(c *ui.Context, results []SearchFileResult, s *SearchPanelState, opts SearchPanelOptions) SearchPanelResult {
-	if s == nil {
+type searchRow struct {
+	searchKey
+	hit   SearchMatch
+	count int
+}
+
+// SearchPanel shows search results grouped by file; the caller makes state with ui.NewSignalFunc.
+func SearchPanel[V ui.ListValue[SearchFileResult]](results V, state *ui.Signal[SearchPanelState], opts SearchPanelOptions) ui.Element {
+	read := core.List[SearchFileResult](results)
+	if read == nil {
+		panic("mujica: SearchPanel requires non-nil results")
+	}
+	if state == nil {
 		panic("mujica: SearchPanel needs a state")
 	}
-	if !s.started {
-		s.started, s.selected = true, -1
+	files := ui.NewMemoFunc(func() []SearchFileResult {
+		all := read()
+		core.Unique(all, func(f SearchFileResult) string { return f.Path }, "mujica: SearchPanel")
+		for _, f := range all {
+			for _, m := range f.Matches {
+				if m.Start < 0 || m.End > len(m.Text) || m.Start > m.End {
+					panic("mujica: SearchMatch range outside its Text")
+				}
+			}
+		}
+		return all
+	}, nil)
+	rows := ui.NewMemoFunc(func() []searchRow {
+		folded := state.Get().Collapsed
+		var out []searchRow
+		for _, f := range files.Get() {
+			out = append(out, searchRow{searchKey: searchKey{f.Path, -1}, count: len(f.Matches)})
+			if !slices.Contains(folded, f.Path) {
+				for i, m := range f.Matches {
+					out = append(out, searchRow{searchKey: searchKey{f.Path, i}, hit: m})
+				}
+			}
+		}
+		return out
+	}, nil)
+	ui.Effect(func() { rows.Get() })
+	// The chosen row outlives a search in progress.
+	chosen := ui.NewSignal(searchKey{match: -2})
+	d := core.Density()
+	root := CodePanel()
+	search := func() {
+		if opts.OnSearch != nil {
+			opts.OnSearch()
+		}
 	}
-	d := core.Density(c)
-	var res SearchPanelResult
-	res.Element = CodePanel(c).Disabled(opts.Disabled)
-	disabled := res.Element.IsDisabled()
-	res.Element.Children(func() {
-		ui.Column(c).Shrink(0).Padding(d.Unit() * 2).Gap(d.Unit() * 2).Children(func() {
-			res.Changed = input.SearchInput(c, &s.Query, input.SearchInputOptions{Disabled: opts.Disabled}).Changed()
-			ui.Row(c).Gap(d.Unit() * 2).Children(func() {
+	// edited gives the caller what one field now holds.
+	edited := func(set func(*SearchPanelState)) {
+		st := state.Peek()
+		set(&st)
+		state.Set(st)
+		root.SetChanged()
+		slog.Debug("mujica: search_panel query", "query", st.Query, "include", st.Include, "exclude", st.Exclude)
+		search()
+	}
+	fold := func(path string, fold bool) {
+		st := state.Peek()
+		if slices.Contains(st.Collapsed, path) == fold {
+			return
+		}
+		if fold {
+			st.Collapsed = append(slices.Clone(st.Collapsed), path)
+		} else {
+			st.Collapsed = slices.DeleteFunc(slices.Clone(st.Collapsed), func(p string) bool { return p == path })
+		}
+		state.Set(st)
+		root.SetChanged()
+		slog.Debug("mujica: search_panel fold", "folded", fold)
+	}
+	return root.Children(func() {
+		ui.Column().Style(s.NoShrink(true), s.Padding(d.Unit()*2), s.Gap(d.Unit()*2)).Children(func() {
+			query := codeField(state, func(st SearchPanelState) string { return st.Query })
+			in, _ := input.SearchInput(query, input.SearchInputOptions{})
+			in.OnChange(func() { edited(func(st *SearchPanelState) { st.Query = query.Peek() }) })
+			ui.Row().Style(s.Gap(d.Unit() * 2)).Children(func() {
 				for _, f := range []struct {
-					v   *string
+					get func(SearchPanelState) string
+					set func(*SearchPanelState, string)
 					key string
-				}{{&s.Include, "search_panel.include"}, {&s.Exclude, "search_panel.exclude"}} {
-					r := input.TextInput(c, f.v, input.TextInputOptions{Placeholder: core.Msg(c, f.key), Label: core.Msg(c, f.key), Disabled: opts.Disabled})
-					r.Element.Grow(1).MinWidth(0)
-					res.Changed = res.Changed || r.Changed()
+				}{
+					{func(st SearchPanelState) string { return st.Include }, func(st *SearchPanelState, v string) { st.Include = v }, "search_panel.include"},
+					{func(st SearchPanelState) string { return st.Exclude }, func(st *SearchPanelState, v string) { st.Exclude = v }, "search_panel.exclude"},
+				} {
+					value := codeField(state, f.get)
+					box, _ := input.TextInput(value, input.TextInputOptions{Placeholder: core.Msg(f.key), Label: core.Msg(f.key)})
+					box.Style(s.Grow(1), s.MinWidth(0)).OnChange(func() { edited(func(st *SearchPanelState) { f.set(st, value.Peek()) }) })
 				}
 			})
 		})
-		if res.Changed {
-			slog.Debug("mujica: search_panel query", "query", s.Query, "include", s.Include, "exclude", s.Exclude)
-		}
-		searchPanelFlatten(results, s)
-		if len(results) == 0 || opts.Status != data.DataReady {
-			text := core.Msg(c, "search_panel.idle")
-			if s.Query != "" {
-				text = core.Msg(c, "search_panel.none")
+		status := func() data.DataStatus {
+			if opts.Status == nil {
+				return data.DataReady
 			}
-			res.Changed = data.DataPlaceholder(c, opts.Status, opts.Error, text, text) || res.Changed
-			return
+			return opts.Status()
 		}
-		total := 0
-		for _, f := range results {
-			total += len(f.Matches)
-		}
-		CodeCaption(c, fmt.Sprintf(core.Msg(c, "search_panel.summary"), total, len(results))).Padding(0, d.Unit()*3, d.Unit(), d.Unit()*3)
-		s.rows.Selected = &s.selected
-		s.rows.Key = func(i int) any { return s.flat[i] }
-		s.rows.Label = func(i int) string { return searchPanelLabel(results, s.flat[i]) }
-		list := CodeRows(c, &s.rows, len(s.flat), func(i int) { searchPanelRow(c, results, s, s.flat[i], disabled) })
-		if list.Submitted() && !disabled && s.selected >= 0 {
-			r := s.flat[s.selected]
-			f := results[r.file]
-			if r.match < 0 {
-				searchPanelFold(s, f.Path, !s.Collapsed.Has(f.Path))
-			} else {
-				res.Opened = &SearchOpen{Path: f.Path, Line: f.Matches[r.match].Line}
-				slog.Debug("mujica: search_panel open", "line", res.Opened.Line)
+		ui.Show(func() bool { return len(files.Get()) == 0 || status() != data.DataReady }, func() {
+			idle, none := core.Msg("search_panel.idle"), core.Msg("search_panel.none")
+			text := func() string {
+				if state.Get().Query != "" {
+					return none
+				}
+				return idle
 			}
-		}
-		if !disabled && s.selected >= 0 && s.flat[s.selected].match < 0 {
-			path := results[s.flat[s.selected].file].Path
-			switch {
-			case list.Shortcut(0, ui.KeyLeft):
-				searchPanelFold(s, path, true)
-			case list.Shortcut(0, ui.KeyRight):
-				searchPanelFold(s, path, false)
-			}
-		}
+			data.DataPlaceholder(status, opts.Error, text, idle, search)
+		}, func() {
+			summary := core.Msg("search_panel.summary")
+			CodeCaption(func() string {
+				total := 0
+				for _, f := range files.Get() {
+					total += len(f.Matches)
+				}
+				return fmt.Sprintf(summary, total, len(files.Get()))
+			}).Style(s.Padding(0, d.Unit()*3, d.Unit(), d.Unit()*3))
+			list := CodeRows(rows, func(r searchRow) searchKey { return r.searchKey }, chosen, func(r searchRow) {
+				searchPanelRow(r, state, fold)
+			})
+			list.RowLabel(searchPanelLabel).OnActivate(func(r searchRow) {
+				if r.match < 0 {
+					fold(r.path, !slices.Contains(state.Peek().Collapsed, r.path))
+					return
+				}
+				slog.Debug("mujica: search_panel open", "line", r.hit.Line)
+				if opts.OnOpen != nil {
+					opts.OnOpen(SearchOpen{Path: r.path, Line: r.hit.Line})
+				}
+			})
+			list.OnKey(func(ev ui.KeyEvent) bool {
+				at := chosen.Peek()
+				if ev.Mods != 0 || at.match != -1 || ev.Key != ui.KeyLeft && ev.Key != ui.KeyRight {
+					return false
+				}
+				fold(at.path, ev.Key == ui.KeyLeft)
+				return true
+			})
+		})
 	})
-	return res
 }
 
-func searchPanelFold(s *SearchPanelState, path string, fold bool) {
-	if fold {
-		s.Collapsed.Add(path)
-	} else {
-		s.Collapsed.Remove(path)
+func searchPanelLabel(r searchRow) string {
+	if r.match < 0 {
+		return r.path
 	}
-	s.folded = -1
-	slog.Debug("mujica: search_panel fold", "folded", fold)
+	return fmt.Sprintf("%d %s", r.hit.Line, strings.TrimSpace(r.hit.Text))
 }
 
-// searchPanelFlatten relists rows when results or folds change.
-func searchPanelFlatten(results []SearchFileResult, s *SearchPanelState) {
-	var first *SearchFileResult
-	if len(results) > 0 {
-		first = &results[0]
-	}
-	if s.data == first && s.n == len(results) && s.folded == s.Collapsed.Len() {
-		return
-	}
-	s.data, s.n, s.folded = first, len(results), s.Collapsed.Len()
-	s.flat = s.flat[:0]
-	for fi, f := range results {
-		s.flat = append(s.flat, searchRow{fi, -1})
-		if !s.Collapsed.Has(f.Path) {
-			for mi := range f.Matches {
-				s.flat = append(s.flat, searchRow{fi, mi})
+func searchPanelRow(r searchRow, state *ui.Signal[SearchPanelState], fold func(string, bool)) {
+	k := core.Tokens()
+	if r.match < 0 {
+		folded := func() bool { return slices.Contains(state.Get().Collapsed, r.path) }
+		shut, open := core.Msg("search_panel.fold"), core.Msg("search_panel.unfold")
+		core.IconAction(func() *ui.SVG {
+			if folded() {
+				return icons.Must("chevron-right")
 			}
-		}
-	}
-	s.selected = min(s.selected, len(s.flat)-1)
-}
-
-func searchPanelLabel(results []SearchFileResult, r searchRow) string {
-	f := results[r.file]
-	if r.match < 0 {
-		return f.Path
-	}
-	m := f.Matches[r.match]
-	return fmt.Sprintf("%d %s", m.Line, strings.TrimSpace(m.Text))
-}
-
-func searchPanelRow(c *ui.Context, results []SearchFileResult, s *SearchPanelState, r searchRow, disabled bool) {
-	k := core.Tokens(c)
-	f := results[r.file]
-	if r.match < 0 {
-		chev, key := "chevron-down", "search_panel.fold"
-		if s.Collapsed.Has(f.Path) {
-			chev, key = "chevron-right", "search_panel.unfold"
-		}
-		if core.IconAction(c, icons.Must(chev), fmt.Sprintf(core.Msg(c, key), f.Path)).Clicked() && !disabled {
-			searchPanelFold(s, f.Path, !s.Collapsed.Has(f.Path))
-		}
-		ui.Icon(c, icons.Must("file-text")).Size(16, 16).Shrink(0).TextColor(k.TextMuted)
-		ui.Text(c, f.Path).FontWeight(600).SingleLine().Grow(1).MinWidth(0)
-		CodeCaption(c, fmt.Sprint(len(f.Matches))).Shrink(0)
+			return icons.Must("chevron-down")
+		}, func() string {
+			if folded() {
+				return fmt.Sprintf(open, r.path)
+			}
+			return fmt.Sprintf(shut, r.path)
+		}, func() { fold(r.path, !slices.Contains(state.Peek().Collapsed, r.path)) })
+		ui.Icon(icons.Must("file-text")).Style(s.Size(16, 16), s.NoShrink(true), s.TextColor(k.TextMuted))
+		ui.Text(r.path).Style(s.FontWeight(600), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+		CodeCaption(fmt.Sprint(r.count)).Style(s.NoShrink(true))
 		return
 	}
-	m := f.Matches[r.match]
-	if m.Start < 0 || m.End > len(m.Text) || m.Start > m.End {
-		panic("mujica: SearchMatch range outside its Text")
-	}
-	CodeMono(c, fmt.Sprint(m.Line)).Width(codeTextWidth(c, "99999")).TextColor(k.TextMuted).Shrink(0).Margin(0, 0, 0, 28)
+	m := r.hit
+	CodeMono(fmt.Sprint(m.Line)).Style(s.Width(codeTextWidth("99999")), s.TextColor(k.TextMuted), s.NoShrink(true), s.Margin(0, 0, 0, 28))
 	from := max(0, m.Start-40)
 	before := strings.TrimLeft(m.Text[from:m.Start], " \t")
 	if from > 0 {
 		before = "…" + before
 	}
-	spans := []ui.Span{{Text: before}, {Text: m.Text[m.Start:m.End], Background: k.Selection, Underline: true, DecorationColor: k.AccentText, Weight: 600}, {Text: m.Text[m.End:]}}
-	ui.RichText(c, spans...).SingleLine().Grow(1).MinWidth(0)
+	ui.RichText(func() {
+		ui.Spans(func() []ui.Span {
+			return []ui.Span{{Text: before}, {Text: m.Text[m.Start:m.End], Style: codeMatchLook()}, {Text: m.Text[m.End:]}}
+		})
+	}).Style(s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 }

@@ -1,11 +1,10 @@
-//go:build mujica_old
-
 package files
 
 import (
 	"path"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -50,8 +49,10 @@ func fileExt(name string) string {
 
 // FileIconOptions configure a FileIcon.
 type FileIconOptions struct {
-	// Folder draws a folder; Open draws it opened.
-	Folder, Open bool
+	// Folder draws a folder.
+	Folder bool
+	// Open follows and draws the folder opened; nil is false.
+	Open func() bool
 	// Size is the icon's edge in DIPs; zero is 20.
 	Size float32
 }
@@ -60,7 +61,7 @@ type FileIconOptions struct {
 var fileFolderOpen = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></svg>`))
 
 // fileKindColor is a kind's tint, readable on Surface.
-func fileKindColor(k theme.Tokens, kind FileKind) ui.Color {
+func fileKindColor(k theme.Tokens, kind FileKind) s.Color {
 	switch kind {
 	case FileFolder:
 		return k.Warning
@@ -76,53 +77,83 @@ func fileKindColor(k theme.Tokens, kind FileKind) ui.Color {
 	return k.TextMuted
 }
 
-// FileIcon shows file type or folder opening state.
-func FileIcon(c *ui.Context, name string, opts FileIconOptions) ui.Element {
+// FileIcon shows file type or folder opening state; name follows.
+func FileIcon[N ui.StringValue](name N, opts FileIconOptions) ui.Element {
+	if core.IsNil(name) {
+		panic("mujica: FileIcon requires non-nil name")
+	}
 	if opts.Size < 0 {
 		panic("mujica: FileIcon Size is negative")
 	}
-	if opts.Open && !opts.Folder {
+	if opts.Open != nil && !opts.Folder {
 		panic("mujica: FileIcon Open needs Folder")
 	}
-	k := core.Tokens(c)
 	size := opts.Size
 	if size == 0 {
 		size = 20
 	}
-	kind := FileKindOf(name)
-	label := core.Msg(c, "file_icon.file")
-	if ext := fileExt(name); ext != "" {
-		label = strings.ToUpper(ext) + " " + label
-	}
-	if opts.Folder {
-		kind, label = FileFolder, core.Msg(c, "file_icon.folder")
-		if opts.Open {
-			label = core.Msg(c, "file_icon.open")
-		}
-	}
-	col := fileKindColor(k, kind)
-	box := ui.Box(c).Size(size, size).Shrink(0).Role(ui.RoleImage).Label(label).TextColor(col)
-	return box.Children(func() {
-		switch {
-		case opts.Open:
-			ui.Icon(c, fileFolderOpen).Size(size, size)
-		case opts.Folder:
-			ui.Icon(c, icons.Must("folder")).Size(size, size)
-		case kind == FileImage:
-			ui.Icon(c, icons.Must("image")).Size(size, size)
-		case kind == FileText:
-			ui.Icon(c, icons.Must("file-text")).Size(size, size)
-		default:
-			ui.Icon(c, icons.Must("file")).Size(size, size)
-			ext := strings.ToUpper(fileExt(name))
-			if ext != "" && size >= 20 {
-				// The extension tag sits across the page's lower half.
-				if len(ext) > 3 {
-					ext = ext[:3]
-				}
-				ui.Text(c, ext).Font(theme.MonoFont).FontSize(core.FontSize(c, size*0.3)).FontWeight(700).TextColor(k.Surface).
-					Background(col).Radius(1).Padding(0, 1).Absolute().Bottom(size * 0.12).Left(0).Role(ui.RoleNone)
+	read := core.Str(name)
+	open := func() bool { return opts.Open != nil && opts.Open() }
+	file, folder, opened := core.Msg("file_icon.file"), core.Msg("file_icon.folder"), core.Msg("file_icon.open")
+	label := func() string {
+		if opts.Folder {
+			if open() {
+				return opened
 			}
+			return folder
 		}
+		if ext := fileExt(read()); ext != "" {
+			return strings.ToUpper(ext) + " " + file
+		}
+		return file
+	}
+	box := ui.Box().Style(s.Size(s.Length(size), s.Length(size)), s.NoShrink(true)).Role(ui.RoleImage).Label(label)
+	return box.Children(func() {
+		ui.DynamicOn(func() fileLook {
+			if opts.Folder {
+				return fileLook{kind: FileFolder, open: open()}
+			}
+			n := read()
+			ext := strings.ToUpper(fileExt(n))
+			// The extension tag fits only a large enough page.
+			if len(ext) > 3 {
+				ext = ext[:3]
+			}
+			if size < 20 {
+				ext = ""
+			}
+			return fileLook{kind: FileKindOf(n), ext: ext}
+		}, func(l fileLook) { fileGlyph(l, size) })
 	})
+}
+
+// fileLook is what decides a FileIcon's drawing.
+type fileLook struct {
+	kind FileKind
+	open bool
+	ext  string
+}
+
+func fileGlyph(l fileLook, size float32) {
+	k := core.Tokens()
+	col := fileKindColor(k, l.kind)
+	look := s.Of(s.Size(s.Length(size), s.Length(size)), s.TextColor(col))
+	switch {
+	case l.open:
+		ui.Icon(fileFolderOpen).Style(look)
+	case l.kind == FileFolder:
+		ui.Icon(icons.Must("folder")).Style(look)
+	case l.kind == FileImage:
+		ui.Icon(icons.Must("image")).Style(look)
+	case l.kind == FileText:
+		ui.Icon(icons.Must("file-text")).Style(look)
+	default:
+		ui.Icon(icons.Must("file")).Style(look)
+		if l.ext == "" {
+			return
+		}
+		// The extension tag sits across the page's lower half.
+		ui.Text(l.ext).Style(s.Font(theme.MonoFont), s.FontSize(core.FontSize(size*0.3)), s.FontWeight(700), s.TextColor(k.Surface),
+			s.Background(col), s.Radius(1), s.Padding(0, 1), s.Position(s.Absolute), s.Bottom(size*0.12), s.Left(0)).Role(ui.RoleNone)
+	}
 }

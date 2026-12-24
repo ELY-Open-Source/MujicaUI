@@ -7,12 +7,11 @@
 ## 最小示例
 
 ```go
-segments := []chat.ContextSegment{{Label: "System", Tokens: 1200}, {Label: "History", Tokens: 58000}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	chat.ContextWindowMeter(c, segments, 128000, chat.ContextWindowMeterOptions{})
+segments := []chat.ContextSegment{{ID: "system", Label: "System", Tokens: 1200}, {ID: "history", Label: "History", Tokens: 58000}}
+view := func() {
+	chat.ContextWindowMeter(segments, 128000, chat.ContextWindowMeterOptions{})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

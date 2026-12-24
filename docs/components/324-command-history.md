@@ -7,17 +7,12 @@
 ## 最小示例
 
 ```go
-history := []code.HistoryEntry{{Command: "git status"}, {Command: "go test ./...", ExitCode: 1}}
-var state code.CommandHistoryState
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := code.CommandHistory(c, history, &state, code.CommandHistoryOptions{})
-	r.Element.Height(240)
-	if r.Replayed != nil {
-		fmt.Println("run", r.Replayed.Command)
-	}
+history := []code.HistoryEntry{{ID: "1", Command: "git status"}, {ID: "2", Command: "go test ./...", ExitCode: 1}}
+query := ui.NewSignal("")
+view := func() {
+	code.CommandHistory(history, query, func(e code.HistoryEntry) { fmt.Println("run", e.Command) }).Style(s.Height(240))
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

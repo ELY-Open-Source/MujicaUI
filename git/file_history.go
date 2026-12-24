@@ -1,8 +1,7 @@
-//go:build mujica_old
-
 package git
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -15,38 +14,52 @@ import (
 type FileHistoryOptions struct {
 	// TimeFormat lays out commit times; empty means "2006-01-02 15:04".
 	TimeFormat string
-	Status     data.DataStatus
-	Error      string
+	// Status and Error follow and show the load state.
+	Status func() data.DataStatus
+	Error  func() string
+	// OnAction runs on a row action, "diff", with the commit hash.
+	OnAction func(action, item string)
+	// OnSubmit runs on Enter or a double click on a commit.
+	OnSubmit func(Commit)
 }
 
-// FileHistory lists commits that changed path; Action "diff" opens one.
-func FileHistory(c *ui.Context, s *data.ListState[string], path string, commits []Commit, opts FileHistoryOptions) GitListResult {
-	if path == "" {
+// FileHistory lists commits that changed path; the action "diff" opens one.
+func FileHistory[P ui.StringValue, V ui.ListValue[Commit]](selected *ui.Signal[string], path P, commits V, opts FileHistoryOptions) ui.Element {
+	gitListCheck("FileHistory", selected, commits, "commits")
+	if core.IsNil(path) {
 		panic("mujica: FileHistory needs a path")
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
+	read := core.Str(path)
+	name := func() string {
+		p := read()
+		if p == "" {
+			panic("mujica: FileHistory needs a path")
+		}
+		return p
+	}
+	ui.Untrack(name)
+	k := core.Tokens()
+	u := core.Density().Unit()
 	layout := gitTimeLayout(opts.TimeFormat)
-	var r GitListResult
-	col := ui.Column(c).AlignItems(ui.Stretch).Gap(u * 2)
-	col.Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(u * 2).Children(func() {
-			ui.Icon(c, icons.Must("history")).Size(16, 16).TextColor(k.Ornament.Mix(k.Text, 0.35))
-			ui.Text(c, path).Font(theme.MonoFont).FontWeight(600).SingleLine().MinWidth(0)
-			ui.Text(c, core.Msg(c, "file_history.title")).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted).Shrink(0)
+	empty := core.Msg("file_history.empty")
+	ornament := func() s.Color { r := core.Resolved(); return r.Ornament.Mix(r.Text, 0.35) }
+	col := ui.Column().Style(s.Align(s.Stretch), s.Gap(u*2))
+	return col.Children(func() {
+		ui.Row().Style(s.Align(s.Center), s.Gap(u*2)).Children(func() {
+			ui.Icon(icons.Must("history")).Style(s.Size(16, 16), s.TextColor(ornament))
+			ui.Text(name).Style(s.Font(theme.MonoFont), s.FontWeight(600), s.SingleLine(true), s.MinWidth(0))
+			ui.Text(core.Msg("file_history.title")).Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(k.TextMuted), s.NoShrink(true))
 		})
-		actions := []GitAction{{ID: "diff", Label: core.Msg(c, "file_history.diff"), Icon: "arrow-left-right"}}
-		v := data.List(c, s, len(commits), data.ListOptions[string]{
-			Key:    func(i int) string { return gitCommitHash(commits[i]) },
-			Label:  func(i int) string { return commits[i].Subject },
-			Status: opts.Status, Error: opts.Error, Empty: core.Msg(c, "file_history.empty"),
-		}, func(i int) {
-			commitListRow(c, commits[i], layout)
-			gitRowActions(c, actions, commits[i].Hash, &r)
-		})
-		v.Element.Grow(1)
-		r.changed, r.submitted = v.Changed(), v.Submitted()
+		actions := []GitAction{{ID: "diff", Label: core.Msg("file_history.diff"), Icon: "arrow-left-right"}}
+		list := data.List(selected, commits, data.ListOptions[Commit, string]{
+			Key:    gitCommitHash,
+			Label:  func(cm Commit) string { return cm.Subject },
+			Status: opts.Status, Error: opts.Error, Empty: func() string { return empty },
+			OnSubmit: opts.OnSubmit,
+		}, func(cm Commit) {
+			commitListRow(cm, layout)
+			gitRowActions(actions, cm.Hash, opts.OnAction)
+		}).Style(s.Grow(1))
+		list.OnChange(func() { col.SetChanged() })
 	})
-	r.Element = col
-	return r
 }

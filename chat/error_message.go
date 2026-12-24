@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package chat
 
 import (
@@ -8,6 +6,7 @@ import (
 	"math"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -21,56 +20,90 @@ type ErrorMessageOptions struct {
 	// Title sums the failure up; empty uses the built-in "Something went wrong".
 	Title string
 	// RetryAt is when a rate limit lifts; until then retry waits with a countdown.
-	RetryAt time.Time
+	RetryAt func() time.Time
 }
-
-// ErrorMessageResult is the error's element and a retry the user asked for.
-type ErrorMessageResult struct {
-	Element ui.Element
-	retried bool
-}
-
-// Retried reports a press of retry.
-func (r ErrorMessageResult) Retried() bool { return r.retried }
 
 // ErrorMessage shows a failed reply with the original error text, selectable, and retry.
-func ErrorMessage(c *ui.Context, text string, opts ErrorMessageOptions) ErrorMessageResult {
-	if text == "" {
-		panic("mujica: ErrorMessage needs the error text")
+func ErrorMessage[S ui.StringValue](text S, onRetry func(), opts ErrorMessageOptions) ui.Element {
+	if core.IsNil(text) {
+		panic("mujica: ErrorMessage requires non-nil text")
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
+	read := core.Str(text)
+	body := ui.NewMemo(func() string {
+		t := read()
+		if t == "" {
+			panic("mujica: ErrorMessage needs the error text")
+		}
+		return t
+	})
 	title := opts.Title
 	if title == "" {
-		title = core.Msg(c, "error_message.title")
+		title = core.Msg("error_message.title")
 	}
-	wait := opts.RetryAt.Sub(c.Now())
-	var r ErrorMessageResult
-	r.Element = ui.Column(c).Gap(u*2).Padding(u*3, u*4).MaxWidth(560).Radius(theme.CardRadius).
-		Background(k.Surface).Border(theme.BorderWidth, k.Danger).Role(ui.RoleGroup).Label(title)
-	disabled := r.Element.IsDisabled()
-	r.Element.Children(func() {
-		ui.Row(c).Gap(u * 2).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, icons.Must("circle-alert")).Size(16, 16).Shrink(0).TextColor(k.Danger)
-			ui.Text(c, title).FontWeight(600).TextColor(k.Danger)
+	if onRetry == nil {
+		panic(fmt.Sprintf("mujica: ErrorMessage %q requires non-nil onRetry", title))
+	}
+	c, k := ui.Current(), core.Tokens()
+	u := core.Density().Unit()
+	// wait is the whole seconds left of the limit.
+	wait := ui.NewSignal(0)
+	var until time.Time
+	var stop func()
+	halt := func() {
+		if stop != nil {
+			stop()
+			stop = nil
+		}
+	}
+	var tick func()
+	tick = func() {
+		halt()
+		left := until.Sub(c.Now())
+		if left <= 0 {
+			wait.Set(0)
+			return
+		}
+		secs := int(math.Ceil(left.Seconds()))
+		wait.Set(secs)
+		// Wake when the shown second changes.
+		stop = c.After(left-time.Duration(secs-1)*time.Second, tick)
+	}
+	ui.OnCleanup(halt)
+	if opts.RetryAt != nil {
+		until = ui.Untrack(opts.RetryAt)
+		if left := until.Sub(c.Now()); left > 0 {
+			wait = ui.NewSignal(int(math.Ceil(left.Seconds())))
+			stop = c.After(left-time.Duration(wait.Peek()-1)*time.Second, tick)
+		}
+		ui.Watch(opts.RetryAt, func(next, _ time.Time) {
+			until = next
+			tick()
 		})
-		ui.Text(c, text).Selectable().Font(theme.MonoFont).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.Text)
-		ui.Row(c).Gap(u * 3).AlignItems(ui.Center).Children(func() {
-			label := core.Msg(c, "error_message.retry")
-			if wait > 0 {
-				secs := int(math.Ceil(wait.Seconds()))
-				label = fmt.Sprintf(core.Msg(c, "error_message.wait"), secs)
-				// Wake when the shown second changes.
-				c.After(wait - time.Duration(secs-1)*time.Second)
+	}
+	waiting := func() bool { return wait.Get() > 0 }
+	root := ui.Column().Style(s.Gap(u*2), s.Padding(u*3, u*4), s.MaxWidth(560), s.Radius(theme.CardRadius),
+		s.Background(k.Surface), s.BorderWidth(theme.BorderWidth), s.BorderColor(k.Danger)).Role(ui.RoleGroup).Label(title)
+	return root.Children(func() {
+		ui.Row().Style(s.Gap(u*2), s.Align(s.Center)).Children(func() {
+			ui.Icon(icons.Must("circle-alert")).Style(s.Size(16, 16), s.NoShrink(true), s.TextColor(k.Danger))
+			ui.Text(title).Style(s.FontWeight(600), s.TextColor(k.Danger))
+		})
+		ui.Text(body).Selectable().Style(s.Font(theme.MonoFont), s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(k.Text))
+		ui.Row().Style(s.Gap(u*3), s.Align(s.Center)).Children(func() {
+			label := func() string {
+				if n := wait.Get(); n > 0 {
+					return fmt.Sprintf(core.Msg("error_message.wait"), n)
+				}
+				return core.Msg("error_message.retry")
 			}
-			if input.Button(c, label, input.ButtonOptions{Variant: input.Secondary, Icon: icons.Must("refresh-cw"), Disabled: wait > 0}).Clicked() && !disabled {
-				r.retried = true
+			input.Button(label, func() {
 				slog.Debug("mujica: error_message retry")
-			}
-			if wait > 0 {
-				ui.Text(c, core.Msg(c, "error_message.limited")).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted)
-			}
+				onRetry()
+			}, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Secondary }, Icon: func() *ui.SVG { return icons.Must("refresh-cw") }}).
+				Disabled(waiting)
+			ui.Show(waiting, func() {
+				ui.Text(core.Msg("error_message.limited")).Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(k.TextMuted))
+			})
 		})
 	})
-	return r
 }

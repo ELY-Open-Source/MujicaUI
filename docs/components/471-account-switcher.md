@@ -9,15 +9,11 @@
 ## 最小示例
 
 ```go
-current := "a"
+current := ui.NewSignal("a")
 accounts := []account.Account{{ID: "a", Name: "Sakiko Togawa", Email: "sakiko@court"}, {ID: "b", Name: "Oblivionis"}}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if account.AccountSwitcher(c, &current, accounts, account.AccountSwitcherOptions{}).Add() {
-		fmt.Println("sign in another account")
-	}
-}
-ui.Render(view, 400, 300, 1)
+render(func() {
+	account.AccountSwitcher(current, accounts, account.AccountSwitcherOptions{OnAdd: func() { fmt.Println("sign in another account") }})
+})
 ```
 
 ## 参数

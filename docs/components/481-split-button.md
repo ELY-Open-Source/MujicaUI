@@ -7,17 +7,12 @@
 ## 最小示例
 
 ```go
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := overlay.SplitButton(c, "Save", overlay.SplitButtonOptions{}, func(m *overlay.PopupMenu) {
-		if m.Item("Save as…", overlay.PopupMenuItemOptions{}) {
-			// ask for a file name
-		}
+view := func() {
+	overlay.SplitButton("Save", func() { fmt.Println("save") }, overlay.SplitButtonOptions{}, func(m *overlay.PopupMenu) {
+		m.Item("Save as…", overlay.PopupMenuItemOptions{}, func() { fmt.Println("save as") })
 	})
-	if r.Changed() {
-		// save
-	}
 }
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 签名：`func SplitButton(c *ui.Context, label string, opts SplitButtonOptions, build func(m *PopupMenu)) ChoiceResult`

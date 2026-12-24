@@ -7,17 +7,16 @@
 ## 最小示例
 
 ```go
-open := false
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	feedback.LayoutTransition(c, feedback.LayoutTransitionOptions{Clip: true}, func() {
-		ui.Text(c, "Program")
-		if open {
-			ui.Text(c, "Overture · Masquerade · Finale")
-		}
+open := ui.NewSignal(false)
+view := func() {
+	feedback.LayoutTransition(feedback.LayoutTransitionOptions{Clip: true}, func() {
+		ui.Text("Program")
+		ui.Show(open.Get, func() {
+			ui.Text("Overture · Masquerade · Finale")
+		})
 	})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 签名：`func LayoutTransition(c *ui.Context, opts LayoutTransitionOptions, content func()) ui.Element`

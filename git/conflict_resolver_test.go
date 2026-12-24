@@ -1,13 +1,10 @@
-//go:build mujica_old
-
 package git
 
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 const conflictText = "intro\n<<<<<<< HEAD\nours one\n=======\ntheirs one\n>>>>>>> feature\nmiddle\n<<<<<<< HEAD\nours two\n||||||| base\nold two\n=======\ntheirs two\n>>>>>>> feature\nend"
@@ -24,16 +21,13 @@ func TestConflictParse(t *testing.T) {
 }
 
 func TestConflictResolverAcceptAndCount(t *testing.T) {
-	var s ConflictResolverState
+	var state ConflictResolverState
 	changes := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Scroll(c).Fill().Children(func() {
-			if ConflictResolver(c, &s, conflictText, ConflictResolverOptions{}).Changed() {
-				changes++
-			}
+	tt := show(t, 800, 900, func() {
+		ui.ScrollView().Style(s.Size(800, 900)).Children(func() {
+			ConflictResolver(&state, conflictText).OnChange(func() { changes++ })
 		})
-	}, 800, 900)
+	})
 	if !tt.HasText("0 of 2 conflicts resolved") || !tt.HasText("Conflict 2 · line 8") {
 		t.Fatalf("start: %q", tt.Texts())
 	}
@@ -46,45 +40,54 @@ func TestConflictResolverAcceptAndCount(t *testing.T) {
 	if err := tt.Click("Accept both"); err != nil {
 		t.Fatal(err)
 	}
-	if got := s.Result(); got != "intro\nours one\ntheirs one\nmiddle\n<<<<<<< HEAD\nours two\n||||||| base\nold two\n=======\ntheirs two\n>>>>>>> feature\nend" {
+	if got := state.Result(); got != "intro\nours one\ntheirs one\nmiddle\n<<<<<<< HEAD\nours two\n||||||| base\nold two\n=======\ntheirs two\n>>>>>>> feature\nend" {
 		t.Fatalf("result %q", got)
 	}
 	if err := tt.Click("Undo"); err != nil {
 		t.Fatal(err)
 	}
-	if d, n := s.Resolved(); d != 0 || n != 2 || changes != 3 {
+	if d, n := state.Resolved(); d != 0 || n != 2 || changes != 3 {
 		t.Fatalf("undo: %d/%d changes %d", d, n, changes)
 	}
 }
 
 func TestConflictResolverBrokenAndDisabled(t *testing.T) {
-	var s ConflictResolverState
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ConflictResolver(c, &s, "a\n<<<<<<< HEAD\nx", ConflictResolverOptions{})
-	}, 600, 300)
+	var state ConflictResolverState
+	tt := show(t, 600, 300, func() {
+		ConflictResolver(&state, "a\n<<<<<<< HEAD\nx")
+	})
 	if !tt.HasText("Conflict markers are not closed after line 2") {
 		t.Fatalf("broken: %q", tt.Texts())
 	}
-	if s.Result() != "a\n<<<<<<< HEAD\nx" {
-		t.Fatalf("broken result %q", s.Result())
+	if state.Result() != "a\n<<<<<<< HEAD\nx" {
+		t.Fatalf("broken result %q", state.Result())
 	}
 	var d ConflictResolverState
-	tt = ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ConflictResolver(c, &d, conflictText, ConflictResolverOptions{Disabled: true})
-	}, 800, 900)
+	tt = show(t, 800, 900, func() {
+		ConflictResolver(&d, conflictText).Disabled(true)
+	})
 	_ = tt.Click("Accept current")
 	if done, _ := d.Resolved(); done != 0 {
 		t.Fatal("disabled resolver accepted")
 	}
 }
 
+func TestConflictResolverFollowsText(t *testing.T) {
+	var state ConflictResolverState
+	text := ui.NewSignal("plain")
+	tt := show(t, 800, 900, func() { ConflictResolver(&state, text) })
+	text.Set(conflictText)
+	tt.Frame()
+	if !tt.HasText("0 of 2 conflicts resolved") {
+		t.Fatalf("texts %q", tt.Texts())
+	}
+}
+
 func TestConflictResolverSnapshot(t *testing.T) {
-	snapshotAfter(t, "conflict_resolver", 640, 560, func(c *ui.Context) {
-		s := ui.Local(c.Root(), "s", func() *ConflictResolverState { return &ConflictResolverState{} })
-		ui.Column(c).Padding(16).Children(func() {
-			ConflictResolver(c, *s, conflictText, ConflictResolverOptions{})
+	snapshotAfter(t, "conflict_resolver", 640, 560, func() {
+		state := ui.NewSignalFunc(&ConflictResolverState{}, nil)
+		ui.Column().Style(s.Padding(16)).Children(func() {
+			ConflictResolver(state.Peek(), conflictText)
 		})
 	}, func(tt *ui.Tester) { _ = tt.Click("Accept incoming") })
 }

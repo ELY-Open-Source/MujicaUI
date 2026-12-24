@@ -7,7 +7,10 @@
 ## 最小示例
 
 ```go
-chat.StreamingText(c, reply, chat.StreamingTextOptions{Streaming: true, Smooth: true})
+reply := ui.NewSignal("The decree reads")
+view := func() {
+	chat.StreamingText(reply, chat.StreamingTextOptions{Streaming: func() bool { return true }, Smooth: true})
+}
 ```
 
 签名：`func StreamingText(c *ui.Context, text string, opts StreamingTextOptions) ui.Element`

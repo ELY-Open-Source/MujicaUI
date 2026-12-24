@@ -8,16 +8,13 @@
 
 ```go
 results := []code.SearchFileResult{{Path: "court/seal.go", Matches: []code.SearchMatch{{Line: 12, Text: "func Seal() {", Start: 5, End: 9}}}}
-state := code.SearchPanelState{Query: "seal"}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := code.SearchPanel(c, results, &state, code.SearchPanelOptions{})
-	r.Element.Height(280)
-	if r.Opened != nil {
-		fmt.Println("open", r.Opened.Path, r.Opened.Line)
-	}
+state := ui.NewSignalFunc(code.SearchPanelState{Query: "seal"}, nil)
+view := func() {
+	code.SearchPanel(results, state, code.SearchPanelOptions{OnOpen: func(o code.SearchOpen) {
+		fmt.Println("open", o.Path, o.Line)
+	}}).Style(s.Height(280))
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 ## 参数

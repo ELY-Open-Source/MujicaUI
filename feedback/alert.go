@@ -1,10 +1,9 @@
-//go:build mujica_old
-
 package feedback
 
 import (
 	"log/slog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -20,59 +19,76 @@ type AlertOptions struct {
 	Title string
 	// Action labels a button at the end; empty shows none.
 	Action string
+	// OnAction runs as the user clicks the Action button.
+	OnAction func()
 }
 
-// Alert shows an inline message; a non-nil open adds a dismiss button that clears it.
-func Alert(c *ui.Context, open *bool, message string, opts AlertOptions) core.AlertResult {
-	if message == "" {
+// Alert shows an inline message; a non-nil open adds a dismiss button that clears it, which OnChange hears.
+func Alert[M ui.StringValue](open *ui.Signal[bool], message M, opts AlertOptions) ui.Element {
+	if core.IsNil(message) {
 		panic("mujica: Alert needs a message")
 	}
-	if open != nil && !*open {
-		return core.AlertResult{}
+	text := core.Str(message)
+	said := func() string {
+		m := text()
+		if m == "" {
+			panic("mujica: Alert needs a message")
+		}
+		return m
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
+	k := core.Tokens()
+	u := core.Density().Unit()
 	tone, icon := core.SeverityLook(k, opts.Severity)
-	name := core.Msg(c, "alert."+opts.Severity.String())
-	var res core.AlertResult
-	box := ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(u*3).Padding(u*3, u*3, u*3, u*4).
-		Radius(theme.CardRadius).Background(k.Surface).Border(theme.BorderWidth, k.Border).
-		Role(ui.RoleGroup).Label(name).Clip()
+	name := core.Msg("alert." + opts.Severity.String())
+	shown := func() bool { return open == nil || open.Get() }
+	c := ui.Current()
+	// Warnings and errors are read out when they appear or change.
+	var src any = message
+	if open != nil {
+		src = open
+	}
+	follow(src, func() string {
+		if !shown() {
+			return ""
+		}
+		return name + ": " + said()
+	}, func(news, _ string) {
+		if news != "" && opts.Severity >= core.SeverityWarning {
+			c.Announce(news)
+		}
+	})
+	box := ui.Row().Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(u*3), s.Padding(u*3, u*3, u*3, u*4),
+		s.Radius(theme.CardRadius), s.Background(k.Surface), s.BorderWidth(theme.BorderWidth), s.BorderColor(k.Border), s.Overflow(s.Clip)).
+		Role(ui.RoleGroup).Label(name)
+	box.Hidden(func() bool { return !shown() })
 	// A bar in the severity color along the leading edge.
 	box.Draw(func(p *ui.Painter, r ui.Rect) {
 		p.Fill(ui.Rect{X: r.X, Y: r.Y, W: 3, H: r.H}, tone, 0)
 	})
-	// Warnings and errors are read out when they appear or change.
-	said := ui.Local(box, "alert.said", func() string { return "" })
-	if news := name + ": " + message; opts.Severity >= core.SeverityWarning && *said != news {
-		*said = news
-		c.Announce(news)
-	}
-	box.Children(func() {
-		ui.Icon(c, icon).Size(20, 20).TextColor(tone).Margin(1, 0, 0, 0)
-		ui.Column(c).Grow(1).Shrink(1).Gap(u).Children(func() {
+	return box.Children(func() {
+		ui.Icon(icon).Style(s.Size(20, 20), s.TextColor(tone), s.Margin(1, 0, 0, 0), s.AlignSelf(s.Start))
+		ui.Column().Style(s.Grow(1), s.Shrink(1), s.Gap(u)).Children(func() {
 			if opts.Title != "" {
-				ui.Text(c, opts.Title).Bold().TextColor(k.Text)
+				ui.Text(opts.Title).Style(s.FontWeight(s.Bold), s.TextColor(k.Text))
 			}
-			ui.Text(c, message).TextColor(k.Text).LineHeight(theme.LineHeight)
+			ui.Text(said).Style(s.TextColor(k.Text), s.LineHeight(theme.LineHeight))
 			if opts.Action != "" {
-				ui.Row(c).Margin(u, 0, 0, 0).Children(func() {
-					if input.Button(c, opts.Action, input.ButtonOptions{Variant: input.Outline}).Clicked() {
+				ui.Row().Style(s.Margin(u, 0, 0, 0)).Children(func() {
+					input.Button(opts.Action, func() {
 						slog.Debug("mujica: alert action", "severity", opts.Severity, "action", opts.Action)
-						res.Action = true
-					}
+						if opts.OnAction != nil {
+							opts.OnAction()
+						}
+					}, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Outline }})
 				})
 			}
 		})
 		if open != nil {
-			dismiss := input.Button(c, "", input.ButtonOptions{Variant: input.Ghost, Icon: icons.Must("x"), Label: core.Msg(c, "alert.close")})
-			dismiss.TextColor(k.TextMuted).Padding(0).MinHeight(theme.MinHitSize).Margin(-u, -u, -u, 0)
-			if dismiss.Clicked() {
+			core.IconAction(icons.Must("x"), core.Msg("alert.close"), func() {
 				slog.Debug("mujica: alert closed", "severity", opts.Severity)
-				*open, res.Closed = false, true
-			}
+				open.Set(false)
+				box.SetChanged()
+			}).Style(s.Margin(-u, -u, -u, 0))
 		}
 	})
-	res.Element = box
-	return res
 }

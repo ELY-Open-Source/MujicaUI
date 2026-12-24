@@ -9,15 +9,13 @@
 ## 最小示例
 
 ```go
-var paths []string
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	input.FilePicker(c, &paths, input.FilePickerOptions{
+paths := ui.NewSignalFunc[[]string](nil, nil)
+view := func() {
+	input.FilePicker(paths, input.FilePickerOptions{
 		Multiple: true,
 		Filters:  []mygo.FileFilter{{Name: "Scores", Extensions: []string{"pdf", "mid"}}},
 	})
 }
-ui.Render(view, 400, 300, 1)
 ```
 
 ## 参数

@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package code
 
 import (
@@ -12,71 +10,71 @@ import (
 	"github.com/ELY-Open-Source/MujicaUI/input"
 )
 
-// TerminalSearchState is a search through a terminal's scrollback and screen.
-type TerminalSearchState struct {
-	Query string
-	// Current is the chosen match, from 0.
-	Current int
-	query   string
-	version int
-	ran     bool
+// terminalFound is what a search last ran over, and how many matches it found.
+type terminalFound struct {
+	query      string
+	version, n int
 }
 
-// TerminalSearchOptions configure a TerminalSearch.
-type TerminalSearchOptions struct {
-	Disabled bool
-}
-
-// TerminalSearch finds Query in term and shows the current match.
-func TerminalSearch(c *ui.Context, term *TerminalState, s *TerminalSearchState, opts TerminalSearchOptions) core.ChoiceResult {
-	if term == nil || s == nil {
+// TerminalSearch finds query in term and shows the current match, counted from 0.
+func TerminalSearch(term *TerminalState, query *ui.Signal[string], current *ui.Signal[int]) ui.Element {
+	if term == nil || query == nil || current == nil {
 		panic("mujica: TerminalSearch needs a terminal and a state")
 	}
 	term.init()
-	fresh := terminalSearchRun(term, s)
-	r := input.SearchInput(c, &s.Query, input.SearchInputOptions{Find: true, Matches: len(term.matches), Current: &s.Current,
-		Disabled: opts.Disabled, Label: core.Msg(c, "terminal_search.label")})
-	var res core.ChoiceResult
-	res.Element = r.Element
-	if r.Changed() {
-		s.Current = 0
-		terminalSearchRun(term, s)
-		res = core.NewChoiceResult(res.Element, true)
-	}
-	if r.Moved() {
-		res = core.NewChoiceResult(res.Element, true)
-	}
-	if res.Changed() || fresh {
-		term.current = s.Current
-		if s.Current < len(term.matches) {
-			term.reveal(term.matches[s.Current].pos.Line)
+	// The matches are found as they are read, so the count is never stale.
+	found := ui.NewMemo(func() terminalFound {
+		q, v := query.Get(), term.version.Get()
+		terminalFind(term, q)
+		return terminalFound{q, v, len(term.matches)}
+	})
+	mark := func(reveal bool) {
+		term.current = max(0, min(current.Peek(), len(term.matches)-1))
+		if reveal && term.current < len(term.matches) {
+			term.reveal(term.matches[term.current].pos.Line)
 		}
-		slog.Debug("mujica: terminal_search move", "matches", len(term.matches), "current", s.Current)
+		slog.Debug("mujica: terminal_search move", "matches", len(term.matches), "current", term.current)
 	}
-	return res
+	found.Peek()
+	mark(true)
+	// The field stands in a root of its own: a move would reach the handler that resets current.
+	root := ui.Column()
+	// shown repaints the terminal with the highlights, and scrolls to the current one.
+	shown := func(reveal bool) {
+		mark(reveal)
+		term.marks.Set(term.marks.Peek() + 1)
+	}
+	root.Children(func() {
+		field, _ := input.SearchInput(query, input.SearchInputOptions{Find: true, Current: current, Label: core.Msg("terminal_search.label"),
+			Matches: func() int { return found.Get().n }, OnMove: func() {
+				shown(true)
+				root.SetChanged()
+			}})
+		field.OnChange(func() {
+			current.Set(0)
+			root.SetChanged()
+		})
+	})
+	// New output finds anew without scrolling; a new query or choice scrolls.
+	ui.Watch(found.Get, func(now, was terminalFound) { shown(now.query != was.query) })
+	ui.Watch(current.Get, func(int, int) { shown(true) })
+	return root
 }
 
-// terminalSearchRun refinds matches; it reports a new query.
-func terminalSearchRun(term *TerminalState, s *TerminalSearchState) bool {
-	if s.ran && s.query == s.Query && s.version == term.version {
-		return false
-	}
-	fresh := !s.ran || s.query != s.Query
-	s.ran, s.query, s.version = true, s.Query, term.version
+// terminalFind lists the matches of query, ignoring case.
+func terminalFind(term *TerminalState, query string) {
 	term.matches = term.matches[:0]
-	q := []rune(strings.ToLower(s.Query))
-	if len(q) > 0 {
-		for i := range term.Lines() {
-			line := []rune(strings.ToLower(term.LineText(i)))
-			for col := 0; col+len(q) <= len(line); col++ {
-				if string(line[col:col+len(q)]) == string(q) {
-					term.matches = append(term.matches, terminalMatch{TerminalPos{i, col}, len(q)})
-					col += len(q) - 1
-				}
+	q := []rune(strings.ToLower(query))
+	if len(q) == 0 {
+		return
+	}
+	for i := range term.Lines() {
+		line := []rune(strings.ToLower(term.LineText(i)))
+		for col := 0; col+len(q) <= len(line); col++ {
+			if string(line[col:col+len(q)]) == string(q) {
+				term.matches = append(term.matches, terminalMatch{TerminalPos{i, col}, len(q)})
+				col += len(q) - 1
 			}
 		}
 	}
-	s.Current = max(0, min(s.Current, len(term.matches)-1))
-	term.current = s.Current
-	return fresh
 }

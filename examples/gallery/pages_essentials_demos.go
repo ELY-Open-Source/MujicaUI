@@ -1,270 +1,235 @@
-//go:build mujica_old
-
 package main
 
 import (
 	"fmt"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/input"
 	"github.com/ELY-Open-Source/MujicaUI/overlay"
 )
 
-func splitButtonDemo(c *ui.Context, log func(string)) {
-	type state struct{ variant, disabled bool }
-	s := ui.Local(c.Root(), "481", func() state { return state{} })
-	ui.Column(c).Gap(16).FillWidth().Children(func() {
-		feedbackSection(c, "Parameters", func() {
-			ui.Row(c).Gap(16).Children(func() {
-				ui.Checkbox(c, &s.variant, "Secondary")
-				ui.Checkbox(c, &s.disabled, "Disabled")
+func splitButtonDemo(log func(string)) {
+	variant, disabled := ui.NewSignal(false), ui.NewSignal(false)
+	feedbackColumn(func() {
+		feedbackSection("Parameters", func() {
+			ui.Row().Style(s.Gap(16)).Children(func() {
+				ui.Checkbox(variant, "Secondary")
+				ui.Checkbox(disabled, "Disabled")
 			})
 		})
-		feedbackSection(c, "Live", func() {
-			v := input.Primary
-			if s.variant {
-				v = input.Secondary
-			}
-			ui.Row(c).Children(func() {
-				r := overlay.SplitButton(c, "Save", overlay.SplitButtonOptions{Variant: v, Disabled: s.disabled}, func(m *overlay.PopupMenu) {
-					for _, it := range []string{"Save as…", "Save a copy", "Save all"} {
-						if m.Item(it, overlay.PopupMenuItemOptions{}) {
-							log("split button: menu " + it)
-						}
+		feedbackSection("Live", func() {
+			ui.Row().Children(func() {
+				ui.DynamicOn(variant.Get, func(secondary bool) {
+					v := input.Primary
+					if secondary {
+						v = input.Secondary
 					}
+					overlay.SplitButton("Save", func() { log("split button: main action") }, overlay.SplitButtonOptions{Variant: v}, func(m *overlay.PopupMenu) {
+						for _, it := range []string{"Save as…", "Save a copy", "Save all"} {
+							m.Item(it, overlay.PopupMenuItemOptions{}, func() { log("split button: menu " + it) })
+						}
+					}).Disabled(disabled)
 				})
-				if r.Changed() {
-					log("split button: main action")
-				}
 			})
 		})
 	})
 }
 
-func copyButtonDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		text     string
-		disabled bool
-	}
-	s := ui.Local(c.Root(), "482", func() state { return state{text: "https://example.com/invite/42"} })
-	ui.Column(c).Gap(16).FillWidth().Children(func() {
-		feedbackSection(c, "Parameters", func() {
-			ui.TextInput(c, &s.text).Width(320)
-			ui.Checkbox(c, &s.disabled, "Disabled")
+func copyButtonDemo(log func(string)) {
+	text, disabled := ui.NewSignal("https://example.com/invite/42"), ui.NewSignal(false)
+	feedbackColumn(func() {
+		feedbackSection("Parameters", func() {
+			ui.TextInput(text).Style(s.Width(320))
+			ui.Checkbox(disabled, "Disabled")
 		})
-		feedbackSection(c, "Live", func() {
-			ui.Row(c).Gap(12).Children(func() {
-				if input.CopyButton(c, s.text, input.CopyButtonOptions{Disabled: s.disabled}).Changed() {
-					log(fmt.Sprintf("copy button: copied %d characters", len([]rune(s.text))))
-				}
-				if input.CopyButton(c, s.text, input.CopyButtonOptions{Label: "Copy link", Disabled: s.disabled}).Changed() {
-					log("copy button: copied with label")
-				}
+		feedbackSection("Live", func() {
+			ui.Row().Style(s.Gap(12)).Children(func() {
+				input.CopyButton(text, input.CopyButtonOptions{OnCopy: func() {
+					log(fmt.Sprintf("copy button: copied %d characters", len([]rune(text.Peek()))))
+				}}).Disabled(disabled)
+				input.CopyButton(text, input.CopyButtonOptions{Label: "Copy link", OnCopy: func() { log("copy button: copied with label") }}).
+					Disabled(disabled)
 			})
 		})
 	})
 }
 
-func holdToConfirmDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		seconds  float64
-		disabled bool
-		deleted  int
-	}
-	s := ui.Local(c.Root(), "483", func() state { return state{seconds: 1.5} })
-	ui.Column(c).Gap(16).FillWidth().Children(func() {
-		feedbackSection(c, "Parameters", func() {
-			ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, fmt.Sprintf("Hold %.1f s", s.seconds))
-				ui.Slider(c, &s.seconds, 0.5, 4).Width(200)
+func holdToConfirmDemo(log func(string)) {
+	seconds, disabled, deleted := ui.NewSignal(1.5), ui.NewSignal(false), ui.NewSignal(0)
+	feedbackColumn(func() {
+		feedbackSection("Parameters", func() {
+			feedbackRow(12, func() {
+				ui.Text(func() string { return fmt.Sprintf("Hold %.1f s", seconds.Get()) })
+				ui.Slider(seconds, 0.5, 4).Style(s.Width(200))
 			})
-			ui.Checkbox(c, &s.disabled, "Disabled")
+			ui.Checkbox(disabled, "Disabled")
 		})
-		feedbackSection(c, "Live (turn on reduced motion to see the countdown text)", func() {
-			ui.Row(c).Children(func() {
-				d := time.Duration(s.seconds * float64(time.Second))
-				if input.HoldToConfirm(c, "Delete project", input.HoldToConfirmOptions{Duration: d, Disabled: s.disabled}).Changed() {
-					s.deleted++
+		feedbackSection("Live (turn on reduced motion to see the countdown text)", func() {
+			ui.Row().Children(func() {
+				input.HoldToConfirm("Delete project", func() {
+					deleted.Set(deleted.Peek() + 1)
 					log("hold to confirm: confirmed")
-				}
+				}, input.HoldToConfirmOptions{Duration: func() time.Duration { return time.Duration(seconds.Get() * float64(time.Second)) }}).
+					Disabled(disabled)
 			})
-			ui.Text(c, fmt.Sprintf("Confirmed %d times", s.deleted))
+			ui.Text(func() string { return fmt.Sprintf("Confirmed %d times", deleted.Get()) })
 		})
 	})
 }
 
-func bulkActionBarDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		picked   [6]bool
-		disabled bool
+func bulkActionBarDemo(log func(string)) {
+	var picked [6]*ui.Signal[bool]
+	for i := range picked {
+		picked[i] = ui.NewSignal(i == 0 || i == 2)
 	}
-	s := ui.Local(c.Root(), "484", func() state { return state{picked: [6]bool{true, false, true}} })
-	ui.Column(c).Gap(16).FillWidth().Children(func() {
-		feedbackSection(c, "Rows", func() {
-			for i := range s.picked {
-				if ui.Checkbox(c, &s.picked[i], fmt.Sprintf("Invoice %d", 1001+i)).Changed() {
-					log(fmt.Sprintf("bulk bar: row %d %v", i, s.picked[i]))
-				}
-			}
-			ui.Checkbox(c, &s.disabled, "Disable the bar")
-		})
+	disabled := ui.NewSignal(false)
+	count := func() int {
 		n := 0
-		for _, p := range s.picked {
-			if p {
+		for _, p := range picked {
+			if p.Get() {
 				n++
 			}
 		}
-		r := input.BulkActionBar(c, n, input.BulkActionBarOptions{Disabled: s.disabled}, func() {
-			if input.Button(c, "Archive", input.ButtonOptions{Variant: input.Secondary}).Clicked() {
-				log(fmt.Sprintf("bulk bar: archive %d", n))
+		return n
+	}
+	feedbackColumn(func() {
+		feedbackSection("Rows", func() {
+			for i, p := range picked {
+				ui.Checkbox(p, fmt.Sprintf("Invoice %d", 1001+i)).OnChange(func() { log(fmt.Sprintf("bulk bar: row %d %v", i, p.Peek())) })
 			}
-			if input.Button(c, "Delete", input.ButtonOptions{Variant: input.Danger}).Clicked() {
-				log(fmt.Sprintf("bulk bar: delete %d", n))
-			}
+			ui.Checkbox(disabled, "Disable the bar")
 		})
-		if r.Changed() {
-			s.picked = [6]bool{}
+		input.BulkActionBar(count, func() {
+			input.Button("Archive", func() { log(fmt.Sprintf("bulk bar: archive %d", count())) }, input.ButtonOptions{Variant: feedbackSecondary})
+			input.Button("Delete", func() { log(fmt.Sprintf("bulk bar: delete %d", count())) },
+				input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Danger }})
+		}).Disabled(disabled).OnChange(func() {
+			for _, p := range picked {
+				p.Set(false)
+			}
 			log("bulk bar: cleared")
-		}
-	})
-}
-
-func scrubInputDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		opacity, size float64
-		disabled      bool
-	}
-	s := ui.Local(c.Root(), "485", func() state { return state{opacity: 0.6, size: 14} })
-	ui.Column(c).Gap(16).FillWidth().Children(func() {
-		ui.Checkbox(c, &s.disabled, "Disabled")
-		feedbackSection(c, "Drag a label sideways, or type", func() {
-			if input.ScrubInput(c, "Opacity", &s.opacity, input.ScrubInputOptions{Max: 1, Step: 0.05, Disabled: s.disabled}).Changed() {
-				log(fmt.Sprintf("scrub: opacity %.2f", s.opacity))
-			}
-			if input.ScrubInput(c, "Size", &s.size, input.ScrubInputOptions{Min: 8, Max: 72, Disabled: s.disabled}).Changed() {
-				log(fmt.Sprintf("scrub: size %.0f", s.size))
-			}
 		})
 	})
 }
 
-func currencyInputDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		cents, yen int64
-		disabled   bool
-	}
-	s := ui.Local(c.Root(), "486", func() state { return state{cents: 123450, yen: 98000} })
-	ui.Column(c).Gap(16).FillWidth().Children(func() {
-		ui.Checkbox(c, &s.disabled, "Disabled")
-		feedbackSection(c, "Live", func() {
-			ui.Row(c).Gap(12).Children(func() {
-				if input.CurrencyInput(c, &s.cents, input.CurrencyInputOptions{Symbol: "$", Label: "Price", Disabled: s.disabled}).Changed() {
-					log(fmt.Sprintf("currency: %d cents", s.cents))
-				}
-				if input.CurrencyInput(c, &s.yen, input.CurrencyInputOptions{Symbol: "¥", NoFraction: true, Label: "Yen", Disabled: s.disabled}).Changed() {
-					log(fmt.Sprintf("currency: %d yen", s.yen))
-				}
+func scrubInputDemo(log func(string)) {
+	opacity, size, disabled := ui.NewSignal(0.6), ui.NewSignal(14.0), ui.NewSignal(false)
+	feedbackColumn(func() {
+		ui.Checkbox(disabled, "Disabled")
+		feedbackSection("Drag a label sideways, or type", func() {
+			root, _ := input.ScrubInput("Opacity", opacity, input.ScrubInputOptions{Max: 1, Step: 0.05})
+			root.Disabled(disabled).OnChange(func() { log(fmt.Sprintf("scrub: opacity %.2f", opacity.Peek())) })
+			root, _ = input.ScrubInput("Size", size, input.ScrubInputOptions{Min: 8, Max: 72})
+			root.Disabled(disabled).OnChange(func() { log(fmt.Sprintf("scrub: size %.0f", size.Peek())) })
+		})
+	})
+}
+
+func currencyInputDemo(log func(string)) {
+	cents, yen, disabled := ui.NewSignal(int64(123450)), ui.NewSignal(int64(98000)), ui.NewSignal(false)
+	feedbackColumn(func() {
+		ui.Checkbox(disabled, "Disabled")
+		feedbackSection("Live", func() {
+			ui.Row().Style(s.Gap(12)).Children(func() {
+				root, _ := input.CurrencyInput(cents, input.CurrencyInputOptions{Symbol: "$", Label: "Price"})
+				root.Disabled(disabled).OnChange(func() { log(fmt.Sprintf("currency: %d cents", cents.Peek())) })
+				root, _ = input.CurrencyInput(yen, input.CurrencyInputOptions{Symbol: "¥", NoFraction: true, Label: "Yen"})
+				root.Disabled(disabled).OnChange(func() { log(fmt.Sprintf("currency: %d yen", yen.Peek())) })
 			})
-			ui.Text(c, "Stored as "+input.CurrencyFormat(s.cents, 2, true)+" and "+input.CurrencyFormat(s.yen, 0, true))
+			ui.Text(func() string {
+				return "Stored as " + input.CurrencyFormat(cents.Get(), 2, true) + " and " + input.CurrencyFormat(yen.Get(), 0, true)
+			})
 		})
 	})
 }
 
-func maskedInputDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		mask     int
-		value    string
-		disabled bool
-	}
+func maskedInputDemo(log func(string)) {
 	masks := []string{"(999) 999-9999", "9999 9999 9999 9999", "99/99/9999", "aa-9999"}
-	s := ui.Local(c.Root(), "487", func() state { return state{} })
-	ui.Column(c).Gap(16).FillWidth().Children(func() {
-		feedbackSection(c, "Parameters", func() {
-			if ui.Segmented(c, &s.mask, masks...).Changed() {
-				s.value = ""
-				log("masked: mask " + masks[s.mask])
-			}
-			ui.Checkbox(c, &s.disabled, "Disabled")
+	mask, value, disabled := ui.NewSignal(0), ui.NewSignal(""), ui.NewSignal(false)
+	feedbackColumn(func() {
+		feedbackSection("Parameters", func() {
+			ui.Segmented(mask, masks...).OnChange(func() {
+				value.Set("")
+				log("masked: mask " + masks[mask.Peek()])
+			})
+			ui.Checkbox(disabled, "Disabled")
 		})
-		feedbackSection(c, "Live (try an input method: nothing commits until it does)", func() {
-			r := input.MaskedInput(c, &s.value, input.MaskedInputOptions{Mask: masks[s.mask], Label: "Masked field", Disabled: s.disabled})
-			r.Element.Width(260)
-			if r.Changed() {
-				log(fmt.Sprintf("masked: %d characters filled", len([]rune(s.value))))
-			}
-			if r.Submitted() {
-				log("masked: submitted")
-			}
-		})
-	})
-}
-
-func choiceChipsDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		value              []string
-		multiple, disabled bool
-	}
-	s := ui.Local(c.Root(), "489", func() state { return state{multiple: true, value: []string{"open"}} })
-	items := []input.ToggleItem[string]{{Value: "open", Label: "Open"}, {Value: "draft", Label: "Draft"}, {Value: "review", Label: "In review"}, {Value: "closed", Label: "Closed", Disabled: true}, {Value: "merged", Label: "Merged"}}
-	ui.Column(c).Gap(16).FillWidth().Children(func() {
-		feedbackSection(c, "Parameters", func() {
-			ui.Row(c).Gap(16).Children(func() {
-				if ui.Checkbox(c, &s.multiple, "Multiple").Changed() && !s.multiple && len(s.value) > 1 {
-					s.value = s.value[:1]
-				}
-				ui.Checkbox(c, &s.disabled, "Disabled")
+		feedbackSection("Live (try an input method: nothing commits until it does)", func() {
+			root, _ := input.MaskedInput(value, input.MaskedInputOptions{Mask: func() string { return masks[mask.Get()] }, Label: "Masked field",
+				OnSubmit: func() { log("masked: submitted") }})
+			root.Disabled(disabled).Style(s.Width(260)).OnChange(func() {
+				log(fmt.Sprintf("masked: %d characters filled", len([]rune(value.Peek()))))
 			})
 		})
-		feedbackSection(c, "Live", func() {
-			if input.ChoiceChips(c, &s.value, items, input.ChoiceChipsOptions{Multiple: s.multiple, Disabled: s.disabled, Label: "Status"}).Changed() {
-				log(fmt.Sprintf("chips: %v", s.value))
-			}
+	})
+}
+
+func choiceChipsDemo(log func(string)) {
+	value := ui.NewSignalFunc([]string{"open"}, nil)
+	multiple, disabled := ui.NewSignal(true), ui.NewSignal(false)
+	items := []input.ToggleItem[string]{{Value: "open", Label: "Open"}, {Value: "draft", Label: "Draft"}, {Value: "review", Label: "In review"}, {Value: "closed", Label: "Closed", Disabled: true}, {Value: "merged", Label: "Merged"}}
+	feedbackColumn(func() {
+		feedbackSection("Parameters", func() {
+			ui.Row().Style(s.Gap(16)).Children(func() {
+				ui.Checkbox(multiple, "Multiple").OnChange(func() {
+					if v := value.Peek(); !multiple.Peek() && len(v) > 1 {
+						value.Set(v[:1:1])
+					}
+				})
+				ui.Checkbox(disabled, "Disabled")
+			})
+		})
+		feedbackSection("Live", func() {
+			ui.DynamicOn(multiple.Get, func(many bool) {
+				input.ChoiceChips(value, items, input.ChoiceChipsOptions{Multiple: many, Label: "Status"}).Disabled(disabled).OnChange(func() {
+					log(fmt.Sprintf("chips: %v", value.Peek()))
+				})
+			})
 		})
 	})
 }
 
-func knobDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		gain, mix float64
-		disabled  bool
-	}
-	s := ui.Local(c.Root(), "490", func() state { return state{gain: 35, mix: 0.5} })
-	ui.Column(c).Gap(16).FillWidth().Children(func() {
-		ui.Checkbox(c, &s.disabled, "Disabled")
-		ui.Row(c).Gap(32).Children(func() {
-			if input.Knob(c, &s.gain, input.KnobOptions{Label: "Gain", Ticks: 11, Disabled: s.disabled}).Changed() {
-				log(fmt.Sprintf("knob: gain %.1f", s.gain))
-			}
-			if input.Knob(c, &s.mix, input.KnobOptions{Max: 1, Step: 0.1, Size: 72, Label: "Mix", Disabled: s.disabled}).Changed() {
-				log(fmt.Sprintf("knob: mix %.1f", s.mix))
-			}
+func knobDemo(log func(string)) {
+	gain, mix, disabled := ui.NewSignal(35.0), ui.NewSignal(0.5), ui.NewSignal(false)
+	feedbackColumn(func() {
+		ui.Checkbox(disabled, "Disabled")
+		ui.Row().Style(s.Gap(32)).Children(func() {
+			input.Knob(gain, input.KnobOptions{Label: "Gain", Ticks: 11}).Disabled(disabled).OnChange(func() {
+				log(fmt.Sprintf("knob: gain %.1f", gain.Peek()))
+			})
+			input.Knob(mix, input.KnobOptions{Max: 1, Step: 0.1, Size: 72, Label: "Mix"}).Disabled(disabled).OnChange(func() {
+				log(fmt.Sprintf("knob: mix %.1f", mix.Peek()))
+			})
 		})
 	})
 }
 
-func verticalSliderDemo(c *ui.Context, log func(string)) {
-	type state struct {
-		levels             [4]float64
-		showValue, disable bool
+func verticalSliderDemo(log func(string)) {
+	var levels [4]*ui.Signal[float64]
+	for i, v := range [4]float64{40, 70, 20, 90} {
+		levels[i] = ui.NewSignal(v)
 	}
-	s := ui.Local(c.Root(), "491", func() state { return state{levels: [4]float64{40, 70, 20, 90}, showValue: true} })
-	ui.Column(c).Gap(16).FillWidth().Children(func() {
-		ui.Row(c).Gap(16).Children(func() {
-			ui.Checkbox(c, &s.showValue, "Show value")
-			ui.Checkbox(c, &s.disable, "Disabled")
+	showValue, disabled := ui.NewSignal(true), ui.NewSignal(false)
+	feedbackColumn(func() {
+		ui.Row().Style(s.Gap(16)).Children(func() {
+			ui.Checkbox(showValue, "Show value")
+			ui.Checkbox(disabled, "Disabled")
 		})
-		ui.Row(c).Gap(16).Children(func() {
-			for i := range s.levels {
-				opts := input.VerticalSliderOptions{Step: 10, ShowValue: s.showValue, Disabled: s.disable, Label: fmt.Sprintf("Band %d", i+1)}
-				if i == 0 {
-					opts.Marks = []input.SliderMark{{Value: 0, Label: "0"}, {Value: 50, Label: "50"}, {Value: 100, Label: "100"}}
+		ui.Row().Style(s.Gap(16)).Children(func() {
+			ui.DynamicOn(showValue.Get, func(show bool) {
+				for i, level := range levels {
+					opts := input.VerticalSliderOptions{Step: 10, ShowValue: show, Label: fmt.Sprintf("Band %d", i+1)}
+					if i == 0 {
+						opts.Marks = []input.SliderMark{{Value: 0, Label: "0"}, {Value: 50, Label: "50"}, {Value: 100, Label: "100"}}
+					}
+					input.VerticalSlider(level, opts).Disabled(disabled).OnChange(func() {
+						log(fmt.Sprintf("vertical slider: band %d = %.0f", i+1, level.Peek()))
+					})
 				}
-				if input.VerticalSlider(c, &s.levels[i], opts).Changed() {
-					log(fmt.Sprintf("vertical slider: band %d = %.0f", i+1, s.levels[i]))
-				}
-			}
+			})
 		})
 	})
 }

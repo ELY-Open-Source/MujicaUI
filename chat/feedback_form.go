@@ -1,11 +1,10 @@
-//go:build mujica_old
-
 package chat
 
 import (
 	"log/slog"
 	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -30,18 +29,13 @@ type FeedbackValue struct {
 
 // FeedbackFormOptions configure a FeedbackForm.
 type FeedbackFormOptions struct {
-	Rating FeedbackRating
+	// Rating follows; nil is FeedbackUp.
+	Rating func() FeedbackRating
 	// Reasons replaces the built-in reasons for the rating.
 	Reasons []string
-	// Submitting shows the caller sending; it blocks the form.
-	Submitting bool
-	Disabled   bool
-}
-
-// FeedbackFormView is a built FeedbackForm and this frame's outcome.
-type FeedbackFormView struct {
-	Element              ui.Element
-	Submitted, Cancelled bool
+	// Submitting follows the caller sending; it blocks the form.
+	Submitting func() bool
+	OnCancel   func()
 }
 
 var feedbackReasons = [2][]string{
@@ -49,64 +43,110 @@ var feedbackReasons = [2][]string{
 	{"feedback_form.down.wrong", "feedback_form.down.unhelpful", "feedback_form.down.unsafe", "feedback_form.down.style"},
 }
 
-// FeedbackForm asks for reasons and a comment after a rating.
-func FeedbackForm(c *ui.Context, value *FeedbackValue, opts FeedbackFormOptions) FeedbackFormView {
+// FeedbackForm asks for reasons and a comment after a rating; onSubmit sends them.
+func FeedbackForm(value *ui.Signal[FeedbackValue], onSubmit func(), opts FeedbackFormOptions) ui.Element {
 	if value == nil {
 		panic("mujica: FeedbackForm needs a value")
 	}
-	if opts.Rating != FeedbackUp && opts.Rating != FeedbackDown {
-		panic("mujica: FeedbackForm Rating out of range")
+	if onSubmit == nil {
+		panic("mujica: FeedbackForm requires non-nil onSubmit")
 	}
-	reasons := opts.Reasons
-	if reasons == nil {
-		for _, key := range feedbackReasons[opts.Rating] {
-			reasons = append(reasons, core.Msg(c, key))
+	rating := func() FeedbackRating {
+		if opts.Rating == nil {
+			return FeedbackUp
+		}
+		r := opts.Rating()
+		if r != FeedbackUp && r != FeedbackDown {
+			panic("mujica: FeedbackForm Rating out of range")
+		}
+		return r
+	}
+	busy := func() bool { return opts.Submitting != nil && opts.Submitting() }
+	reasons := ui.NewMemoFunc(func() []string {
+		if opts.Reasons != nil {
+			core.Unique(opts.Reasons, func(r string) string { return r }, "mujica: FeedbackForm")
+			return opts.Reasons
+		}
+		var out []string
+		for _, key := range feedbackReasons[rating()] {
+			out = append(out, core.Msg(key))
+		}
+		return out
+	}, slices.Equal[[]string])
+	title := func() string {
+		return core.Msg([2]string{"feedback_form.up.title", "feedback_form.down.title"}[rating()])
+	}
+	k := core.Tokens()
+	d := core.Density()
+	col := ui.Column().Style(s.Gap(d.Unit()*3), s.Padding(d.Unit()*4), s.Background(k.Surface), s.BorderWidth(theme.BorderWidth),
+		s.BorderColor(k.Border), s.Radius(theme.CardRadius)).Role(ui.RoleGroup).Label(title).Busy(busy)
+	cancel := func() {
+		if ui.Untrack(busy) {
+			return
+		}
+		slog.Debug("mujica: feedback_form cancel")
+		if opts.OnCancel != nil {
+			opts.OnCancel()
 		}
 	}
-	k := core.Tokens(c)
-	d := core.Density(c)
-	blocked := opts.Disabled || opts.Submitting
-	col := ui.Column(c).Gap(d.Unit()*3).Padding(d.Unit()*4).Background(k.Surface).Border(theme.BorderWidth, k.Border).
-		Radius(theme.CardRadius).Role(ui.RoleGroup).Disabled(blocked)
-	v := FeedbackFormView{Element: col}
-	title := map[FeedbackRating]string{FeedbackUp: "feedback_form.up.title", FeedbackDown: "feedback_form.down.title"}[opts.Rating]
-	col.Label(core.Msg(c, title))
-	col.Children(func() {
-		ui.Row(c).Gap(d.Unit() * 2).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, core.Msg(c, title)).Font(theme.SerifFont).FontSize(core.FontSize(c, theme.H3Size)).TextColor(k.Text)
+	col.OnKey(func(e ui.KeyEvent) bool {
+		if e.Mods != 0 || e.Key != ui.KeyEscape {
+			return false
+		}
+		cancel()
+		return true
+	})
+	return col.Children(func() {
+		ui.Row().Style(s.Gap(d.Unit()*2), s.Align(s.Center)).Children(func() {
+			ui.Text(title).Style(s.Font(theme.SerifFont), s.FontSize(core.FontSize(theme.H3Size)), s.TextColor(k.Text))
 		})
-		ui.Row(c).Wrap().Gap(d.Unit() * 2).FocusGroup(ui.Horizontal).Children(func() {
-			for _, r := range reasons {
-				on := slices.Contains(value.Reasons, r)
-				was := on
-				input.Toggle(c, &on, r, input.ToggleOptions{Disabled: blocked})
-				if on != was && !col.IsDisabled() {
-					if on {
-						value.Reasons = append(slices.Clone(value.Reasons), r)
-					} else {
-						value.Reasons = slices.DeleteFunc(slices.Clone(value.Reasons), func(x string) bool { return x == r })
-					}
-				}
-			}
+		ui.Row().Style(s.Wrap(true), s.Gap(d.Unit()*2)).FocusGroup(ui.Horizontal).Children(func() {
+			ui.For(reasons, func(r string) string { return r }, func(r string) { feedbackReason(col, value, r, busy) })
 		})
-		input.TextArea(c, &value.Comment, input.TextAreaOptions{Placeholder: core.Msg(c, "feedback_form.comment"), Label: core.Msg(c, "feedback_form.comment"),
-			MinHeight: 72, Disabled: blocked})
-		ui.Row(c).Gap(d.Unit() * 2).Justify(ui.End).Children(func() {
-			v.Cancelled = input.Button(c, core.Msg(c, "feedback_form.cancel"), input.ButtonOptions{Variant: input.Ghost, Disabled: blocked}).Clicked()
-			v.Submitted = input.Button(c, core.Msg(c, "feedback_form.submit"), input.ButtonOptions{Icon: icons.Must("check"), Loading: opts.Submitting, Disabled: opts.Disabled}).Clicked()
+		feedbackComment(col, value, busy)
+		ui.Row().Style(s.Gap(d.Unit()*2), s.Justify(s.End)).Children(func() {
+			input.Button(core.Msg("feedback_form.cancel"), cancel, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Ghost }})
+			input.Button(core.Msg("feedback_form.submit"), func() {
+				v := value.Peek()
+				slog.Debug("mujica: feedback_form submit", "rating", ui.Untrack(rating), "reasons", len(v.Reasons))
+				onSubmit()
+			}, input.ButtonOptions{Icon: func() *ui.SVG { return icons.Must("check") }, Loading: busy})
 		})
 	})
-	if !col.IsDisabled() && col.Shortcut(0, ui.KeyEscape) {
-		v.Cancelled = true
-	}
-	if col.IsDisabled() {
-		v.Submitted, v.Cancelled = false, false
-	}
-	switch {
-	case v.Submitted:
-		slog.Debug("mujica: feedback_form submit", "rating", opts.Rating, "reasons", len(value.Reasons))
-	case v.Cancelled:
-		slog.Debug("mujica: feedback_form cancel")
-	}
-	return v
+}
+
+// feedbackReason is one reason's toggle, which follows and edits value.
+func feedbackReason(root ui.Element, value *ui.Signal[FeedbackValue], r string, busy func() bool) {
+	chosen := func() bool { return slices.Contains(value.Get().Reasons, r) }
+	on := ui.NewSignal(ui.Untrack(chosen))
+	ui.Watch(chosen, func(v, _ bool) { on.Set(v) })
+	t := input.Toggle(on, r, input.ToggleOptions{})
+	t.OnChange(func() {
+		v := value.Peek()
+		if ui.Untrack(busy) {
+			on.Set(slices.Contains(v.Reasons, r))
+			return
+		}
+		if on.Peek() {
+			v.Reasons = append(slices.Clone(v.Reasons), r)
+		} else {
+			v.Reasons = slices.DeleteFunc(slices.Clone(v.Reasons), func(x string) bool { return x == r })
+		}
+		value.Set(v)
+		root.SetChanged()
+	})
+}
+
+// feedbackComment is the comment field, which follows and edits value.
+func feedbackComment(root ui.Element, value *ui.Signal[FeedbackValue], busy func() bool) {
+	comment := ui.NewSignal(value.Peek().Comment)
+	ui.Watch(func() string { return value.Get().Comment }, func(v, _ string) { comment.Set(v) })
+	area, _ := input.TextArea(comment, input.TextAreaOptions{Placeholder: core.Msg("feedback_form.comment"),
+		Label: core.Msg("feedback_form.comment"), MinHeight: 72, ReadOnly: busy})
+	area.OnChange(func() {
+		v := value.Peek()
+		v.Comment = comment.Peek()
+		value.Set(v)
+		root.SetChanged()
+	})
 }

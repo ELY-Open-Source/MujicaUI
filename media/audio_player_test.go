@@ -1,14 +1,14 @@
-//go:build mujica_old
-
 package media
 
 import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
+	"github.com/ELY-Open-Source/MujicaUI/internal/snaptest"
 )
 
 type mediaCalls struct {
@@ -20,23 +20,22 @@ func (m *mediaCalls) opts() AudioPlayerOptions {
 	return AudioPlayerOptions{OnPlay: func() { m.play++ }, OnPause: func() { m.pause++ }, OnSeek: func(d time.Duration) { m.seeks = append(m.seeks, d) }}
 }
 
-func audioTester(st *AudioState, m *mediaCalls, disabled bool) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		o := m.opts()
-		o.Disabled = disabled
-		ui.Column(c).Padding(20).Children(func() { AudioPlayer(c, *st, o) })
-	}, 600, 200)
+func audioTester(t *testing.T, st *ui.Signal[AudioState], m *mediaCalls, disabled bool) *ui.Tester {
+	return snaptest.Open(t, 600, 200, core.Settings{}, ui.TesterOptions{}, func() {
+		ui.Column().Style(s.Padding(20)).Disabled(disabled).Children(func() { AudioPlayer(st.Get, m.opts()) })
+	})
 }
 
 func TestAudioPlayerPlayPause(t *testing.T) {
-	st := AudioState{Title: "Ave Mujica", Position: 30 * time.Second, Duration: 3 * time.Minute}
+	st := ui.NewSignal(AudioState{Title: "Ave Mujica", Position: 30 * time.Second, Duration: 3 * time.Minute})
 	var m mediaCalls
-	tt := audioTester(&st, &m, false)
+	tt := audioTester(t, st, &m, false)
 	if err := tt.Click("Play"); err != nil {
 		t.Fatal(err)
 	}
-	st.Playing = true
+	v := st.Peek()
+	v.Playing = true
+	st.Set(v)
 	tt.Frame()
 	if err := tt.Click("Pause"); err != nil {
 		t.Fatal(err)
@@ -50,9 +49,9 @@ func TestAudioPlayerPlayPause(t *testing.T) {
 }
 
 func TestAudioPlayerKeyboard(t *testing.T) {
-	st := AudioState{Title: "Ave Mujica", Position: 30 * time.Second, Duration: 3 * time.Minute}
+	st := ui.NewSignal(AudioState{Title: "Ave Mujica", Position: 30 * time.Second, Duration: 3 * time.Minute})
 	var m mediaCalls
-	tt := audioTester(&st, &m, false)
+	tt := audioTester(t, st, &m, false)
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyRight)
@@ -66,9 +65,9 @@ func TestAudioPlayerKeyboard(t *testing.T) {
 }
 
 func TestAudioPlayerDisabled(t *testing.T) {
-	st := AudioState{Title: "Ave Mujica", Duration: time.Minute}
+	st := ui.NewSignal(AudioState{Title: "Ave Mujica", Duration: time.Minute})
 	var m mediaCalls
-	tt := audioTester(&st, &m, true)
+	tt := audioTester(t, st, &m, true)
 	_ = tt.Click("Play")
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeySpace)
@@ -79,15 +78,17 @@ func TestAudioPlayerDisabled(t *testing.T) {
 }
 
 func TestAudioPlayerNeedsCallbacks(t *testing.T) {
-	mediaPanics(t, "no callbacks", func(c *ui.Context) { AudioPlayer(c, AudioState{}, AudioPlayerOptions{}) })
+	mediaPanics(t, "no callbacks", func() { AudioPlayer(func() AudioState { return AudioState{} }, AudioPlayerOptions{}) })
 }
 
 func TestAudioPlayerSnapshot(t *testing.T) {
 	var m mediaCalls
-	snapshot(t, "audio_player", 560, 200, func(c *ui.Context) {
-		ui.Column(c).Padding(20).Gap(12).Children(func() {
-			AudioPlayer(c, AudioState{Title: "Ave Mujica — Overture", Position: 72 * time.Second, Duration: 4 * time.Minute, Playing: true}, m.opts())
-			AudioPlayer(c, AudioState{Title: "Imprisoned XII", Duration: 5 * time.Minute}, m.opts())
+	playing := ui.NewSignal(AudioState{Title: "Ave Mujica — Overture", Position: 72 * time.Second, Duration: 4 * time.Minute, Playing: true})
+	idle := ui.NewSignal(AudioState{Title: "Imprisoned XII", Duration: 5 * time.Minute})
+	snapshot(t, "audio_player", 560, 200, func() {
+		ui.Column().Style(s.Padding(20), s.Gap(12)).Children(func() {
+			AudioPlayer(playing.Get, m.opts())
+			AudioPlayer(idle.Get, m.opts())
 		})
 	})
 }

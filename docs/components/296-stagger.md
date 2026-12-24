@@ -8,13 +8,12 @@
 
 ```go
 guests := []string{"Sakiko", "Uika", "Mutsumi"}
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	feedback.Stagger(c, len(guests), feedback.StaggerOptions{}, func(i int) {
-		ui.Text(c, guests[i])
+view := func() {
+	feedback.Stagger(guests, func(name string) string { return name }, feedback.StaggerOptions{}, func(name string) {
+		ui.Text(name)
 	})
 }
-ui.Render(view, 400, 300, 1)
+ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
 签名：`func Stagger(c *ui.Context, n int, opts StaggerOptions, item func(i int)) ui.Element`

@@ -1,11 +1,10 @@
-//go:build mujica_old
-
 package messaging
 
 import (
 	"fmt"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -14,21 +13,30 @@ import (
 )
 
 // QuotedText folds or expands one level of quoted text.
-func QuotedText(c *ui.Context, text string, open *bool) core.ChoiceResult {
-	body := QuoteStrip(text)
-	n := strings.Count(body, "\n") + 1
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	title := fmt.Sprintf(core.Msg(c, "quoted_text.show"), n)
-	if n == 1 {
-		title = core.Msg(c, "quoted_text.showOne")
+func QuotedText[V ui.StringValue](text V, open *ui.Signal[bool]) ui.Element {
+	if core.IsNil(text) {
+		panic("mujica: QuotedText requires non-nil text")
 	}
-	if *open {
-		title = core.Msg(c, "quoted_text.hide")
+	if open == nil {
+		panic("mujica: QuotedText requires non-nil open")
 	}
-	return data.Collapsible(c, open, data.CollapsibleOptions{Title: title}, func() {
-		ui.Text(c, body).Selectable().FocusRing(false).TextColor(k.TextMuted).LineHeight(theme.LineHeight).
-			Padding(0, 0, 0, u*3).BorderWidth(0, 0, 0, 2).BorderColor(k.Border)
+	k := core.Tokens()
+	u := core.Density().Unit()
+	read, hide, one, many := core.Str(text), core.Msg("quoted_text.hide"), core.Msg("quoted_text.showOne"), core.Msg("quoted_text.show")
+	body := ui.NewMemo(func() string { return QuoteStrip(read()) })
+	title := func() string {
+		n := strings.Count(body.Get(), "\n") + 1
+		switch {
+		case open.Get():
+			return hide
+		case n == 1:
+			return one
+		}
+		return fmt.Sprintf(many, n)
+	}
+	return data.Collapsible(open, data.CollapsibleOptions{Title: title}, func() {
+		ui.Text(body).Selectable().FocusRing(false).Style(s.TextColor(k.TextMuted), s.LineHeight(theme.LineHeight),
+			s.Padding(0, 0, 0, u*3), s.BorderWidth(0, 0, 0, 2), s.BorderColor(k.Border))
 	})
 }
 

@@ -1,13 +1,10 @@
-//go:build mujica_old
-
 package finance
 
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 func depthLadderBook() OrderBookData {
@@ -15,13 +12,12 @@ func depthLadderBook() OrderBookData {
 }
 
 func TestDepthLadderCentersAndOrders(t *testing.T) {
-	var s DepthLadderState
+	offset := ui.NewSignal(0)
 	var price float64
 	var side OrderSide
-	tt := tradingTester(core.GreenUp, 400, 600, func(c *ui.Context) {
-		if p, sd, ok := DepthLadder(c, &s, 100.004, depthLadderBook(), DepthLadderOptions{TickSize: 0.01, Rows: 7}).Clicked(); ok {
-			price, side = p, sd
-		}
+	tt := chatTester(t, 400, 600, func() {
+		DepthLadder(offset, 100.004, depthLadderBook, DepthLadderOptions{TickSize: 0.01, Rows: 7,
+			OnOrder: func(p float64, sd OrderSide) { price, side = p, sd }})
 	})
 	top, _ := tt.Find("100.03")
 	mid, _ := tt.Find("Last price 100.00")
@@ -46,72 +42,72 @@ func TestDepthLadderCentersAndOrders(t *testing.T) {
 }
 
 func TestDepthLadderScrollsAndRecenters(t *testing.T) {
-	var s DepthLadderState
-	tt := tradingTester(core.GreenUp, 400, 600, func(c *ui.Context) {
-		DepthLadder(c, &s, 100, depthLadderBook(), DepthLadderOptions{TickSize: 0.01, Rows: 7})
+	offset := ui.NewSignal(0)
+	changes := 0
+	tt := chatTester(t, 400, 600, func() {
+		DepthLadder(offset, 100.0, depthLadderBook, DepthLadderOptions{TickSize: 0.01, Rows: 7}).OnChange(func() { changes++ })
 	})
 	_ = tt.Click("Buy at 100.00")
 	tt.Key(0, ui.KeyPageUp)
-	if s.Offset != 3 || !tt.HasText("100.06") {
-		t.Fatalf("page up: offset %d %q", s.Offset, tt.Texts())
+	if offset.Peek() != 3 || changes != 1 || !tt.HasText("100.06") {
+		t.Fatalf("page up: offset %d changes %d %q", offset.Peek(), changes, tt.Texts())
 	}
-	tt.Scroll(100, 200, 0, 40)
-	if s.Offset != 2 {
-		t.Fatalf("wheel: offset %d", s.Offset)
+	tt.Scroll(ui.Point{X: 100, Y: 200}, 0, 40)
+	if offset.Peek() != 2 {
+		t.Fatalf("wheel: offset %d", offset.Peek())
 	}
 	if err := tt.Click("Center on last price"); err != nil {
 		t.Fatal(err)
 	}
-	if s.Offset != 0 || tt.HasText("Center on last price") {
-		t.Fatalf("recenter: %d", s.Offset)
+	if offset.Peek() != 0 || tt.HasText("Center on last price") {
+		t.Fatalf("recenter: %d", offset.Peek())
+	}
+	offset.Set(3)
+	tt.Frame()
+	if !tt.HasText("100.06") {
+		t.Fatalf("set from outside: %q", tt.Texts())
 	}
 }
 
 // Only the visible rows are built, whatever the book's size.
 func TestDepthLadderLargeBook(t *testing.T) {
-	var s DepthLadderState
 	book := OrderBookData{}
 	for i := range 100_000 {
 		book.Bids = append(book.Bids, BookLevel{Price: 100 - float64(i)/100, Size: 1})
 	}
-	tt := tradingTester(core.GreenUp, 400, 600, func(c *ui.Context) {
-		DepthLadder(c, &s, 100, book, DepthLadderOptions{TickSize: 0.01, Rows: 9})
+	reads := 0
+	tt := chatTester(t, 400, 600, func() {
+		DepthLadder(ui.NewSignal(0), 100.0, func() OrderBookData { reads++; return book }, DepthLadderOptions{TickSize: 0.01, Rows: 9})
 	})
 	if n := len(tt.Texts()); n > 60 {
 		t.Fatalf("built %d texts", n)
 	}
-	// A sentinel survives only if the index is kept.
-	s.cache.bids[-1] = 42
+	before := reads
 	tt.Frame()
-	if s.cache.bids[-1] != 42 {
-		t.Fatal("index rebuilt without a change")
+	if reads != before || before != 1 {
+		t.Fatalf("index rebuilt without a change: %d reads, then %d", before, reads)
 	}
 }
 
 func TestDepthLadderDisabledAndBadTick(t *testing.T) {
-	var s DepthLadderState
+	offset := ui.NewSignal(0)
 	clicked := false
-	tt := tradingTester(core.GreenUp, 400, 600, func(c *ui.Context) {
-		_, _, clicked = DepthLadder(c, &s, 100, depthLadderBook(), DepthLadderOptions{TickSize: 0.01, Disabled: true}).Clicked()
+	tt := chatTester(t, 400, 600, func() {
+		DepthLadder(offset, 100.0, depthLadderBook, DepthLadderOptions{TickSize: 0.01,
+			OnOrder: func(float64, OrderSide) { clicked = true }}).Disabled(true)
 	})
 	_ = tt.Click("Buy at 100.00")
-	tt.Scroll(100, 200, 0, 40)
-	if clicked || s.Offset != 0 {
+	tt.Scroll(ui.Point{X: 100, Y: 200}, 0, 40)
+	if clicked || offset.Peek() != 0 {
 		t.Fatal("disabled ladder acted")
 	}
-	defer func() {
-		if recover() == nil {
-			t.Fatal("zero tick accepted")
-		}
-	}()
-	tradingTester(core.GreenUp, 100, 100, func(c *ui.Context) { DepthLadder(c, &s, 100, depthLadderBook(), DepthLadderOptions{}) })
+	marketsPanic(t, func() { DepthLadder(offset, 100.0, depthLadderBook, DepthLadderOptions{}) })
 }
 
 func TestDepthLadderSnapshot(t *testing.T) {
-	snapshot(t, "depth_ladder", 340, 340, func(c *ui.Context) {
-		ui.Column(c).Padding(16).Children(func() {
-			s := ui.Local(c.Root(), "snap", func() DepthLadderState { return DepthLadderState{} })
-			DepthLadder(c, s, 100, depthLadderBook(), DepthLadderOptions{TickSize: 0.01, Rows: 7})
+	snapshot(t, "depth_ladder", 340, 340, func() {
+		ui.Column().Style(s.Padding(16)).Children(func() {
+			DepthLadder(ui.NewSignal(0), 100.0, depthLadderBook, DepthLadderOptions{TickSize: 0.01, Rows: 7})
 		})
 	})
 }

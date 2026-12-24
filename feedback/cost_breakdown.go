@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package feedback
 
 import (
@@ -9,6 +7,7 @@ import (
 	"math"
 	"strconv"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -35,26 +34,16 @@ const (
 
 // CostBreakdownOptions configure a CostBreakdown.
 type CostBreakdownOptions struct {
-	GroupBy CostGroup
-	// Version changes when items are edited in place.
-	Version int
+	// GroupBy follows; nil is CostByModel.
+	GroupBy func() CostGroup
+	// Version follows and changes when items are edited in place.
+	Version func() int
 	// Currency precedes amounts; empty means "$".
 	Currency string
 	// Decimals of amounts; zero means 2.
 	Decimals int
-}
-
-// CostBreakdownState holds the table's sort and selection and the sums.
-type CostBreakdownState struct {
-	Table   data.DataTableState[string]
-	rows    []costRow
-	total   costRow
-	src     *CostItem
-	n       int
-	group   CostGroup
-	built   bool
-	version int
-	unnamed string
+	// Sort is the table's order; nil is the table's own.
+	Sort *ui.Signal[ui.SortOrder]
 }
 
 type costRow struct {
@@ -64,10 +53,22 @@ type costRow struct {
 	cost          float64
 }
 
-// CostBreakdown totals grouped costs; give the element a height.
-func CostBreakdown(c *ui.Context, s *CostBreakdownState, items []CostItem, opts CostBreakdownOptions) data.DataTableView {
-	if opts.GroupBy < CostByModel || opts.GroupBy > CostByStep || opts.Decimals < 0 {
-		panic("mujica: CostBreakdown needs a known GroupBy and non-negative Decimals")
+type costSums struct {
+	rows  []costRow
+	total costRow
+}
+
+// CostBreakdown totals grouped costs; selected is the chosen group. Give the element a height.
+func CostBreakdown[V ui.ListValue[CostItem]](selected *ui.Signal[string], items V, opts CostBreakdownOptions) ui.Element {
+	const invalid = "mujica: CostBreakdown needs a known GroupBy and non-negative Decimals"
+	if opts.Decimals < 0 {
+		panic(invalid)
+	}
+	if selected == nil {
+		panic("mujica: CostBreakdown requires non-nil selected")
+	}
+	if core.IsNil(items) {
+		panic("mujica: CostBreakdown requires non-nil items")
 	}
 	cur, dec := opts.Currency, opts.Decimals
 	if cur == "" {
@@ -76,60 +77,76 @@ func CostBreakdown(c *ui.Context, s *CostBreakdownState, items []CostItem, opts 
 	if dec == 0 {
 		dec = 2
 	}
-	var first *CostItem
-	if len(items) > 0 {
-		first = &items[0]
-	}
-	unnamed := core.Msg(c, "cost_breakdown.unnamed")
-	if !s.built || s.src != first || s.n != len(items) || s.group != opts.GroupBy || s.version != opts.Version || s.unnamed != unnamed {
-		s.rows, s.total = costSum(items, opts.GroupBy, unnamed)
-		s.src, s.n, s.group, s.built = first, len(items), opts.GroupBy, true
-		s.version, s.unnamed = opts.Version, unnamed
-		slog.Debug("mujica: cost breakdown sum", "items", len(items), "groups", len(s.rows))
-	}
+	read, group, version := core.List[CostItem](items), option(opts.GroupBy), option(opts.Version)
+	by := ui.NewMemo(func() CostGroup {
+		g := group()
+		if g < CostByModel || g > CostByStep {
+			panic(invalid)
+		}
+		return g
+	})
+	unnamed := core.Msg("cost_breakdown.unnamed")
+	sums := ui.NewMemoFunc(func() *costSums {
+		version()
+		all := read()
+		rows, total := costSum(all, by.Get(), unnamed)
+		slog.Debug("mujica: cost breakdown sum", "items", len(all), "groups", len(rows))
+		return &costSums{rows, total}
+	}, nil)
 	money := func(v float64) string { return cur + strconv.FormatFloat(v, 'f', dec, 64) }
 	count := func(n int) string { return strconv.Itoa(n) }
 	share := func(r costRow) float64 {
-		if s.total.cost == 0 {
+		total := ui.Untrack(sums.Get).total.cost
+		if total == 0 {
 			return 0
 		}
-		return r.cost / s.total.cost
+		return r.cost / total
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	groupTitle := core.Msg(c, []string{"cost_breakdown.model", "cost_breakdown.tool", "cost_breakdown.step"}[opts.GroupBy])
-	cols := []data.DataColumn[costRow]{
-		{ID: "name", Title: groupTitle, Sortable: true, Compare: func(a, b costRow) int { return cmp.Compare(a.name, b.name) }, Text: func(r costRow) string { return r.name }},
-		{ID: "calls", Title: core.Msg(c, "cost_breakdown.calls"), Width: 80, Align: ui.End, Sortable: true, Compare: func(a, b costRow) int { return cmp.Compare(a.calls, b.calls) }, Text: func(r costRow) string { return count(r.calls) }},
-		{ID: "input", Title: core.Msg(c, "cost_breakdown.input"), Width: 120, Align: ui.End, Sortable: true, Compare: func(a, b costRow) int { return cmp.Compare(a.input, b.input) }, Text: func(r costRow) string { return count(r.input) }},
-		{ID: "output", Title: core.Msg(c, "cost_breakdown.output"), Width: 130, Align: ui.End, Sortable: true, Compare: func(a, b costRow) int { return cmp.Compare(a.output, b.output) }, Text: func(r costRow) string { return count(r.output) }},
-		{ID: "cost", Title: core.Msg(c, "cost_breakdown.cost"), Width: 160, Sortable: true, Compare: func(a, b costRow) int { return cmp.Compare(a.cost, b.cost) },
-			Text: func(r costRow) string { return money(r.cost) },
-			Cell: func(r costRow) {
-				ui.Row(c).Grow(1).Gap(u * 2).AlignItems(ui.Center).Children(func() {
-					f := share(r)
-					ui.Box(c).Height(6).Grow(1).Radius(1).Background(k.Border).Role(ui.RoleNone).Draw(func(p *ui.Painter, b ui.Rect) {
-						p.Fill(ui.Rect{X: b.X, Y: b.Y, W: b.W * float32(f), H: b.H}, k.AccentText, 1)
-					})
-					ui.Text(c, money(r.cost)).FontFeatures("tnum").Shrink(0)
-					ui.Text(c, fmt.Sprintf("%.0f%%", 100*f)).FontFeatures("tnum").TextColor(k.TextMuted).FontSize(core.FontSize(c, theme.CaptionSize)).Width(36).TextAlign(ui.End).Shrink(0)
-				})
-			}},
+	k := core.Tokens()
+	u := core.Density().Unit()
+	titles := []string{core.Msg("cost_breakdown.model"), core.Msg("cost_breakdown.tool"), core.Msg("cost_breakdown.step")}
+	calls, input, output, cost := core.Msg("cost_breakdown.calls"), core.Msg("cost_breakdown.input"), core.Msg("cost_breakdown.output"), core.Msg("cost_breakdown.cost")
+	empty, totalName := core.Msg("cost_breakdown.empty"), core.Msg("cost_breakdown.total_name")
+	totalWord, tokens := core.Msg("cost_breakdown.total"), core.Msg("cost_breakdown.tokens")
+	cell := func(r costRow) {
+		ui.Row().Style(s.Grow(1), s.Gap(u*2), s.Align(s.Center)).Children(func() {
+			f := share(r)
+			ui.Box().Style(s.Height(6), s.Grow(1), s.Radius(1), s.Background(k.Border)).Role(ui.RoleNone).Draw(func(p *ui.Painter, b ui.Rect) {
+				p.Fill(ui.Rect{X: b.X, Y: b.Y, W: b.W * float32(f), H: b.H}, k.AccentText, 1)
+			})
+			ui.Text(money(r.cost)).Style(s.FontFeatures("tnum"), s.Shrink(0))
+			ui.Text(fmt.Sprintf("%.0f%%", 100*f)).Style(s.FontFeatures("tnum"), s.TextColor(k.TextMuted), s.FontSize(core.FontSize(theme.CaptionSize)), s.Width(36), s.TextAlign(s.End), s.Shrink(0))
+		})
 	}
-	var v data.DataTableView
-	col := ui.Column(c).AlignItems(ui.Stretch).Gap(u * 2)
-	col.Children(func() {
-		v = data.DataTable(c, &s.Table, s.rows, data.DataTableOptions[costRow, string]{Columns: cols, Key: func(r costRow) string { return r.name }, Empty: core.Msg(c, "cost_breakdown.empty")})
-		v.Element.Grow(1)
-		ui.Row(c).AlignItems(ui.Center).Gap(u*4).Padding(u*2, u*3).Background(k.Background).Radius(theme.ControlRadius).Role(ui.RoleStatus).
-			Label(fmt.Sprintf(core.Msg(c, "cost_breakdown.total_name"), money(s.total.cost), s.total.calls)).Children(func() {
-			ui.Text(c, core.Msg(c, "cost_breakdown.total")).Font(theme.SerifFont).FontWeight(600).Grow(1)
-			ui.Text(c, fmt.Sprintf(core.Msg(c, "cost_breakdown.tokens"), s.total.input, s.total.output)).FontFeatures("tnum").TextColor(k.TextMuted)
-			ui.Text(c, money(s.total.cost)).FontWeight(700).FontFeatures("tnum")
+	col := ui.Column().Style(s.Align(s.Stretch), s.Gap(u*2))
+	return col.Children(func() {
+		ui.DynamicOn(by.Get, func(g CostGroup) {
+			cols := []data.DataColumn[costRow]{
+				{ID: "name", Title: titles[g], Sortable: true, Compare: func(a, b costRow) int { return cmp.Compare(a.name, b.name) }, Text: func(r costRow) string { return r.name }},
+				{ID: "calls", Title: calls, Width: 80, Align: s.End, Sortable: true, Compare: func(a, b costRow) int { return cmp.Compare(a.calls, b.calls) }, Text: func(r costRow) string { return count(r.calls) }},
+				{ID: "input", Title: input, Width: 120, Align: s.End, Sortable: true, Compare: func(a, b costRow) int { return cmp.Compare(a.input, b.input) }, Text: func(r costRow) string { return count(r.input) }},
+				{ID: "output", Title: output, Width: 130, Align: s.End, Sortable: true, Compare: func(a, b costRow) int { return cmp.Compare(a.output, b.output) }, Text: func(r costRow) string { return count(r.output) }},
+				{ID: "cost", Title: cost, Width: 160, Sortable: true, Compare: func(a, b costRow) int { return cmp.Compare(a.cost, b.cost) },
+					Text: func(r costRow) string { return money(r.cost) }, Cell: cell},
+			}
+			t := data.DataTable(selected, func() []costRow { return sums.Get().rows }, data.DataTableOptions[costRow, string]{Columns: cols,
+				Key: func(r costRow) string { return r.name }, Empty: func() string { return empty }, Sort: opts.Sort})
+			t.Style(s.Grow(1))
+			t.OnChange(func() { col.SetChanged() })
+		})
+		ui.Row().Style(s.Align(s.Center), s.Gap(u*4), s.Padding(u*2, u*3), s.Background(k.Background), s.Radius(theme.ControlRadius)).Role(ui.RoleStatus).
+			Label(func() string {
+				t := sums.Get().total
+				return fmt.Sprintf(totalName, money(t.cost), t.calls)
+			}).Children(func() {
+			ui.Text(totalWord).Style(s.Font(theme.SerifFont), s.FontWeight(600), s.Grow(1))
+			ui.Text(func() string {
+				t := sums.Get().total
+				return fmt.Sprintf(tokens, t.input, t.output)
+			}).Style(s.FontFeatures("tnum"), s.TextColor(k.TextMuted))
+			ui.Text(func() string { return money(sums.Get().total.cost) }).Style(s.FontWeight(700), s.FontFeatures("tnum"))
 		})
 	})
-	v.Element = col
-	return v
 }
 
 // costSum totals items per group, in order of first appearance.
