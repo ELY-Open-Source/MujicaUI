@@ -200,13 +200,17 @@ func Arc(path *ui.Path, cx, cy, r float32, a0, a1 float64, move bool) {
 	if !finite(a0) || !finite(a1) {
 		panic(fmt.Sprintf("internal: Arc invalid angles %v..%v (must be finite radians)", a0, a1))
 	}
-	sweep := a1 - a0
+	start, sweep := reduced(a0), a1-a0
 	if math.Abs(sweep) > 2*math.Pi {
-		sweep = 2*math.Mod(a1/2-a0/2, math.Pi) + math.Copysign(2*math.Pi, sweep) // more turns draw over the first
+		turn, rest := math.Copysign(2*math.Pi, sweep), math.Remainder(reduced(a1)-start, 2*math.Pi)
+		if rest*turn < 0 {
+			rest += turn
+		}
+		sweep = turn + rest // more turns draw over the first
 	}
 	n := max(2, int(math.Ceil(math.Abs(sweep)/(math.Pi/48))))
 	for i := 0; i <= n; i++ {
-		x, y := Polar(cx, cy, r, a0+sweep*float64(i)/float64(n))
+		x, y := Polar(cx, cy, r, start+sweep*float64(i)/float64(n))
 		if i == 0 && move {
 			path.MoveTo(x, y)
 		} else {
@@ -214,6 +218,9 @@ func Arc(path *ui.Path, cx, cy, r float32, a0, a1 float64, move bool) {
 		}
 	}
 }
+
+// reduced returns a within half a turn, for Sin alike.
+func reduced(a float64) float64 { return math.Atan2(math.Sin(a), math.Cos(a)) }
 
 // Polar returns the point r from center at angle a.
 func Polar(cx, cy, r float32, a float64) (float32, float32) {
@@ -333,7 +340,8 @@ func Columns(n int, x func(i int) float32, y func(i int) float64) []int {
 	}
 	var out []int
 	for i, col := 0, column(0); i < n; {
-		lo, hi, low, high := i, i, y(i), y(i)
+		first := y(i)
+		lo, hi, low, high := i, i, first, first
 		j, next := i+1, col
 		for ; j < n; j++ {
 			if next = column(j); next != col {

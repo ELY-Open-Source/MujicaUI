@@ -6,7 +6,6 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/ELY-Open-Source/MujicaUI/internal/snaptest"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
@@ -44,7 +43,7 @@ func TestPairs(t *testing.T) {
 	if n := pairsUsed(); n != 16+3+1 {
 		t.Errorf("%d pairs, want 20", n)
 	}
-	snaptest.Clean(t, tt)
+	clean(t, tt)
 	own.Ornament = s.Hex("#506070")
 	panics(t, "mujica: light/dark color pair limit reached for token Ornament", func() { show(Settings{Light: &own}) })
 }

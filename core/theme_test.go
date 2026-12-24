@@ -8,7 +8,6 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/ELY-Open-Source/MujicaUI/internal/snaptest"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
@@ -247,7 +246,7 @@ func TestEachWindowHasItsOwnStore(t *testing.T) {
 		t.Fatalf("%d stores, want %d", len(windows), before+2)
 	}
 	for _, tt := range []*ui.Tester{en, zh} {
-		snaptest.Clean(t, tt)
+		clean(t, tt)
 		tt.Close()
 	}
 	if len(windows) != before {
@@ -392,7 +391,7 @@ func TestCurrentSettingsTakesTheWindowsTheme(t *testing.T) {
 		}, 40, 40)
 		defer apart.Close()
 		got = []color.RGBA{swatch(apart, 0), swatch(apart, 1)}
-		snaptest.Clean(t, apart)
+		clean(t, apart)
 	}
 	tt := open(t, 200, 100, func() {
 		Use(func() Settings { return Settings{Dark: &own} }, func() { ui.Button("Export").OnClick(export) })

@@ -2,6 +2,7 @@ package core
 
 import (
 	"go/ast"
+	"go/doc"
 	"go/parser"
 	"go/scanner"
 	"go/token"
@@ -102,10 +103,15 @@ func exampleBodies(t *testing.T, src string) map[string]string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Go takes neither Examplehelper nor one with parameters.
+	examples := map[string]bool{}
+	for _, ex := range doc.Examples(file) {
+		examples["Example"+ex.Name] = true
+	}
 	out := map[string]string{}
 	for _, d := range file.Decls {
 		fn, ok := d.(*ast.FuncDecl)
-		if !ok || fn.Recv != nil || !strings.HasPrefix(fn.Name.Name, "Example") {
+		if !ok || fn.Recv != nil || !examples[fn.Name.Name] {
 			continue
 		}
 		out[strings.TrimPrefix(fn.Name.Name, "Example")] = src[fs.Position(fn.Body.Lbrace).Offset+1 : fs.Position(fn.Body.Rbrace).Offset]
@@ -182,6 +188,13 @@ func TestDocsCheckTellsStatesApart(t *testing.T) {
 		"other comments":                     {strings.Replace(page, "// wax", "/* seal */", 1), code, docsCompiled},
 		"helper after the Example":           {page, "package x\n\nfunc ExampleSeal() {}\n\nfunc seal() {\n\tSeal(\"a\")\n\tWax()\n}\n", docsWrong},
 		"no example":                         {page, "package x\n", docsWrong},
+		"lower-case letter after Example":    {page, strings.Replace(code, "ExampleSeal", "Examplehelper", 1), docsWrong},
+		"lower-case letter outside ASCII":    {page, strings.Replace(code, "ExampleSeal", "Exampleébauche", 1), docsWrong},
+		"with parameters":                    {page, strings.Replace(code, "ExampleSeal()", "ExampleSeal(t T)", 1), docsWrong},
+		"method":                             {page, strings.Replace(code, "ExampleSeal()", "(T) ExampleSeal()", 1), docsWrong},
+		"method beside the Example":          {page, "package x\n\nfunc ExampleSeal() {}\n\nfunc (T) ExampleSeal() {\n\tSeal(\"a\")\n\tWax()\n}\n", docsWrong},
+		"of the package":                     {page, strings.Replace(code, "ExampleSeal", "Example", 1), docsCompiled},
+		"with a suffix":                      {page, strings.Replace(code, "ExampleSeal", "Example_seal", 1), docsCompiled},
 	} {
 		if got := docsCheck(t, c.page, docsExamples(t, c.src)); got != c.want {
 			t.Errorf("%s: state %d, want %d", name, got, c.want)

@@ -3,7 +3,6 @@ package snaptest
 
 import (
 	"bytes"
-	"errors"
 	"flag"
 	"fmt"
 	"image"
@@ -15,6 +14,9 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+
+	"github.com/ELY-Open-Source/MujicaUI/core"
+	"github.com/ELY-Open-Source/MujicaUI/internal/reports"
 )
 
 var update = flag.Bool("update", false, "rewrite snapshots")
@@ -53,7 +55,7 @@ func capture(w, h float32, dark bool, view func(), drive func(tt *ui.Tester)) (i
 		drive(tt)
 	}
 	tt.Advance(settle)
-	return tt.Image(), reports(tt)
+	return tt.Image(), reports.Of(tt)
 }
 
 // compare checks got against the golden at path, or writes it with -update.
@@ -80,26 +82,21 @@ func compare(path string, got []byte) error {
 // Clean fails t when tt's view read, wrote or watched signals where MyGo cannot follow them.
 func Clean(t *testing.T, tt *ui.Tester) {
 	t.Helper()
-	if err := reports(tt); err != nil {
+	if err := reports.Of(tt); err != nil {
 		t.Error(err)
 	}
 }
 
-// reports joins the entries of MyGo's four reports on tt.
-func reports(tt *ui.Tester) error {
-	var errs []error
-	for _, r := range []struct {
-		name string
-		at   []string
-	}{
-		{"Untracked", tt.Untracked()}, {"OwnedWrites", tt.OwnedWrites()},
-		{"StaticEffects", tt.StaticEffects()}, {"StoreWrites", tt.StoreWrites()},
-	} {
-		for _, at := range r.at {
-			errs = append(errs, fmt.Errorf("%s: %s", r.name, at))
-		}
-	}
-	return errors.Join(errs...)
+// Open shows view under set; its reports must end empty.
+func Open(t *testing.T, w, h float32, set core.Settings, o ui.TesterOptions, view func()) *ui.Tester {
+	t.Helper()
+	tt := ui.NewTesterWith(func() { core.Use(func() core.Settings { return set }, view) }, w, h, o)
+	t.Cleanup(func() {
+		t.Helper()
+		Clean(t, tt)
+		tt.Close()
+	})
+	return tt
 }
 
 // Encode returns img as PNG bytes.

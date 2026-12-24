@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/icons"
+	"github.com/ELY-Open-Source/MujicaUI/internal"
 )
 
 // TestChecksComeFirst holds the messages of required inputs that are missing, gone or out of their domain.
@@ -96,16 +97,43 @@ func TestIconActionFollowedInputs(t *testing.T) {
 	}
 }
 
-// TestProgressArcEndsWhereAsked holds that many turns keep their end and stay cheap.
-func TestProgressArcEndsWhereAsked(t *testing.T) {
-	for _, to := range []float32{0.25, 1, -1, 1.25, -1.25, 100.25, 1e6, 1e30} {
-		pts := reflect.ValueOf(ProgressArc(0, 0, 1, 0, to)).Elem().FieldByName("pts")
-		last, turn := pts.Index(pts.Len()-1), 2*math.Pi*math.Mod(float64(to), 1)
-		if math.Hypot(last.Index(0).Float()-math.Sin(turn), last.Index(1).Float()+math.Cos(turn)) > 1e-5 {
-			t.Errorf("an arc to turn %v ends at %v", to, last)
-		}
-		if want := 64 * min(Abs32(to), 1); float32(pts.Len()) < want || pts.Len() > 130 {
-			t.Errorf("an arc to turn %v has %d points", to, pts.Len())
+// TestProgressArcKeepsItsEnds holds start, end, direction and turns of any arc.
+func TestProgressArcKeepsItsEnds(t *testing.T) {
+	near := func(p [2]float64, turns float32) bool {
+		x, y := internal.Polar(0, 0, 1, 2*math.Pi*math.Mod(float64(turns), 1))
+		return math.Hypot(p[0]-float64(x), p[1]-float64(y)) < 1e-6
+	}
+	for _, from := range []float32{0, -0.25, 0.7, 1<<20 + 0.25, 1 << 60, -(1 << 60), 1e38, -3e38} {
+		for _, to := range []float32{from, from + 0.25, from - 0.25, from + 1, from - 1, from + 1.25, from - 1.25, 0.25, -0.25, 100.25, 1e6, 1e30, -1e30, 3e38} {
+			path := ProgressArc(0, 0, 1, from, to)
+			list, turned := reflect.ValueOf(path).Elem().FieldByName("pts"), 0.0
+			var pts [][2]float64
+			for i := range list.Len() {
+				pts = append(pts, [2]float64{list.Index(i).Index(0).Float(), list.Index(i).Index(1).Float()})
+				if i > 0 {
+					a, b := pts[i-1], pts[i]
+					turned += math.Atan2(a[0]*b[1]-a[1]*b[0], a[0]*b[0]+a[1]*b[1]) / (2 * math.Pi)
+				}
+			}
+			if !near(pts[0], from) || !near(pts[len(pts)-1], to) {
+				t.Errorf("arc %v..%v goes from %v to %v", from, to, pts[0], pts[len(pts)-1])
+			}
+			sweep := float64(to) - float64(from)
+			if len(pts) > 130 || float64(len(pts)) < 64*min(math.Abs(sweep), 1) {
+				t.Errorf("arc %v..%v has %d points", from, to, len(pts))
+			}
+			if math.Abs(sweep) <= 1 {
+				if math.Abs(turned-sweep) > 1e-5 {
+					t.Errorf("arc %v..%v turns %v", from, to, turned)
+				}
+				continue
+			}
+			if turned*math.Copysign(1, sweep) < 1-1e-5 {
+				t.Errorf("arc %v..%v turns %v, want a full turn or more its way", from, to, turned)
+			}
+			if b := path.Bounds(); math.Abs(float64(b.W)-2) > 0.01 || math.Abs(float64(b.H)-2) > 0.01 {
+				t.Errorf("arc %v..%v spans %v, want a ring of 2", from, to, b)
+			}
 		}
 	}
 }

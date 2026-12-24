@@ -8,7 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"github.com/ELY-Open-Source/MujicaUI/internal/snaptest"
+	"github.com/ELY-Open-Source/MujicaUI/internal/reports"
 )
 
 // open shows view in a window, whose reports must be empty as the test ends.
@@ -16,10 +16,18 @@ func open(t *testing.T, w, h float32, view func()) *ui.Tester {
 	t.Helper()
 	tt := ui.NewTester(view, w, h)
 	t.Cleanup(func() {
-		snaptest.Clean(t, tt)
+		clean(t, tt)
 		tt.Close()
 	})
 	return tt
+}
+
+// clean fails t on what MyGo reported of tt's view.
+func clean(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if err := reports.Of(tt); err != nil {
+		t.Error(err)
+	}
 }
 
 // panics fails t unless fn panics with want.

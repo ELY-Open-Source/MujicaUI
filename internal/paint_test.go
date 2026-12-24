@@ -9,7 +9,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/ELY-Open-Source/MujicaUI/internal/snaptest"
+	"github.com/ELY-Open-Source/MujicaUI/internal/reports"
 )
 
 // TestPathsDrawAlikeInAnyOrder holds what snapshots rely on: a path's pixels do not depend on what drew before it.
@@ -29,7 +29,9 @@ func TestPathsDrawAlikeInAnyOrder(t *testing.T) {
 			})
 		}, cell*n, cell*2)
 		defer tt.Close()
-		snaptest.Clean(t, tt)
+		if err := reports.Of(tt); err != nil {
+			t.Error(err)
+		}
 		return tt.Image()
 	}
 	crop := func(img *image.RGBA, i int) []byte {

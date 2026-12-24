@@ -10,7 +10,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/icons"
-	"github.com/ELY-Open-Source/MujicaUI/internal/snaptest"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
@@ -43,7 +42,7 @@ func TestIconAction(t *testing.T) {
 			t.Errorf("%s: face %v, want %v", state, got, rgba(want))
 		}
 	}
-	idle := snaptest.Encode(t, tt.Image())
+	idle := tt.Image().Pix
 	face("idle", k.Background)
 	at := ui.Point{X: 34, Y: 34}
 	tt.MoveTo(at)
@@ -55,7 +54,7 @@ func TestIconAction(t *testing.T) {
 		t.Fatalf("after a click: %d clicks, texts %q", clicks, tt.Texts())
 	}
 	tt.MoveTo(ui.Point{X: 90, Y: 90})
-	if bytes.Equal(idle, snaptest.Encode(t, tt.Image())) {
+	if bytes.Equal(idle, tt.Image().Pix) {
 		t.Error("the icon did not follow")
 	}
 	if tt.Key(0, ui.KeyTab); !tt.Focused("Pause") {
@@ -126,7 +125,7 @@ func TestSpinnerMotion(t *testing.T) {
 	tt := open(t, 100, 100, func() {
 		Use(nil, func() { ui.Show(show, func() { Spinner(SpinnerOptions{Size: 40}) }) })
 	})
-	shot := func() []byte { return snaptest.Encode(t, tt.Image()) }
+	shot := func() []byte { return tt.Image().Pix }
 	a := shot()
 	tt.Advance(150 * time.Millisecond)
 	if bytes.Equal(a, shot()) {

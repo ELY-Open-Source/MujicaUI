@@ -1,13 +1,14 @@
 package core
 
 import (
+	"fmt"
 	"reflect"
 
 	"github.com/egoist/mygo/ui"
 )
 
-// missing reports whether v, a value a property takes, is a nil func or pointer.
-func missing(v any) bool {
+// IsNil finds nil funcs and pointers; nil slices are lists.
+func IsNil(v any) bool {
 	r := reflect.ValueOf(v)
 	return (r.Kind() == reflect.Func || r.Kind() == reflect.Pointer) && r.IsNil()
 }
@@ -48,4 +49,43 @@ func Num[V ui.FloatValue](v V) func() float64 {
 		n = r.Float()
 	}
 	return func() float64 { return n }
+}
+
+// List reads any ui.ListValue; nil funcs and signals give nil.
+func List[T any, V ui.ListValue[T]](v V) func() []T {
+	if IsNil(v) {
+		return nil
+	}
+	switch x := any(v).(type) {
+	case func() []T:
+		return x
+	case *ui.Signal[[]T]:
+		return x.Get
+	case *ui.Memo[[]T]:
+		return x.Get
+	case *ui.Async[[]T]:
+		return x.Get
+	}
+	fixed := any(v).([]T)
+	return func() []T { return fixed }
+}
+
+// Unique panics on twins and on keys no lookup finds.
+func Unique[T any, K comparable](items []T, key func(T) K, name string) {
+	if key == nil {
+		panic(name + " requires non-nil key")
+	}
+	seen := make(map[any]bool, len(items))
+	for _, it := range items {
+		k := key(it)
+		id := any(k)
+		// On a slice in an any, != itself would panic.
+		if r := reflect.ValueOf(id); r.IsValid() && !r.Comparable() || id != id {
+			panic(fmt.Sprintf("%s invalid key %v (key must equal itself)", name, k))
+		}
+		if seen[id] {
+			panic(fmt.Sprintf("%s duplicate key %v (keys must be unique)", name, k))
+		}
+		seen[id] = true
+	}
 }

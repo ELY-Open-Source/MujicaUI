@@ -157,7 +157,7 @@ func DatetimeField(row ui.Element, invalid, readOnly func() bool) ui.Element {
 
 // DatetimeTrigger is the popup button inside a field; Cmd+C copies its text, and a click runs onClick.
 func DatetimeTrigger[T ui.StringValue](text T, placeholder, icon string, onClick func()) ui.Element {
-	if missing(text) {
+	if IsNil(text) {
 		panic(fmt.Sprintf("mujica: DatetimeTrigger %s requires non-nil text", placeholder))
 	}
 	mark, ok := icons.Get(icon)
@@ -211,7 +211,7 @@ func DatetimeSelectedMark(p *ui.Painter, r ui.Rect, c s.Color) {
 
 // DatetimeError shows a field error in Danger beneath a control, and nothing while text is empty; give it to the control's ErrorMessage.
 func DatetimeError[T ui.StringValue](text T) ui.Element {
-	if missing(text) {
+	if IsNil(text) {
 		panic("mujica: DatetimeError requires non-nil text")
 	}
 	read := Str(text)

@@ -9,7 +9,6 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/ELY-Open-Source/MujicaUI/internal/snaptest"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
@@ -37,7 +36,7 @@ func TestDatetimeTodayGoesPastMidnight(t *testing.T) {
 	if tt.Frame(); tt.Timers() != 0 {
 		t.Errorf("%d timers left", tt.Timers())
 	}
-	snaptest.Clean(t, tt)
+	clean(t, tt)
 	panics(t, "mujica: DatetimeToday invalid date 2026-02-30 (real day or zero)", func() {
 		ui.NewTester(func() { DatetimeToday(Date{2026, time.February, 30}) }, 100, 100)
 	})
@@ -118,7 +117,7 @@ func TestDatetimeTodayWhereClocksChange(t *testing.T) {
 		if !slices.Equal(days, c.days) || late != c.late {
 			t.Errorf("%s: days %q, %d late; want %q, %d", c.zone, days, late, c.days, c.late)
 		}
-		snaptest.Clean(t, tt)
+		clean(t, tt)
 		tt.Close()
 	}
 }
@@ -146,7 +145,7 @@ func TestDatetimeTodayAfterSleep(t *testing.T) {
 	if tt.FrameRequested() {
 		t.Error("it asks for frames at rest")
 	}
-	snaptest.Clean(t, tt)
+	clean(t, tt)
 }
 
 func TestDatetimeCopy(t *testing.T) {

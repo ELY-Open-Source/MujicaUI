@@ -13,13 +13,17 @@ func ProgressArc(cx, cy, r, a, b float32) *ui.Path {
 		panic(fmt.Sprintf("mujica: ProgressArc invalid turns %v..%v (must be finite)", a, b))
 	}
 	var p ui.Path
-	sweep := float64(b) - float64(a)
+	start, sweep := math.Mod(float64(a), 1), float64(b)-float64(a)
 	if math.Abs(sweep) > 1 {
-		sweep = math.Mod(sweep, 1) + math.Copysign(1, sweep) // more turns draw over the first
+		turn, rest := math.Copysign(1, sweep), math.Mod(math.Mod(float64(b), 1)-start, 1)
+		if rest*turn < 0 {
+			rest += turn
+		}
+		sweep = turn + rest // more turns draw over the first
 	}
 	n := max(2, int(math.Ceil(math.Abs(sweep)*64)))
 	for i := 0; i <= n; i++ {
-		t := float64(a) + sweep*float64(i)/float64(n)
+		t := start + sweep*float64(i)/float64(n)
 		x := cx + r*float32(math.Sin(2*math.Pi*t))
 		y := cy - r*float32(math.Cos(2*math.Pi*t))
 		if i == 0 {

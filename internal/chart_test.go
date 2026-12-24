@@ -217,25 +217,69 @@ func TestChartMathRefuses(t *testing.T) {
 	}
 }
 
-// TestArcEndsWhereAsked holds that many turns keep their end and stay cheap.
-func TestArcEndsWhereAsked(t *testing.T) {
-	for _, to := range []float64{1, 7, -7, 2.5 * math.Pi, -2.5 * math.Pi, 200.5 * math.Pi, 1e9, -1e9} {
-		var p ui.Path
-		Arc(&p, 0, 0, 1, 0, to, true)
-		pts := reflect.ValueOf(&p).Elem().FieldByName("pts")
-		last := pts.Index(pts.Len() - 1)
-		x, y := Polar(0, 0, 1, to)
-		if math.Hypot(last.Index(0).Float()-float64(x), last.Index(1).Float()-float64(y)) > 1e-5 {
-			t.Errorf("an arc to %v ends at %v, want %v %v", to, last, x, y)
-		}
-		if want := 48 * min(math.Abs(to)/math.Pi, 2); float64(pts.Len()) < want || pts.Len() > 200 {
-			t.Errorf("an arc to %v has %d points", to, pts.Len())
+// arcPoints returns a path's points and their clockwise angle.
+func arcPoints(p *ui.Path) (pts [][2]float64, turned float64) {
+	list := reflect.ValueOf(p).Elem().FieldByName("pts")
+	for i := range list.Len() {
+		pts = append(pts, [2]float64{list.Index(i).Index(0).Float(), list.Index(i).Index(1).Float()})
+		if i > 0 {
+			a, b := pts[i-1], pts[i]
+			turned += math.Atan2(a[0]*b[1]-a[1]*b[0], a[0]*b[0]+a[1]*b[1])
 		}
 	}
-	var p ui.Path
-	Arc(&p, 0, 0, 1, -1e308, 1e308, true)
-	if b := p.Bounds(); !finite(float64(b.W)) || b.W > 2.01 {
-		t.Errorf("an arc over all floats spans %v", b)
+	return pts, turned
+}
+
+// TestArcKeepsItsEnds holds start, end, direction and turns of any arc.
+func TestArcKeepsItsEnds(t *testing.T) {
+	const turn = 2 * math.Pi
+	near := func(p [2]float64, a float64) bool {
+		x, y := Polar(0, 0, 1, a)
+		return math.Hypot(p[0]-float64(x), p[1]-float64(y)) < 1e-6
+	}
+	for _, from := range []float64{0, -1, 3, 1e9, 1 << 50, 1 << 60, -(1 << 60), 1e308, -1e308} {
+		for _, to := range []float64{
+			from, from + 1, from - 1, from + turn, from - turn, from + 2.5*math.Pi, from - 2.5*math.Pi, from + 1024, from - 1024,
+			0.25, -0.25, 1e9, -1e9, 1 << 60, -(1 << 60), 1e308, -1e308,
+		} {
+			var p ui.Path
+			Arc(&p, 0, 0, 1, from, to, true)
+			pts, turned := arcPoints(&p)
+			if !near(pts[0], from) || !near(pts[len(pts)-1], to) {
+				t.Errorf("arc %v..%v goes from %v to %v", from, to, pts[0], pts[len(pts)-1])
+			}
+			sweep := to - from
+			if len(pts) > 194 || float64(len(pts)) < 48*min(math.Abs(sweep)/math.Pi, 2) {
+				t.Errorf("arc %v..%v has %d points", from, to, len(pts))
+			}
+			if math.Abs(sweep) <= turn {
+				if math.Abs(turned-sweep) > 1e-5 {
+					t.Errorf("arc %v..%v turns %v", from, to, turned)
+				}
+				continue
+			}
+			if turned*math.Copysign(1, sweep) < turn-1e-5 {
+				t.Errorf("arc %v..%v turns %v, want a full turn or more its way", from, to, turned)
+			}
+			if b := p.Bounds(); math.Abs(float64(b.W)-2) > 0.01 || math.Abs(float64(b.H)-2) > 0.01 {
+				t.Errorf("arc %v..%v spans %v, want a ring of 2", from, to, b)
+			}
+		}
+	}
+}
+
+// TestArcDrawsOneTurnOnce rounds a full turn up and down.
+func TestArcDrawsOneTurnOnce(t *testing.T) {
+	for _, from := range []float64{0, 0.012, -math.Pi / 2, math.Pi, 100} {
+		for _, turn := range []float64{2 * math.Pi, -2 * math.Pi} {
+			for _, to := range []float64{from + turn, math.Nextafter(from+turn, 1e9), math.Nextafter(from+turn, -1e9)} {
+				var p ui.Path
+				Arc(&p, 0, 0, 1, from, to, true)
+				if pts, turned := arcPoints(&p); len(pts) > 98 || math.Abs(turned-turn) > 1e-5 {
+					t.Errorf("arc %v..%v turns %v over %d points, want %v", from, to, turned, len(pts), turn)
+				}
+			}
+		}
 	}
 }
 
@@ -248,10 +292,10 @@ func TestTicksUpToTheLimit(t *testing.T) {
 }
 
 func TestColumnsReadsEachPointOnce(t *testing.T) {
-	calls := 0
-	got := Columns(4, func(int) float32 { calls++; return float32(calls % 2) }, func(i int) float64 { return float64(i) })
-	if calls != 4 || fmt.Sprint(got) != "[0 1 2 3]" {
-		t.Errorf("Columns = %v after %d reads of x, want each point after 4", got, calls)
+	xs, ys := make([]int, 6), make([]int, 6)
+	got := Columns(6, func(i int) float32 { xs[i]++; return float32(i / 3) }, func(i int) float64 { ys[i]++; return float64(i) })
+	if once := "[1 1 1 1 1 1]"; fmt.Sprint(xs) != once || fmt.Sprint(ys) != once || fmt.Sprint(got) != "[0 2 3 5]" {
+		t.Errorf("Columns = %v after reads of x %v and y %v, want [0 2 3 5] after one each", got, xs, ys)
 	}
 	nan := math.NaN()
 	for want, ys := range map[string][]float64{

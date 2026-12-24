@@ -19,11 +19,11 @@ var iconAction = s.Of(
 func IconAction[I ui.SVGValue, L ui.StringValue](icon I, label L, onClick func()) ui.Element {
 	const unnamed = "mujica: IconAction requires non-empty label"
 	name, fixed := Str(label), reflect.TypeOf(label).Kind() == reflect.String
-	if missing(label) || fixed && name() == "" {
+	if IsNil(label) || fixed && name() == "" {
 		panic(unnamed)
 	}
 	bare := func() string { return fmt.Sprintf("mujica: IconAction %s requires non-nil icon", name()) }
-	if missing(icon) {
+	if IsNil(icon) {
 		panic(bare())
 	}
 	if onClick == nil {

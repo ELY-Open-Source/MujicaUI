@@ -3,12 +3,15 @@ package snaptest
 import (
 	"bytes"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 // useDir points the goldens at a folder of the test.
@@ -74,32 +77,8 @@ func TestCompareRefusesAMissingAndAnotherPicture(t *testing.T) {
 
 func TestCaptureReportsWhatMyGoCannotFollow(t *testing.T) {
 	n := ui.NewSignal(0)
-	list := ui.NewStore([]int{1, 2})
-	for want, view := range map[string]func(){
-		"Untracked":     func() { n.Get() },
-		"OwnedWrites":   func() { n.Set(n.Peek() + 1) },
-		"StaticEffects": func() { ui.Effect(func() {}) },
-		"StoreWrites": func() {
-			first := list.Field(func(l *[]int) *int { return &(*l)[0] })
-			ui.Text(func() string { return strings.Repeat("x", first.Get()) })
-			ui.Button("Go").OnClick(func() {
-				list.Peek()[0]++
-				list.Update(func(*[]int) {})
-			})
-		},
-	} {
-		var drive func(*ui.Tester)
-		if want == "StoreWrites" {
-			drive = func(tt *ui.Tester) {
-				if err := tt.Click("Go"); err != nil {
-					t.Fatal(err)
-				}
-			}
-		}
-		_, err := capture(80, 80, false, view, drive)
-		if err == nil || !strings.HasPrefix(err.Error(), want+": ") || !strings.Contains(err.Error(), "snaptest_test.go") {
-			t.Errorf("%s: got %v", want, err)
-		}
+	if _, err := capture(80, 80, false, func() { n.Get() }, nil); err == nil || !strings.HasPrefix(err.Error(), "Untracked: ") {
+		t.Errorf("a dirty view: %v", err)
 	}
 	if _, err := capture(80, 80, false, func() { ui.Text("still") }, nil); err != nil {
 		t.Errorf("a clean view: %v", err)
@@ -115,5 +94,46 @@ func TestCaptureHasNoMotionFromTheFirstFrame(t *testing.T) {
 	}
 	if len(reduce) == 0 || !reduce[0] {
 		t.Fatalf("reduced motion by frame: %v", reduce)
+	}
+}
+
+func TestOpenHandsOnSettingsAndOptions(t *testing.T) {
+	closed := false
+	t.Run("window", func(t *testing.T) {
+		tt := Open(t, 200, 100, core.Settings{Locale: core.ZhCN}, ui.TesterOptions{Dark: true}, func() {
+			ui.OnCleanup(func() { closed = true })
+			ui.Text(core.Msg("loading"))
+			ui.Text(func() string {
+				if core.Resolved().Dark {
+					return "dark"
+				}
+				return "light"
+			})
+		})
+		if !tt.HasText("加载中") || !tt.HasExactText("dark") {
+			t.Errorf("texts %q", tt.Texts())
+		}
+		if closed {
+			t.Error("closed before the test ends")
+		}
+	})
+	if !closed {
+		t.Error("the window outlives its test")
+	}
+}
+
+// TestOpenFailsOnAReport runs itself again, as that run must fail.
+func TestOpenFailsOnAReport(t *testing.T) {
+	const child = "MUJICA_DIRTY_VIEW"
+	if os.Getenv(child) != "" {
+		n := ui.NewSignal(0)
+		Open(t, 100, 100, core.Settings{}, ui.TesterOptions{}, func() { n.Get() })
+		return
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$", "-test.v")
+	cmd.Env = append(os.Environ(), child+"=1")
+	out, err := cmd.CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "--- FAIL: "+t.Name()) || !strings.Contains(string(out), "Untracked: ") {
+		t.Errorf("a dirty view: %v\n%s", err, out)
 	}
 }
