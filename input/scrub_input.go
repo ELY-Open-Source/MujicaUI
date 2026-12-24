@@ -1,11 +1,9 @@
-//go:build mujica_old
-
 package input
 
 import (
 	"log/slog"
-	"math"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -17,62 +15,68 @@ type ScrubInputOptions struct {
 	Min, Max  float64
 	Step      float64
 	Precision int
-	Disabled  bool
 }
 
 // scrubInputPixels is how far a drag moves for one step.
 const scrubInputPixels float32 = 4
 
-// ScrubInput edits *value by dragging its label sideways, one Step per 4 DIPs, or by typing in its field.
-func ScrubInput(c *ui.Context, label string, value *float64, opts ScrubInputOptions) InputResult {
+// ScrubInput edits value by dragging its label sideways, one Step per 4 DIPs, or by typing in its field; in is the part of root that takes the keys.
+func ScrubInput(label string, value *ui.Signal[float64], opts ScrubInputOptions) (root, in ui.Element) {
 	if label == "" || value == nil {
 		panic("mujica: ScrubInput needs a label and a value")
 	}
-	nopts := NumberInputOptions{Min: opts.Min, Max: opts.Max, Step: opts.Step, Precision: opts.Precision, Label: label, Disabled: opts.Disabled}
-	s := NumberInputResolve(nopts)
-	k := core.Tokens(c)
-	var r InputResult
-	row := ui.Row(c).AlignItems(ui.Center).Gap(core.Density(c).Unit() * 2).Disabled(opts.Disabled)
-	row.Children(func() {
-		h := ui.Box(c).Shrink(0).MinHeight(theme.MinHitSize).MinWidth(theme.MinHitSize).Center().Cursor(ui.CursorResizeEW).Role(ui.RoleNone)
-		drag := ui.Local(h, "scrub_input.drag", func() float64 { return math.NaN() })
-		dx, _, held := h.Dragged()
-		scrubbed := false
-		switch {
-		case !held || h.IsDisabled():
-			*drag = math.NaN()
-		case math.IsNaN(*drag):
-			*drag = 0
-			fallthrough
-		default:
-			start := *value
-			*drag += float64(dx)
-			if n := int(*drag / float64(scrubInputPixels)); n != 0 {
-				*drag -= float64(n) * float64(scrubInputPixels)
-				// One grid step at a time, so a long drag stops at the bound.
-				v := start
-				for range max(n, -n) {
-					v = s.StepBy(v, max(-1, min(1, n)))
-				}
-				if v != *value {
-					*value, scrubbed = v, true
-				}
+	number := NumberInputOptions{Min: opts.Min, Max: opts.Max, Step: opts.Step, Precision: opts.Precision, Label: label}
+	spec, u := NumberInputResolve(number), core.Density().Unit()
+	root = ui.Row().Style(s.Gap(u * 2))
+	root.Children(func() {
+		scrubInputLabel(label, func(steps int) {
+			// One grid step at a time, so a long drag stops at the bound.
+			v := value.Peek()
+			for range max(steps, -steps) {
+				v = spec.StepBy(v, max(-1, min(1, steps)))
 			}
-		}
-		fg := k.TextMuted
-		if held || h.Hovered() {
-			fg = k.AccentText
-		}
-		h.Children(func() {
-			ui.Text(c, label).TextColor(fg).Underline().DecorationColor(k.Border).SingleLine()
+			if v == value.Peek() {
+				return
+			}
+			value.Set(v)
+			slog.Debug("mujica: scrub_input scrubbed", "label", label, "value", v)
+			root.SetChanged()
 		})
-		r = NumberInput(c, value, nopts)
-		r.Element.Width(core.Density(c).Unit() * 36)
-		r.changed = r.changed || scrubbed
-		if scrubbed {
-			slog.Debug("mujica: scrub_input scrubbed", "label", label, "value", *value)
-		}
+		var field ui.Element
+		field, in = NumberInput(value, number)
+		field.OnChange(func() { root.SetChanged() }).Style(s.Width(u * 36))
 	})
-	r.Element = row
-	return r
+	return root, in
+}
+
+// scrubInputLabel is the label; move gets the steps of a drag as it goes on.
+func scrubInputLabel(label string, move func(steps int)) {
+	k, held := core.Tokens(), ui.NewSignal(false)
+	box := ui.Box().Role(ui.RoleNone).Style(s.NoShrink(true), s.MinHeight(theme.MinHitSize), s.MinWidth(theme.MinHitSize),
+		s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorResizeEW), s.TextColor(k.TextMuted),
+		s.Hover(s.TextColor(k.AccentText)), s.When(held, s.TextColor(k.AccentText)))
+	// last is where the pointer was, carry what it moved short of a step.
+	var last, carry float32
+	box.OnPointer(func(ev ui.PointerEvent) {
+		switch ev.Kind {
+		case ui.PointerPress:
+			if ev.Button == 0 {
+				held.Set(true)
+				last, carry = ev.Window.X, 0
+			}
+		case ui.PointerMove:
+			if !held.Peek() {
+				return
+			}
+			carry, last = carry+ev.Window.X-last, ev.Window.X
+			if steps := int(carry / scrubInputPixels); steps != 0 {
+				carry -= float32(steps) * scrubInputPixels
+				move(steps)
+			}
+		case ui.PointerRelease, ui.PointerCancel:
+			held.Set(false)
+		}
+	}).Children(func() {
+		ui.Text(label).Style(s.Underline(true), s.DecorationColor(k.Border), s.SingleLine(true))
+	})
 }

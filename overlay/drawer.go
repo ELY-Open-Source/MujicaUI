@@ -1,10 +1,7 @@
-//go:build mujica_old
-
 package overlay
 
 import (
-	"log/slog"
-
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -23,7 +20,8 @@ const (
 
 // DrawerOptions configure a Drawer. Title is required.
 type DrawerOptions struct {
-	Title string
+	// Title follows.
+	Title func() string
 	Side  DrawerSide
 	// Size is the width or height (360 or 280 when zero), kept within 160 DIPs and 90% of the window.
 	Size float32
@@ -31,11 +29,13 @@ type DrawerOptions struct {
 	NonModal bool
 	// Actions builds the footer, aligned to the end.
 	Actions func()
+	// OnClose runs as the user closes the drawer; setting open again keeps it.
+	OnClose func()
 }
 
-// Drawer shows a panel along a window edge while *open is true; Escape closes it.
-func Drawer(c *ui.Context, open *bool, opts DrawerOptions, content func()) ui.Element {
-	if opts.Title == "" {
+// Drawer shows a panel along a window edge while open is true; Escape closes it. content may be nil and runs at each opening.
+func Drawer(open *ui.Signal[bool], opts DrawerOptions, content func()) {
+	if opts.Title == nil {
 		panic("mujica: Drawer needs a Title")
 	}
 	if opts.Side < DrawerRight || opts.Side > DrawerBottom {
@@ -44,113 +44,88 @@ func Drawer(c *ui.Context, open *bool, opts DrawerOptions, content func()) ui.El
 	if opts.Size < 0 {
 		panic("mujica: Drawer Size is negative")
 	}
-	site, focus := core.OverlaySite(c)
-	if !*open {
-		focus.Closed(c, site)
-		return ui.Element{}
+	need(open != nil, named("Drawer", ui.Untrack(opts.Title)), "open signal")
+	l := newLayer("drawer", open, nil, opts.OnClose)
+	fill := func(panel ui.Element) {
+		panel.Label(opts.Title).Style(drawerLook(opts.Side, drawerSize(opts))).Children(func() {
+			dialogHeader(opts.Title, false, func() bool { return true }, "drawer.close", l)
+			if content != nil {
+				ui.ScrollView().Style(s.Grow(1), s.Shrink(1)).Children(content)
+			}
+			if opts.Actions != nil {
+				dialogActions(opts.Actions)
+			}
+		})
 	}
-	k := core.Tokens(c)
-	size := drawerSize(c, opts)
-	closed := false
-	body := func(panel ui.Element, p float32) {
-		drawerPanel(c, panel, opts.Side, size, p)
-		panel.Label(opts.Title)
-		closed = dialogHeader(c, opts.Title, false, true, "drawer.close")
-		if content != nil {
-			ui.Scroll(c).Grow(1).Shrink(1).Children(content)
-		}
-		if opts.Actions != nil {
-			dialogActions(c, opts.Actions)
-		}
-	}
-	var panel ui.Element
-	escaped := false
 	if opts.NonModal {
-		ui.Overlay(c, func() {
-			panel = ui.Column(c).Absolute().Role(ui.RoleDialog)
-			p := core.OverlayEnter(c, panel)
-			drawerPlace(c, panel, opts.Side, size*p)
-			panel.Children(func() { body(panel, p) })
+		l.floating(func() ui.Element {
+			panel := ui.Column().Style(s.Position(s.Absolute), drawerPlace(opts.Side))
+			fill(panel)
+			return panel
 		})
-		escaped = core.OverlayEscape(c, open)
-	} else {
-		core.OverlayLayer(c, open)
-		shown := true
-		panel = ui.DialogBase(c, &shown, func(back, panel ui.Element) {
-			p := core.OverlayEnter(c, panel)
-			back.Background(OverlayScrim(k).Alpha(p))
-			drawerBackdrop(back, opts.Side)
-			body(panel, p)
-		})
-		escaped = !shown
+		return
 	}
-	focus.Shown(panel)
-	if closed || escaped {
-		slog.Debug("mujica: drawer close", "escape", escaped)
-		*open = false
-	}
-	return panel
-}
-
-func drawerSize(c *ui.Context, opts DrawerOptions) float32 {
-	w, h := c.Size()
-	extent, size := w, opts.Size
-	if opts.Side == DrawerTop || opts.Side == DrawerBottom {
-		extent = h
-		if size == 0 {
-			size = 280
+	l.dialog(func(back, panel ui.Element) {
+		direction, justify := s.Vertical, s.Start
+		if drawerHorizontal(opts.Side) {
+			direction = s.Horizontal
 		}
-	} else if size == 0 {
-		size = 360
-	}
-	return max(min(size, extent*0.9), min(160, extent))
+		if opts.Side == DrawerRight || opts.Side == DrawerBottom {
+			justify = s.End
+		}
+		back.Style(s.Background(OverlayScrim), s.Direction(direction), s.Align(s.Stretch), s.Justify(justify))
+		fill(panel)
+	})
 }
 
-func drawerHorizontal(s DrawerSide) bool { return s == DrawerLeft || s == DrawerRight }
-
-// drawerBackdrop lines the panel up against its edge inside a modal backdrop.
-func drawerBackdrop(back ui.Element, s DrawerSide) {
-	if drawerHorizontal(s) {
-		back.Row()
+// drawerSize follows the window.
+func drawerSize(opts DrawerOptions) func() float32 {
+	window, size, across := ui.Current().Size(), opts.Size, drawerHorizontal(opts.Side)
+	if size == 0 {
+		size = 280
+		if across {
+			size = 360
+		}
 	}
-	back.AlignItems(ui.Stretch).Justify(ui.Start)
-	if s == DrawerRight || s == DrawerBottom {
-		back.Justify(ui.End)
+	return func() float32 {
+		extent := window.Get().Height
+		if across {
+			extent = window.Get().Width
+		}
+		return max(min(size, extent*0.9), min(160, extent))
 	}
 }
 
-// drawerPlace puts a non-modal panel against its edge, shown by size.
-func drawerPlace(c *ui.Context, panel ui.Element, s DrawerSide, size float32) {
-	w, h := c.Size()
-	switch s {
-	case DrawerRight:
-		panel.Left(w - size).Top(0).Height(h)
+func drawerHorizontal(side DrawerSide) bool { return side == DrawerLeft || side == DrawerRight }
+
+// drawerPlace puts a non-modal panel against its edge.
+func drawerPlace(side DrawerSide) s.Attr {
+	switch side {
 	case DrawerLeft:
-		panel.Left(0).Top(0).Height(h)
+		return s.Of(s.Left(0), s.Top(0), s.Bottom(0))
 	case DrawerTop:
-		panel.Left(0).Top(0).Width(w)
+		return s.Of(s.Left(0), s.Top(0), s.Right(0))
 	case DrawerBottom:
-		panel.Left(0).Top(h - size).Width(w)
+		return s.Of(s.Left(0), s.Bottom(0), s.Right(0))
 	}
+	return s.Of(s.Right(0), s.Top(0), s.Bottom(0))
 }
 
-// drawerPanel styles the panel at entrance progress p, sliding in from its edge.
-func drawerPanel(c *ui.Context, panel ui.Element, s DrawerSide, size, p float32) {
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	off := -(1 - p) * size
-	panel.Background(k.Surface).TextColor(k.Text).Opacity(p).Padding(u*6).Gap(u*3).
-		Shadow(0, 0, 24, 0, ui.RGBA(0, 0, 0, 0.18*p))
-	bw := theme.BorderWidth
-	switch s {
+// drawerLook styles the panel, sliding in from its edge.
+func drawerLook(side DrawerSide, size func() float32) s.Attr {
+	const bw = theme.BorderWidth
+	u, from := core.Density().Unit(), ui.Untrack(size)
+	var edge s.Attr
+	switch side {
 	case DrawerRight:
-		panel.Width(size).BorderWidth(0, 0, 0, bw).Margin(0, off, 0, 0)
+		edge = s.Of(s.Width(size), s.BorderWidth(0, 0, 0, bw), enterFrom(s.X(from)))
 	case DrawerLeft:
-		panel.Width(size).BorderWidth(0, bw, 0, 0).Margin(0, 0, 0, off)
+		edge = s.Of(s.Width(size), s.BorderWidth(0, bw, 0, 0), enterFrom(s.X(-from)))
 	case DrawerTop:
-		panel.Height(size).BorderWidth(0, 0, bw, 0).Margin(off, 0, 0, 0)
+		edge = s.Of(s.Height(size), s.BorderWidth(0, 0, bw, 0), enterFrom(s.Y(-from)))
 	case DrawerBottom:
-		panel.Height(size).BorderWidth(bw, 0, 0, 0).Margin(0, 0, off, 0)
+		edge = s.Of(s.Height(size), s.BorderWidth(bw, 0, 0, 0), enterFrom(s.Y(from)))
 	}
-	panel.BorderColor(k.Border)
+	return s.Of(s.Background(s.Palette.Surface), s.TextColor(s.Palette.Text), s.LineHeight(theme.LineHeight), s.Padding(u*6), s.Gap(u*3), s.NoShrink(true), s.Align(s.Stretch),
+		s.Shadow(s.BoxShadow{Blur: 24, Color: s.RGBA(0, 0, 0, 0.18)}), s.BorderColor(core.Tokens().Border), edge)
 }

@@ -1,64 +1,49 @@
-//go:build mujica_old
-
 package overlay
 
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/input"
 )
 
 type drawerApp struct {
-	open    bool
-	opts    DrawerOptions
-	clicked int
-	panel   ui.Rect
+	open            *ui.Signal[bool]
+	clicked, closed int
 }
 
-func (a *drawerApp) view(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	ui.Row(c).Gap(8).Children(func() {
-		if input.Button(c, "Filters", input.ButtonOptions{}).Clicked() {
-			a.open = true
-		}
-		if input.Button(c, "Behind", input.ButtonOptions{}).Clicked() {
-			a.clicked++
-		}
+func newDrawerApp(t *testing.T, opts DrawerOptions) (*drawerApp, *ui.Tester) {
+	t.Helper()
+	a := &drawerApp{open: ui.NewSignal(false)}
+	opts.Title = fixed("Filters panel")
+	opts.OnClose = func() { a.closed++ }
+	tt := open(t, 800, 500, func() {
+		ui.Row().Style(s.Gap(8)).Children(func() {
+			opener("Filters", a.open)
+			input.Button("Behind", func() { a.clicked++ }, input.ButtonOptions{})
+		})
+		Drawer(a.open, opts, func() { button("Apply", input.Primary) })
 	})
-	if p := Drawer(c, &a.open, a.opts, func() {
-		input.Button(c, "Apply", input.ButtonOptions{})
-	}); p.Valid() {
-		a.panel = p.Bounds()
-	}
-}
-
-func newDrawerApp(opts DrawerOptions) (*drawerApp, *ui.Tester) {
-	opts.Title = "Filters panel"
-	a := &drawerApp{opts: opts}
-	tt := ui.NewTester(a.view, 800, 500)
-	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
-	_ = tt.Click("Filters")
+	must(t, tt.Click("Filters"))
 	tt.Frame()
 	return a, tt
 }
 
 func TestDrawerSides(t *testing.T) {
 	for _, tc := range []struct {
-		side       DrawerSide
-		x, y, w, h float32
+		side DrawerSide
+		want ui.Rect
 	}{
-		{DrawerRight, 440, 0, 360, 500},
-		{DrawerLeft, 0, 0, 360, 500},
-		{DrawerTop, 0, 0, 800, 280},
-		{DrawerBottom, 0, 220, 800, 280},
+		{DrawerRight, ui.Rect{X: 440, W: 360, H: 500}},
+		{DrawerLeft, ui.Rect{W: 360, H: 500}},
+		{DrawerTop, ui.Rect{W: 800, H: 280}},
+		{DrawerBottom, ui.Rect{Y: 220, W: 800, H: 280}},
 	} {
 		for _, nonModal := range []bool{false, true} {
-			a, _ := newDrawerApp(DrawerOptions{Side: tc.side, NonModal: nonModal})
-			got := a.panel
-			if got.X != tc.x || got.Y != tc.y || got.W != tc.w || got.H != tc.h {
+			_, tt := newDrawerApp(t, DrawerOptions{Side: tc.side, NonModal: nonModal})
+			if got := bounds(t, tt, ui.RoleDialog, "Filters panel"); got != tc.want {
 				t.Errorf("side %d nonModal %v: panel %+v", tc.side, nonModal, got)
 			}
 		}
@@ -66,23 +51,27 @@ func TestDrawerSides(t *testing.T) {
 }
 
 func TestDrawerSizeLimits(t *testing.T) {
-	a, _ := newDrawerApp(DrawerOptions{Size: 5000})
-	if a.panel.W != 720 {
-		t.Errorf("oversize width %v, want 720 (90%%)", a.panel.W)
+	_, tt := newDrawerApp(t, DrawerOptions{Size: 5000})
+	if w := bounds(t, tt, ui.RoleDialog, "Filters panel").W; w != 720 {
+		t.Errorf("oversize width %v, want 720 (90%%)", w)
 	}
-	a, _ = newDrawerApp(DrawerOptions{Size: 40})
-	if a.panel.W != 160 {
-		t.Errorf("undersize width %v, want 160", a.panel.W)
+	tt.Resize(400, 500)
+	if w := bounds(t, tt, ui.RoleDialog, "Filters panel").W; w != 360 {
+		t.Errorf("oversize width %v in a window of 400, want 360 (90%%)", w)
+	}
+	_, tt = newDrawerApp(t, DrawerOptions{Size: 40})
+	if w := bounds(t, tt, ui.RoleDialog, "Filters panel").W; w != 160 {
+		t.Errorf("undersize width %v, want 160", w)
 	}
 }
 
 func TestDrawerModalTrapsAndRestores(t *testing.T) {
-	a, tt := newDrawerApp(DrawerOptions{})
+	a, tt := newDrawerApp(t, DrawerOptions{})
 	_ = tt.Click("Behind")
 	if a.clicked != 0 {
 		t.Fatal("modal drawer let a click through")
 	}
-	a.open = true
+	a.open.Set(true)
 	tt.Frame()
 	if !tt.Focused("Close") {
 		t.Fatal("focus not in the drawer")
@@ -93,42 +82,44 @@ func TestDrawerModalTrapsAndRestores(t *testing.T) {
 		t.Fatal("tab left the modal drawer")
 	}
 	tt.Key(0, ui.KeyEscape)
-	if a.open || !tt.Focused("Filters") {
-		t.Fatalf("Escape: open %v, opener focused %v", a.open, tt.Focused("Filters"))
+	if a.open.Peek() || !tt.Focused("Filters") {
+		t.Fatalf("Escape: open %v, opener focused %v", a.open.Peek(), tt.Focused("Filters"))
 	}
 }
 
 func TestDrawerNonModalLeavesWindowUsable(t *testing.T) {
-	a, tt := newDrawerApp(DrawerOptions{NonModal: true})
-	if err := tt.Click("Behind"); err != nil {
-		t.Fatal(err)
+	a, tt := newDrawerApp(t, DrawerOptions{NonModal: true})
+	must(t, tt.Click("Behind"))
+	if a.clicked != 1 || !a.open.Peek() {
+		t.Fatalf("clicked %d open %v", a.clicked, a.open.Peek())
 	}
-	if a.clicked != 1 || !a.open {
-		t.Fatalf("clicked %d open %v", a.clicked, a.open)
+	must(t, tt.Click("Close"))
+	if a.open.Peek() || a.closed != 1 {
+		t.Fatalf("close button: open %v closed %d", a.open.Peek(), a.closed)
 	}
-	if err := tt.Click("Close"); err != nil {
-		t.Fatal(err)
-	}
-	if a.open {
-		t.Fatal("close button did not close")
-	}
-	a.open = true
+	a.open.Set(true)
 	tt.Frame()
 	tt.Key(0, ui.KeyEscape)
-	if a.open {
+	if a.open.Peek() || a.closed != 2 {
 		t.Fatal("Escape did not close the non-modal drawer")
 	}
 }
 
+func TestDrawerChecksItsInput(t *testing.T) {
+	shown := ui.NewSignal(true)
+	viewPanics(t, "mujica: Drawer needs a Title", func() { Drawer(shown, DrawerOptions{}, nil) })
+	viewPanics(t, "mujica: Drawer Side out of range", func() { Drawer(shown, DrawerOptions{Title: fixed("T"), Side: 9}, nil) })
+	viewPanics(t, "mujica: Drawer Size is negative", func() { Drawer(shown, DrawerOptions{Title: fixed("T"), Size: -1}, nil) })
+}
+
 func TestDrawerSnapshot(t *testing.T) {
-	snapshot(t, "drawer", 640, 360, func(c *ui.Context) {
-		open := true
-		ui.Column(c).Padding(24).Children(func() { ui.Text(c, "The gallery behind") })
-		Drawer(c, &open, DrawerOptions{Title: "Seating chart", Size: 300, Actions: func() {
-			input.Button(c, "Reset", input.ButtonOptions{Variant: input.Secondary})
-			input.Button(c, "Apply", input.ButtonOptions{})
+	snapshot(t, "drawer", 640, 360, func() {
+		padded(24, 0, func() { ui.Text("The gallery behind") })
+		Drawer(ui.NewSignal(true), DrawerOptions{Title: fixed("Seating chart"), Size: 300, Actions: func() {
+			button("Reset", input.Secondary)
+			button("Apply", input.Primary)
 		}}, func() {
-			ui.Text(c, "Guests are placed by rank, then by arrival.").TextColor(core.Tokens(c).TextMuted)
+			ui.Text("Guests are placed by rank, then by arrival.").Style(s.TextColor(s.Palette.TextMuted))
 		})
 	})
 }

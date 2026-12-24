@@ -1,19 +1,21 @@
-//go:build mujica_old
-
 package input
 
 import (
+	"fmt"
 	"log/slog"
+	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
 // ButtonGroupItem is one button of a ButtonGroup. Give Label, Icon or both; icon-only needs Name.
 type ButtonGroupItem struct {
+	// ID is unique in the group.
+	ID    string
 	Label string
 	Icon  *ui.SVG
 	// Name names an icon-only item for assistive technology.
@@ -25,106 +27,98 @@ type ButtonGroupItem struct {
 type ButtonGroupOptions struct {
 	Vertical bool
 	// Label names the group for assistive technology.
-	Label    string
-	Disabled bool
+	Label string
 }
 
-// ButtonGroupResult is the group element and the item clicked this frame.
-type ButtonGroupResult struct {
-	Element ui.Element
-	clicked int
-}
-
-// ClickedItem returns the index of the item clicked this frame, or -1.
-func (r ButtonGroupResult) ClickedItem() int { return r.clicked }
-
-// ButtonGroup joins buttons in one bordered strip; arrows move between them.
-func ButtonGroup(c *ui.Context, items []ButtonGroupItem, opts ButtonGroupOptions) ButtonGroupResult {
-	if len(items) == 0 {
+// ButtonGroup joins buttons in one bordered strip; arrows move between them, and onClick gets the ID of the one clicked.
+func ButtonGroup[V ui.ListValue[ButtonGroupItem]](items V, onClick func(id string), opts ButtonGroupOptions) ui.Element {
+	name := titled("ButtonGroup", opts.Label)
+	list := core.List[ButtonGroupItem](items)
+	if list == nil || len(ui.Untrack(list)) == 0 {
 		panic("mujica: ButtonGroup needs items")
 	}
-	k := core.Tokens(c)
-	d := core.Density(c)
-	orient, last := ui.Horizontal, len(items)-1
-	g := ui.Row(c).AlignItems(ui.Stretch).Shrink(0)
-	if opts.Vertical {
-		orient = ui.Vertical
-		g.Column()
+	if onClick == nil {
+		panic(fmt.Sprintf("mujica: ButtonGroup %q requires non-nil onClick", opts.Label))
 	}
-	g.FocusGroup(orient).Role(ui.RoleToolbar).Label(opts.Label).Disabled(opts.Disabled)
-	r := ButtonGroupResult{Element: g, clicked: -1}
-	g.Children(func() {
-		for i, it := range items {
-			if it.Label == "" && it.Icon == nil {
-				panic("mujica: ButtonGroupItem needs a Label or an Icon")
-			}
-			if it.Label == "" && it.Name == "" {
-				panic("mujica: icon-only ButtonGroupItem needs a Name")
-			}
-			b := ui.ButtonBase(c.Key(i)).MinHeight(d.ControlHeight()).MinWidth(d.ControlHeight()).
-				Padding(0, d.Unit()*3).Gap(d.Unit() * 2).Disabled(it.Disabled)
-			internal.Ring(b, k.Focus, theme.ControlRadius)
-			if it.Name != "" {
-				b.Label(it.Name)
-			}
-			bg := k.Surface
-			if b.Pressed() {
-				bg = k.Selection
-			} else if b.Hovered() {
-				bg = k.SurfaceHover
-			}
-			b.Background(bg).TextColor(k.Text).Transition(core.ColorFade)
-			b.Radius(buttonGroupCorners(i, last, opts.Vertical)...)
-			b.Border(theme.BorderWidth, k.ControlBorder).BorderWidth(buttonGroupEdges(i, opts.Vertical)...)
-			b.Children(func() {
-				if it.Icon != nil {
-					ui.Icon(c, it.Icon).Size(16, 16)
-				}
-				if it.Label != "" {
-					ui.Text(c, it.Label).SingleLine()
-				}
-			})
-			if b.Clicked() {
-				r.clicked = i
-				slog.Debug("mujica: button_group click", "item", i)
-			}
+	of := byID(list, func(it ButtonGroupItem) string { return it.ID }, name, func(it ButtonGroupItem) {
+		if it.Label == "" && it.Icon == nil {
+			panic("mujica: ButtonGroupItem needs a Label or an Icon")
+		}
+		if it.Label == "" && it.Name == "" {
+			panic("mujica: icon-only ButtonGroupItem needs a Name")
 		}
 	})
-	return r
+	ids := func() []string {
+		var out []string
+		for _, it := range list() {
+			out = append(out, it.ID)
+		}
+		return out
+	}
+	k, d := core.Tokens(), core.Density()
+	orient, dir := ui.Horizontal, s.Horizontal
+	if opts.Vertical {
+		orient, dir = ui.Vertical, s.Vertical
+	}
+	look := s.Of(s.MinHeight(d.ControlHeight()), s.MinWidth(d.ControlHeight()), s.Padding(0, d.Unit()*3), s.Gap(d.Unit()*2),
+		s.TextColor(k.Text), s.Background(k.Surface), s.BorderColor(k.ControlBorder),
+		s.Hover(s.Background(k.SurfaceHover)), s.Pressed(s.Background(k.Selection)), core.ColorFade)
+	g := ui.Row().Style(s.Direction(dir), s.Align(s.Stretch), s.NoShrink(true)).FocusGroup(orient).Role(ui.RoleToolbar).Label(opts.Label)
+	return g.Children(func() {
+		ui.For(ids, func(id string) string { return id }, func(id string) {
+			it := func() ButtonGroupItem { return of.Get()[id] }
+			b := ui.ButtonBase().Disabled(func() bool { return it().Disabled }).OnClick(func() {
+				slog.Debug("mujica: button_group click", "item", id)
+				onClick(id)
+			})
+			b.Label(func() string {
+				if n := it().Name; n != "" {
+					return n
+				}
+				return it().Label
+			})
+			b.Style(look, s.Dynamic(func() s.Attr {
+				all := ids()
+				i := slices.Index(all, id)
+				return buttonGroupEdges(i == 0, i == len(all)-1, opts.Vertical)
+			}))
+			b.Children(func() {
+				iconOf(func() *ui.SVG { return it().Icon }, 16)
+				ui.Show(func() bool { return it().Label != "" }, func() {
+					ui.Text(func() string { return it().Label }).Style(s.SingleLine(true))
+				})
+			})
+		})
+	})
 }
 
-// buttonGroupCorners rounds only the outer corners of item i of 0..last.
-func buttonGroupCorners(i, last int, vertical bool) []float32 {
+// buttonGroupEdges rounds only the outer corners and draws each shared edge once: items after the first skip the leading one.
+func buttonGroupEdges(first, last, vertical bool) s.Attr {
 	var tl, tr, br, bl float32
-	r := theme.ControlRadius
-	first, end := i == 0, i == last
-	if vertical {
-		if first {
-			tl, tr = r, r
-		}
-		if end {
-			br, bl = r, r
-		}
-	} else {
-		if first {
-			tl, bl = r, r
-		}
-		if end {
-			tr, br = r, r
+	r, w := theme.ControlRadius, theme.BorderWidth
+	if first {
+		tl = r
+		if vertical {
+			tr = r
+		} else {
+			bl = r
 		}
 	}
-	return []float32{tl, tr, br, bl}
-}
-
-// buttonGroupEdges draws each shared edge once: items after the first skip the leading one.
-func buttonGroupEdges(i int, vertical bool) []float32 {
-	w := theme.BorderWidth
+	if last {
+		br = r
+		if vertical {
+			bl = r
+		} else {
+			tr = r
+		}
+	}
+	width := s.BorderWidth(w)
 	switch {
-	case i == 0:
-		return []float32{w}
+	case first:
 	case vertical:
-		return []float32{0, w, w, w}
+		width = s.BorderWidth(0, w, w, w)
 	default:
-		return []float32{w, w, w, 0}
+		width = s.BorderWidth(w, w, w, 0)
 	}
+	return s.Of(s.Radius(tl, tr, br, bl), width)
 }

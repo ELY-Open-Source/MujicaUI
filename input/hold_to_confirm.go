@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package input
 
 import (
@@ -7,24 +5,23 @@ import (
 	"log/slog"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
 // HoldToConfirmOptions configure a HoldToConfirm.
 type HoldToConfirmOptions struct {
-	// Duration is how long to hold; zero is 1.5 s.
-	Duration time.Duration
-	Disabled bool
+	// Duration follows and is how long to hold; nil or zero is 1.5 s.
+	Duration func() time.Duration
 }
 
-// holdToConfirmState tracks one hold: by key or pointer, since start.
+// holdToConfirmState tracks one hold since start.
 type holdToConfirmState struct {
-	key, done bool
-	start     time.Time
+	done  bool
+	start time.Time
 }
 
 // step advances the hold to now; it reports completion once per hold.
@@ -38,7 +35,7 @@ func (s *holdToConfirmState) step(held bool, now time.Time, d time.Duration) (pr
 	case s.start.IsZero():
 		s.start = now
 	}
-	progress = min(1, float64(now.Sub(s.start))/float64(d))
+	progress = s.progress(now, d)
 	if progress >= 1 {
 		s.done = true
 		return 1, true
@@ -46,71 +43,104 @@ func (s *holdToConfirmState) step(held bool, now time.Time, d time.Duration) (pr
 	return progress, false
 }
 
-// HoldToConfirm runs a dangerous action only after the pointer or Space is held for Duration.
-func HoldToConfirm(c *ui.Context, label string, opts HoldToConfirmOptions) core.ChoiceResult {
+// progress is how much of the hold has passed at now, from 0 to 1.
+func (s *holdToConfirmState) progress(now time.Time, d time.Duration) float64 {
+	switch {
+	case s.done:
+		return 1
+	case s.start.IsZero():
+		return 0
+	}
+	return min(1, float64(now.Sub(s.start))/float64(d))
+}
+
+// HoldToConfirm runs onConfirm, a dangerous action, only after the pointer or Space is held for Duration.
+func HoldToConfirm(label string, onConfirm func(), opts HoldToConfirmOptions) ui.Element {
 	if label == "" {
 		panic("mujica: HoldToConfirm needs a label")
 	}
-	if opts.Duration < 0 {
-		panic("mujica: negative HoldToConfirm Duration")
+	if onConfirm == nil {
+		panic(fmt.Sprintf("mujica: HoldToConfirm %q requires non-nil onConfirm", label))
 	}
-	d := opts.Duration
-	if d == 0 {
-		d = 1500 * time.Millisecond
-	}
-	k := core.Tokens(c)
-	den := core.Density(c)
-	b := ui.ButtonBase(c).MinHeight(den.ControlHeight()).MinWidth(theme.MinHitSize).Padding(0, den.Unit()*4).
-		Radius(theme.ControlRadius).Disabled(opts.Disabled).Description(core.Msg(c, "hold_to_confirm.hint")).Clip()
-	internal.Ring(b, k.Focus, theme.ControlRadius)
-	st := ui.Local(b, "hold_to_confirm", func() *holdToConfirmState { return &holdToConfirmState{} })
-	s := *st
-	disabled := b.IsDisabled()
-	// Space holds; Enter and Space never click, so no single key press confirms.
-	b.HandleInput(func(ev ui.InputEvent) bool {
-		if ev.Key != ui.KeySpace && ev.Key != ui.KeyEnter || disabled {
-			return false
+	lasts := ui.NewMemo(func() time.Duration {
+		d := optional(opts.Duration)()
+		if d < 0 {
+			panic("mujica: negative HoldToConfirm Duration")
 		}
-		if ev.Key == ui.KeySpace && (ev.Kind == ui.InputKeyDown || ev.Kind == ui.InputKeyUp) {
-			s.key = ev.Kind == ui.InputKeyDown
+		if d == 0 {
+			d = 1500 * time.Millisecond
 		}
-		return true
+		return d
 	})
-	_ = b.Clicked() // a click alone does nothing; it keeps the base pressable
-	held := !disabled && (s.key || b.Pressed())
-	if !b.Focused() {
-		s.key = false
-		held = !disabled && b.Pressed()
-	}
-	progress, confirmed := s.step(held, c.Now(), d)
-	still := c.Preferences().ReduceMotion
-	if held && !confirmed && progress < 1 {
-		if still {
-			c.After(100 * time.Millisecond)
-		} else {
-			c.AnimationFrame()
+	c, k, d := ui.Current(), core.Tokens(), core.Density()
+	countdown, done := core.Msg("hold_to_confirm.left"), core.Msg("hold_to_confirm.done")
+	remains := func(left time.Duration) string { return fmt.Sprintf(countdown, left.Seconds()) }
+	b := ui.ButtonBase().Description(core.Msg("hold_to_confirm.hint"))
+	st, held, stop := &holdToConfirmState{}, false, func() {}
+	ui.OnCleanup(func() { stop() })
+	// left is the time still to hold while the text shows it, else zero.
+	left := ui.NewSignal(time.Duration(0))
+	var tick func()
+	tick = func() {
+		stop()
+		total := lasts.Peek()
+		progress, confirmed := st.step(held, c.Now(), total)
+		b.Repaint()
+		shown := time.Duration(0)
+		if held && progress < 1 {
+			wait := total - time.Duration(progress*float64(total))
+			if c.Preferences().ReduceMotion {
+				shown, wait = wait, min(wait, 100*time.Millisecond)
+			}
+			stop = c.After(wait, tick)
+		}
+		left.Set(shown)
+		if confirmed {
+			c.Announce(done)
+			slog.Debug("mujica: hold_to_confirm confirmed", "label", label)
+			onConfirm()
 		}
 	}
-	bg, fg, _ := ButtonColors(k, Danger, b.Hovered() && !disabled, false)
-	b.Background(bg).TextColor(fg)
-	text := label
-	if held && still && progress < 1 {
-		left := d - time.Duration(progress*float64(d))
-		text = fmt.Sprintf(core.Msg(c, "hold_to_confirm.left"), left.Seconds())
+	hold := func(on bool) {
+		if on != held {
+			held = on
+			tick()
+		}
 	}
+	ui.Watch(lasts.Get, func(time.Duration, time.Duration) { tick() })
+
+	b.Style(s.MinHeight(d.ControlHeight()), s.Padding(0, d.Unit()*4), s.Radius(theme.ControlRadius), s.Overflow(s.Clip), ButtonColors(k, Danger, false),
+		// Room for the countdown, so the width holds.
+		s.MinWidth(func() float32 {
+			return max(c.ShapeText(label, s.Of(), 0).Width, c.ShapeText(remains(lasts.Get()), s.Of(), 0).Width) + d.Unit()*8
+		}))
+	// Space presses only what takes clicks; a click alone does nothing.
+	pressed := false
+	b.OnClick(func() {}).OnPress(func(down bool) {
+		pressed = down
+		hold(down)
+	}).OnPointer(func(ev ui.PointerEvent) {
+		// A press goes on beside the button, a hold does not.
+		if r := b.LayoutBounds(); ev.Kind == ui.PointerMove {
+			hold(pressed && ev.X >= 0 && ev.X < r.W && ev.Y >= 0 && ev.Y < r.H)
+		}
+	}).OnKey(func(ev ui.KeyEvent) bool { return ev.Key == ui.KeyEnter })
 	b.Draw(func(p *ui.Painter, r ui.Rect) {
-		if progress > 0 && !still {
-			p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W * float32(progress), H: r.H}, k.OnDanger.Alpha(0.28), 0)
+		if !held || p.ReduceMotion() {
+			return
+		}
+		progress := st.progress(p.Now(), lasts.Peek())
+		p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W * float32(progress), H: r.H}, k.OnDanger.Alpha(0.28), 0)
+		if progress < 1 {
+			p.AnimationFrame()
 		}
 	})
-	// Room for the countdown, so the width holds.
-	w1, _ := c.MeasureText(0, ui.Span{Text: label})
-	w2, _ := c.MeasureText(0, ui.Span{Text: fmt.Sprintf(core.Msg(c, "hold_to_confirm.left"), d.Seconds())})
-	b.MinWidth(max(w1, w2) + den.Unit()*8)
-	b.Children(func() { ui.Text(c, text).SingleLine() })
-	if confirmed {
-		c.Announce(core.Msg(c, "hold_to_confirm.done"))
-		slog.Debug("mujica: hold_to_confirm confirmed", "label", label)
-	}
-	return core.NewChoiceResult(b, confirmed)
+	return b.Children(func() {
+		ui.Text(func() string {
+			if left.Get() > 0 {
+				return remains(left.Get())
+			}
+			return label
+		}).Style(s.SingleLine(true))
+	})
 }

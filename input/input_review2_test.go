@@ -1,39 +1,33 @@
-//go:build mujica_old
-
 package input
 
 import (
-	"image/color"
 	"runtime"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/icons"
+	"github.com/ELY-Open-Source/MujicaUI/internal/snaptest"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
 func TestInputsObeyDisabledAncestor(t *testing.T) {
-	text, area, num, find, cur := "", "", 5.0, "a", 0
-	off, events := false, 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Gap(8).Disabled(off).Children(func() {
-			for _, r := range []InputResult{
-				TextInput(c, &text, TextInputOptions{Label: "Text"}),
-				TextArea(c, &area, TextAreaOptions{Label: "Area", SubmitKey: ui.KeyEnter}),
-				NumberInput(c, &num, NumberInputOptions{Label: "Num"}),
-			} {
-				if r.Changed() || r.Submitted() {
-					events++
-				}
-			}
-			if SearchInput(c, &find, SearchInputOptions{Label: "Find", Find: true, Matches: 3, Current: &cur}).Moved() {
-				events++
-			}
+	text, area, num, cur := ui.NewSignal(""), ui.NewSignal(""), ui.NewSignal(5.0), ui.NewSignal(0)
+	off, events := ui.NewSignal(false), 0
+	event := func() { events++ }
+	tt := open(t, 400, 500, func() {
+		ui.Column().Style(s.Gap(8)).Disabled(off).Children(func() {
+			field, _ := TextInput(text, TextInputOptions{Label: "Text", OnSubmit: event})
+			field.OnChange(event)
+			field, _ = TextArea(area, TextAreaOptions{Label: "Area", SubmitKey: ui.KeyEnter, OnSubmit: event})
+			field.OnChange(event)
+			field, _ = NumberInput(num, NumberInputOptions{Label: "Num"})
+			field.OnChange(event)
+			SearchInput(ui.NewSignal("a"), SearchInputOptions{Label: "Find", Find: true, Matches: fixed(3), Current: cur, OnMove: event})
 		})
-	}, 400, 500)
+	})
 	next := func() {
 		if runtime.GOOS == "darwin" {
 			tt.Key(ui.Cmd, ui.KeyG)
@@ -42,33 +36,34 @@ func TestInputsObeyDisabledAncestor(t *testing.T) {
 		}
 	}
 	for _, name := range []string{"Text", "Area", "Num"} {
-		_ = tt.Click(name)
+		must(t, tt.Click(name))
+		if !tt.Focused(name) {
+			t.Fatalf("%s not focused", name)
+		}
 		events = 0
-		off = true
+		off.Set(true)
 		tt.Type("x")
-		tt.Key(0, ui.KeyEnter)
-		tt.Key(0, ui.KeyUp)
+		keys(tt, ui.KeyEnter, ui.KeyUp)
 		next()
 		if events != 0 {
 			t.Errorf("%s: %d events under a disabled ancestor", name, events)
 		}
-		off = false
+		off.Set(false)
 		tt.Frame()
 	}
-	if text != "" || area != "" || num != 5 || cur != 0 {
-		t.Fatalf("values changed: %q %q %v current %d", text, area, num, cur)
+	if text.Peek() != "" || area.Peek() != "" || num.Peek() != 5 || cur.Peek() != 0 {
+		t.Fatalf("values changed: %q %q %v current %d", text.Peek(), area.Peek(), num.Peek(), cur.Peek())
 	}
 }
 
 // buttonLabelInk counts pixels in the label's box that differ from its first pixel.
-func buttonLabelInk(tt *ui.Tester, label string) int {
-	r, _ := tt.Find(label)
+func buttonLabelInk(tt *ui.Tester, r ui.Rect) int {
 	img := tt.Image()
-	bg := img.At(int(r.X), int(r.Y))
+	bg := img.RGBAAt(int(r.X), int(r.Y))
 	n := 0
 	for y := int(r.Y); y < int(r.Y+r.H); y++ {
 		for x := int(r.X); x < int(r.X+r.W); x++ {
-			if !sameColor(img.At(x, y), bg) {
+			if img.RGBAAt(x, y) != bg {
 				n++
 			}
 		}
@@ -76,72 +71,58 @@ func buttonLabelInk(tt *ui.Tester, label string) int {
 	return n
 }
 
-func sameColor(a, b color.Color) bool {
-	r1, g1, b1, a1 := a.RGBA()
-	r2, g2, b2, a2 := b.RGBA()
-	return r1 == r2 && g1 == g2 && b1 == b2 && a1 == a2
-}
-
 func TestButtonLoadingKeepsLabelAndWidth(t *testing.T) {
 	for _, d := range []theme.Density{theme.Compact, theme.Default, theme.Comfortable} {
 		for _, icon := range []*ui.SVG{nil, icons.Must("check")} {
-			loading := false
-			var w float32
-			tt := ui.NewTester(func(c *ui.Context) {
-				core.Use(c, core.Settings{Density: d})
-				ui.Row(c).Children(func() {
-					w = Button(c, "Save", ButtonOptions{Icon: icon, Loading: loading}).Bounds().W
-				})
-			}, 300, 200)
-			tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
+			loading := ui.NewSignal(false)
+			var b ui.Element
+			tt := snaptest.Open(t, 300, 200, core.Settings{Density: d}, ui.TesterOptions{ReduceMotion: true}, func() {
+				ui.Row().Children(func() { b = Button("Save", func() {}, ButtonOptions{Icon: fixed(icon), Loading: loading.Get}) })
+			})
+			before := b.Bounds().W
+			loading.Set(true)
 			tt.Frame()
-			before := w
-			loading = true
-			tt.Frame()
-			tt.Frame()
-			if w != before {
+			if w := b.Bounds().W; before == 0 || w != before {
 				t.Errorf("%v icon %v: width %v -> %v", d, icon != nil, before, w)
 			}
 			// The spinner sits beside the label, never over it, and the label has ink.
-			sp, _ := tt.Find("Loading")
-			lb, _ := tt.Find("Save")
-			if sp.X+sp.W > lb.X || buttonLabelInk(tt, "Save") == 0 {
+			sp, spins := tt.Find("Loading")
+			lb, labeled := tt.Find("Save")
+			if !spins || !labeled || sp.X+sp.W > lb.X || buttonLabelInk(tt, lb) == 0 {
 				t.Errorf("%v icon %v: label hidden while loading (spinner %v, label %v)", d, icon != nil, sp, lb)
 			}
 		}
 	}
 }
 
-func numberInputStepTester(v *float64, opts NumberInputOptions) *ui.Tester {
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		NumberInput(c, v, opts)
-	}, 400, 200)
+func numberInputStepTester(t *testing.T, v *ui.Signal[float64], opts NumberInputOptions) *ui.Tester {
+	t.Helper()
+	tt := open(t, 400, 200, func() { NumberInput(v, opts) })
 	tt.Key(0, ui.KeyTab)
 	return tt
 }
 
 func TestNumberInputStepGrid(t *testing.T) {
 	for _, stepper := range []bool{false, true} {
-		v := 0.2
-		tt := numberInputStepTester(&v, NumberInputOptions{Min: 0, Max: 0.29999999, Step: 0.1, StepperOnly: stepper})
+		v := ui.NewSignal(0.2)
+		tt := numberInputStepTester(t, v, NumberInputOptions{Min: 0, Max: 0.29999999, Step: 0.1, StepperOnly: stepper})
 		tt.Key(0, ui.KeyUp)
-		if v != 0.2 {
-			t.Errorf("stepper %v: Up past Max 0.29999999 gave %v", stepper, v)
+		if v.Peek() != 0.2 {
+			t.Errorf("stepper %v: Up past Max 0.29999999 gave %v", stepper, v.Peek())
 		}
-		v = 0
-		tt = numberInputStepTester(&v, NumberInputOptions{Min: -1, Max: 1, Step: 1e-10, StepperOnly: stepper})
+		v = ui.NewSignal(0.0)
+		tt = numberInputStepTester(t, v, NumberInputOptions{Min: -1, Max: 1, Step: 1e-10, StepperOnly: stepper})
 		tt.Key(0, ui.KeyUp)
-		if v != 1e-10 {
-			t.Errorf("stepper %v: Up by 1e-10 from 0 gave %v", stepper, v)
+		if v.Peek() != 1e-10 {
+			t.Errorf("stepper %v: Up by 1e-10 from 0 gave %v", stepper, v.Peek())
 		}
 	}
-	v := 0.0
-	tt := numberInputStepTester(&v, NumberInputOptions{Min: 0, Max: 10, Step: 3, StepperOnly: true})
+	v := ui.NewSignal(0.0)
+	tt := numberInputStepTester(t, v, NumberInputOptions{Min: 0, Max: 10, Step: 3, StepperOnly: true})
 	var got []float64
 	for _, k := range []ui.Key{ui.KeyUp, ui.KeyEnd, ui.KeyDown, ui.KeyHome, ui.KeyDown} {
 		tt.Key(0, k)
-		got = append(got, v)
+		got = append(got, v.Peek())
 	}
 	want := []float64{3, 10, 9, 0, 0}
 	for i := range want {
@@ -157,50 +138,46 @@ type radioSameName struct{ id int }
 func (radioSameName) String() string { return "same" }
 
 func TestRadioGroupKeysByEquality(t *testing.T) {
-	v := radioSameName{0}
-	items := []RadioItem[radioSameName]{{Value: radioSameName{1}, Label: "One"}, {Value: radioSameName{2}, Label: "Two"}}
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		RadioGroup(c, &v, items, RadioGroupOptions{})
-	}, 300, 200)
-	_ = tt.Click("Two")
-	if v.id != 2 {
-		t.Fatalf("click chose %v", v)
+	one, two := RadioItem[radioSameName]{Value: radioSameName{1}, Label: "One"}, RadioItem[radioSameName]{Value: radioSameName{2}, Label: "Two"}
+	v, items := ui.NewSignal(radioSameName{0}), ui.NewSignalFunc([]RadioItem[radioSameName]{one, two}, nil)
+	tt := open(t, 300, 200, func() { RadioGroup(v, items, RadioGroupOptions{}) })
+	must(t, tt.Click("Two"))
+	if v.Peek().id != 2 {
+		t.Fatalf("click chose %v", v.Peek().id)
 	}
 	tt.Key(0, ui.KeyUp)
-	if v.id != 1 {
-		t.Fatalf("Up chose %v", v)
+	if v.Peek().id != 1 {
+		t.Fatalf("Up chose %v", v.Peek().id)
 	}
-	items[0], items[1] = items[1], items[0]
+	items.Set([]RadioItem[radioSameName]{two, one})
 	tt.Frame()
 	tt.Key(0, ui.KeySpace)
-	if v.id != 1 || !tt.Focused("One") {
-		t.Fatalf("after reorder chose %v, One focused %v", v, tt.Focused("One"))
+	if v.Peek().id != 1 || !tt.Focused("One") {
+		t.Fatalf("after reorder chose %v, One focused %v", v.Peek().id, tt.Focused("One"))
 	}
 }
 
 func TestNumberInputStepExactBounds(t *testing.T) {
 	for _, stepper := range []bool{false, true} {
-		v := 1e12
-		tt := numberInputStepTester(&v, NumberInputOptions{Min: 0, Max: 2e12, Step: 1, StepperOnly: stepper})
+		v := ui.NewSignal(1e12)
+		tt := numberInputStepTester(t, v, NumberInputOptions{Min: 0, Max: 2e12, Step: 1, StepperOnly: stepper})
 		tt.Key(0, ui.KeyUp)
-		if v != 1e12+1 {
-			t.Errorf("stepper %v: Up from 1e12 by 1 gave %.0f", stepper, v)
+		if v.Peek() != 1e12+1 {
+			t.Errorf("stepper %v: Up from 1e12 by 1 gave %.0f", stepper, v.Peek())
 		}
-		tt.Key(0, ui.KeyDown)
-		tt.Key(0, ui.KeyDown)
-		if v != 1e12-1 {
-			t.Errorf("stepper %v: two Downs gave %.0f", stepper, v)
+		keys(tt, ui.KeyDown, ui.KeyDown)
+		if v.Peek() != 1e12-1 {
+			t.Errorf("stepper %v: two Downs gave %.0f", stepper, v.Peek())
 		}
-		v = 0.2
-		tt = numberInputStepTester(&v, NumberInputOptions{Min: 0, Max: 0.29999999995, Step: 0.1, StepperOnly: stepper})
+		v = ui.NewSignal(0.2)
+		tt = numberInputStepTester(t, v, NumberInputOptions{Min: 0, Max: 0.29999999995, Step: 0.1, StepperOnly: stepper})
 		tt.Key(0, ui.KeyUp)
-		if v != 0.2 {
-			t.Errorf("stepper %v: Up past Max 0.29999999995 gave %v", stepper, v)
+		if v.Peek() != 0.2 {
+			t.Errorf("stepper %v: Up past Max 0.29999999995 gave %v", stepper, v.Peek())
 		}
 		tt.Key(0, ui.KeyEnd)
-		if stepper && v != 0.2 {
-			t.Errorf("End went to %v, past the largest value at precision 1", v)
+		if stepper && v.Peek() != 0.2 {
+			t.Errorf("End went to %v, past the largest value at precision 1", v.Peek())
 		}
 	}
 }

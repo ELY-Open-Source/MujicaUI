@@ -1,10 +1,9 @@
-//go:build mujica_old
-
 package overlay_test
 
 import (
 	"fmt"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -13,159 +12,137 @@ import (
 )
 
 func ExampleDialog() {
-	open := true
-	name := "Ophelia"
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if input.Button(c, "Rename…", input.ButtonOptions{}).Clicked() {
-			open = true
-		}
-		overlay.Dialog(c, &open, overlay.DialogOptions{
-			Title:       "Rename the chamber",
-			Description: "The new name shows in every hall.",
+	open, name := ui.NewSignal(true), ui.NewSignal("Ophelia")
+	view := func() {
+		input.Button("Rename…", func() { open.Set(true) }, input.ButtonOptions{})
+		overlay.Dialog(open, overlay.DialogOptions{
+			Title:       func() string { return "Rename the chamber" },
+			Description: func() string { return "The new name shows in every hall." },
 			Decorated:   true,
 			Actions: func() {
-				if input.Button(c, "Cancel", input.ButtonOptions{Variant: input.Secondary}).Clicked() {
-					open = false
-				}
-				if input.Button(c, "Rename", input.ButtonOptions{}).Clicked() {
-					open = false
-				}
+				input.Button("Cancel", func() { open.Set(false) }, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Secondary }})
+				input.Button("Rename", func() { open.Set(false) }, input.ButtonOptions{})
 			},
 		}, func() {
-			ui.TextInput(c, &name)
+			ui.TextInput(name).Label("Name")
 		})
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }
 
 func ExampleAlertDialog() {
-	open := true
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if input.Button(c, "Delete archive", input.ButtonOptions{Variant: input.Danger}).Clicked() {
-			open = true
-		}
-		r := overlay.AlertDialog(c, &open, overlay.AlertDialogOptions{
-			Title:       "Delete the archive?",
-			Description: "Twelve letters will be destroyed.",
-			ConfirmText: "archive",
+	open := ui.NewSignal(true)
+	view := func() {
+		input.Button("Delete archive", func() { open.Set(true) }, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Danger }})
+		overlay.AlertDialog(open, overlay.AlertDialogOptions{
+			Title:       func() string { return "Delete the archive?" },
+			Description: func() string { return "Twelve letters will be destroyed." },
+			ConfirmText: func() string { return "archive" },
+			OnAction:    func(string) { fmt.Println("deleted") },
 		})
-		if r.Confirmed {
-			fmt.Println("deleted")
-		}
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }
 
 func ExampleDrawer() {
-	open := true
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if input.Button(c, "Filters", input.ButtonOptions{}).Clicked() {
-			open = true
-		}
-		overlay.Drawer(c, &open, overlay.DrawerOptions{Title: "Filters", Side: overlay.DrawerRight, Size: 320}, func() {
-			ui.Text(c, "Guests are placed by rank.")
+	open := ui.NewSignal(true)
+	view := func() {
+		input.Button("Filters", func() { open.Set(true) }, input.ButtonOptions{})
+		overlay.Drawer(open, overlay.DrawerOptions{Title: func() string { return "Filters" }, Side: overlay.DrawerRight, Size: 320}, func() {
+			ui.Text("Guests are placed by rank.")
 		})
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }
 
 func ExamplePopover() {
-	open := true
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		b := input.Button(c, "Guests", input.ButtonOptions{Variant: input.Secondary})
-		if b.Clicked() {
-			open = !open
-		}
-		overlay.Popover(c, b, &open, overlay.PopoverOptions{Title: "Guest list"}, func() {
-			ui.Text(c, "Twelve guests confirmed.")
+	open := ui.NewSignal(true)
+	view := func() {
+		b := input.Button("Guests", func() { open.Set(!open.Peek()) }, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Secondary }})
+		overlay.Popover(b, open, overlay.PopoverOptions{Title: func() string { return "Guest list" }}, func() {
+			ui.Text("Twelve guests confirmed.")
 		})
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }
 
 func ExampleTooltip() {
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		b := input.Button(c, "Seal", input.ButtonOptions{})
-		overlay.Tooltip(c, b, "Seal the letter with wax", overlay.TooltipOptions{})
+	view := func() {
+		b := input.Button("Seal", func() { fmt.Println("sealed") }, input.ButtonOptions{})
+		overlay.Tooltip(b, "Seal the letter with wax", overlay.TooltipOptions{})
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }
 
 func ExampleHoverCard() {
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		b := input.Button(c, "Lady Sakiko", input.ButtonOptions{Variant: input.Ghost})
-		overlay.HoverCard(c, b, overlay.HoverCardOptions{}, func() {
-			ui.Text(c, "Keyboardist of the court.")
+	view := func() {
+		b := input.Button("Lady Sakiko", func() { fmt.Println("profile") }, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Ghost }})
+		overlay.HoverCard(b, overlay.HoverCardOptions{}, func() {
+			ui.Text("Keyboardist of the court.")
 		})
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }
 
 func ExampleDropdownMenu() {
-	pinned := false
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		overlay.DropdownMenu(c, "Actions", overlay.DropdownMenuOptions{}, func(m *overlay.PopupMenu) {
+	pinned := ui.NewSignal(false)
+	view := func() {
+		overlay.DropdownMenu("Actions", overlay.DropdownMenuOptions{}, func(m *overlay.PopupMenu) {
 			m.Group("Letter", func() {
-				if m.Item("Rename", overlay.PopupMenuItemOptions{}) {
-					fmt.Println("rename")
-				}
-				m.Check("Pinned", &pinned, overlay.PopupMenuItemOptions{KeepOpen: true})
+				m.Item("Rename", overlay.PopupMenuItemOptions{}, func() { fmt.Println("rename") })
+				m.Check("Pinned", pinned, overlay.PopupMenuItemOptions{KeepOpen: true})
 			})
 			m.Submenu("Move to", overlay.PopupMenuItemOptions{}, func(m *overlay.PopupMenu) {
-				m.Item("Archive", overlay.PopupMenuItemOptions{})
+				m.Item("Archive", overlay.PopupMenuItemOptions{}, func() { fmt.Println("archive") })
 			})
 			m.Separator()
-			m.Item("Burn", overlay.PopupMenuItemOptions{Disabled: true})
+			m.Item("Burn", overlay.PopupMenuItemOptions{Disabled: func() bool { return true }}, func() { fmt.Println("burn") })
 		})
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }
 
 func ExampleContextMenu() {
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		row := ui.Row(c).Padding(12).Children(func() {
-			ui.Text(c, "Letter to the Countess")
+	view := func() {
+		row := ui.Row().Style(s.Padding(12)).Children(func() {
+			ui.Text("Letter to the Countess")
 		})
-		overlay.ContextMenu(c, row, overlay.ContextMenuOptions{}, func(m *overlay.PopupMenu) {
-			if m.Item("Reply", overlay.PopupMenuItemOptions{}) {
-				fmt.Println("reply")
-			}
-			m.Item("Delete", overlay.PopupMenuItemOptions{})
+		overlay.ContextMenu(row, overlay.ContextMenuOptions{}, func(m *overlay.PopupMenu) {
+			m.Item("Reply", overlay.PopupMenuItemOptions{}, func() { fmt.Println("reply") })
+			m.Item("Delete", overlay.PopupMenuItemOptions{}, func() { fmt.Println("delete") })
 		})
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }
 
 func ExamplePopconfirm() {
-	open := false
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		b := input.Button(c, "Archive", input.ButtonOptions{Variant: input.Secondary})
-		if b.Clicked() {
-			open = true
-		}
-		if overlay.Popconfirm(c, b, &open, overlay.PopconfirmOptions{Title: "Archive this letter?"}).Confirmed {
-			fmt.Println("archived")
-		}
+	open := ui.NewSignal(false)
+	view := func() {
+		b := input.Button("Archive", func() { open.Set(true) }, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Secondary }})
+		overlay.Popconfirm(b, open, overlay.PopconfirmOptions{
+			Title:    func() string { return "Archive this letter?" },
+			OnAction: func(string) { fmt.Println("archived") },
+		})
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }
 
 func ExampleOverlay() {
-	open := true
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		overlay.Overlay(c, &open, overlay.OverlayOptions{Place: overlay.OverlayBottomRight, Label: "Now playing"}, func() {
-			ui.Text(c, "Symbol I: △")
+	open := ui.NewSignal(true)
+	view := func() {
+		overlay.Overlay(open, overlay.OverlayOptions{Place: overlay.OverlayBottomRight, Label: "Now playing"}, func() {
+			ui.Text("Symbol I: △")
 		})
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }

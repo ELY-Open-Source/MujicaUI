@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package input
 
 import (
@@ -13,11 +11,11 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/icons"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
@@ -36,12 +34,12 @@ type FileDropZoneOptions struct {
 	// MaxSize caps each file's size in bytes.
 	MaxSize int64
 	// Hint replaces the built-in "Drop files here".
-	Hint     string
-	Disabled bool
+	Hint string
 }
 
-// fileDropZoneReject is a file that failed a check, shown until dismissed.
+// fileDropZoneReject is a file that failed a check, shown until dismissed; the same path can fail twice.
 type fileDropZoneReject struct {
+	id           int
 	path, reason string
 }
 
@@ -53,145 +51,114 @@ type fileDropZoneStat struct {
 }
 
 type fileDropZoneState struct {
-	pending  []string
-	stats    chan []fileDropZoneStat
-	browse   chan filePickerResult
-	rejected []fileDropZoneReject
+	c        *ui.Context
+	root     ui.Element
+	opts     FileDropZoneOptions
+	files    *ui.Signal[[]DroppedFile]
+	pending  *ui.Signal[[]string]
+	rejected *ui.Signal[[]fileDropZoneReject]
+	msg      map[string]string
+	rejects  int
+	checking bool
+	gone     bool
 }
 
 // FileDropZone checks dropped or browsed files and lists them; it never reads or uploads them.
-func FileDropZone(c *ui.Context, files *[]DroppedFile, opts FileDropZoneOptions) core.ChoiceResult {
+func FileDropZone(files *ui.Signal[[]DroppedFile], opts FileDropZoneOptions) ui.Element {
+	if files == nil {
+		panic("mujica: FileDropZone requires non-nil value signal")
+	}
 	if opts.MaxFiles < 0 || opts.MaxSize < 0 {
 		panic("mujica: FileDropZone limits must not be negative")
 	}
-	for _, ext := range opts.Extensions {
-		if ext == "" || strings.HasPrefix(ext, ".") {
-			panic(fmt.Sprintf("mujica: FileDropZone extension %q: give it without the dot", ext))
-		}
+	filePickerExtensions("FileDropZone", opts.Extensions)
+	k, u, caption := core.Tokens(), core.Density().Unit(), s.FontSize(core.FontSize(theme.CaptionSize))
+	st := &fileDropZoneState{c: ui.Current(), root: ui.Column().Style(s.Gap(u * 2)), opts: opts, files: files,
+		pending: ui.NewSignalFunc[[]string](nil, nil), rejected: ui.NewSignalFunc[[]fileDropZoneReject](nil, nil), msg: map[string]string{}}
+	for _, key := range []string{"file_drop_zone.type", "file_drop_zone.unreadable", "file_drop_zone.folder", "file_drop_zone.size", "file_drop_zone.count", "file_picker.failed"} {
+		st.msg[key] = core.Msg(key)
 	}
-	k := core.Tokens(c)
-	d := core.Density(c)
-	parts := core.ChoiceResult{}
-	col := ui.Column(c).Gap(d.Unit() * 2)
-	parts.Element = col
-	st := ui.Local(col, "zone", func() fileDropZoneState { return fileDropZoneState{} })
-	reject := func(path, key string, args ...any) {
-		st.rejected = append(st.rejected, fileDropZoneReject{path, fmt.Sprintf(core.Msg(c, key), args...)})
-		slog.Debug("mujica: file drop zone rejected", "reason", key)
-	}
-	// take checks types now and sizes off the UI thread.
-	take := func(paths []string) {
-		var ok []string
-		for _, p := range paths {
-			ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(p)), ".")
-			switch {
-			case slices.ContainsFunc(*files, func(f DroppedFile) bool { return f.Path == p }), slices.Contains(st.pending, p), slices.Contains(ok, p):
-			case len(opts.Extensions) > 0 && !slices.ContainsFunc(opts.Extensions, func(e string) bool { return strings.EqualFold(e, ext) }):
-				reject(p, "file_drop_zone.type", strings.Join(opts.Extensions, ", "))
-			default:
-				ok = append(ok, p)
-			}
-		}
-		if len(ok) == 0 {
+	ui.OnCleanup(func() { st.gone = true })
+	over, browsing := ui.NewSignal(false), ui.NewSignal(false)
+	ask := filePickerAsk(func(paths []string, err error) {
+		browsing.Set(false)
+		if err != nil {
+			st.reject("", "file_picker.failed", err)
 			return
 		}
-		st.pending = append(st.pending, ok...)
-		if st.stats != nil {
-			return // the running check picks them up next
-		}
-		fileDropZoneCheck(c, st)
+		st.take(paths)
+	})
+	hint := opts.Hint
+	if hint == "" {
+		hint = core.Msg("file_drop_zone.hint")
 	}
-	if st.stats != nil {
-		select {
-		case res := <-st.stats:
-			st.stats = nil
-			st.pending = st.pending[len(res):]
-			for _, s := range res {
-				switch {
-				case s.err != nil:
-					err := s.err
-					if pe, ok := errors.AsType[*fs.PathError](err); ok {
-						err = pe.Err
-					}
-					reject(s.path, "file_drop_zone.unreadable", err)
-				case s.dir:
-					reject(s.path, "file_drop_zone.folder")
-				case opts.MaxSize > 0 && s.size > opts.MaxSize:
-					reject(s.path, "file_drop_zone.size", fileDropZoneSize(opts.MaxSize))
-				case opts.MaxFiles > 0 && len(*files) >= opts.MaxFiles:
-					reject(s.path, "file_drop_zone.count", opts.MaxFiles)
-				default:
-					*files = append(slices.Clone(*files), DroppedFile{s.path, s.size})
-					parts = core.NewChoiceResult(parts.Element, true)
-				}
-			}
-			if len(st.pending) > 0 {
-				fileDropZoneCheck(c, st)
-			}
-		default:
+	browse := func() {
+		browsing.Set(true)
+		dlg := mygo.OpenDialogOptions{Multiple: opts.MaxFiles != 1}
+		if len(opts.Extensions) > 0 {
+			dlg.Filters = []mygo.FileFilter{{Name: hint, Extensions: opts.Extensions}}
 		}
+		ask(dlg)
 	}
-	if st.browse != nil {
-		select {
-		case r := <-st.browse:
-			st.browse = nil
-			if r.err != nil {
-				reject("", "file_picker.failed", r.err)
-			} else {
-				take(r.paths)
+	return st.root.Children(func() {
+		zone := ui.Column().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(u*2), s.MinHeight(140), s.Padding(u*5), s.Radius(theme.CardRadius),
+			s.Background(k.Surface), s.When(over, s.Background(k.Selection)), s.Disabled(s.Background(k.Surface)))
+		zone.OnFileDragOver(func(on bool) { over.Set(on) }).OnFileDrop(func(paths []string) {
+			slog.Debug("mujica: file drop zone dropped", "count", len(paths))
+			st.take(paths)
+		}).Draw(func(p *ui.Painter, r ui.Rect) {
+			border := k.ControlBorder
+			if over.Peek() && !p.Disabled() {
+				border = k.AccentText
 			}
-		default:
-		}
-	}
-	col.Children(func() {
-		zone := ui.Column(c).AlignItems(ui.Center).Justify(ui.Center).Gap(d.Unit() * 2).MinHeight(140).Padding(d.Unit() * 5).
-			Radius(theme.CardRadius).Disabled(opts.Disabled)
-		disabled := zone.IsDisabled()
-		if dropped := zone.DroppedFiles(); dropped != nil && !disabled {
-			slog.Debug("mujica: file drop zone dropped", "count", len(dropped))
-			take(dropped)
-		}
-		over := zone.FileDragOver() && !disabled
-		bg, border := k.Surface, k.ControlBorder
-		if over {
-			bg, border = k.Selection, k.AccentText
-		}
-		zone.Background(bg).Draw(func(p *ui.Painter, r ui.Rect) {
 			p.StrokeDashed(r, border, theme.CardRadius, theme.BorderWidth*1.5)
 		})
-		hint := opts.Hint
-		if hint == "" {
-			hint = core.Msg(c, "file_drop_zone.hint")
-		}
-		zone.Children(func() {
-			ui.Icon(c, icons.Must("upload")).Size(24, 24).TextColor(k.AccentText)
-			ui.Text(c, hint).TextAlign(ui.Center)
-			ui.Text(c, fileDropZoneRules(c, opts)).TextColor(k.TextMuted).FontSize(core.FontSize(c, theme.CaptionSize)).TextAlign(ui.Center)
-			b := Button(c, core.Msg(c, "file_drop_zone.browse"), ButtonOptions{Variant: Outline, Loading: st.browse != nil, Disabled: opts.Disabled})
-			if b.Clicked() {
-				ch := make(chan filePickerResult, 1)
-				st.browse = ch
-				dlg := mygo.OpenDialogOptions{Multiple: opts.MaxFiles != 1}
-				if len(opts.Extensions) > 0 {
-					dlg.Filters = []mygo.FileFilter{{Name: hint, Extensions: opts.Extensions}}
-				}
-				go func() {
-					p, err := filePickerOpen(dlg)
-					ch <- filePickerResult{p, err}
-					c.Invalidate()
-				}()
-			}
+		ui.Effect(func() {
+			over.Get()
+			zone.Repaint()
 		})
-		fileDropZoneList(c, st, files, &parts, opts.Disabled)
+		zone.Children(func() {
+			ui.Icon(icons.Must("upload")).Style(iconSize(24), s.TextColor(k.AccentText))
+			ui.Text(hint).Style(s.TextAlign(s.Center))
+			ui.Text(fileDropZoneRules(opts)).Style(s.TextColor(k.TextMuted), caption, s.TextAlign(s.Center))
+			Button(core.Msg("file_drop_zone.browse"), browse, ButtonOptions{Variant: func() ButtonVariant { return Outline }, Loading: browsing.Get})
+		})
+		st.list()
 	})
-	return parts
 }
 
-// fileDropZoneCheck stats the pending files on a goroutine.
-func fileDropZoneCheck(c *ui.Context, st *fileDropZoneState) {
-	ch := make(chan []fileDropZoneStat, 1)
-	st.stats = ch
-	paths := slices.Clone(st.pending)
+func (st *fileDropZoneState) reject(path, key string, args ...any) {
+	st.rejects++
+	st.rejected.Set(append(slices.Clone(st.rejected.Peek()), fileDropZoneReject{st.rejects, path, fmt.Sprintf(st.msg[key], args...)}))
+	slog.Debug("mujica: file drop zone rejected", "reason", key)
+}
+
+// take checks types now and sizes off the UI thread.
+func (st *fileDropZoneState) take(paths []string) {
+	var ok []string
+	for _, p := range paths {
+		ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(p)), ".")
+		switch {
+		case slices.ContainsFunc(st.files.Peek(), func(f DroppedFile) bool { return f.Path == p }), slices.Contains(st.pending.Peek(), p), slices.Contains(ok, p):
+		case len(st.opts.Extensions) > 0 && !slices.ContainsFunc(st.opts.Extensions, func(e string) bool { return strings.EqualFold(e, ext) }):
+			st.reject(p, "file_drop_zone.type", strings.Join(st.opts.Extensions, ", "))
+		default:
+			ok = append(ok, p)
+		}
+	}
+	if len(ok) == 0 {
+		return
+	}
+	st.pending.Set(append(slices.Clone(st.pending.Peek()), ok...))
+	if !st.checking { // else the running check picks them up next
+		st.check()
+	}
+}
+
+// check stats the pending files on a goroutine.
+func (st *fileDropZoneState) check() {
+	st.checking = true
+	paths := slices.Clone(st.pending.Peek())
 	go func() {
 		res := make([]fileDropZoneStat, len(paths))
 		for i, p := range paths {
@@ -201,72 +168,109 @@ func fileDropZoneCheck(c *ui.Context, st *fileDropZoneState) {
 				res[i].size, res[i].dir = info.Size(), info.IsDir()
 			}
 		}
-		ch <- res
-		c.Invalidate()
+		st.c.Post(func() {
+			if !st.gone {
+				st.checked(res)
+			}
+		})
 	}()
 }
 
-// fileDropZoneList shows accepted, checking and rejected files.
-func fileDropZoneList(c *ui.Context, st *fileDropZoneState, files *[]DroppedFile, parts *core.ChoiceResult, disabled bool) {
-	k := core.Tokens(c)
-	d := core.Density(c)
-	row := func(key string, icon string, color ui.Color, name, detail string, remove func()) {
-		ui.Row(c.Key(key)).Gap(d.Unit()*2).AlignItems(ui.Center).MinHeight(d.ControlHeight()).Padding(0, d.Unit()*2).
-			BorderWidth(0, 0, theme.BorderWidth, 0).BorderColor(k.Border).Children(func() {
-			ui.Icon(c, icons.Must(icon)).Size(16, 16).TextColor(color)
-			ui.Text(c, name).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
-			ui.Text(c, detail).TextColor(color).FontSize(core.FontSize(c, theme.CaptionSize)).SingleLine().Grow(1)
-			if remove != nil {
-				x := ui.ButtonBase(c).Size(28, 28).Radius(theme.ControlRadius).TextColor(k.TextMuted).
-					Label(fmt.Sprintf(core.Msg(c, "file_drop_zone.remove"), name)).Disabled(disabled)
-				internal.Ring(x, k.Focus, theme.ControlRadius)
-				if x.Hovered() {
-					x.Background(k.SurfaceHover).TextColor(k.Text)
-				}
-				x.Children(func() { ui.Icon(c, icons.Must("x")).Size(14, 14) })
-				if x.Clicked() {
-					remove()
-				}
+// checked accepts or rejects the files a check looked at, and checks those that came meanwhile.
+func (st *fileDropZoneState) checked(res []fileDropZoneStat) {
+	st.checking = false
+	st.pending.Set(slices.Clone(st.pending.Peek()[len(res):]))
+	files, limit := slices.Clone(st.files.Peek()), st.opts.MaxFiles
+	before := len(files)
+	for _, f := range res {
+		switch {
+		case f.err != nil:
+			err := f.err
+			if pe, ok := errors.AsType[*fs.PathError](err); ok {
+				err = pe.Err
 			}
-		})
+			st.reject(f.path, "file_drop_zone.unreadable", err)
+		case f.dir:
+			st.reject(f.path, "file_drop_zone.folder")
+		case st.opts.MaxSize > 0 && f.size > st.opts.MaxSize:
+			st.reject(f.path, "file_drop_zone.size", fileDropZoneSize(st.opts.MaxSize))
+		case limit > 0 && len(files) >= limit:
+			st.reject(f.path, "file_drop_zone.count", limit)
+		default:
+			files = append(files, DroppedFile{f.path, f.size})
+		}
 	}
-	ui.Column(c).Children(func() {
-		for i, f := range *files {
-			row("ok"+f.Path, "file", k.TextMuted, filepath.Base(f.Path), fileDropZoneSize(f.Size), func() {
-				*files = slices.Delete(slices.Clone(*files), i, i+1)
-				*parts = core.NewChoiceResult(parts.Element, true)
-				slog.Debug("mujica: file drop zone removed", "count", len(*files))
+	if len(files) > before {
+		st.files.Set(files)
+		st.root.SetChanged()
+	}
+	if len(st.pending.Peek()) > 0 {
+		st.check()
+	}
+}
+
+// list shows accepted, checking and rejected files.
+func (st *fileDropZoneState) list() {
+	k, checking, dialog := core.Tokens(), core.Msg("file_drop_zone.checking"), core.Msg("file_drop_zone.dialog")
+	files := ui.NewMemoFunc(func() []DroppedFile {
+		now := st.files.Get()
+		core.Unique(now, func(f DroppedFile) string { return f.Path }, "mujica: FileDropZone")
+		return now
+	}, nil)
+	ui.Column().Children(func() {
+		ui.For(files, func(f DroppedFile) string { return f.Path }, func(f DroppedFile) {
+			fileDropZoneRow("file", k.TextMuted, filepath.Base(f.Path), fileDropZoneSize(f.Size), func() {
+				left := slices.DeleteFunc(slices.Clone(st.files.Peek()), func(o DroppedFile) bool { return o.Path == f.Path })
+				st.files.Set(left)
+				slog.Debug("mujica: file drop zone removed", "count", len(left))
+				st.root.SetChanged()
 			})
-		}
-		for _, p := range st.pending {
-			row("pending"+p, "loader-circle", k.TextMuted, filepath.Base(p), core.Msg(c, "file_drop_zone.checking"), nil)
-		}
-		for i, r := range st.rejected {
-			name := filepath.Base(r.path)
-			if r.path == "" {
-				name = core.Msg(c, "file_drop_zone.dialog")
+		})
+		ui.For(st.pending, func(p string) string { return p }, func(p string) {
+			fileDropZoneRow("loader-circle", k.TextMuted, filepath.Base(p), checking, nil)
+		})
+		ui.For(st.rejected, func(r fileDropZoneReject) int { return r.id }, func(r fileDropZoneReject) {
+			name := dialog
+			if r.path != "" {
+				name = filepath.Base(r.path)
 			}
-			row(fmt.Sprint("bad", i, r.path), "circle-alert", k.Danger, name, r.reason, func() {
-				st.rejected = slices.Delete(slices.Clone(st.rejected), i, i+1)
+			fileDropZoneRow("circle-alert", k.Danger, name, r.reason, func() {
+				st.rejected.Set(slices.DeleteFunc(slices.Clone(st.rejected.Peek()), func(o fileDropZoneReject) bool { return o.id == r.id }))
 			})
+		})
+	})
+}
+
+// fileDropZoneRow is one file; a nil remove shows no button.
+func fileDropZoneRow(icon string, color s.Color, name, detail string, remove func()) {
+	k, d := core.Tokens(), core.Density()
+	ui.Row().Style(s.Gap(d.Unit()*2), s.Align(s.Center), s.MinHeight(d.ControlHeight()), s.Padding(0, d.Unit()*2),
+		s.BorderWidth(0, 0, theme.BorderWidth, 0), s.BorderColor(k.Border)).Children(func() {
+		ui.Icon(icons.Must(icon)).Style(iconSize(16), s.TextColor(color))
+		ui.Text(name).Style(s.SingleLine(true))
+		ui.Text(detail).Style(s.TextColor(color), s.FontSize(core.FontSize(theme.CaptionSize)), s.SingleLine(true), s.Grow(1))
+		if remove != nil {
+			ui.ButtonBase().OnClick(remove).Label(fmt.Sprintf(core.Msg("file_drop_zone.remove"), name)).
+				Style(iconSize(28), s.Radius(theme.ControlRadius), s.TextColor(k.TextMuted), s.Hover(s.Background(k.SurfaceHover), s.TextColor(k.Text))).
+				Children(func() { ui.Icon(icons.Must("x")).Style(iconSize(14)) })
 		}
 	})
 }
 
 // fileDropZoneRules describes the limits, such as "PDF, PNG · up to 3 files · 2 MB each".
-func fileDropZoneRules(c *ui.Context, opts FileDropZoneOptions) string {
+func fileDropZoneRules(opts FileDropZoneOptions) string {
 	var rules []string
 	if len(opts.Extensions) > 0 {
 		rules = append(rules, strings.ToUpper(strings.Join(opts.Extensions, ", ")))
 	}
 	if opts.MaxFiles > 0 {
-		rules = append(rules, fmt.Sprintf(core.Msg(c, "file_drop_zone.max_files"), opts.MaxFiles))
+		rules = append(rules, fmt.Sprintf(core.Msg("file_drop_zone.max_files"), opts.MaxFiles))
 	}
 	if opts.MaxSize > 0 {
-		rules = append(rules, fmt.Sprintf(core.Msg(c, "file_drop_zone.max_size"), fileDropZoneSize(opts.MaxSize)))
+		rules = append(rules, fmt.Sprintf(core.Msg("file_drop_zone.max_size"), fileDropZoneSize(opts.MaxSize)))
 	}
 	if len(rules) == 0 {
-		return core.Msg(c, "file_drop_zone.any")
+		return core.Msg("file_drop_zone.any")
 	}
 	return strings.Join(rules, " · ")
 }

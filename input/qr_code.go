@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package input
 
 import (
@@ -7,6 +5,7 @@ import (
 	"log/slog"
 	"math"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -15,68 +14,94 @@ import (
 
 // QRCodeOptions configure a QRCode.
 type QRCodeOptions struct {
-	Level QRLevel
-	// Size is the side in DIPs with the quiet zone; zero is 160.
-	Size float32
+	// Level follows; nil is QRMedium.
+	Level func() QRLevel
+	// Size follows: the side in DIPs with the quiet zone; nil or zero is 160.
+	Size func() float32
 	// Label names the code for assistive technology; empty uses "QR code".
 	Label string
 }
 
-// qrCodeCache keeps the last encoding so it runs only when the text or level changes.
-type qrCodeCache struct {
+// qrCodeInput is what an encoding depends on.
+type qrCodeInput struct {
 	text  string
+	level QRLevel
+}
+
+type qrCodeResult struct {
 	level QRLevel
 	m     QRMatrix
 	err   error
-	done  bool
 }
 
 // QRCode draws text as a QR code, encoded offline; too long a text shows an error.
-func QRCode(c *ui.Context, text string, opts QRCodeOptions) ui.Element {
-	_ = opts.Level.String()
-	if !(opts.Size >= 0) || math.IsInf(float64(opts.Size), 1) {
-		panic("mujica: QRCode Size must be finite and >= 0")
+func QRCode[T ui.StringValue](text T, opts QRCodeOptions) ui.Element {
+	if core.IsNil(text) {
+		panic("mujica: QRCode requires non-nil text")
 	}
-	size := opts.Size
-	if size == 0 {
-		size = 160
-	}
-	k := core.Tokens(c)
-	e := ui.Box(c).Size(size, size).Shrink(0).Role(ui.RoleImage).Label(cmp.Or(opts.Label, core.Msg(c, "qr_code.label")))
-	cache := ui.Local(e, "qr_code", func() qrCodeCache { return qrCodeCache{} })
-	if !cache.done || cache.text != text || cache.level != opts.Level {
-		m, err := EncodeQR([]byte(text), opts.Level)
-		*cache = qrCodeCache{text: text, level: opts.Level, m: m, err: err, done: true}
-		slog.Debug("mujica: qr_code encoded", "version", m.Version, "level", opts.Level, "err", err)
-	}
-	if cache.err != nil {
-		e.Center().Padding(core.Density(c).Unit()*2).Background(k.Surface).Border(theme.BorderWidth, k.Danger).Radius(theme.CardRadius).
-			Description(cache.err.Error())
-		e.Children(func() {
-			ui.Text(c, core.Msg(c, "qr_code.too_long")).TextColor(k.Danger).FontSize(core.FontSize(c, theme.CaptionSize)).TextAlign(ui.Center)
-		})
-		return e
-	}
-	m := cache.m
-	// Scanners need dark modules on a light field, in either theme.
-	light, dark := theme.Light().Surface, theme.Light().Text
-	e.Draw(func(p *ui.Painter, r ui.Rect) {
-		n := m.Size() + 8
-		s := p.Scale()
-		mod := float32(math.Floor(float64(r.W*s)/float64(n))) / s
-		if mod <= 0 {
-			return
+	read, level, side := core.Str(text), optional(opts.Level), optional(opts.Size)
+	size := ui.NewMemo(func() float32 {
+		v := side()
+		if !(v >= 0) || math.IsInf(float64(v), 1) {
+			panic("mujica: QRCode Size must be finite and >= 0")
 		}
-		ox := float32(math.Round(float64((r.X+(r.W-mod*float32(n))/2)*s))) / s
-		oy := float32(math.Round(float64((r.Y+(r.H-mod*float32(n))/2)*s))) / s
-		p.Fill(r, light, theme.ControlRadius)
-		for y, row := range m.Modules {
-			for x, on := range row {
-				if on {
-					p.Fill(ui.Rect{X: ox + float32(x+4)*mod, Y: oy + float32(y+4)*mod, W: mod, H: mod}, dark, 0)
-				}
+		return cmp.Or(v, 160)
+	})
+	in := ui.NewMemo(func() qrCodeInput { return qrCodeInput{read(), level()} })
+	code := ui.NewMemoFunc(func() qrCodeResult {
+		v := in.Get()
+		m, err := EncodeQR([]byte(v.text), v.level)
+		return qrCodeResult{v.level, m, err}
+	}, nil)
+	ui.WatchFunc(code.Get, func(v, _ qrCodeResult) {
+		slog.Debug("mujica: qr_code encoded", "version", v.m.Version, "level", v.level, "err", v.err)
+	}, nil)
+	failed := func() bool { return code.Get().err != nil }
+	k := core.Tokens()
+	e := ui.Box().Style(s.Width(size), s.Height(size), s.NoShrink(true),
+		s.When(failed, s.Align(s.Center), s.Justify(s.Center), s.Padding(core.Density().Unit()*2), s.Background(k.Surface),
+			s.BorderWidth(theme.BorderWidth), s.BorderColor(k.Danger), s.Radius(theme.CardRadius))).
+		Role(ui.RoleImage).Label(cmp.Or(opts.Label, core.Msg("qr_code.label"))).
+		Description(func() string {
+			if err := code.Get().err; err != nil {
+				return err.Error()
 			}
+			return ""
+		})
+	e.Draw(func(p *ui.Painter, r ui.Rect) {
+		if v := code.Peek(); v.err == nil {
+			qrCodePaint(p, r, v.m)
 		}
 	})
-	return e
+	ui.Effect(func() {
+		code.Get()
+		e.Repaint()
+	})
+	return e.Children(func() {
+		ui.Show(failed, func() {
+			ui.Text(core.Msg("qr_code.too_long")).Style(s.TextColor(k.Danger), s.FontSize(core.FontSize(theme.CaptionSize)), s.TextAlign(s.Center))
+		})
+	})
+}
+
+// qrCodePaint fills r with the symbol and its quiet zone, on whole device pixels.
+func qrCodePaint(p *ui.Painter, r ui.Rect, m QRMatrix) {
+	// Scanners need dark modules on a light field, in either theme.
+	light, dark := theme.Light().Surface, theme.Light().Text
+	n := m.Size() + 8
+	scale := p.Scale()
+	mod := float32(math.Floor(float64(r.W*scale)/float64(n))) / scale
+	if mod <= 0 {
+		return
+	}
+	ox := float32(math.Round(float64((r.X+(r.W-mod*float32(n))/2)*scale))) / scale
+	oy := float32(math.Round(float64((r.Y+(r.H-mod*float32(n))/2)*scale))) / scale
+	p.Fill(r, light, theme.ControlRadius)
+	for y, row := range m.Modules {
+		for x, on := range row {
+			if on {
+				p.Fill(ui.Rect{X: ox + float32(x+4)*mod, Y: oy + float32(y+4)*mod, W: mod, H: mod}, dark, 0)
+			}
+		}
+	}
 }

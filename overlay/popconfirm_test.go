@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package overlay
 
 import (
@@ -8,43 +6,40 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/input"
 )
 
 type popconfirmApp struct {
-	open                bool
+	open                *ui.Signal[bool]
 	confirmed, canceled int
 }
 
-func (a *popconfirmApp) view(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	ui.Column(c).Padding(30).AlignItems(ui.Start).Children(func() {
-		b := input.Button(c, "Archive", input.ButtonOptions{Variant: input.Secondary})
-		if b.Clicked() {
-			a.open = true
+func newPopconfirmApp(t *testing.T, opts PopconfirmOptions) (*popconfirmApp, *ui.Tester) {
+	t.Helper()
+	a := &popconfirmApp{open: ui.NewSignal(false)}
+	opts.Title, opts.Description = fixed("Archive this letter?"), fixed("It leaves the inbox.")
+	opts.OnAction = func(id string) {
+		if id != ActionConfirm {
+			t.Errorf("action %q", id)
 		}
-		r := Popconfirm(c, b, &a.open, PopconfirmOptions{Title: "Archive this letter?", Description: "It leaves the inbox."})
-		if r.Confirmed {
-			a.confirmed++
-		}
-		if r.Canceled {
-			a.canceled++
-		}
+		a.confirmed++
+	}
+	opts.OnClose = func() { a.canceled++ }
+	return a, open(t, 400, 300, func() {
+		padded(30, 0, func() { Popconfirm(opener("Archive", a.open), a.open, opts) })
 	})
 }
 
 func TestPopconfirmConfirmByKeyboard(t *testing.T) {
-	a := &popconfirmApp{}
-	tt := ui.NewTester(a.view, 400, 300)
+	a, tt := newPopconfirmApp(t, PopconfirmOptions{})
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyEnter)
-	if !a.open || !tt.Focused("Confirm") {
-		t.Fatalf("open %v, Confirm focused %v", a.open, tt.Focused("Confirm"))
+	if !a.open.Peek() || !tt.Focused("Confirm") {
+		t.Fatalf("open %v, Confirm focused %v", a.open.Peek(), tt.Focused("Confirm"))
 	}
 	tt.Key(0, ui.KeyEnter)
-	if a.confirmed != 1 || a.canceled != 0 || a.open {
-		t.Fatalf("confirmed %d canceled %d open %v", a.confirmed, a.canceled, a.open)
+	if a.confirmed != 1 || a.canceled != 0 || a.open.Peek() {
+		t.Fatalf("confirmed %d canceled %d open %v", a.confirmed, a.canceled, a.open.Peek())
 	}
 	if !tt.Focused("Archive") {
 		t.Fatal("focus not restored to the anchor")
@@ -52,67 +47,53 @@ func TestPopconfirmConfirmByKeyboard(t *testing.T) {
 }
 
 func TestPopconfirmDangerFocusesCancel(t *testing.T) {
-	open, confirmed := false, 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		b := input.Button(c, "Dismiss", input.ButtonOptions{})
-		if b.Clicked() {
-			open = true
-		}
-		if Popconfirm(c, b, &open, PopconfirmOptions{Title: "Dismiss the guard?", Danger: true}).Confirmed {
-			confirmed++
-		}
-	}, 400, 300)
+	a, tt := newPopconfirmApp(t, PopconfirmOptions{Danger: true})
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyEnter)
-	if !open || !tt.Focused("Cancel") {
-		t.Fatalf("open %v, Cancel focused %v", open, tt.Focused("Cancel"))
+	if !a.open.Peek() || !tt.Focused("Cancel") {
+		t.Fatalf("open %v, Cancel focused %v", a.open.Peek(), tt.Focused("Cancel"))
 	}
 	tt.Key(0, ui.KeyEnter)
-	if confirmed != 0 || open {
-		t.Fatalf("second Enter: confirmed %d open %v", confirmed, open)
+	if a.confirmed != 0 || a.open.Peek() {
+		t.Fatalf("second Enter: confirmed %d open %v", a.confirmed, a.open.Peek())
 	}
 }
 
 func TestPopconfirmCancelPaths(t *testing.T) {
-	a := &popconfirmApp{}
-	tt := ui.NewTester(a.view, 400, 300)
-	_ = tt.Click("Archive")
-	_ = tt.Click("Cancel")
-	_ = tt.Click("Archive")
+	a, tt := newPopconfirmApp(t, PopconfirmOptions{})
+	must(t, tt.Click("Archive"))
+	must(t, tt.Click("Cancel"))
+	must(t, tt.Click("Archive"))
 	tt.Key(0, ui.KeyEscape)
-	_ = tt.Click("Archive")
-	tt.ClickAt(390, 290)
-	if a.canceled != 3 || a.confirmed != 0 || a.open {
-		t.Fatalf("canceled %d confirmed %d open %v", a.canceled, a.confirmed, a.open)
+	must(t, tt.Click("Archive"))
+	tt.ClickAt(ui.Point{X: 390, Y: 290})
+	if a.canceled != 3 || a.confirmed != 0 || a.open.Peek() {
+		t.Fatalf("canceled %d confirmed %d open %v", a.canceled, a.confirmed, a.open.Peek())
 	}
 }
 
 func TestPopconfirmKeepsActionsInWindow(t *testing.T) {
 	long := strings.Repeat("The east gate stays unwatched tonight. ", 60)
-	open := true
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Padding(30).Children(func() {
-			b := input.Button(c, "Archive", input.ButtonOptions{})
-			Popconfirm(c, b, &open, PopconfirmOptions{Title: "Archive?", Description: long})
+	tt := open(t, 400, 300, func() {
+		padded(30, 0, func() {
+			Popconfirm(button("Archive", input.Primary), ui.NewSignal(true), PopconfirmOptions{Title: fixed("Archive?"), Description: fixed(long)})
 		})
-	}, 400, 300)
+	})
 	tt.Frame()
-	for _, label := range []string{"Confirm", "Cancel"} {
-		r, ok := tt.Find(label)
-		if !ok || r.Y < 0 || r.Y+r.H > 300 || r.X+r.W > 400 {
-			t.Fatalf("%s at %+v outside the 400×300 window", label, r)
-		}
-	}
+	overlayInWindow(t, tt, 400, 300, "Confirm", "Cancel")
+}
+
+func TestPopconfirmChecksItsInput(t *testing.T) {
+	shown := ui.NewSignal(true)
+	viewPanics(t, "mujica: Popconfirm needs an anchor", func() { Popconfirm(ui.Element{}, shown, PopconfirmOptions{}) })
+	viewPanics(t, "mujica: Popconfirm needs a Title", func() { Popconfirm(ui.Box(), shown, PopconfirmOptions{}) })
 }
 
 func TestPopconfirmSnapshot(t *testing.T) {
-	snapshot(t, "popconfirm", 420, 220, func(c *ui.Context) {
-		open := true
-		ui.Column(c).Padding(24).AlignItems(ui.Start).Children(func() {
-			b := input.Button(c, "Dismiss the guard", input.ButtonOptions{Variant: input.Secondary})
-			Popconfirm(c, b, &open, PopconfirmOptions{Title: "Dismiss the guard?", Description: "The east gate stays unwatched tonight.", Danger: true})
+	snapshot(t, "popconfirm", 420, 220, func() {
+		padded(24, 0, func() {
+			Popconfirm(button("Dismiss the guard", input.Secondary), ui.NewSignal(true),
+				PopconfirmOptions{Title: fixed("Dismiss the guard?"), Description: fixed("The east gate stays unwatched tonight."), Danger: true})
 		})
 	})
 }

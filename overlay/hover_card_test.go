@@ -1,47 +1,33 @@
-//go:build mujica_old
-
 package overlay
 
 import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/input"
 )
 
 const hoverCardTestDelay = 150 * time.Millisecond
 
-type hoverCardApp struct {
-	follows, next int
-	inDialog      bool
-}
+type hoverCardApp struct{ follows, next int }
 
-func (a *hoverCardApp) card(c *ui.Context) {
-	b := input.Button(c, "Lady Sakiko", input.ButtonOptions{Variant: input.Ghost})
-	HoverCard(c, b, HoverCardOptions{OpenDelay: hoverCardTestDelay, CloseDelay: hoverCardTestDelay}, func() {
-		ui.Text(c, "Keyboardist of the court")
-		if input.Button(c, "Follow", input.ButtonOptions{}).Clicked() {
-			a.follows++
-		}
-	})
-	if input.Button(c, "Next", input.ButtonOptions{}).Clicked() {
-		a.next++
-	}
-}
-
-func (a *hoverCardApp) view(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	if a.inDialog {
-		open := true
-		Dialog(c, &open, DialogOptions{Title: "Court", HideClose: true}, func() {
-			ui.Column(c).Gap(80).AlignItems(ui.Start).Children(func() { a.card(c) })
+func (a *hoverCardApp) card() {
+	ui.Column().Style(s.Gap(80), s.Align(s.Start)).Children(func() {
+		HoverCard(button("Lady Sakiko", input.Ghost), HoverCardOptions{OpenDelay: hoverCardTestDelay, CloseDelay: hoverCardTestDelay}, func() {
+			ui.Text("Keyboardist of the court")
+			input.Button("Follow", func() { a.follows++ }, input.ButtonOptions{})
 		})
-		return
-	}
-	ui.Column(c).Padding(40).Gap(80).AlignItems(ui.Start).Children(func() { a.card(c) })
+		input.Button("Next", func() { a.next++ }, input.ButtonOptions{})
+	})
+}
+
+func newHoverCardApp(t *testing.T) (*hoverCardApp, *ui.Tester) {
+	t.Helper()
+	a := &hoverCardApp{}
+	return a, open(t, 500, 400, func() { padded(40, 0, a.card) })
 }
 
 func hoverCardShown(tt *ui.Tester) func() bool {
@@ -54,63 +40,59 @@ func hoverCardSettle(tt *ui.Tester) {
 }
 
 func TestHoverCardPointerCanEnterCard(t *testing.T) {
-	a := &hoverCardApp{}
-	tt := ui.NewTester(a.view, 500, 400)
-	r, _ := tt.Find("Lady Sakiko")
-	start := time.Now()
-	tt.Move(r.X+5, r.Y+5)
-	if time.Since(start) < hoverCardTestDelay && tt.HasText("Keyboardist of the court") {
+	a, tt := newHoverCardApp(t)
+	near(t, tt, "Lady Sakiko")
+	tt.Advance(hoverCardTestDelay / 2)
+	if tt.HasText("Keyboardist of the court") {
 		t.Fatal("opened before the delay")
 	}
 	if !overlayUntil(tt, hoverCardShown(tt)) {
 		t.Fatalf("card did not open: %q", tt.Texts())
 	}
 	// The pointer inside the card keeps it open past the close delay.
-	k, _ := tt.Find("Keyboardist of the court")
-	tt.Move(k.X+5, k.Y+5)
+	near(t, tt, "Keyboardist of the court")
 	hoverCardSettle(tt)
 	if !tt.HasText("Follow") {
 		t.Fatal("card closed with the pointer inside it")
 	}
-	if err := tt.Click("Follow"); err != nil {
-		t.Fatal(err)
-	}
+	must(t, tt.Click("Follow"))
 	if a.follows != 1 || !tt.Focused("Follow") {
 		t.Fatalf("follows %d, Follow focused %v", a.follows, tt.Focused("Follow"))
 	}
 	// With the focus inside, leaving keeps it; a click outside closes it.
-	tt.Move(490, 390)
+	tt.MoveTo(ui.Point{X: 490, Y: 390})
 	hoverCardSettle(tt)
 	if !tt.HasText("Follow") {
 		t.Fatal("card closed with the focus inside it")
 	}
-	tt.ClickAt(490, 390)
+	tt.ClickAt(ui.Point{X: 490, Y: 390})
 	if tt.HasText("Follow") {
 		t.Fatal("outside click did not close the card")
 	}
 }
 
 func TestHoverCardCloseDelay(t *testing.T) {
-	a := &hoverCardApp{}
-	tt := ui.NewTester(a.view, 500, 400)
-	r, _ := tt.Find("Lady Sakiko")
-	tt.Move(r.X+5, r.Y+5)
+	_, tt := newHoverCardApp(t)
+	near(t, tt, "Lady Sakiko")
 	if !overlayUntil(tt, hoverCardShown(tt)) {
 		t.Fatal("card did not open")
 	}
-	start := time.Now()
-	tt.Move(490, 390)
-	if time.Since(start) < hoverCardTestDelay && !tt.HasText("Follow") {
+	tt.MoveTo(ui.Point{X: 490, Y: 390})
+	tt.Advance(hoverCardTestDelay / 2)
+	if !tt.HasText("Follow") {
 		t.Fatal("closed without the close delay")
 	}
 	if !overlayUntil(tt, func() bool { return !tt.HasText("Follow") }) {
 		t.Fatal("card stayed open after the close delay")
 	}
+	near(t, tt, "Lady Sakiko")
+	if !overlayUntil(tt, hoverCardShown(tt)) {
+		t.Fatal("card did not open again")
+	}
 }
 
 func TestHoverCardKeyboardEntersAndEscapes(t *testing.T) {
-	a := &hoverCardApp{}
-	tt := ui.NewTester(a.view, 500, 400)
+	a, tt := newHoverCardApp(t)
 	tt.Key(0, ui.KeyTab)
 	if !overlayUntil(tt, hoverCardShown(tt)) {
 		t.Fatal("no card on keyboard focus")
@@ -135,19 +117,22 @@ func TestHoverCardKeyboardEntersAndEscapes(t *testing.T) {
 	if !tt.Focused("Next") || a.next != 0 {
 		t.Fatal("Tab after the card did not reach Next")
 	}
+	tt.Key(ui.Shift, ui.KeyTab)
+	if !overlayUntil(tt, hoverCardShown(tt)) {
+		t.Fatal("card stayed dismissed after the focus left")
+	}
 }
 
 func TestHoverCardInsideDialog(t *testing.T) {
-	a := &hoverCardApp{inDialog: true}
-	tt := ui.NewTester(a.view, 600, 500)
-	r, _ := tt.Find("Lady Sakiko")
-	tt.Move(r.X+5, r.Y+5)
+	a := &hoverCardApp{}
+	tt := open(t, 600, 500, func() {
+		Dialog(ui.NewSignal(true), DialogOptions{Title: fixed("Court"), HideClose: yes}, a.card)
+	})
+	near(t, tt, "Lady Sakiko")
 	if !overlayUntil(tt, hoverCardShown(tt)) {
 		t.Fatal("card did not open in the dialog")
 	}
-	if err := tt.Click("Follow"); err != nil {
-		t.Fatal(err)
-	}
+	must(t, tt.Click("Follow"))
 	if a.follows != 1 || !tt.Focused("Follow") {
 		t.Fatalf("follows %d, focus kept on Follow %v", a.follows, tt.Focused("Follow"))
 	}
@@ -157,21 +142,24 @@ func TestHoverCardInsideDialog(t *testing.T) {
 	}
 }
 
+func TestHoverCardChecksItsInput(t *testing.T) {
+	viewPanics(t, "mujica: HoverCard needs an anchor", func() { HoverCard(ui.Element{}, HoverCardOptions{}, nothing) })
+	viewPanics(t, "mujica: HoverCard delays must not be negative", func() { HoverCard(ui.Box(), HoverCardOptions{OpenDelay: -1}, nothing) })
+}
+
 func TestHoverCardSnapshot(t *testing.T) {
-	snapshotAfter(t, "hover_card", 420, 240, func(c *ui.Context) {
-		ui.Column(c).Padding(24).AlignItems(ui.Start).Children(func() {
-			b := input.Button(c, "Lady Uika", input.ButtonOptions{Variant: input.Ghost})
-			HoverCard(c, b, HoverCardOptions{OpenDelay: time.Millisecond}, func() {
-				ui.Column(c).Gap(8).AlignItems(ui.Start).Children(func() {
-					ui.Text(c, "Lady Uika").FontWeight(600)
-					ui.Text(c, "Vocalist and guitarist; keeps the ledger of the masquerade.").TextColor(core.Tokens(c).TextMuted)
-					input.Button(c, "Follow", input.ButtonOptions{Variant: input.Outline})
+	snapshotAfterZero(t, "hover_card", 420, 240, func() {
+		padded(24, 0, func() {
+			HoverCard(button("Lady Uika", input.Ghost), HoverCardOptions{OpenDelay: time.Millisecond}, func() {
+				ui.Column().Style(s.Gap(8), s.Align(s.Start)).Children(func() {
+					ui.Text("Lady Uika").Style(s.FontWeight(600))
+					ui.Text("Vocalist and guitarist; keeps the ledger of the masquerade.").Style(s.TextColor(s.Palette.TextMuted))
+					button("Follow", input.Outline)
 				})
 			})
 		})
 	}, func(tt *ui.Tester) {
-		r, _ := tt.Find("Lady Uika")
-		tt.Move(r.X+5, r.Y+5)
+		near(t, tt, "Lady Uika")
 		if !overlayUntil(tt, func() bool { return tt.HasText("Follow") }) {
 			t.Fatal("card did not open")
 		}

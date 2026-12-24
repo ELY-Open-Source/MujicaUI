@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package datetime
 
 import (
@@ -8,11 +6,11 @@ import (
 	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/icons"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
@@ -43,7 +41,7 @@ func (t TimeOfDay) Compare(o TimeOfDay) int {
 
 func (t TimeOfDay) seconds() int { return t.Hour*3600 + t.Minute*60 + t.Second }
 
-// TimePickerOptions configure a TimePicker.
+// TimePickerOptions configure a TimePicker; all but ReadOnly is read once.
 type TimePickerOptions struct {
 	// Seconds shows and edits the seconds.
 	Seconds bool
@@ -53,50 +51,64 @@ type TimePickerOptions struct {
 	MinuteStep, SecondStep int
 	// Min and Max bound the time; a zero Max means 23:59:59.
 	Min, Max TimeOfDay
-	Disabled bool
-	// ReadOnly keeps the segments focusable and copyable but blocks edits and the popup.
-	ReadOnly bool
+	// ReadOnly follows and keeps the segments focusable and copyable but blocks edits and the popup.
+	ReadOnly func() bool
 	// Label names the field for assistive technology.
 	Label string
 }
 
-// TimePicker edits *value in segments or a popup.
-func TimePicker(c *ui.Context, value *TimeOfDay, opts TimePickerOptions) DateTimeResult {
+// TimePicker edits value in segments or a popup.
+func TimePicker(value *ui.Signal[TimeOfDay], opts TimePickerOptions) ui.Element {
+	if value == nil {
+		panic(fmt.Sprintf("mujica: %s requires non-nil value signal", pickerTitle("TimePicker", opts.Label)))
+	}
 	cfg := timePickerConfig("TimePicker", opts)
-	if !value.Valid() {
-		panic(fmt.Sprintf("mujica: TimePicker value %v is not a time of day", *value))
-	}
-	col := ui.Column(c).Gap(core.Density(c).Unit()).AlignItems(ui.Start).Disabled(opts.Disabled)
-	draft := ui.Local(col, "time-picker-draft", func() TimeOfDay { return *value })
-	seen := ui.Local(col, "time-picker-seen", func() TimeOfDay { return *value })
-	problem := ui.Local(col, "time-picker-error", func() string { return "" })
-	pending := ui.Local(col, "time-picker-pending", func() bool { return false })
-	if *seen != *value {
-		*draft, *seen, *pending = *value, *value, false
-	}
-	changed := false
-	col.Children(func() {
-		cfg.problem = *problem
-		_, edited, bad := timeEditor(c, draft, cfg)
-		p := bad
-		if p == "" {
-			p = timePickerProblem(c, *draft, cfg)
+	draft := ui.NewSignal(value.Peek())
+	ui.Watch(func() TimeOfDay {
+		v := value.Get()
+		if !v.Valid() {
+			panic(fmt.Sprintf("mujica: TimePicker value %v is not a time of day", v))
 		}
-		if p != *problem {
-			*problem = p
-			c.Invalidate()
+		return v
+	}, func(v, _ TimeOfDay) { draft.Set(v) })
+	editor := newTimeEditor(draft, cfg)
+	problem := func() string {
+		if bad := editor.bad(); bad != "" {
+			return bad
 		}
-		*pending = *pending || edited
-		if *pending && p == "" {
-			if *draft != *value {
-				slog.Debug("mujica: time_picker change", "from", *value, "to", *draft)
-				*value, *seen, changed = *draft, *draft, true
+		return timePickerProblem(draft.Get(), cfg)
+	}
+	root := ui.Column().Style(s.Gap(core.Density().Unit()), s.Align(s.Start))
+	return root.Children(func() {
+		editor.show(problem, func() {
+			from, to := value.Peek(), draft.Peek()
+			if to == from || problem() != "" {
+				return
 			}
-			*pending = false
-		}
-		core.DatetimeError(c, *problem)
+			slog.Debug("mujica: time_picker change", "from", from, "to", to)
+			value.Set(to)
+			root.SetChanged()
+			// The caller may answer with another value.
+			draft.Set(value.Peek())
+		})
+		core.DatetimeError(problem)
 	})
-	return DateTimeResult{Element: col, changed: changed}
+}
+
+// pickerTitle names a component and its label in a panic.
+func pickerTitle(component, label string) string {
+	if label == "" {
+		return component
+	}
+	return fmt.Sprintf("%s %q", component, label)
+}
+
+// followed reads an option; nil is the zero.
+func followed[T any](option func() T) func() T {
+	if option == nil {
+		return func() (zero T) { return zero }
+	}
+	return option
 }
 
 // timeConfig is the resolved behavior of a time editor.
@@ -105,18 +117,16 @@ type timeConfig struct {
 	minuteStep, secondStep int
 	min, max               TimeOfDay
 	label                  string
-	// problem is the error shown last frame, attached to the segments.
-	problem  string
-	readOnly bool
+	readOnly               func() bool
 }
 
 // timePickerConfig checks opts and fills in defaults.
 func timePickerConfig(name string, opts TimePickerOptions) timeConfig {
 	cfg := timeConfig{seconds: opts.Seconds, hour12: opts.Hour12, minuteStep: max(opts.MinuteStep, 1),
-		secondStep: max(opts.SecondStep, 1), min: opts.Min, max: opts.Max, label: opts.Label, readOnly: opts.ReadOnly}
-	for _, s := range []int{opts.MinuteStep, opts.SecondStep} {
-		if s < 0 || s > 0 && 60%s != 0 {
-			panic(fmt.Sprintf("mujica: %s step %d does not divide 60", name, s))
+		secondStep: max(opts.SecondStep, 1), min: opts.Min, max: opts.Max, label: opts.Label, readOnly: followed(opts.ReadOnly)}
+	for _, step := range []int{opts.MinuteStep, opts.SecondStep} {
+		if step < 0 || step > 0 && 60%step != 0 {
+			panic(fmt.Sprintf("mujica: %s step %d does not divide 60", name, step))
 		}
 	}
 	if cfg.max == (TimeOfDay{}) {
@@ -129,31 +139,31 @@ func timePickerConfig(name string, opts TimePickerOptions) timeConfig {
 }
 
 // timePickerProblem explains why t cannot be written, or returns "".
-func timePickerProblem(c *ui.Context, t TimeOfDay, cfg timeConfig) string {
+func timePickerProblem(t TimeOfDay, cfg timeConfig) string {
 	switch {
 	case t.Minute%cfg.minuteStep != 0:
-		return fmt.Sprintf(core.Msg(c, "time_picker.minute_step"), cfg.minuteStep)
+		return fmt.Sprintf(core.Msg("time_picker.minute_step"), cfg.minuteStep)
 	case cfg.seconds && t.Second%cfg.secondStep != 0:
-		return fmt.Sprintf(core.Msg(c, "time_picker.second_step"), cfg.secondStep)
+		return fmt.Sprintf(core.Msg("time_picker.second_step"), cfg.secondStep)
 	case t.Compare(cfg.min) < 0 || t.Compare(cfg.max) > 0:
-		return fmt.Sprintf(core.Msg(c, "time_picker.out_of_range"), timeText(c, cfg.min, cfg), timeText(c, cfg.max, cfg))
+		return fmt.Sprintf(core.Msg("time_picker.out_of_range"), timeText(cfg.min, cfg), timeText(cfg.max, cfg))
 	}
 	return ""
 }
 
 // timeText formats t for messages, honoring the 12-hour clock and seconds.
-func timeText(c *ui.Context, t TimeOfDay, cfg timeConfig) string {
-	s := fmt.Sprintf("%02d:%02d", t.Hour, t.Minute)
+func timeText(t TimeOfDay, cfg timeConfig) string {
+	text := fmt.Sprintf("%02d:%02d", t.Hour, t.Minute)
 	if cfg.hour12 {
-		s = fmt.Sprintf("%d:%02d", timeHour12(t.Hour), t.Minute)
+		text = fmt.Sprintf("%d:%02d", timeHour12(t.Hour), t.Minute)
 	}
 	if cfg.seconds {
-		s += fmt.Sprintf(":%02d", t.Second)
+		text += fmt.Sprintf(":%02d", t.Second)
 	}
 	if cfg.hour12 {
-		s = fmt.Sprintf(core.Msg(c, "time_picker.with_period"), s, timePeriod(c, t.Hour))
+		text = fmt.Sprintf(core.Msg("time_picker.with_period"), text, timePeriod(t.Hour))
 	}
-	return s
+	return text
 }
 
 func timeHour12(h int) int {
@@ -163,11 +173,11 @@ func timeHour12(h int) int {
 	return h % 12
 }
 
-func timePeriod(c *ui.Context, h int) string {
+func timePeriod(h int) string {
 	if h < 12 {
-		return core.Msg(c, "time_picker.am")
+		return core.Msg("time_picker.am")
 	}
-	return core.Msg(c, "time_picker.pm")
+	return core.Msg("time_picker.pm")
 }
 
 // timePart is one segment of a time editor.
@@ -193,69 +203,94 @@ func timeParts(cfg timeConfig) []timePart {
 	return parts
 }
 
-// timeEditor draws segments and popup; reports edits and invalid entry.
-func timeEditor(c *ui.Context, draft *TimeOfDay, cfg timeConfig) (field ui.Element, edited bool, bad string) {
-	k := core.Tokens(c)
-	d := core.Density(c)
-	field = core.DatetimeField(c, ui.Row(c), cfg.problem != "", cfg.readOnly).Gap(d.Unit() * 2)
-	open := ui.Local(field, "time-open", func() bool { return false })
-	fresh := ui.Local(field, "time-fresh", func() bool { return false })
-	bads := ui.Local(field, "time-bads", func() [4]timeBad { return [4]timeBad{} })
-	field.Children(func() {
-		segs := ui.Row(c).AlignItems(ui.Center).Gap(d.Unit() * 1.5).FocusGroup(ui.Horizontal).Role(ui.RoleGroup).Label(cfg.label)
-		if segs.Shortcut(ui.Cmd, ui.KeyC) {
-			c.WriteClipboard(timeText(c, *draft, cfg))
-		}
-		segs.Children(func() {
-			focusNext := false
-			for i, part := range timeParts(cfg) {
-				if i > 0 && part != timePeriodPart {
-					ui.Text(c, ":").TextColor(k.TextMuted).Role(ui.RoleNone)
-				}
-				if part == timePeriodPart {
-					ui.Box(c).Width(d.Unit())
-				}
-				seg, done := timeSegment(c, draft, part, cfg, &bads[part], &edited)
-				if focusNext {
-					seg.Focus()
-				}
-				focusNext = done
-			}
-		})
-		if cfg.readOnly {
-			return
-		}
-		b := core.IconAction(c, icons.Must("clock"), core.Msg(c, "time_picker.open")).Role(ui.RolePopUpButton)
-		if b.Clicked() {
-			*open, *fresh = !*open, true
-		}
-	})
-	if !*open && !cfg.readOnly && field.Shortcut(ui.Alt, ui.KeyDown) {
-		*open, *fresh = true, true
-	}
-	core.DatetimePopup(c, field, open, cfg.readOnly, func() {
-		if picked, ok := timeColumns(c, draft, cfg, *fresh); ok {
-			bads[picked] = timeBad{}
-			edited = true
-		}
-		*fresh = false
-	})
-	for _, part := range timeParts(cfg) {
-		if b := &bads[part]; b.text != "" && b.value != timePartValue(*draft, part, cfg) {
-			*b = timeBad{}
-		}
-		if bads[part].text != "" && bad == "" {
-			lo, hi := timeLimits(part, cfg)
-			bad = fmt.Sprintf(core.Msg(c, "time_picker.part_range"), core.Msg(c, timePartNames[part]), lo, hi)
-		}
-	}
-	return field, edited, bad
-}
-
 // timeBad is a segment's invalid typed text and the value it was typed over.
 type timeBad struct {
 	text  string
 	value int
+}
+
+// timeEditor is the segments and the popup that edit draft.
+type timeEditor struct {
+	draft *ui.Signal[TimeOfDay]
+	cfg   timeConfig
+	// bads holds each part's invalid entry.
+	bads    [len(timePartNames)]*ui.Signal[timeBad]
+	problem func() string
+	// onEdit runs after each entry of the user, an invalid one too.
+	onEdit func()
+}
+
+func newTimeEditor(draft *ui.Signal[TimeOfDay], cfg timeConfig) *timeEditor {
+	e := &timeEditor{draft: draft, cfg: cfg}
+	for i := range e.bads {
+		e.bads[i] = ui.NewSignal(timeBad{})
+	}
+	ui.Watch(draft.Get, func(t, _ TimeOfDay) {
+		for i, bad := range e.bads {
+			if b := bad.Peek(); b.text != "" && b.value != timePartValue(t, timePart(i), cfg) {
+				bad.Set(timeBad{})
+			}
+		}
+	})
+	return e
+}
+
+// bad explains the first invalid entry, or returns "".
+func (e *timeEditor) bad() string {
+	for _, part := range timeParts(e.cfg) {
+		if e.bads[part].Get().text != "" {
+			lo, hi := timeLimits(part, e.cfg)
+			return fmt.Sprintf(core.Msg("time_picker.part_range"), core.Msg(timePartNames[part]), lo, hi)
+		}
+	}
+	return ""
+}
+
+// set takes a valid entry in part.
+func (e *timeEditor) set(part timePart, t TimeOfDay) {
+	e.bads[part].Set(timeBad{})
+	e.draft.Set(t)
+	e.onEdit()
+}
+
+// show makes the field and its popup; problem follows and marks them invalid.
+func (e *timeEditor) show(problem func() string, onEdit func()) ui.Element {
+	e.problem, e.onEdit = problem, onEdit
+	c, k, d, cfg := ui.Current(), core.Tokens(), core.Density(), e.cfg
+	open := ui.NewSignal(false)
+	field := core.DatetimeField(ui.Row(), func() bool { return problem() != "" }, cfg.readOnly).Style(s.Gap(d.Unit() * 2))
+	field.Children(func() {
+		group := ui.Row().Style(s.Align(s.Center), s.Gap(d.Unit()*1.5)).FocusGroup(ui.Horizontal).Role(ui.RoleGroup).Label(cfg.label).
+			OnShortcut(ui.Cmd, ui.KeyC, func() { c.WriteClipboard(timeText(e.draft.Peek(), cfg)) })
+		group.Children(func() {
+			parts := timeParts(cfg)
+			segs := make([]ui.Element, len(parts))
+			for i, part := range parts {
+				if part == timePeriodPart {
+					ui.Box().Style(s.Width(d.Unit()))
+				} else if i > 0 {
+					ui.Text(":").Style(s.TextColor(k.TextMuted)).Role(ui.RoleNone)
+				}
+				segs[i] = e.segment(part, func() {
+					if i+1 < len(segs) {
+						segs[i+1].Focus()
+					}
+				})
+			}
+		})
+		ui.Show(func() bool { return !cfg.readOnly() }, func() {
+			core.IconAction(icons.Must("clock"), core.Msg("time_picker.open"), func() { open.Set(!open.Peek()) }).Role(ui.RolePopUpButton)
+		})
+	})
+	field.OnKey(func(ev ui.KeyEvent) bool {
+		if ev.Mods != ui.Alt || ev.Key != ui.KeyDown || open.Peek() || cfg.readOnly() {
+			return false
+		}
+		open.Set(true)
+		return true
+	})
+	core.DatetimePopup(field, open, cfg.readOnly, e.columns)
+	return field
 }
 
 // timeLimits returns the lowest and highest value a segment accepts.
@@ -269,104 +304,95 @@ func timeLimits(part timePart, cfg timeConfig) (lo, hi int) {
 	return 0, 23
 }
 
-// timeSegment draws one segment; done reports a complete valid entry, bad an invalid one.
-func timeSegment(c *ui.Context, draft *TimeOfDay, part timePart, cfg timeConfig, bad *timeBad, edited *bool) (seg ui.Element, done bool) {
-	k := core.Tokens(c)
-	d := core.Density(c)
-	name := core.Msg(c, timePartNames[part])
+// segment makes the segment of part; done runs after a complete valid entry.
+func (e *timeEditor) segment(part timePart, done func()) ui.Element {
+	k, cfg, bad := core.Tokens(), e.cfg, e.bads[part]
+	name := core.Msg(timePartNames[part])
 	if cfg.label != "" {
 		name = cfg.label + ": " + name
 	}
-	seg = ui.Box(c).Focusable().Role(ui.RoleStepper).Label(name).
-		Padding(0, d.Unit()).Radius(theme.ControlRadius).MinWidth(theme.BodySize * 1.6).Shrink(0).Center()
-	internal.Ring(seg, k.Focus, theme.ControlRadius)
-	typed := ui.Local(seg, "time-typed", func() string { return "" })
-	if !seg.Focused() {
-		*typed = ""
-	}
-	if bad.value != timePartValue(*draft, part, cfg) {
-		*bad = timeBad{}
-	}
-	set := func(t TimeOfDay) {
-		*bad = timeBad{}
-		if t != *draft {
-			*draft = t
-			*edited = true
-		}
-	}
-	t := *draft
 	lo, hi := timeLimits(part, cfg)
-	if !cfg.readOnly && !seg.IsDisabled() {
+	text := func() string {
+		if b := bad.Get(); b.text != "" {
+			return b.text
+		}
+		return timePartText(e.draft.Get(), part, cfg)
+	}
+	typed := ""
+	seg := ui.Box().Focusable().Role(ui.RoleStepper).Label(name).
+		Description(func() string { return timeSegmentDescription(part, text(), lo, hi) }).Error(e.problem).
+		OnFocus(func(bool) { typed = "" }).
+		OnKey(func(ev ui.KeyEvent) bool { return e.key(part, ev, &typed, done) })
+	seg.Style(s.Padding(0, core.Density().Unit()), s.Radius(theme.ControlRadius), s.MinWidth(theme.BodySize*1.6), s.NoShrink(true),
+		s.Align(s.Center), s.Justify(s.Center), s.Dynamic(func() s.Attr {
+			switch {
+			case bad.Get().text != "":
+				return s.TextColor(k.Danger)
+			case seg.Focused() && !cfg.readOnly():
+				return s.Of(s.Background(k.Accent), s.TextColor(k.OnAccent))
+			case seg.Focused():
+				return s.Of(s.Background(k.Selection), s.TextColor(k.Text))
+			}
+			return s.Of(s.TextColor(k.Text), s.Hover(s.Background(k.SurfaceHover)))
+		}))
+	return seg.Children(func() { ui.Text(text).Style(s.FontFeatures("tnum"), s.SingleLine(true)) })
+}
+
+// key edits part with a key; typed holds the digits of an entry begun.
+func (e *timeEditor) key(part timePart, ev ui.KeyEvent, typed *string, done func()) bool {
+	if ev.Mods != 0 || e.cfg.readOnly() {
+		return false
+	}
+	t := e.draft.Peek()
+	switch n := int(ev.Key - ui.Key0); {
+	case ev.Key == ui.KeyUp:
+		e.set(part, timeStepPart(t, part, e.cfg, 1))
+	case ev.Key == ui.KeyDown:
+		e.set(part, timeStepPart(t, part, e.cfg, -1))
+	case part == timePeriodPart:
+		if ev.Key != ui.KeyA && ev.Key != ui.KeyP {
+			return false
+		}
+		if (ev.Key == ui.KeyA) == (t.Hour >= 12) {
+			e.set(part, timeStepPart(t, part, e.cfg, 1))
+		}
+	case ev.Key >= ui.Key0 && n < 10:
+		lo, hi := timeLimits(part, e.cfg)
+		v, ok, complete := timeType(typed, n, lo, hi)
 		switch {
-		case seg.Shortcut(0, ui.KeyUp):
-			set(timeStepPart(t, part, cfg, 1))
-		case seg.Shortcut(0, ui.KeyDown):
-			set(timeStepPart(t, part, cfg, -1))
-		}
-		t = *draft
-		if part == timePeriodPart {
-			if seg.Shortcut(0, ui.KeyA) && t.Hour >= 12 || seg.Shortcut(0, ui.KeyP) && t.Hour < 12 {
-				t.Hour = (t.Hour + 12) % 24
-				set(t)
+		case ok:
+			e.set(part, timeWithPart(t, part, v, e.cfg))
+			if complete {
+				done()
 			}
-		} else {
-			for n := range 10 {
-				if !seg.Shortcut(0, ui.Key0+ui.Key(n)) {
-					continue
-				}
-				v, ok, complete := timeType(typed, n, lo, hi)
-				switch {
-				case ok:
-					set(timeWithPart(t, part, v, cfg))
-					done = complete
-				case complete:
-					*bad = timeBad{fmt.Sprintf("%02d", v), timePartValue(*draft, part, cfg)}
-					slog.Debug("mujica: time_picker invalid segment", "part", int(part), "typed", v)
-				}
-			}
+		case complete:
+			e.bads[part].Set(timeBad{fmt.Sprintf("%02d", v), timePartValue(t, part, e.cfg)})
+			slog.Debug("mujica: time_picker invalid segment", "part", int(part), "typed", v)
+			e.onEdit()
 		}
+	default:
+		return false
 	}
-	t = *draft
-	text := ""
-	switch part {
-	case timeHourPart:
-		text = fmt.Sprintf("%02d", t.Hour)
-		if cfg.hour12 {
-			text = fmt.Sprintf("%2d", timeHour12(t.Hour))
-		}
-	case timeMinutePart:
-		text = fmt.Sprintf("%02d", t.Minute)
-	case timeSecondPart:
-		text = fmt.Sprintf("%02d", t.Second)
-	case timePeriodPart:
-		text = timePeriod(c, t.Hour)
-	}
-	if bad.text != "" {
-		text = bad.text
-	}
-	seg.Description(timeSegmentDescription(c, part, text, lo, hi)).Error(cfg.problem)
-	fg := k.Text
+	return true
+}
+
+// timePartText is the text of a segment.
+func timePartText(t TimeOfDay, part timePart, cfg timeConfig) string {
 	switch {
-	case bad.text != "":
-		fg = k.Danger
-	case seg.Focused() && !cfg.readOnly:
-		seg.Background(k.Accent)
-		fg = k.OnAccent
-	case seg.Focused():
-		seg.Background(k.Selection)
-	case seg.Hovered():
-		seg.Background(k.SurfaceHover)
+	case part == timePeriodPart:
+		return timePeriod(t.Hour)
+	case part == timeHourPart && cfg.hour12:
+		return fmt.Sprintf("%2d", timeHour12(t.Hour))
 	}
-	seg.Children(func() { ui.Text(c, text).TextColor(fg).FontFeatures("tnum").SingleLine() })
-	return seg, done
+	return fmt.Sprintf("%02d", timePartValue(t, part, cfg))
 }
 
 // timeSegmentDescription gives assistive technology a segment's value and range.
-func timeSegmentDescription(c *ui.Context, part timePart, text string, lo, hi int) string {
+func timeSegmentDescription(part timePart, text string, lo, hi int) string {
 	if part == timePeriodPart {
 		return text
 	}
-	return fmt.Sprintf(core.Msg(c, "time_picker.segment"), strings.TrimSpace(text), lo, hi)
+	return fmt.Sprintf(core.Msg("time_picker.segment"), strings.TrimSpace(text), lo, hi)
 }
 
 // timePartValue is the value a segment shows, so other segments' edits keep its error.

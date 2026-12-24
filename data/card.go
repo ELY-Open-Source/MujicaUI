@@ -1,8 +1,7 @@
-//go:build mujica_old
-
 package data
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -24,38 +23,32 @@ type CardOptions struct {
 const cardInset float32 = 4
 
 // Card groups content on a surface with an outline. It adds no click behavior.
-func Card(c *ui.Context, opts CardOptions, body func()) ui.Element {
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	pad := u * 4
+func Card(opts CardOptions, body func()) ui.Element {
+	need(body, "Card", "body")
+	k, u := core.Tokens(), core.Density().Unit()
+	pad, border := u*4, k.Border
 	if opts.Decorated {
-		pad += cardInset + 2
+		pad, border = pad+cardInset+2, k.Ornament
 	}
-	card := ui.Column(c).Background(k.Surface).Radius(theme.CardRadius).Gap(u * 3).Padding(pad).Role(ui.RoleGroup)
+	card := ui.Column().Style(s.Background(k.Surface), s.Radius(theme.CardRadius), s.Gap(u*3), s.Padding(pad),
+		s.BorderWidth(theme.BorderWidth), s.BorderColor(border)).Role(ui.RoleGroup)
 	if opts.Title != "" {
 		card.Label(opts.Title)
 	}
 	if opts.Decorated {
-		card.Border(theme.BorderWidth, k.Ornament).DrawOver(func(p *ui.Painter, r ui.Rect) {
-			internal.Frame(p, r, cardInset, 9, k.Ornament)
-		})
-	} else {
-		card.Border(theme.BorderWidth, k.Border)
+		card.DrawOver(func(p *ui.Painter, r ui.Rect) { internal.Frame(p, r, cardInset, 9, k.Ornament) })
 	}
-	card.Children(func() {
+	return card.Children(func() {
 		if opts.Title != "" {
-			ui.Text(c, opts.Title).Font(theme.SerifFont).FontSize(core.FontSize(c, theme.H3Size)).FontWeight(600).LineHeight(1.3)
+			ui.Text(opts.Title).Style(s.Font(theme.SerifFont), s.FontSize(core.FontSize(theme.H3Size)), s.FontWeight(600), s.LineHeight(1.3))
 			if opts.Decorated {
-				ui.Box(c).Height(7).FillWidth().Shrink(0).Draw(func(p *ui.Painter, r ui.Rect) {
-					internal.RuleDiamond(p, r, 6, 7, k.Ornament)
-				})
+				ui.Box().Style(s.Height(7), s.NoShrink(true)).Draw(func(p *ui.Painter, r ui.Rect) { internal.RuleDiamond(p, r, 6, 7, k.Ornament) })
 			}
 		}
-		ui.Column(c).Gap(u * 2).Children(body)
+		ui.Column().Style(s.Gap(u * 2)).Children(body)
 		if opts.Footer != nil {
-			ui.Box(c).Height(1).FillWidth().Shrink(0).Background(k.Border)
-			ui.Row(c).Gap(u * 2).Justify(ui.End).AlignItems(ui.Center).Wrap().Children(opts.Footer)
+			ui.Box().Style(s.Height(1), s.NoShrink(true), s.Background(k.Border))
+			ui.Row().Style(s.Gap(u*2), s.Justify(s.End), s.Wrap(true)).Children(opts.Footer)
 		}
 	})
-	return card
 }

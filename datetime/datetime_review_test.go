@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package datetime
 
 import (
@@ -7,42 +5,40 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
-// datePickerLive builds a DatePicker whose options a test changes between frames.
-func datePickerLive(value *core.Date, opts *DatePickerOptions, changes *int) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{Mode: core.Light})
-		ui.Column(c).Padding(16).Gap(8).Children(func() {
-			o := *opts
-			o.Today, o.Label = calendarToday, "Due"
-			if DatePicker(c, value, o).Changed() {
-				*changes++
-			}
+// datePickerLive builds a DatePicker whose layout and state a test changes between frames.
+func datePickerLive(t *testing.T, value *ui.Signal[core.Date], layout *ui.Signal[string], off *ui.Signal[bool], changes *int) *ui.Tester {
+	t.Helper()
+	return pickerOpen(t, 420, 460, func() {
+		ui.Column().Style(s.Padding(16), s.Gap(8)).Children(func() {
+			root, _ := DatePicker(value, DatePickerOptions{Today: calendarToday, Label: "Due", Layout: layout.Get})
+			pickerProbe(root, changes, []*ui.Signal[bool]{off})
 		})
-	}, 420, 460)
+	})
 }
 
 func TestDatePickerDisablingClosesPopup(t *testing.T) {
-	v, n := core.Date{Year: 2026, Month: time.October, Day: 5}, 0
-	opts := DatePickerOptions{}
-	tt := datePickerLive(&v, &opts, &n)
+	v, n := ui.NewSignal(core.Date{Year: 2026, Month: time.October, Day: 5}), 0
+	layout, off := ui.NewSignal(""), ui.NewSignal(false)
+	tt := datePickerLive(t, v, layout, off, &n)
 	_ = tt.Click("Open calendar")
 	day := datetimeTestLabel(oct(5))
 	if !tt.Focused(day) {
 		t.Fatal("setup: the popup should focus the chosen day")
 	}
-	opts.Disabled = true
+	off.Set(true)
 	tt.Frame()
 	tt.Key(0, ui.KeyRight)
 	tt.Key(0, ui.KeyEnter)
 	_ = tt.Click(datetimeTestLabel(oct(20)))
-	if v != oct(5) || n != 0 {
-		t.Fatalf("disabled picker committed %v (%d events)", v, n)
+	if v.Peek() != oct(5) || n != 0 {
+		t.Fatalf("disabled picker committed %v (%d events)", v.Peek(), n)
 	}
 	if tt.HasText("October 2026") || tt.Focused(datetimeTestLabel(oct(6))) || tt.Focused("Due") {
 		t.Fatal("the popup should close and nothing in the disabled picker keep focus")
@@ -50,52 +46,51 @@ func TestDatePickerDisablingClosesPopup(t *testing.T) {
 }
 
 func TestDatePickerDisabledBlocksInput(t *testing.T) {
-	v, n := core.Date{Year: 2026, Month: time.October, Day: 5}, 0
-	tt := datePickerTester(&v, DatePickerOptions{Label: "Due", Disabled: true}, &n)
+	v, n := ui.NewSignal(core.Date{Year: 2026, Month: time.October, Day: 5}), 0
+	tt := datePickerTester(t, v, DatePickerOptions{Label: "Due"}, &n, ui.NewSignal(true))
 	_ = tt.Click("Due")
 	tt.Type("2027-01-01")
 	tt.Key(0, ui.KeyEnter)
 	tt.Key(0, ui.KeyDown)
 	_ = tt.Click("Open calendar")
-	if v != oct(5) || n != 0 || tt.Focused("Due") || tt.HasText("October 2026") {
-		t.Fatalf("disabled picker took input: %v (%d)", v, n)
+	if v.Peek() != oct(5) || n != 0 || tt.Focused("Due") || tt.HasText("October 2026") {
+		t.Fatalf("disabled picker took input: %v (%d)", v.Peek(), n)
 	}
 }
 
 func TestTimePickerKeepsInvalidHour(t *testing.T) {
-	v, n := TimeOfDay{9, 30, 0}, 0
-	tt := timePickerTester(&v, TimePickerOptions{}, &n)
+	v, n := ui.NewSignal(TimeOfDay{9, 30, 0}), 0
+	tt := timePickerTester(t, v, TimePickerOptions{}, &n)
 	_ = tt.Click("Alarm: Hours")
 	tt.Key(0, ui.Key2)
 	tt.Key(0, ui.Key9)
-	if v != (TimeOfDay{2, 30, 0}) || n != 1 {
-		t.Fatalf("first digit should apply: %v", v)
+	if v.Peek() != (TimeOfDay{2, 30, 0}) || n != 1 {
+		t.Fatalf("first digit should apply: %v", v.Peek())
 	}
 	if !tt.HasText("29") || !tt.HasText("Hours must be from 0 to 23.") || !tt.Focused("Alarm: Hours") {
 		t.Fatalf("29 should stay shown with an error: %v", tt.Texts())
 	}
 	tt.Key(0, ui.Key1)
 	tt.Key(0, ui.Key5)
-	if v != (TimeOfDay{15, 30, 0}) || n != 3 || tt.HasText("Hours must be") {
-		t.Fatalf("fixing the hour: %v", v)
+	if v.Peek() != (TimeOfDay{15, 30, 0}) || n != 3 || tt.HasText("Hours must be") {
+		t.Fatalf("fixing the hour: %v", v.Peek())
 	}
 }
 
 func TestTimeSegmentDescription(t *testing.T) {
 	var got []string
-	ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		got = []string{timeSegmentDescription(c, timeHourPart, " 9", 1, 12), timeSegmentDescription(c, timePeriodPart, "PM", 0, 59)}
-	}, 100, 100)
+	pickerOpen(t, 100, 100, func() {
+		got = []string{timeSegmentDescription(timeHourPart, " 9", 1, 12), timeSegmentDescription(timePeriodPart, "PM", 0, 59)}
+	})
 	if got[0] != "9, from 1 to 12" || got[1] != "PM" {
 		t.Fatalf("descriptions %q", got)
 	}
 }
 
 func TestTimePickerSegmentFocusRing(t *testing.T) {
-	v := TimeOfDay{9, 30, 0}
-	tt := timePickerTester(&v, TimePickerOptions{}, new(int))
-	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
+	v := ui.NewSignal(TimeOfDay{9, 30, 0})
+	tt := timePickerTester(t, v, TimePickerOptions{}, new(int))
+	tt.SetReduceMotion(true)
 	tt.Key(0, ui.KeyTab)
 	r, ok := tt.Find("Alarm: Hours")
 	if !ok || !tt.Focused("Alarm: Hours") {
@@ -113,7 +108,7 @@ func TestTimePickerSegmentFocusRing(t *testing.T) {
 	}
 }
 
-func datetimeNear(c color.RGBA, w ui.Color) bool {
+func datetimeNear(c color.RGBA, w s.Color) bool {
 	d := func(a, b uint8) int {
 		if a > b {
 			return int(a - b)
@@ -124,30 +119,30 @@ func datetimeNear(c color.RGBA, w ui.Color) bool {
 }
 
 func TestDatePickerLayoutChangeReformats(t *testing.T) {
-	v, n := core.Date{Year: 2026, Month: time.October, Day: 5}, 0
-	opts := DatePickerOptions{}
-	tt := datePickerLive(&v, &opts, &n)
-	opts.Layout = "02/01/2006"
+	v, n := ui.NewSignal(core.Date{Year: 2026, Month: time.October, Day: 5}), 0
+	layout, off := ui.NewSignal(""), ui.NewSignal(false)
+	tt := datePickerLive(t, v, layout, off, &n)
+	layout.Set("02/01/2006")
 	tt.Frame()
 	_ = tt.Click("Due")
 	tt.Key(0, ui.KeyEnter)
-	if v != oct(5) || n != 0 || tt.HasText("Enter a date like") {
+	if v.Peek() != oct(5) || n != 0 || tt.HasText("Enter a date like") {
 		t.Fatalf("committed text kept the old layout: %v", tt.Texts())
 	}
 	_ = tt.Click("Due")
 	tt.Command("selectAll")
 	tt.Type("12/10")
-	opts.Layout = "2006-01-02"
+	layout.Set("2006-01-02")
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
-	if !tt.HasText("Enter a date like 2026-10-05.") || v != oct(5) {
+	if !tt.HasText("Enter a date like 2026-10-05.") || v.Peek() != oct(5) {
 		t.Fatal("a draft being edited should be kept across a layout change")
 	}
 }
 
 func TestYearPickerHomeEndStayOnPage(t *testing.T) {
-	v := 2026
-	tt := yearPickerTester(&v, YearPickerOptions{}, new(int))
+	v := ui.NewSignal(2026)
+	tt := yearPickerTester(t, v, YearPickerOptions{}, new(int))
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyDown)
 	tt.Key(0, ui.KeyHome)
@@ -161,8 +156,8 @@ func TestYearPickerHomeEndStayOnPage(t *testing.T) {
 }
 
 func TestDatePickerReadOnly(t *testing.T) {
-	v, n := core.Date{Year: 2026, Month: time.October, Day: 5}, 0
-	tt := datePickerTester(&v, DatePickerOptions{Label: "Due", ReadOnly: true, Clearable: true}, &n)
+	v, n := ui.NewSignal(core.Date{Year: 2026, Month: time.October, Day: 5}), 0
+	tt := datePickerTester(t, v, DatePickerOptions{Label: "Due", ReadOnly: func() bool { return true }, Clearable: true}, &n)
 	_ = tt.Click("Due")
 	if !tt.Focused("Due") {
 		t.Fatal("read-only field should take focus")
@@ -175,8 +170,8 @@ func TestDatePickerReadOnly(t *testing.T) {
 	tt.Type("2027-01-01")
 	tt.Key(0, ui.KeyEnter)
 	tt.Key(0, ui.KeyDown)
-	if v != oct(5) || n != 0 || tt.HasText("October 2026") || tt.HasText("Open calendar") || tt.HasText("Clear") {
-		t.Fatalf("read-only picker changed: %v %v", v, tt.Texts())
+	if v.Peek() != oct(5) || n != 0 || tt.HasText("October 2026") || tt.HasText("Open calendar") || tt.HasText("Clear") {
+		t.Fatalf("read-only picker changed: %v %v", v.Peek(), tt.Texts())
 	}
 	tt.Key(0, ui.KeyTab)
 	tt.Key(ui.Shift, ui.KeyTab)
@@ -188,14 +183,14 @@ func TestDatePickerReadOnly(t *testing.T) {
 }
 
 func TestTimePickerReadOnly(t *testing.T) {
-	v, n := TimeOfDay{9, 30, 0}, 0
-	tt := timePickerTester(&v, TimePickerOptions{ReadOnly: true}, &n)
+	v, n := ui.NewSignal(TimeOfDay{9, 30, 0}), 0
+	tt := timePickerTester(t, v, TimePickerOptions{ReadOnly: func() bool { return true }}, &n)
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyUp)
 	tt.Key(0, ui.Key1)
 	tt.Key(ui.Alt, ui.KeyDown)
-	if !tt.Focused("Alarm: Hours") || v != (TimeOfDay{9, 30, 0}) || n != 0 || tt.HasText("Choose time") {
-		t.Fatalf("read-only time changed: %v", v)
+	if !tt.Focused("Alarm: Hours") || v.Peek() != (TimeOfDay{9, 30, 0}) || n != 0 || tt.HasText("Choose time") {
+		t.Fatalf("read-only time changed: %v", v.Peek())
 	}
 	tt.Key(ui.Cmd, ui.KeyC)
 	if tt.Clipboard() != "09:30" {
@@ -204,24 +199,24 @@ func TestTimePickerReadOnly(t *testing.T) {
 }
 
 func TestMonthPickerReadOnly(t *testing.T) {
-	v, n := YearMonth{2026, time.May}, 0
-	tt := monthPickerTester(&v, MonthPickerOptions{ReadOnly: true, Clearable: true}, &n)
+	v, n := ui.NewSignal(YearMonth{2026, time.May}), 0
+	tt := monthPickerTester(t, v, MonthPickerOptions{ReadOnly: func() bool { return true }, Clearable: true}, &n)
 	_ = tt.Click("Billing month")
 	tt.Key(0, ui.KeyDown)
 	if tt.HasText("January") || tt.HasText("Clear") || !tt.Focused("Billing month") {
 		t.Fatalf("read-only month opened: %v", tt.Texts())
 	}
 	tt.Key(ui.Cmd, ui.KeyC)
-	if tt.Clipboard() != "May 2026" || v != (YearMonth{2026, time.May}) || n != 0 {
-		t.Fatalf("copied %q, value %v", tt.Clipboard(), v)
+	if tt.Clipboard() != "May 2026" || v.Peek() != (YearMonth{2026, time.May}) || n != 0 {
+		t.Fatalf("copied %q, value %v", tt.Clipboard(), v.Peek())
 	}
 }
 
 func TestDateTimePickerLayout(t *testing.T) {
-	v := time.Time{}
+	v := ui.NewSignal(time.Time{})
 	n, x := 0, 0
 	maxT := time.Date(2026, time.October, 10, 12, 0, 0, 0, time.UTC)
-	tt := dateTimeTester(t, &v, DateTimePickerOptions{Location: time.UTC, Max: maxT, Layout: "02/01/2006"}, &n, &x)
+	tt := dateTimeTester(t, v, DateTimePickerOptions{Location: time.UTC, Max: func() time.Time { return maxT }, Layout: func() string { return "02/01/2006" }}, &n, &x)
 	_ = tt.Click("Meeting")
 	_ = tt.Click(datetimeTestLabel(oct(10)))
 	_ = tt.Click("Time: Hours")

@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package input
 
 import (
@@ -8,28 +6,31 @@ import (
 	"math"
 	"strconv"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
-// RatingOptions configure a Rating. Max is 5 and Step 1 when zero.
+// RatingOptions configure a Rating. Max is 5 and Step 1 when zero; both are read once.
 type RatingOptions struct {
 	Max int
 	// Step is the smallest change, such as 0.5 for half stars; it must divide 1.
-	Step     float64
-	ReadOnly bool
-	Disabled bool
+	Step float64
+	// ReadOnly follows.
+	ReadOnly func() bool
 	// Label names the rating; empty uses the built-in "Rating".
 	Label string
 	// ShowValue prints "3.5 / 5" beside the stars.
 	ShowValue bool
 }
 
-// Rating shows *value as stars and lets the pointer and arrows set it in steps.
-func Rating(c *ui.Context, value *float64, opts RatingOptions) core.ChoiceResult {
+// Rating shows value as stars and lets the pointer and arrows set it in steps.
+func Rating(value *ui.Signal[float64], opts RatingOptions) ui.Element {
+	if value == nil {
+		panic(titled("Rating", opts.Label) + " requires non-nil value signal")
+	}
 	n, step := opts.Max, opts.Step
 	if n == 0 {
 		n = 5
@@ -40,80 +41,99 @@ func Rating(c *ui.Context, value *float64, opts RatingOptions) core.ChoiceResult
 	if n < 0 || step < 0 || step > 1 || math.Abs(1/step-math.Round(1/step)) > 1e-9 {
 		panic(fmt.Sprintf("mujica: Rating Max %d, Step %v: Max must be positive and Step divide 1", opts.Max, opts.Step))
 	}
-	k := core.Tokens(c)
-	size := core.Density(c).ControlHeight() * 0.6
-	// Each star sits centered in a hit area of at least the minimum size.
-	hit := max(size, theme.MinHitSize)
-	label := opts.Label
+	k, d, readOnly := core.Tokens(), core.Density(), optional(opts.ReadOnly)
+	label, words := opts.Label, core.Msg("rating.value")
 	if label == "" {
-		label = core.Msg(c, "rating.label")
+		label = core.Msg("rating.label")
 	}
-	parts := core.ChoiceResult{}
+	plain := func() string { return strconv.FormatFloat(value.Get(), 'f', -1, 64) }
+	root := ui.Row().Style(s.Align(s.Center), s.Gap(d.Unit()*2), s.NoShrink(true), s.Radius(theme.ControlRadius),
+		s.When(func() bool { return !readOnly() }, s.Cursor(s.CursorPointer)))
 	set := func(v float64) {
+		from := value.Peek()
 		v = math.Max(0, math.Min(float64(n), math.Round(v/step)*step))
-		if v != *value {
-			slog.Debug("mujica: rating changed", "from", *value, "to", v)
-			*value = v
-			parts = core.NewChoiceResult(parts.Element, true)
+		if v != from {
+			slog.Debug("mujica: rating changed", "from", from, "to", v)
+			value.Set(v)
+			root.SetChanged()
 		}
 	}
-	e := ui.Row(c).AlignItems(ui.Center).Gap(core.Density(c).Unit() * 2).Shrink(0)
-	parts.Element = e
-	e.Label(label)
-	e.Disabled(opts.Disabled)
-	disabled := e.IsDisabled()
-	interactive := !opts.ReadOnly && !disabled
-	if !disabled {
-		e.Focusable()
-		internal.Ring(e, k.Focus, theme.ControlRadius)
-	}
-	if interactive {
-		e.Role(ui.RoleSlider).Cursor(ui.CursorPointer)
-		switch {
-		case e.Shortcut(0, ui.KeyRight), e.Shortcut(0, ui.KeyUp):
-			set(*value + step)
-		case e.Shortcut(0, ui.KeyLeft), e.Shortcut(0, ui.KeyDown):
-			set(*value - step)
-		case e.Shortcut(0, ui.KeyHome):
+	root.Role(ui.RoleSlider).Focusable().Label(label).ReadOnly(readOnly).Range(0, float64(n), value).Step(step).
+		Description(func() string { return fmt.Sprintf(words, plain(), n) })
+	root.OnKey(func(ev ui.KeyEvent) bool {
+		if ev.Mods != 0 || readOnly() {
+			return false
+		}
+		switch ev.Key {
+		case ui.KeyRight, ui.KeyUp:
+			set(value.Peek() + step)
+		case ui.KeyLeft, ui.KeyDown:
+			set(value.Peek() - step)
+		case ui.KeyHome:
 			set(0)
-		case e.Shortcut(0, ui.KeyEnd):
+		case ui.KeyEnd:
 			set(float64(n))
+		default:
+			return false
 		}
-	}
-	e.Children(func() {
-		stars := ui.Box(c).Size(hit*float32(n), hit).Shrink(0)
-		shown, fill := *value, k.AccentText
-		if interactive {
-			at := func(x float32) float64 { return math.Ceil(float64(x/hit)/step-1e-9) * step }
-			if _, _, ok := stars.Dragged(); ok {
-				x, _, _ := stars.PointerPosition()
-				set(at(x))
-				shown = *value
-			} else if x, _, over := stars.PointerPosition(); over {
-				shown, fill = math.Max(step, math.Min(float64(n), at(x))), k.AccentText.Alpha(0.6)
-			}
-		}
-		stars.Draw(func(p *ui.Painter, r ui.Rect) {
-			for i := range n {
-				cell := ui.Rect{X: r.X + float32(i)*hit + (hit-size)/2, Y: r.Y + (hit-size)/2, W: size, H: size}
-				path := ratingStar(cell)
-				p.StrokePath(path, 1.25, k.ControlBorder)
-				part := float32(math.Max(0, math.Min(1, shown-float64(i))))
-				if part > 0 {
-					p.Clip(ui.Rect{X: cell.X, Y: cell.Y, W: cell.W * part, H: cell.H}, 0, func() {
-						p.FillPath(path, fill)
-						p.StrokePath(path, 1.25, fill)
-					})
-				}
-			}
-		})
+		return true
+	})
+	return root.Children(func() {
+		ratingStars(value, n, step, readOnly, set, k)
 		if opts.ShowValue {
-			ui.Text(c, fmt.Sprintf("%s / %d", strconv.FormatFloat(*value, 'f', -1, 64), n)).
-				TextColor(k.TextMuted).FontFeatures("tnum").SingleLine()
+			ui.Text(func() string { return fmt.Sprintf("%s / %d", plain(), n) }).
+				Style(s.TextColor(k.TextMuted), s.FontFeatures("tnum"), s.SingleLine(true))
 		}
 	})
-	e.Description(fmt.Sprintf(core.Msg(c, "rating.value"), strconv.FormatFloat(*value, 'f', -1, 64), n))
-	return parts
+}
+
+// ratingStars draws the stars, a preview under the pointer, and hands set what a press or drag points at.
+func ratingStars(value *ui.Signal[float64], n int, step float64, readOnly func() bool, set func(float64), k theme.Tokens) {
+	size := core.Density().ControlHeight() * 0.6
+	// Each star sits centered in a hit area of at least the minimum size.
+	hit := max(size, theme.MinHitSize)
+	at := func(x float32) float64 { return math.Ceil(float64(x/hit)/step-1e-9) * step }
+	over, held := ui.NewSignal(math.NaN()), ui.NewSignal(false)
+	stars := ui.Box().Style(s.Size(s.Length(hit*float32(n)), s.Length(hit)), s.NoShrink(true))
+	stars.OnPointerMove(func(x, _ float32) { over.Set(at(x)) }).OnHover(func(in bool) {
+		if !in {
+			over.Set(math.NaN())
+		}
+	}).OnPointer(func(ev ui.PointerEvent) {
+		if ev.Button != 0 {
+			return
+		}
+		down := ev.Kind == ui.PointerPress || ev.Kind == ui.PointerMove
+		held.Set(down)
+		over.Set(at(ev.X))
+		if down && !readOnly() {
+			set(at(ev.X))
+		}
+	}).Draw(func(p *ui.Painter, r ui.Rect) {
+		shown, fill := value.Peek(), k.AccentText
+		if v := over.Peek(); !math.IsNaN(v) && !held.Peek() && !p.Disabled() && !ui.Untrack(readOnly) {
+			shown, fill = math.Max(step, math.Min(float64(n), v)), k.AccentText.Alpha(0.6)
+		}
+		for i := range n {
+			cell := ui.Rect{X: r.X + float32(i)*hit + (hit-size)/2, Y: r.Y + (hit-size)/2, W: size, H: size}
+			path := ratingStar(cell)
+			p.StrokePath(path, 1.25, k.ControlBorder)
+			part := float32(math.Max(0, math.Min(1, shown-float64(i))))
+			if part > 0 {
+				p.Clip(ui.Rect{X: cell.X, Y: cell.Y, W: cell.W * part, H: cell.H}, 0, func() {
+					p.FillPath(path, fill)
+					p.StrokePath(path, 1.25, fill)
+				})
+			}
+		}
+	})
+	ui.Effect(func() {
+		value.Get()
+		over.Get()
+		held.Get()
+		readOnly()
+		stars.Repaint()
+	})
 }
 
 // ratingStar returns a five-pointed star inset in r.

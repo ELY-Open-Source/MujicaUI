@@ -1,30 +1,41 @@
-//go:build mujica_old
-
 package input
 
 import (
+	"bytes"
 	"slices"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
-func TestFormFieldLabelFocusesControl(t *testing.T) {
-	name := ""
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		FormField(c, "Name", FormFieldOptions{Required: true, Description: "As on your seal."}, func() ui.Element {
-			return InputGroup(c, &name, InputGroupOptions{}).Input
-		})
-	}, 400, 200)
-	if err := tt.Click("Name"); err != nil {
-		t.Fatal(err)
+// groupIn is the input of an InputGroup, as the control of a field.
+func groupIn(v *ui.Signal[string], opts InputGroupOptions) func() ui.Element {
+	return func() ui.Element {
+		_, in := InputGroup(v, opts)
+		return in
 	}
+}
+
+// tagsIn is the input of a TagsInput, as the control of a field.
+func tagsIn(v *ui.Signal[[]string], opts TagsInputOptions) func() ui.Element {
+	return func() ui.Element {
+		_, in := TagsInput(v, opts)
+		return in
+	}
+}
+
+func tagsOf(tags ...string) *ui.Signal[[]string] { return ui.NewSignalFunc(tags, slices.Equal) }
+
+func TestFormFieldLabelFocusesControl(t *testing.T) {
+	name := ui.NewSignal("")
+	tt := open(t, 400, 200, func() {
+		FormField("Name", FormFieldOptions{Required: true, Description: fixed("As on your seal.")}, groupIn(name, InputGroupOptions{}))
+	})
+	must(t, tt.Click("Name"))
 	tt.Type("Sakiko")
-	if name != "Sakiko" {
-		t.Fatalf("label click did not focus the control: %q", name)
+	if name.Peek() != "Sakiko" {
+		t.Fatalf("label click did not focus the control: %q", name.Peek())
 	}
 	if !tt.Focused("Name") || !tt.HasText("As on your seal.") || !tt.HasText("*") {
 		t.Fatalf("texts %q", tt.Texts())
@@ -33,82 +44,156 @@ func TestFormFieldLabelFocusesControl(t *testing.T) {
 
 // The label goes to the returned input, not the first focusable element before it.
 func TestFormFieldTargetsReturnedControl(t *testing.T) {
-	tags, site := []string{"rose"}, ""
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Gap(12).Children(func() {
-			FormField(c, "Flowers", FormFieldOptions{Error: "Too few."}, func() ui.Element {
-				return TagsInput(c, &tags, TagsInputOptions{}).Input
-			})
-			FormField(c, "Site", FormFieldOptions{}, func() ui.Element {
-				return InputGroup(c, &site, InputGroupOptions{Buttons: []InputGroupButton{{Label: "Back", Leading: true}}}).Input
-			})
+	tags, site := tagsOf("rose"), ui.NewSignal("")
+	tt := open(t, 500, 300, func() {
+		ui.Column().Style(s.Gap(12)).Children(func() {
+			FormField("Flowers", FormFieldOptions{Error: fixed("Too few.")}, tagsIn(tags, TagsInputOptions{}))
+			FormField("Site", FormFieldOptions{}, groupIn(site, InputGroupOptions{Buttons: []InputGroupButton{{ID: "back", Label: "Back", Leading: true}}, OnAction: func(string) {}}))
 		})
-	}, 500, 300)
-	_ = tt.Click("Flowers")
+	})
+	must(t, tt.Click("Flowers"))
 	tt.Type("ivy")
 	tt.Key(0, ui.KeyEnter)
-	if !slices.Equal(tags, []string{"rose", "ivy"}) || !tt.Focused("Flowers") {
-		t.Fatalf("tags %q", tags)
+	if !slices.Equal(tags.Peek(), []string{"rose", "ivy"}) || !tt.Focused("Flowers") {
+		t.Fatalf("tags %q", tags.Peek())
 	}
 	if _, ok := tt.Find("Remove rose"); !ok {
 		t.Fatal("remove button lost its own name")
 	}
-	_ = tt.Click("Site")
+	must(t, tt.Click("Site"))
 	tt.Type("court")
-	if site != "court" || tt.Focused("Back") {
-		t.Fatalf("site %q", site)
+	if site.Peek() != "court" || tt.Focused("Back") {
+		t.Fatalf("site %q", site.Peek())
 	}
 }
 
 func TestFormFieldErrorAndLayout(t *testing.T) {
-	v := ""
-	horizontal := false
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		FormField(c, "Email", FormFieldOptions{Error: "Enter an email address.", Horizontal: horizontal}, func() ui.Element {
-			return InputGroup(c, &v, InputGroupOptions{Prefix: "mailto:"}).Input
+	for _, horizontal := range []bool{false, true} {
+		tt := open(t, 500, 200, func() {
+			FormField("Email", FormFieldOptions{Error: fixed("Enter an email address."), Horizontal: horizontal}, groupIn(ui.NewSignal(""), InputGroupOptions{Prefix: "mailto:"}))
 		})
-	}, 500, 200)
-	if !tt.HasText("Enter an email address.") {
-		t.Fatal("error not shown")
-	}
-	label, _ := tt.Find("Email")
-	input, _ := tt.Find("mailto:")
-	if !(input.Y > label.Y+label.H/2) {
-		t.Fatalf("vertical: label %v input %v", label, input)
-	}
-	horizontal = true
-	tt.Frame()
-	label, _ = tt.Find("Email")
-	input, _ = tt.Find("mailto:")
-	if !(input.X > label.X+label.W) || input.Y > label.Y+label.H {
-		t.Fatalf("horizontal: label %v input %v", label, input)
+		if !tt.HasText("Enter an email address.") {
+			t.Fatal("error not shown")
+		}
+		label, _ := tt.Find("Email")
+		input, _ := tt.Find("mailto:")
+		if !horizontal && !(input.Y > label.Y+label.H/2) {
+			t.Fatalf("vertical: label %v input %v", label, input)
+		}
+		if horizontal && (!(input.X > label.X+label.W) || input.Y > label.Y+label.H) {
+			t.Fatalf("horizontal: label %v input %v", label, input)
+		}
 	}
 }
 
-func TestFormFieldNeedsLabel(t *testing.T) {
-	defer func() {
-		if recover() == nil {
-			t.Fatal("no panic for an empty label")
+func TestFormFieldTellsTheControl(t *testing.T) {
+	help, problem := ui.NewSignal("For receipts."), ui.NewSignal("")
+	tt := open(t, 400, 200, func() {
+		FormField("Email", FormFieldOptions{Required: true, Description: help.Get, Error: problem.Get}, groupIn(ui.NewSignal(""), InputGroupOptions{}))
+	})
+	field := func() ui.AccessInfo {
+		t.Helper()
+		info, ok := tt.AccessByRole(ui.RoleTextField, "Email")
+		if !ok {
+			t.Fatalf("no field named Email in %q", tt.Texts())
 		}
-	}()
-	ui.Render(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		FormField(c, "", FormFieldOptions{}, func() ui.Element { return ui.Box(c) })
-	}, 100, 100, 1)
+		return info
+	}
+	if got := field(); got.Description != "For receipts.\nRequired" || got.Invalid {
+		t.Fatalf("described as %q, invalid %v", got.Description, got.Invalid)
+	}
+	help.Set("")
+	problem.Set("Too short.")
+	tt.Frame()
+	if got := field(); got.Description != "Too short.\nRequired" || !got.Invalid || tt.HasText("For receipts.") || !tt.HasText("Too short.") {
+		t.Fatalf("after a change described as %q, invalid %v, texts %q", got.Description, got.Invalid, tt.Texts())
+	}
+	problem.Set("")
+	tt.Frame()
+	if got := field(); got.Description != "Required" || got.Invalid || tt.HasText("Too short.") {
+		t.Fatalf("valid again described as %q, invalid %v, texts %q", got.Description, got.Invalid, tt.Texts())
+	}
+}
+
+// The label of a control that is off is muted, and a click on it focuses nothing.
+func TestFormFieldControlTurnedOff(t *testing.T) {
+	off := ui.NewSignal(false)
+	tt := open(t, 400, 200, func() {
+		FormField("Name", FormFieldOptions{}, func() ui.Element {
+			root, in := TextInput(ui.NewSignal(""), TextInputOptions{})
+			root.Disabled(off)
+			return in
+		})
+	})
+	label, _ := tt.Find("Name")
+	ink := func() []byte {
+		t.Helper()
+		tt.Frame()
+		img := tt.Image()
+		var b bytes.Buffer
+		for y := int(label.Y); y < int(label.Y+label.H); y++ {
+			for x := int(label.X); x < int(label.X+label.W); x++ {
+				px := img.RGBAAt(x, y)
+				b.Write([]byte{px.R, px.G, px.B})
+			}
+		}
+		return b.Bytes()
+	}
+	on := ink()
+	off.Set(true)
+	tt.Frame()
+	if bytes.Equal(on, ink()) {
+		t.Fatal("the label of a disabled control looks the same")
+	}
+	tt.ClickAt(label.Center())
+	if tt.Focused("Name") {
+		t.Fatal("the label focused a disabled control")
+	}
+	off.Set(false)
+	tt.Frame()
+	if !bytes.Equal(on, ink()) {
+		t.Fatal("the label stays muted")
+	}
+	tt.ClickAt(label.Center())
+	if !tt.Focused("Name") {
+		t.Fatal("the label focuses nothing after it")
+	}
+}
+
+// Tab goes to the control alone, not to its label.
+func TestFormFieldLabelIsNoStop(t *testing.T) {
+	name, after := ui.NewSignal(""), ui.NewSignal("")
+	tt := open(t, 400, 300, func() {
+		FormField("Name", FormFieldOptions{}, groupIn(name, InputGroupOptions{}))
+		FormField("After", FormFieldOptions{}, groupIn(after, InputGroupOptions{}))
+	})
+	tt.Key(0, ui.KeyTab)
+	tt.Type("a")
+	tt.Key(0, ui.KeyTab)
+	tt.Type("b")
+	if name.Peek() != "a" || after.Peek() != "b" {
+		t.Fatalf("typed %q and %q", name.Peek(), after.Peek())
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, "Name"); ok {
+		t.Fatal("the label reads as a button")
+	}
+}
+
+func TestFormFieldPanics(t *testing.T) {
+	box := func() ui.Element { return ui.Box() }
+	panics(t, "mujica: FormField needs a label", func() { FormField("", FormFieldOptions{}, box) })
+	panics(t, `mujica: FormField "Name" requires non-nil control`, func() { FormField("Name", FormFieldOptions{}, nil) })
+	panics(t, "mujica: FormField Name: control returned nil", func() {
+		FormField("Name", FormFieldOptions{Horizontal: true}, func() ui.Element { return ui.Element{} })
+	})
 }
 
 func TestFormFieldSnapshot(t *testing.T) {
-	a, b := "Sakiko Togawa", "uika@"
-	snapshot(t, "form_field", 520, 260, func(c *ui.Context) {
-		ui.Column(c).Padding(20).Gap(16).Children(func() {
-			FormField(c, "Name", FormFieldOptions{Required: true, Description: "As written on the invitation."}, func() ui.Element {
-				return InputGroup(c, &a, InputGroupOptions{}).Input
-			})
-			FormField(c, "Email", FormFieldOptions{Horizontal: true, Error: "Enter a full email address."}, func() ui.Element {
-				return InputGroup(c, &b, InputGroupOptions{Invalid: true}).Input
-			})
+	a, b := ui.NewSignal("Sakiko Togawa"), ui.NewSignal("uika@")
+	snapshot(t, "form_field", 520, 260, func() {
+		ui.Column().Style(s.Padding(20), s.Gap(16)).Children(func() {
+			FormField("Name", FormFieldOptions{Required: true, Description: fixed("As written on the invitation.")}, groupIn(a, InputGroupOptions{}))
+			FormField("Email", FormFieldOptions{Horizontal: true, Error: fixed("Enter a full email address.")}, groupIn(b, InputGroupOptions{Invalid: fixed(true)}))
 		})
 	})
 }

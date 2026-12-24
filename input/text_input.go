@@ -1,37 +1,15 @@
-//go:build mujica_old
-
 package input
 
 import (
 	"log/slog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/icons"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
-
-// InputResult is a value input's outer element and its events.
-type InputResult struct {
-	Element ui.Element
-	// Input is the text field inside, for focus and keys.
-	Input     ui.Element
-	changed   bool
-	submitted bool
-}
-
-// Changed reports that the user changed the value this frame.
-func (r InputResult) Changed() bool { return r.changed }
-
-// Submitted reports Enter, or the submit shortcut of a TextArea.
-func (r InputResult) Submitted() bool { return r.submitted }
-
-// NewInputResult reports a text control built from parts in another component.
-func NewInputResult(e, input ui.Element, changed, submitted bool) InputResult {
-	return InputResult{e, input, changed, submitted}
-}
 
 // TextInputOptions configure a TextInput.
 type TextInputOptions struct {
@@ -43,137 +21,141 @@ type TextInputOptions struct {
 	Trailing func()
 	// Clearable shows a clear button while there is text; Escape clears too.
 	Clearable bool
-	Disabled  bool
-	// ReadOnly keeps the text selectable and copyable but not editable.
-	ReadOnly bool
-	// Error marks the value invalid and shows the message below.
-	Error string
+	// ReadOnly follows and keeps the text selectable and copyable but not editable.
+	ReadOnly func() bool
+	// Error follows, marks the value invalid and shows the message below.
+	Error func() string
+	// OnSubmit runs on Enter.
+	OnSubmit func()
 }
 
-// TextInput is a single-line field editing *value.
-func TextInput(c *ui.Context, value *string, opts TextInputOptions) InputResult {
+// TextInput is a single-line field editing value; in is the text field inside root, for focus and keys.
+func TextInput(value *ui.Signal[string], opts TextInputOptions) (root, in ui.Element) {
 	if value == nil {
 		panic("mujica: TextInput needs a value")
 	}
-	var r InputResult
-	look := &textInputLook{disabled: opts.Disabled, readOnly: opts.ReadOnly, err: opts.Error}
-	r.Element, r.Input = textInputFrame(c, look, func(frame ui.Element) ui.Element {
+	readOnly := optional(opts.ReadOnly)
+	return textInputFrame(textInputLook{readOnly: readOnly, err: opts.Error}, func(root, frame ui.Element) ui.Element {
 		if opts.Leading != nil {
 			opts.Leading()
 		}
-		in := TextInputEditor(c, frame, value, opts.ReadOnly || look.disabled, ui.TextInputBase).Grow(1).MinWidth(core.Density(c).Unit() * 10).
-			Placeholder(opts.Placeholder).Label(opts.Label)
-		r.changed = in.Changed() && !opts.ReadOnly && !look.disabled
-		r.submitted = in.Submitted() && !look.disabled
-		if opts.Clearable && *value != "" && !opts.ReadOnly && !look.disabled {
-			if textInputClear(c, in) {
-				*value = ""
-				r.changed = true
+		ed := ui.TextInputBase(value).Placeholder(opts.Placeholder).ReadOnly(readOnly).OnSubmit(opts.OnSubmit).
+			OnChange(func() { root.SetChanged() })
+		ed.Label(opts.Label).Style(textInputRoom(10))
+		if opts.Clearable {
+			textInputClear(frame, ed.Element, func() bool { return value.Get() != "" && !readOnly() }, func() {
+				value.Set("")
 				slog.Debug("mujica: text_input clear")
-			}
+				root.SetChanged()
+			})
 		}
 		if opts.Trailing != nil {
 			opts.Trailing()
 		}
-		return in
-	}, nil)
-	return r
+		return ed.Element
+	})
 }
 
-// textInputLook is the state a field frame shows; disabled gains any disabled ancestor.
+// textInputRoom asks for MyGo's 200 DIPs, takes what is left and shrinks to units density units.
+func textInputRoom(units float32) s.Attr {
+	return s.Of(s.Width(200), s.Grow(1), s.MinWidth(core.Density().Unit()*units))
+}
+
+// textInputLook is what a field frame shows; a nil func is the zero, and callers chain Disabled on the root.
 type textInputLook struct {
-	disabled, readOnly, area bool
-	err                      string
+	area     bool
+	readOnly func() bool
+	err      func() string
+	// footer builds content below the field's end while footed is true.
+	footer func()
+	footed func() bool
 }
 
-// textInputFrame builds the bordered field around what build returns as the input.
-func textInputFrame(c *ui.Context, look *textInputLook, build func(frame ui.Element) ui.Element, footer func()) (outer, in ui.Element) {
-	k := core.Tokens(c)
-	d := core.Density(c)
-	outer = ui.Column(c).Gap(d.Unit()).Shrink(0).Disabled(look.disabled)
-	// One disabled state, the field's own or an ancestor's, for build to obey.
-	look.disabled = outer.IsDisabled()
-	outer.Children(func() {
-		frame := ui.Row(c).Radius(theme.ControlRadius).Gap(d.Unit() * 2).Cursor(ui.CursorText)
+// textInputFrame builds the bordered field around what build returns as the input; build forwards the edits to root.
+func textInputFrame(look textInputLook, build func(root, frame ui.Element) ui.Element) (root, in ui.Element) {
+	k, d := core.Tokens(), core.Density()
+	readOnly, problem, footed := optional(look.readOnly), optional(look.err), optional(look.footed)
+	wrong := func() bool { return problem() != "" }
+	root = ui.Column().Style(s.Gap(d.Unit()), s.NoShrink(true))
+	root.Children(func() {
+		frame := ui.Row().Style(s.Radius(theme.ControlRadius), s.Gap(d.Unit()*2), s.Cursor(s.CursorText), s.BorderWidth(theme.BorderWidth), core.ColorFade)
 		if look.area {
-			frame.AlignItems(ui.Stretch)
+			frame.Style(s.Align(s.Stretch))
 		} else {
-			frame.MinHeight(d.ControlHeight()).Padding(0, d.Unit()*3)
+			frame.Style(s.MinHeight(d.ControlHeight()), s.Padding(0, d.Unit()*3))
 		}
-		frame.Children(func() { in = build(frame) })
-		in.FocusRing(false)
-		if look.disabled && outer.FocusWithin() {
-			// A field disabled while focused gives the focus up.
-			outer.FocusRing(false).Focus()
-		}
-		if look.err != "" {
-			in.Error(look.err)
-		}
-		if frame.Clicked() {
-			in.Focus()
-		}
-		bg, border := k.Surface, k.ControlBorder
-		switch {
-		case look.readOnly:
-			bg, border = k.Background, k.Border
-		case frame.Hovered():
-			border = k.ControlBorder.Mix(k.Text, 0.35)
-		}
-		switch {
-		case look.err != "":
-			border = k.Danger
-		case in.Focused() && !look.readOnly:
-			border = k.Focus
-		}
-		frame.Background(bg).Border(theme.BorderWidth, border).Transition(core.ColorFade)
-		frame.DrawOver(func(p *ui.Painter, r ui.Rect) {
-			if in.FocusVisible() {
-				internal.FocusRing(p, r, theme.ControlRadius, k.Focus)
+		frame.Children(func() { in = build(root, frame) })
+		in.FocusRing(false).Error(problem)
+		frame.OnClick(func() { in.Focus() })
+		frame.Style(s.Dynamic(func() s.Attr {
+			bg, border := k.Surface, k.ControlBorder
+			if readOnly() {
+				bg, border = k.Background, k.Border
 			}
-		})
-		if look.err == "" && footer == nil {
-			return
-		}
-		ui.Row(c).Gap(d.Unit() * 2).AlignItems(ui.Start).Children(func() {
-			if look.err != "" {
-				ui.Text(c, look.err).TextColor(k.Danger).FontSize(core.FontSize(c, theme.CaptionSize)).Grow(1)
-			} else {
-				ui.Spacer(c)
+			switch {
+			case wrong():
+				border = k.Danger
+			case in.Focused() && !readOnly():
+				border = k.Focus
+			case !readOnly():
+				now := core.Resolved()
+				return s.Of(s.Background(bg), s.BorderColor(border), s.Hover(s.BorderColor(now.ControlBorder.Mix(now.Text, 0.35))))
 			}
-			if footer != nil {
-				footer()
-			}
+			return s.Of(s.Background(bg), s.BorderColor(border))
+		}))
+		textInputRing(frame, in.FocusVisible)
+		ui.Show(func() bool { return wrong() || footed() }, func() {
+			ui.Row().Style(s.Gap(d.Unit()*2), s.Align(s.Start)).Children(func() {
+				ui.Show(wrong, func() {
+					ui.Text(problem).Style(s.TextColor(k.Danger), s.FontSize(core.FontSize(theme.CaptionSize)), s.Grow(1), s.MinWidth(0))
+				}, func() { ui.Spacer() })
+				ui.Show(footed, look.footer)
+			})
 		})
 	})
-	return outer, in
+	return root, in
 }
 
-// TextInputEditor builds the MyGo editor; a locked one edits a copy, undone at once.
-func TextInputEditor(c *ui.Context, frame ui.Element, value *string, locked bool, base func(*ui.Context, *string) ui.Element) ui.Element {
-	if !locked {
-		return base(c, value)
-	}
-	shown := ui.Local(frame, "locked", func() string { return *value })
-	*shown = *value
-	in := base(c, shown)
-	*shown = *value
-	return in
+// textInputRing draws the focus ring of the input inside box around box.
+func textInputRing(box ui.Element, on func() bool) {
+	box.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		if on() {
+			p.FocusRing(r, theme.ControlRadius)
+		}
+	})
+	ui.Effect(func() {
+		on()
+		box.Repaint()
+	})
 }
 
-// textInputClear builds the clear button and reports a clear by click or Escape.
-func textInputClear(c *ui.Context, in ui.Element) bool {
-	k := core.Tokens(c)
-	b := ui.Box(c).Size(theme.MinHitSize, theme.MinHitSize).Shrink(0).Center().Radius(theme.ControlRadius).
-		Role(ui.RoleButton).Label(core.Msg(c, "text_input.clear")).Cursor(ui.CursorPointer)
-	fg := k.TextMuted
-	if b.Hovered() {
-		b.Background(k.SurfaceHover)
-		fg = k.Text
-	}
-	b.Children(func() { ui.Icon(c, icons.Must("x")).Size(14, 14).TextColor(fg) })
-	if b.Clicked() || in.Shortcut(0, ui.KeyEscape) {
+// textInputClear shows a clear button in frame while can is true and the field is on; a click on it, or Escape in in, runs clear and keeps in focused.
+func textInputClear(frame, in ui.Element, can func() bool, clear func()) {
+	k, disabled, off := core.Tokens(), core.Disabled(frame), ui.NewSignal(false)
+	// No signal tells that an element around the field turned off.
+	ui.AfterFrame(func() { off.Set(disabled()) })
+	run := func() {
+		clear()
 		in.Focus()
-		return true
 	}
-	return false
+	in.OnKey(func(ev ui.KeyEvent) bool {
+		if ev.Key != ui.KeyEscape || ev.Mods != 0 || !can() {
+			return false
+		}
+		run()
+		return true
+	})
+	name := core.Msg("text_input.clear")
+	ui.Show(func() bool { return can() && !off.Get() }, func() {
+		ui.Box().Role(ui.RoleButton).Label(name).OnClick(run).Style(fieldButton(k)).Children(func() {
+			ui.Icon(icons.Must("x")).Style(s.Size(14, 14))
+		})
+	})
+}
+
+// fieldButton is the look of a small pointer-only button inside a field.
+func fieldButton(k theme.Tokens) s.Attr {
+	return s.Of(s.Size(s.Length(theme.MinHitSize), s.Length(theme.MinHitSize)), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center),
+		s.Radius(theme.ControlRadius), s.Cursor(s.CursorPointer), s.TextColor(k.TextMuted),
+		s.Hover(s.Background(k.SurfaceHover), s.TextColor(k.Text)))
 }

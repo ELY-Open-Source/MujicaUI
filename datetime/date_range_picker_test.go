@@ -1,38 +1,30 @@
-//go:build mujica_old
-
 package datetime
 
 import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
-func dateRangeTester(value *DateRange, opts DateRangePickerOptions, changes, cancels *int) *ui.Tester {
-	opts.Today = calendarToday
-	opts.Label = "Stay"
-	return ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{Mode: core.Light})
-		ui.Column(c).Padding(16).Children(func() {
-			r := DateRangePicker(c, value, opts)
-			if r.Changed() {
-				*changes++
-			}
-			if r.Canceled() {
-				*cancels++
-			}
+func dateRangeTester(t *testing.T, value *ui.Signal[DateRange], opts DateRangePickerOptions, changes, cancels *int) *ui.Tester {
+	t.Helper()
+	opts.Today, opts.Label, opts.OnCancel = calendarToday, "Stay", func() { *cancels++ }
+	return pickerOpen(t, 420, 520, func() {
+		ui.Column().Style(s.Padding(16), s.Gap(8)).Children(func() {
+			pickerProbe(DateRangePicker(value, opts), changes, nil)
 		})
-	}, 420, 520)
+	})
 }
 
 func oct(day int) core.Date { return core.Date{Year: 2026, Month: time.October, Day: day} }
 
 func TestDateRangePickerPickAndConfirm(t *testing.T) {
-	v, n, x := DateRange{}, 0, 0
-	tt := dateRangeTester(&v, DateRangePickerOptions{}, &n, &x)
+	v, n, x := ui.NewSignal(DateRange{}), 0, 0
+	tt := dateRangeTester(t, v, DateRangePickerOptions{}, &n, &x)
 	if err := tt.Click("Stay"); err != nil {
 		t.Fatal(err)
 	}
@@ -49,24 +41,24 @@ func TestDateRangePickerPickAndConfirm(t *testing.T) {
 	}
 	_ = tt.Click(datetimeTestLabel(oct(14)))
 	if !tt.HasText("2026-10-08 – 2026-10-14 · 7 days") || n != 0 {
-		t.Fatalf("draft should wait for Confirm: %v %d", v, n)
+		t.Fatalf("draft should wait for Confirm: %v %d", v.Peek(), n)
 	}
 	if err := tt.Click("Confirm"); err != nil {
 		t.Fatal(err)
 	}
-	if v != (DateRange{oct(8), oct(14)}) || n != 1 || x != 0 || tt.HasText("Confirm") {
-		t.Fatalf("confirm gave %v, n=%d x=%d", v, n, x)
+	if v.Peek() != (DateRange{oct(8), oct(14)}) || n != 1 || x != 0 || tt.HasText("Confirm") {
+		t.Fatalf("confirm gave %v, n=%d x=%d", v.Peek(), n, x)
 	}
 }
 
 func TestDateRangePickerCancelKeepsValue(t *testing.T) {
-	v, n, x := DateRange{oct(1), oct(3)}, 0, 0
-	tt := dateRangeTester(&v, DateRangePickerOptions{}, &n, &x)
+	v, n, x := ui.NewSignal(DateRange{oct(1), oct(3)}), 0, 0
+	tt := dateRangeTester(t, v, DateRangePickerOptions{}, &n, &x)
 	_ = tt.Click("Stay")
 	_ = tt.Click(datetimeTestLabel(oct(20)))
 	tt.Key(0, ui.KeyEscape)
-	if v != (DateRange{oct(1), oct(3)}) || n != 0 || x != 1 {
-		t.Fatalf("Escape: %v n=%d x=%d", v, n, x)
+	if v.Peek() != (DateRange{oct(1), oct(3)}) || n != 0 || x != 1 {
+		t.Fatalf("Escape: %v n=%d x=%d", v.Peek(), n, x)
 	}
 	_ = tt.Click("Stay")
 	_ = tt.Click("Cancel")
@@ -75,15 +67,15 @@ func TestDateRangePickerCancelKeepsValue(t *testing.T) {
 	}
 	_ = tt.Click("Stay")
 	_ = tt.Click("Clear")
-	if !v.IsZero() || n != 1 || x != 2 {
-		t.Fatalf("Clear: %v n=%d x=%d", v, n, x)
+	if !v.Peek().IsZero() || n != 1 || x != 2 {
+		t.Fatalf("Clear: %v n=%d x=%d", v.Peek(), n, x)
 	}
 }
 
 func TestDateRangePickerLimits(t *testing.T) {
-	v, n, x := DateRange{}, 0, 0
-	opts := DateRangePickerOptions{Min: oct(5), DisableDate: func(d core.Date) bool { return d == oct(16) }}
-	tt := dateRangeTester(&v, opts, &n, &x)
+	v, n, x := ui.NewSignal(DateRange{}), 0, 0
+	opts := DateRangePickerOptions{Min: func() core.Date { return oct(5) }, DisableDate: func(d core.Date) bool { return d == oct(16) }}
+	tt := dateRangeTester(t, v, opts, &n, &x)
 	_ = tt.Click("Stay")
 	_ = tt.Click(datetimeTestLabel(oct(2)))
 	if !tt.HasText("Choose the start date.") {
@@ -95,19 +87,19 @@ func TestDateRangePickerLimits(t *testing.T) {
 		t.Fatalf("span over a disabled day accepted: %v", tt.Texts())
 	}
 	_ = tt.Click("Confirm")
-	if n != 0 || !v.IsZero() {
+	if n != 0 || !v.Peek().IsZero() {
 		t.Fatal("confirm without an end changed the value")
 	}
 	_ = tt.Click(datetimeTestLabel(oct(15)))
 	_ = tt.Click("Confirm")
-	if v != (DateRange{oct(14), oct(15)}) {
-		t.Fatalf("got %v", v)
+	if v.Peek() != (DateRange{oct(14), oct(15)}) {
+		t.Fatalf("got %v", v.Peek())
 	}
 }
 
 func TestDateRangePickerKeyboard(t *testing.T) {
-	v, n, x := DateRange{}, 0, 0
-	tt := dateRangeTester(&v, DateRangePickerOptions{}, &n, &x)
+	v, n, x := ui.NewSignal(DateRange{}), 0, 0
+	tt := dateRangeTester(t, v, DateRangePickerOptions{}, &n, &x)
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyDown)
 	if !tt.Focused(datetimeTestLabel(calendarToday)) {
@@ -132,11 +124,11 @@ func TestDateRangeDays(t *testing.T) {
 }
 
 func TestDateRangePickerSnapshot(t *testing.T) {
-	a, b := DateRange{oct(8), oct(14)}, DateRange{}
-	snapshot(t, "date_range_picker", 640, 80, func(c *ui.Context) {
-		ui.Row(c).Padding(16).Gap(16).Children(func() {
-			DateRangePicker(c, &b, DateRangePickerOptions{Today: calendarToday})
-			DateRangePicker(c, &a, DateRangePickerOptions{Today: calendarToday})
+	a, b := ui.NewSignal(DateRange{oct(8), oct(14)}), ui.NewSignal(DateRange{})
+	snapshot(t, "date_range_picker", 640, 80, func() {
+		ui.Row().Style(s.Padding(16), s.Gap(16)).Children(func() {
+			DateRangePicker(b, DateRangePickerOptions{Today: calendarToday})
+			DateRangePicker(a, DateRangePickerOptions{Today: calendarToday})
 		})
 	})
 }

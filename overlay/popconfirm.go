@@ -1,10 +1,7 @@
-//go:build mujica_old
-
 package overlay
 
 import (
-	"log/slog"
-
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -14,97 +11,66 @@ import (
 
 // PopconfirmOptions configure a Popconfirm. Title is required.
 type PopconfirmOptions struct {
-	Title       string
-	Description string
-	// ConfirmLabel is "Confirm" and CancelLabel "Cancel" when empty.
-	ConfirmLabel string
-	CancelLabel  string
+	// Title and Description follow.
+	Title       func() string
+	Description func() string
+	// ConfirmLabel and CancelLabel follow; they are "Confirm" and "Cancel" when empty.
+	ConfirmLabel func() string
+	CancelLabel  func() string
 	// Danger paints the confirm button as destructive.
 	Danger bool
+	// OnAction runs with ActionConfirm as the user confirms, which closes the panel.
+	OnAction func(id string)
+	// OnClose runs as the user cancels, by the button, Escape or a press outside; setting open again keeps the panel.
+	OnClose func()
 }
 
-// PopconfirmResult reports the choice made in this frame.
-type PopconfirmResult struct {
-	Confirmed bool
-	Canceled  bool
-}
-
-// Popconfirm asks for a light confirmation by anchor; use AlertDialog for high-risk actions.
-func Popconfirm(c *ui.Context, anchor ui.Element, open *bool, opts PopconfirmOptions) PopconfirmResult {
+// Popconfirm asks for a light confirmation by anchor while open is true; use AlertDialog for high-risk actions.
+func Popconfirm(anchor ui.Element, open *ui.Signal[bool], opts PopconfirmOptions) {
 	if !anchor.Valid() {
 		panic("mujica: Popconfirm needs an anchor")
 	}
-	if opts.Title == "" {
+	if opts.Title == nil {
 		panic("mujica: Popconfirm needs a Title")
 	}
-	var res PopconfirmResult
-	if !*open {
-		return res
-	}
-	core.OverlayLayer(c, open)
-	u := core.Density(c).Unit()
-	confirm, cancel := opts.ConfirmLabel, opts.CancelLabel
-	if confirm == "" {
-		confirm = core.Msg(c, "popconfirm.confirm")
-	}
-	if cancel == "" {
-		cancel = core.Msg(c, "popconfirm.cancel")
-	}
-	variant := input.Primary
+	need(open != nil, named("Popconfirm", ui.Untrack(opts.Title)), "open signal")
+	confirm, cancel := textOr(opts.ConfirmLabel, "popconfirm.confirm"), textOr(opts.CancelLabel, "popconfirm.cancel")
+	look := input.Primary
 	if opts.Danger {
-		variant = input.Danger
+		look = input.Danger
 	}
-	b := anchor.Bounds()
-	shown := true
-	ui.PopoverBase(c, anchor, &shown, func(panel ui.Element) {
-		core.OverlayStyle(c, panel, OverlayAnchored(c, panel, b))
-		panel.Margin(6, 0, 0, 0).Padding(u * 3).Gap(u * 3).MaxWidth(PopoverWide(c, 320)).MaxHeight(PopoverRoom(c, b)).Role(ui.RoleAlertDialog).
-			Label(opts.Title).Description(opts.Description)
+	u := core.Density().Unit()
+	l := newLayer("popconfirm", open, nil, opts.OnClose)
+	ui.PopoverBase(anchor, l.shown, func(panel ui.Element) {
+		ignoreHeld(panel)
+		panel.Role(ui.RoleAlertDialog).Label(opts.Title).Description(optional(opts.Description)).Style(core.OverlayStyle(), s.Padding(u*3), s.Gap(u*3),
+			s.Align(s.Stretch), s.MaxWidth(PopoverWide(320)), s.MaxHeight(PopoverRoom(anchor)))
 		// The text scrolls so the actions stay in the window.
-		ui.Scroll(c).Shrink(1).Children(func() { popconfirmText(c, opts) })
-		ui.Row(c).Gap(u * 2).Justify(ui.End).Shrink(0).Children(func() {
+		ui.ScrollView().Style(s.Shrink(1)).Focusable().FocusRingOffset(-2).Label(opts.Title).Children(func() { popconfirmText(opts) })
+		ui.Row().Style(s.Gap(u*2), s.Justify(s.End), s.NoShrink(true)).Children(func() {
 			// Danger focuses Cancel, so a second Enter never runs the destructive action.
-			cb := input.Button(c, cancel, input.ButtonOptions{Variant: input.Secondary})
+			no := input.Button(cancel, func() { l.close("button") }, input.ButtonOptions{Variant: variant(input.Secondary)})
+			yes := input.Button(confirm, func() { confirmed("popconfirm", open, opts.OnAction) }, input.ButtonOptions{Variant: variant(look)})
 			if opts.Danger {
-				core.AutoFocus(c, cb)
-			}
-			if cb.Clicked() {
-				res.Canceled = true
-			}
-			ok := input.Button(c, confirm, input.ButtonOptions{Variant: variant})
-			if !opts.Danger {
-				core.AutoFocus(c, ok)
-			}
-			if ok.Clicked() {
-				res.Confirmed = true
+				no.AutoFocus()
+			} else {
+				yes.AutoFocus()
 			}
 		})
-	})
-	if !shown {
-		res.Canceled = true
-	}
-	if res.Confirmed || res.Canceled {
-		slog.Debug("mujica: popconfirm close", "confirmed", res.Confirmed)
-		*open = false
-	}
-	return res
+	}, popoverPlace)
 }
 
 // popconfirmText is the icon, title and description of a Popconfirm.
-func popconfirmText(c *ui.Context, opts PopconfirmOptions) {
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	ui.Row(c).Gap(u * 2).AlignItems(ui.Start).Children(func() {
-		color := k.Warning
-		if opts.Danger {
-			color = k.Danger
-		}
-		ui.Icon(c, icons.Must("circle-alert")).Size(18, 18).TextColor(color).Shrink(0).Margin(1, 0, 0, 0)
-		ui.Column(c).Gap(u).Shrink(1).Children(func() {
-			ui.Text(c, opts.Title).FontWeight(600)
-			if opts.Description != "" {
-				ui.Text(c, opts.Description).TextColor(k.TextMuted)
-			}
+func popconfirmText(opts PopconfirmOptions) {
+	u, color := core.Density().Unit(), s.Palette.Warning
+	if opts.Danger {
+		color = s.Palette.Danger
+	}
+	ui.Row().Style(s.Gap(u*2), s.Align(s.Start)).Children(func() {
+		ui.Icon(icons.Must("circle-alert")).Style(s.Size(18, 18), s.TextColor(color), s.NoShrink(true), s.Margin(1, 0, 0, 0), s.AlignSelf(s.Start))
+		ui.Column().Style(s.Gap(u), s.Shrink(1), s.MinWidth(0)).Children(func() {
+			ui.Text(opts.Title).Style(s.FontWeight(600))
+			showText(optional(opts.Description), s.TextColor(s.Palette.TextMuted))
 		})
 	})
 }

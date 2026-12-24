@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package data
 
 import (
@@ -7,6 +5,7 @@ import (
 	"math"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -17,6 +16,8 @@ import (
 
 // DescriptionItem is a name and its value.
 type DescriptionItem struct {
+	// ID identifies the item; required, unique.
+	ID    string
 	Label string
 	Value string
 	// Span is how many columns the item takes; negative spans the whole row.
@@ -31,27 +32,25 @@ type DescriptionListOptions struct {
 	Columns int
 	// MinColumnWidth drops columns when narrower; 0 means 220 DIPs.
 	MinColumnWidth float32
+	// OnCopy runs with the ID of the item whose value the user copied.
+	OnCopy func(id string)
 }
-
-// DescriptionListView is a built DescriptionList and what happened to it in this frame.
-type DescriptionListView struct {
-	Element ui.Element
-	copied  int
-}
-
-// Copied returns the index of the item whose value was copied in this frame.
-func (v DescriptionListView) Copied() (int, bool) { return v.copied, v.copied >= 0 }
 
 // descriptionCopied shows the copied mark for this long.
 const descriptionCopied = 1500 * time.Millisecond
 
-type descriptionState struct {
-	item  int
-	until time.Time
+// descriptionList is what the cells of a DescriptionList share.
+type descriptionList struct {
+	byID *ui.Memo[map[string]DescriptionItem]
+	cols *ui.Memo[int]
+	// copied is the item with the copied mark, stop ends its timer.
+	copied *ui.Signal[*string]
+	stop   func()
+	onCopy func(id string)
 }
 
 // DescriptionList shows names and values in columns, one column when narrow.
-func DescriptionList(c *ui.Context, items []DescriptionItem, opts DescriptionListOptions) DescriptionListView {
+func DescriptionList[V ui.ListValue[DescriptionItem]](items V, opts DescriptionListOptions) ui.Element {
 	if opts.Columns < 0 || opts.MinColumnWidth < 0 {
 		panic("mujica: DescriptionList with negative Columns or MinColumnWidth")
 	}
@@ -62,56 +61,83 @@ func DescriptionList(c *ui.Context, items []DescriptionItem, opts DescriptionLis
 	if minW == 0 {
 		minW = 220
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
+	all := itemsOf[DescriptionItem](items, func(it DescriptionItem) string { return it.ID }, "DescriptionList")
+	u := core.Density().Unit()
 	gap := u * 6
-	v := DescriptionListView{Element: ui.Grid(c).GapX(gap).GapY(u * 4).FillWidth(), copied: -1}
-	st := ui.Local(v.Element, "state", func() descriptionState { return descriptionState{item: -1} })
-	fit := func(w float32) int {
+	root := ui.Box()
+	size := root.Size()
+	l := &descriptionList{copied: ui.NewSignal[*string](nil), stop: func() {}, onCopy: opts.OnCopy}
+	ui.OnCleanup(func() { l.stop() })
+	l.byID = ui.NewMemoFunc(func() map[string]DescriptionItem {
+		of := map[string]DescriptionItem{}
+		for _, it := range all.Get() {
+			of[it.ID] = it
+		}
+		return of
+	}, nil)
+	l.cols = ui.NewMemo(func() int {
+		w := size.Get().Width
 		if w <= 0 {
 			return most
 		}
 		return max(1, min(most, int(math.Floor(float64((w+gap)/(minW+gap))))))
-	}
-	cols := fit(v.Element.Bounds().W)
-	v.Element.Draw(func(p *ui.Painter, r ui.Rect) {
-		if fit(r.W) != cols {
-			// The new width needs other columns: build again.
-			c.Invalidate()
-		}
 	})
-	now := c.Now()
-	v.Element.Columns(cols).Children(func() {
-		for i, it := range items {
-			cell := ui.Column(c).Gap(u).MinWidth(0)
-			if it.Span < 0 || it.Span > cols {
-				cell.ColumnSpan(-1)
-			} else if it.Span > 1 {
-				cell.ColumnSpan(it.Span)
+	root.Style(s.Width(s.Fill), s.GapX(gap), s.GapY(u*4), s.Columns(func() s.TrackList { return s.Repeat(l.cols.Get(), s.Fr(1)) }))
+	return root.Children(func() {
+		ui.For(func() []string {
+			ids := make([]string, len(all.Get()))
+			for i, it := range all.Get() {
+				ids[i] = it.ID
 			}
-			cell.Children(func() {
-				ui.Text(c, it.Label).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted)
-				ui.Row(c).Gap(u).MinHeight(theme.MinHitSize).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, it.Value).Shrink(1).MinWidth(0)
-					if !it.Copyable {
-						return
-					}
-					done := st.item == i && now.Before(st.until)
-					icon, label := icons.Must("copy"), core.Msg(c, "description_list.copy")+" "+it.Label
-					if done {
-						icon, label = icons.Must("check"), core.Msg(c, "description_list.copied")
-						c.After(st.until.Sub(now))
-					}
-					if input.Button(c, "", input.ButtonOptions{Variant: input.Ghost, Icon: icon, Label: label}).MinHeight(theme.MinHitSize).Padding(0, u).Clicked() {
-						c.WriteClipboard(it.Value)
-						c.Announce(core.Msg(c, "description_list.copied"))
-						*st = descriptionState{item: i, until: now.Add(descriptionCopied)}
-						v.copied = i
-						slog.Debug("mujica: description_list copy", "item", i)
-					}
-				})
-			})
-		}
+			return ids
+		}, func(id string) string { return id }, l.cell)
 	})
-	return v
+}
+
+// cell is the name and value of item id.
+func (l *descriptionList) cell(id string) {
+	k, u := core.Tokens(), core.Density().Unit()
+	item := func() DescriptionItem { return l.byID.Get()[id] }
+	ui.Column().Style(s.Gap(u), s.MinWidth(0), s.ColumnSpan(func() int {
+		span := item().Span
+		if span < 0 || span > l.cols.Get() {
+			return -1
+		}
+		return max(span, 1)
+	})).Children(func() {
+		ui.Text(func() string { return item().Label }).Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(k.TextMuted))
+		ui.Row().Style(s.Gap(u), s.MinHeight(theme.MinHitSize)).Children(func() {
+			ui.Text(func() string { return item().Value }).Style(s.Shrink(1), s.MinWidth(0))
+			ui.Show(func() bool { return item().Copyable }, func() { l.copyButton(id, item) })
+		})
+	})
+}
+
+func (l *descriptionList) copyButton(id string, item func() DescriptionItem) {
+	c := ui.Current()
+	idle, check := icons.Must("copy"), icons.Must("check")
+	verb, copied := core.Msg("description_list.copy"), core.Msg("description_list.copied")
+	done := func() bool { at := l.copied.Get(); return at != nil && *at == id }
+	name := func() string {
+		if done() {
+			return copied
+		}
+		return verb + " " + item().Label
+	}
+	input.Button("", func() {
+		c.WriteClipboard(item().Value)
+		c.Announce(copied)
+		l.copied.Set(&id)
+		l.stop()
+		l.stop = c.After(descriptionCopied, func() { l.copied.Set(nil) })
+		slog.Debug("mujica: description_list copy", "item", id)
+		if l.onCopy != nil {
+			l.onCopy(id)
+		}
+	}, input.ButtonOptions{Variant: always(input.Ghost), Label: verb, Icon: func() *ui.SVG {
+		if done() {
+			return check
+		}
+		return idle
+	}}).Label(name).Style(s.MinHeight(theme.MinHitSize), s.Padding(0, core.Density().Unit()))
 }

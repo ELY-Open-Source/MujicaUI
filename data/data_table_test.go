@@ -1,17 +1,17 @@
-//go:build mujica_old
-
 package data
 
 import (
 	"cmp"
 	"fmt"
-	"image/color"
 	"strconv"
+	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
+	"github.com/ELY-Open-Source/MujicaUI/internal/snaptest"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
@@ -22,49 +22,47 @@ type relic struct {
 }
 
 type tableHarness struct {
-	rows     []relic
-	st       DataTableState[int]
+	rows     *ui.Signal[[]relic]
+	selected *ui.Signal[int]
+	sort     *ui.Signal[ui.SortOrder]
+	layout   *ui.Signal[ui.TableLayout]
+	filter   *ui.Signal[string]
+	status   *ui.Signal[DataStatus]
 	opts     DataTableOptions[relic, int]
 	compares int
 	changes  int
 	sorts    int
-	c        *ui.Context
 	density  theme.Density
 	seen     map[string]int
 }
 
 func newTableHarness(rows []relic) *tableHarness {
-	h := &tableHarness{rows: rows}
+	h := &tableHarness{rows: ui.NewSignalFunc(rows, nil), selected: ui.NewSignal(0), filter: ui.NewSignal(""), status: ui.NewSignal(DataReady), seen: map[string]int{}}
+	h.sort, h.layout = tableSignals(nil, nil)
 	h.opts = DataTableOptions[relic, int]{
-		Key: func(r relic) int { return r.ID },
+		Key:  func(r relic) int { return r.ID },
+		Sort: h.sort, Layout: h.layout, Filter: h.filter.Get, Status: h.status.Get, Hidden: ui.NewSet[string](),
+		OnSort: func(ui.SortOrder) { h.sorts++ },
 		Columns: []DataColumn[relic]{
-			{ID: "name", Title: "Name", Sortable: true, Text: func(r relic) string { return r.Name },
+			{ID: "name", Title: "Name", Sortable: true, Text: func(r relic) string { h.seen[r.Name]++; return r.Name },
 				Compare: func(a, b relic) int { h.compares++; return cmp.Compare(a.Name, b.Name) }},
-			{ID: "age", Title: "Age", Width: 80, Align: ui.End, Sortable: true, Text: func(r relic) string { return strconv.Itoa(r.Age) },
+			{ID: "age", Title: "Age", Width: 80, Align: s.End, Sortable: true, Text: func(r relic) string { return strconv.Itoa(r.Age) },
 				Compare: func(a, b relic) int { h.compares++; return cmp.Compare(a.Age, b.Age) }},
 		},
 	}
 	return h
 }
 
-func (h *tableHarness) view(c *ui.Context) {
-	core.Use(c, core.Settings{Mode: core.Light, Density: h.density})
-	h.c, h.seen = c, map[string]int{}
-	ui.Column(c).Padding(10).Gap(8).Children(func() {
-		cols := h.opts
-		for i := range cols.Columns {
-			text := cols.Columns[i].Text
-			cols.Columns[i].Text = func(r relic) string { h.seen[r.Name]++; return text(r) }
-		}
-		v := DataTable(c, &h.st, h.rows, cols)
-		v.Element.Size(360, 300)
-		if v.Changed() {
-			h.changes++
-		}
-		if v.SortChanged() {
-			h.sorts++
-		}
+func (h *tableHarness) view() {
+	ui.Column().Style(s.Padding(10), s.Gap(8)).Children(func() {
+		DataTable(h.selected, h.rows, h.opts).Style(s.Size(360, 300)).OnChange(func() { h.changes++ })
 	})
+}
+
+// open shows the table alone in a light window.
+func (h *tableHarness) open(t *testing.T, w, height float32) *ui.Tester {
+	t.Helper()
+	return snaptest.Open(t, w, height, core.Settings{Mode: core.Light, Density: h.density}, ui.TesterOptions{}, h.view)
 }
 
 func relics() []relic {
@@ -73,11 +71,11 @@ func relics() []relic {
 
 func (h *tableHarness) order(tt *ui.Tester) []string {
 	var names []string
-	for _, s := range tt.Texts() {
-		for _, r := range h.rows {
+	for _, text := range tt.Texts() {
+		for _, r := range h.rows.Peek() {
 			// Rows are labeled with their name too: skip the repeat.
-			if r.Name == s && (len(names) == 0 || names[len(names)-1] != s) {
-				names = append(names, s)
+			if r.Name == text && (len(names) == 0 || names[len(names)-1] != text) {
+				names = append(names, text)
 			}
 		}
 	}
@@ -86,15 +84,13 @@ func (h *tableHarness) order(tt *ui.Tester) []string {
 
 func TestDataTableSortsOnce(t *testing.T) {
 	h := newTableHarness(relics())
-	tt := ui.NewTester(h.view, 400, 360)
+	tt := h.open(t, 400, 360)
 	if got := fmt.Sprint(h.order(tt)); got != "[Censer Altar Bell Diptych]" {
 		t.Fatalf("initial order %s", got)
 	}
-	if err := tt.Click("Name"); err != nil {
-		t.Fatal(err)
-	}
-	if got := fmt.Sprint(h.order(tt)); got != "[Altar Bell Censer Diptych]" || h.st.Sort != (ui.SortOrder{Column: "name"}) || h.sorts != 1 {
-		t.Fatalf("ascending %s sort %+v sorts %d", got, h.st.Sort, h.sorts)
+	must(t, tt.Click("Name"))
+	if got := fmt.Sprint(h.order(tt)); got != "[Altar Bell Censer Diptych]" || h.sort.Peek() != (ui.SortOrder{Column: "name"}) || h.sorts != 1 {
+		t.Fatalf("ascending %s sort %+v sorts %d", got, h.sort.Peek(), h.sorts)
 	}
 	n := h.compares
 	tt.Frame()
@@ -102,75 +98,81 @@ func TestDataTableSortsOnce(t *testing.T) {
 	if h.compares != n {
 		t.Fatalf("sorted again without a change: %d compares", h.compares-n)
 	}
-	if err := tt.Click("Age"); err != nil {
-		t.Fatal(err)
+	must(t, tt.Click("Age"))
+	must(t, tt.Click("Age"))
+	if got := fmt.Sprint(h.order(tt)); got != "[Diptych Censer Altar Bell]" || !h.sort.Peek().Descending || h.changes != 0 {
+		t.Fatalf("age descending %s, changes %d", got, h.changes)
 	}
-	if err := tt.Click("Age"); err != nil {
-		t.Fatal(err)
-	}
-	if got := fmt.Sprint(h.order(tt)); got != "[Diptych Censer Altar Bell]" || !h.st.Sort.Descending {
-		t.Fatalf("age descending %s", got)
+	h.sort.Set(ui.SortOrder{Column: "name"}) // from outside
+	tt.Frame()
+	if got := fmt.Sprint(h.order(tt)); got != "[Altar Bell Censer Diptych]" || h.sorts != 3 {
+		t.Fatalf("outside sort %s sorts %d", got, h.sorts)
 	}
 }
 
 func TestDataTableSelectionFollowsRow(t *testing.T) {
 	h := newTableHarness(relics())
-	tt := ui.NewTester(h.view, 400, 360)
-	if err := tt.Click("Bell"); err != nil {
-		t.Fatal(err)
-	}
-	if k, ok := h.st.Selected(); !ok || k != 3 || h.changes != 1 {
-		t.Fatalf("selected %d %v changes %d", k, ok, h.changes)
+	submitted := 0
+	h.opts.OnSubmit = func(r relic) { submitted = r.ID }
+	tt := h.open(t, 400, 360)
+	must(t, tt.Click("Bell"))
+	if k := h.selected.Peek(); k != 3 || h.changes != 1 {
+		t.Fatalf("selected %d changes %d", k, h.changes)
 	}
 	_ = tt.Click("Name")
 	_ = tt.Click("Name")
-	if k, _ := h.st.Selected(); k != 3 || h.rows[h.st.cache.view[h.st.cursor]].Name != "Bell" {
-		t.Fatalf("after sort selected %d at row %d", k, h.st.cursor)
+	if k := h.selected.Peek(); k != 3 {
+		t.Fatalf("after sort selected %d", k)
 	}
 	tt.Key(0, ui.KeyDown)
-	if k, _ := h.st.Selected(); k != 2 { // descending: Diptych Censer Bell Altar
+	if k := h.selected.Peek(); k != 2 { // descending: Diptych Censer Bell Altar
 		t.Fatalf("Down chose %d", k)
 	}
-	h.st.Filter = "ce"
+	h.filter.Set("ce")
 	tt.Frame()
-	if h.st.Rows() != 1 || h.st.cursor != -1 {
-		t.Fatalf("filter rows %d cursor %d", h.st.Rows(), h.st.cursor)
+	tt.Key(0, ui.KeyEnter)
+	if got := fmt.Sprint(h.order(tt)); got != "[Censer]" || submitted != 0 {
+		t.Fatalf("filter rows %s, submitted %d", got, submitted)
 	}
-	h.st.Filter = ""
+	h.filter.Set("")
 	tt.Frame()
-	if k, ok := h.st.Selected(); !ok || k != 2 || h.rows[h.st.cache.view[h.st.cursor]].Name != "Altar" {
-		t.Fatalf("selection lost through filter: %d %v", k, ok)
+	tt.Key(0, ui.KeyEnter)
+	if k := h.selected.Peek(); k != 2 || submitted != 2 {
+		t.Fatalf("selection lost through filter: %d, submitted %d", k, submitted)
 	}
-	h.rows = []relic{{1, "Censer", 300}}
+	submitted = 0
+	h.rows.Set([]relic{{1, "Censer", 300}})
 	tt.Frame()
-	if _, ok := h.st.Selected(); ok {
+	tt.Key(0, ui.KeyEnter)
+	if submitted != 0 {
 		t.Fatal("removed row stays selected")
 	}
 }
 
 func TestDataTableMultipleMarks(t *testing.T) {
 	h := newTableHarness(relics())
-	h.opts.Multiple = true
-	tt := ui.NewTester(h.view, 400, 360)
+	chosen := ui.NewSet[int]()
+	h.opts.Selection = chosen
+	tt := h.open(t, 400, 360)
 	table, _ := tt.Find("Name")
 	for _, name := range []string{"Altar", "Diptych"} {
 		r, _ := tt.Find(name)
-		tt.ClickAt(table.X-28, r.Y+r.H/2) // the mark column sits before Name
+		tt.ClickAt(ui.Point{X: table.X - 28, Y: r.Y + r.H/2}) // the mark column sits before Name
 	}
-	if h.st.Selection.Len() != 2 || !h.st.Selection.Has(2) || !h.st.Selection.Has(4) || h.changes != 2 {
-		t.Fatalf("marks chose %d, changes %d", h.st.Selection.Len(), h.changes)
+	if n := len(chosen.PeekKeys()); n != 2 || !chosen.PeekHas(2) || !chosen.PeekHas(4) || h.changes != 2 {
+		t.Fatalf("marks chose %d, changes %d", n, h.changes)
 	}
 	if _, ok := tt.Find("Select row"); !ok {
 		t.Fatal("row check box has no name")
 	}
 	_ = tt.Click("Age")
-	if h.st.Selection.Len() != 2 || !h.st.Selection.Has(4) {
+	if len(chosen.PeekKeys()) != 2 || !chosen.PeekHas(4) {
 		t.Fatal("selection changed by sorting")
 	}
-	h.rows = h.rows[:2] // Censer, Altar
+	h.rows.Set(h.rows.Peek()[:2]) // Censer, Altar
 	tt.Frame()
-	if h.st.Selection.Len() != 1 || !h.st.Selection.Has(2) {
-		t.Fatalf("prune kept %d", h.st.Selection.Len())
+	if n := len(chosen.PeekKeys()); n != 1 || !chosen.PeekHas(2) {
+		t.Fatalf("prune kept %d", n)
 	}
 }
 
@@ -188,32 +190,32 @@ func tabTo(t *testing.T, tt *ui.Tester, label string) {
 
 func TestDataTableColumnMenuKeyboard(t *testing.T) {
 	h := newTableHarness(relics())
-	tt := ui.NewTester(h.view, 420, 480)
+	tt := h.open(t, 420, 480)
 	tabTo(t, tt, "Columns")
 	tt.Key(0, ui.KeyEnter)
 	tabTo(t, tt, "Sort Age descending")
 	tt.Key(0, ui.KeyEnter)
-	if h.st.Sort != (ui.SortOrder{Column: "age", Descending: true}) || h.sorts != 1 {
-		t.Fatalf("sort %+v sorts %d", h.st.Sort, h.sorts)
+	if o := h.sort.Peek(); o != (ui.SortOrder{Column: "age", Descending: true}) || h.sorts != 1 {
+		t.Fatalf("sort %+v sorts %d", o, h.sorts)
 	}
 	tabTo(t, tt, "Move Age left")
 	tt.Key(0, ui.KeyEnter)
-	if fmt.Sprint(h.st.Layout.Order) != "[age name]" {
-		t.Fatalf("order %v", h.st.Layout.Order)
+	if l := h.layout.Peek(); fmt.Sprint(l.Order) != "[age name]" {
+		t.Fatalf("order %v", l.Order)
 	}
 	tabTo(t, tt, "Make Age wider")
 	tt.Key(0, ui.KeyEnter)
-	if h.st.Layout.Widths["age"] != 96 {
-		t.Fatalf("widths %v", h.st.Layout.Widths)
+	if l := h.layout.Peek(); l.Widths["age"] != 96 {
+		t.Fatalf("widths %v", l.Widths)
 	}
 	tabTo(t, tt, "Name")
 	tt.Key(0, ui.KeySpace)
-	if !h.st.Hidden["name"] {
-		t.Fatalf("name not hidden: %v", h.st.Hidden)
+	if !h.opts.Hidden.PeekHas("name") {
+		t.Fatalf("name not hidden: %v", h.opts.Hidden.PeekKeys())
 	}
 	tabTo(t, tt, "Age")
 	tt.Key(0, ui.KeySpace)
-	if h.st.Hidden["age"] {
+	if h.opts.Hidden.PeekHas("age") {
 		t.Fatal("hid the last visible column")
 	}
 	tt.Key(0, ui.KeyEscape)
@@ -225,16 +227,16 @@ func TestDataTableColumnMenuKeyboard(t *testing.T) {
 func TestDataTableCustomCellAndControlled(t *testing.T) {
 	h := newTableHarness(relics())
 	h.opts.Controlled = true
-	h.opts.Columns[0].Cell = func(r relic) { ui.Text(h.c, "◆ "+r.Name) }
-	tt := ui.NewTester(h.view, 400, 360)
-	if !tt.HasText("◆ Altar") || tt.HasText("Altar") && !tt.HasText("◆ Altar") {
+	h.opts.Columns[0].Cell = func(r relic) { ui.Text("◆ " + r.Name) }
+	tt := h.open(t, 400, 360)
+	if !tt.HasText("◆ Altar") {
 		t.Fatalf("custom cell missing: %q", tt.Texts())
 	}
 	_ = tt.Click("Name")
 	first := ""
-	for _, s := range tt.Texts() {
-		if len(s) > 4 && s[:4] == "◆ " {
-			first = s
+	for _, text := range tt.Texts() {
+		if strings.HasPrefix(text, "◆ ") {
+			first = text
 			break
 		}
 	}
@@ -244,45 +246,34 @@ func TestDataTableCustomCellAndControlled(t *testing.T) {
 }
 
 func TestDataTableBadOptions(t *testing.T) {
-	for name, mutate := range map[string]func(o *DataTableOptions[relic, int]){
-		"no key":       func(o *DataTableOptions[relic, int]) { o.Key = nil },
-		"no compare":   func(o *DataTableOptions[relic, int]) { o.Columns[0].Compare = nil },
-		"duplicate id": func(o *DataTableOptions[relic, int]) { o.Columns[1].ID = "name" },
+	for want, mutate := range map[string]func(o *DataTableOptions[relic, int]){
+		"mujica: DataTable needs Key and Columns":                   func(o *DataTableOptions[relic, int]) { o.Key = nil },
+		"mujica: sortable DataTable column needs Compare: name":     func(o *DataTableOptions[relic, int]) { o.Columns[0].Compare = nil },
+		"mujica: DataTable column needs a unique ID and Text: name": func(o *DataTableOptions[relic, int]) { o.Columns[1].ID = "name" },
 	} {
 		h := newTableHarness(relics())
 		mutate(&h.opts)
-		func() {
-			defer func() {
-				if recover() == nil {
-					t.Errorf("%s: no panic", name)
-				}
-			}()
-			ui.NewTester(h.view, 300, 300)
-		}()
+		panics(t, want, func() { h.open(t, 300, 300) })
 	}
-	h := newTableHarness([]relic{{1, "A", 1}, {1, "B", 2}})
-	defer func() {
-		if recover() == nil {
-			t.Error("duplicate row keys: no panic")
-		}
-	}()
-	ui.NewTester(h.view, 300, 300)
+	panics(t, "mujica: DataTable rows with duplicate keys", func() {
+		newTableHarness([]relic{{1, "A", 1}, {1, "B", 2}}).open(t, 300, 300)
+	})
 }
 
 func TestDataTableStatuses(t *testing.T) {
 	h := newTableHarness(nil)
-	tt := ui.NewTester(h.view, 400, 360)
+	tt := h.open(t, 400, 360)
 	if !tt.HasText("No items") {
 		t.Fatalf("empty: %q", tt.Texts())
 	}
-	h.rows = relics()
-	h.st.Filter = "zzz"
+	h.rows.Set(relics())
+	h.filter.Set("zzz")
 	tt.Frame()
 	if !tt.HasText("No matching rows") {
 		t.Fatalf("no match: %q", tt.Texts())
 	}
-	h.st.Filter = ""
-	h.opts.Status = DataFailed
+	h.filter.Set("")
+	h.status.Set(DataFailed)
 	tt.Frame()
 	if !tt.HasText("Could not load") || !tt.HasText("Retry") || !tt.HasText("Bell") {
 		t.Fatalf("failed append: %q", tt.Texts())
@@ -295,29 +286,27 @@ func TestDataTableLargeIsVirtualized(t *testing.T) {
 		rows[i] = relic{ID: i, Name: fmt.Sprintf("Relic %06d", (i*7919)%100_000), Age: i % 997}
 	}
 	h := newTableHarness(rows)
+	h.selected.Set(-1)
 	for i := 3; i <= 10; i++ {
 		id := fmt.Sprintf("c%d", i)
 		h.opts.Columns = append(h.opts.Columns, DataColumn[relic]{ID: id, Title: id, Width: 60, Text: func(r relic) string { return id }})
 	}
-	tt := ui.NewTester(h.view, 400, 360)
-	// Rows whose cells ran in the last frame: 300 DIPs show about 7 rows of 36 DIPs, plus overscan.
+	tt := h.open(t, 400, 360)
+	// Rows made since the last step: 300 DIPs show about 7 rows of 36 DIPs, plus overscan.
 	const bound = 16
 	if len(h.seen) == 0 || len(h.seen) > bound {
 		t.Fatalf("built %d rows, bound %d", len(h.seen), bound)
 	}
-	if err := tt.Click("Name"); err != nil {
-		t.Fatal(err)
-	}
+	clear(h.seen)
+	must(t, tt.Click("Name"))
 	if len(h.seen) > bound || !tt.HasText("Relic 000000") || !tt.HasText("Relic 000001") {
 		t.Fatalf("after sort built %d rows, texts %q", len(h.seen), tt.Texts())
 	}
-	if err := tt.Click("Relic 000001"); err != nil {
-		t.Fatal(err)
-	}
+	must(t, tt.Click("Relic 000001"))
 	n := h.compares
 	_ = tt.Click("Name") // descending: the row moves 99,998 places
 	tt.Frame()
-	if k, _ := h.st.Selected(); k != rowWithName(rows, "Relic 000001") {
+	if k := h.selected.Peek(); k != rowWithName(rows, "Relic 000001") {
 		t.Fatalf("selection lost: %d", k)
 	}
 	m := h.compares
@@ -341,38 +330,28 @@ func rowWithName(rows []relic, name string) int {
 }
 
 func TestDataTableSnapshot(t *testing.T) {
-	snapshot(t, "data_table", 640, 300, func(c *ui.Context) {
-		h := ui.Local(c.Root(), "h", func() *tableHarness {
-			h := newTableHarness(relics())
-			h.opts.Multiple = true
-			h.st.Sort = ui.SortOrder{Column: "name"}
-			h.st.Selection.Add(3)
-			return h
-		})
-		ui.Column(c).Padding(16).Children(func() {
-			DataTable(c, &(*h).st, (*h).rows, (*h).opts).Element.Size(600, 260)
+	h := newTableHarness(relics())
+	h.opts.Selection = ui.NewSet(3)
+	h.sort.Set(ui.SortOrder{Column: "name"})
+	snapshot(t, "data_table", 640, 300, func() {
+		ui.Column().Style(s.Padding(16)).Children(func() {
+			DataTable(h.selected, h.rows, h.opts).Style(s.Size(600, 260))
 		})
 	})
 }
 
 func TestDataTableSelectionColors(t *testing.T) {
 	h := newTableHarness(relics())
-	tt := ui.NewTester(h.view, 400, 360)
-	if err := tt.Click("Bell"); err != nil {
-		t.Fatal(err)
-	}
-	r, _ := tt.Find("Bell")
-	got := color.RGBAModel.Convert(tt.Image().At(int(r.X+r.W-6), int(r.Y+r.H/2))).(color.RGBA)
-	if want := toRGBA(theme.Light().Selection); got != want {
-		t.Fatalf("selected row background %v, want Selection %v", got, want)
-	}
+	tt := h.open(t, 400, 360)
+	must(t, tt.Click("Bell"))
+	wantSelection(t, tt, "Bell")
 }
 
 func TestDataTableCompactLargeText(t *testing.T) {
 	h := newTableHarness(relics())
-	h.opts.Multiple = true
+	h.opts.Selection = ui.NewSet[int]()
 	h.density = theme.Compact
-	tt := ui.NewTester(h.view, 600, 700)
+	tt := h.open(t, 600, 700)
 	tt.SetPreferences(ui.Preferences{TextScale: 2})
 	head, _ := tt.Find("Name")
 	row, _ := tt.Find("Censer") // the first row, labeled by its first column
@@ -391,15 +370,15 @@ func TestDataTableCompactLargeText(t *testing.T) {
 func TestDataTableCheckBoxHitWidth(t *testing.T) {
 	for _, d := range []theme.Density{theme.Compact, theme.Default} {
 		h := newTableHarness(relics())
-		h.opts.Multiple = true
+		h.opts.Selection = ui.NewSet[int]()
 		h.density = d
-		tt := ui.NewTester(h.view, 400, 360)
+		tt := h.open(t, 400, 360)
 		box, _ := tt.Find("Select row")
 		if box.W < theme.MinHitSize || box.H < theme.MinHitSize {
 			t.Fatalf("%v: check box hit area %v", d, box)
 		}
-		tt.ClickAt(box.X+1, box.Y+box.H/2) // its left edge still toggles
-		if h.st.Selection.Len() != 1 {
+		tt.ClickAt(ui.Point{X: box.X + 1, Y: box.Y + box.H/2}) // its left edge still toggles
+		if len(h.opts.Selection.PeekKeys()) != 1 {
 			t.Fatalf("%v: left edge of the hit area missed", d)
 		}
 	}

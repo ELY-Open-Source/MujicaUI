@@ -1,77 +1,72 @@
-//go:build mujica_old
-
 package data
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
-func accordionHarness(open *[]string, opts *AccordionOptions, changes *int) func(c *ui.Context) {
-	return func(c *ui.Context) {
-		core.Use(c, core.Settings{})
+func accordionHarness(open *ui.Signal[[]string], opts AccordionOptions, changes *int) func() {
+	return func() {
 		items := []AccordionItem{
-			{ID: "a", Title: "Choir", Content: func() { ui.Text(c, "Choir body") }},
-			{ID: "b", Title: "Nave", Content: func() { ui.Text(c, "Nave body") }},
-			{ID: "x", Title: "Locked", Disabled: true, Content: func() { ui.Text(c, "Locked body") }},
-			{ID: "c", Title: "Crypt", Content: func() { ui.Text(c, "Crypt body") }},
+			{ID: "a", Title: "Choir", Content: func() { ui.Text("Choir body") }},
+			{ID: "b", Title: "Nave", Content: func() { ui.Text("Nave body") }},
+			{ID: "x", Title: "Locked", Disabled: true, Content: func() { ui.Text("Locked body") }},
+			{ID: "c", Title: "Crypt", Content: func() { ui.Text("Crypt body") }},
 		}
-		ui.Column(c).Padding(10).Children(func() {
-			if Accordion(c, open, items, *opts).Changed() {
-				*changes++
-			}
+		ui.Column().Style(s.Padding(10)).Children(func() {
+			Accordion(open, items, opts).OnChange(func() { *changes++ })
 		})
 	}
 }
 
 func TestAccordionSingle(t *testing.T) {
-	var open []string
+	open := ui.NewSignalFunc[[]string](nil, slices.Equal[[]string])
 	var opts AccordionOptions
 	changes := 0
-	tt := ui.NewTester(accordionHarness(&open, &opts, &changes), 300, 400)
-	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
+	tt := show(t, 300, 400, accordionHarness(open, opts, &changes))
+	still(tt)
 	_ = tt.Click("Choir")
 	_ = tt.Click("Nave")
-	if fmt.Sprint(open) != "[b]" || changes != 2 || tt.HasText("Choir body") || !tt.HasText("Nave body") {
-		t.Fatalf("open %v changes %d", open, changes)
+	if fmt.Sprint(open.Peek()) != "[b]" || changes != 2 || tt.HasText("Choir body") || !tt.HasText("Nave body") {
+		t.Fatalf("open %v changes %d", open.Peek(), changes)
 	}
 	_ = tt.Click("Nave")
-	if len(open) != 0 {
-		t.Fatalf("could not close all: %v", open)
+	if len(open.Peek()) != 0 {
+		t.Fatalf("could not close all: %v", open.Peek())
 	}
 	_ = tt.Click("Locked")
-	if len(open) != 0 || changes != 3 {
-		t.Fatalf("disabled opened: %v", open)
+	if len(open.Peek()) != 0 || changes != 3 {
+		t.Fatalf("disabled opened: %v", open.Peek())
 	}
 }
 
 func TestAccordionMultipleKeepOne(t *testing.T) {
-	open := []string{"a"}
+	open := ui.NewSignalFunc([]string{"a"}, slices.Equal[[]string])
 	opts := AccordionOptions{Multiple: true, KeepOne: true}
 	changes := 0
-	tt := ui.NewTester(accordionHarness(&open, &opts, &changes), 300, 400)
-	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
+	tt := show(t, 300, 400, accordionHarness(open, opts, &changes))
+	still(tt)
 	_ = tt.Click("Crypt")
-	if fmt.Sprint(open) != "[a c]" {
-		t.Fatalf("multiple: %v", open)
+	if fmt.Sprint(open.Peek()) != "[a c]" {
+		t.Fatalf("multiple: %v", open.Peek())
 	}
 	_ = tt.Click("Choir")
 	_ = tt.Click("Crypt")
-	if fmt.Sprint(open) != "[c]" || changes != 2 {
-		t.Fatalf("keep one: %v changes %d", open, changes)
+	if fmt.Sprint(open.Peek()) != "[c]" || changes != 2 {
+		t.Fatalf("keep one: %v changes %d", open.Peek(), changes)
 	}
 }
 
 func TestAccordionKeyboard(t *testing.T) {
-	var open []string
+	open := ui.NewSignalFunc[[]string](nil, slices.Equal[[]string])
 	var opts AccordionOptions
 	changes := 0
-	tt := ui.NewTester(accordionHarness(&open, &opts, &changes), 300, 400)
-	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
+	tt := show(t, 300, 400, accordionHarness(open, opts, &changes))
+	still(tt)
 	tt.Key(0, ui.KeyTab)
 	if !tt.Focused("Choir") {
 		t.Fatal("Tab missed the first header")
@@ -90,8 +85,8 @@ func TestAccordionKeyboard(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEnd)
 	tt.Key(0, ui.KeyEnter)
-	if fmt.Sprint(open) != "[c]" {
-		t.Fatalf("Enter on End opened %v", open)
+	if fmt.Sprint(open.Peek()) != "[c]" {
+		t.Fatalf("Enter on End opened %v", open.Peek())
 	}
 	tt.Key(0, ui.KeyUp)
 	if !tt.Focused("Nave") {
@@ -99,34 +94,35 @@ func TestAccordionKeyboard(t *testing.T) {
 	}
 }
 
+func TestAccordionFollows(t *testing.T) {
+	open, changes := ui.NewSignalFunc([]string{"a"}, slices.Equal[[]string]), 0
+	tt := show(t, 300, 400, accordionHarness(open, AccordionOptions{}, &changes))
+	still(tt)
+	open.Set([]string{"c"})
+	tt.Frame()
+	if changes != 0 || tt.HasText("Choir body") || !tt.HasText("Crypt body") {
+		t.Fatalf("changes %d texts %q", changes, tt.Texts())
+	}
+}
+
 func TestAccordionBadItems(t *testing.T) {
-	defer func() {
-		if recover() == nil {
-			t.Fatal("no panic on duplicate IDs")
-		}
-	}()
-	var open []string
-	ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		Accordion(c, &open, []AccordionItem{{ID: "a", Content: func() {}}, {ID: "a", Content: func() {}}}, AccordionOptions{})
-	}, 100, 100)
+	panics(t, "mujica: Accordion item needs a unique ID and Content: a", func() {
+		show(t, 100, 100, func() {
+			Accordion(ui.NewSignalFunc[[]string](nil, slices.Equal[[]string]), []AccordionItem{{ID: "a", Content: func() {}}, {ID: "a", Content: func() {}}}, AccordionOptions{})
+		})
+	})
 }
 
 func TestAccordionSnapshot(t *testing.T) {
-	var opts AccordionOptions
-	changes := 0
-	open := []string{"b"}
-	snapshot(t, "accordion", 400, 300, accordionHarnessNoUse(&open, &opts, &changes))
-}
-
-func accordionHarnessNoUse(open *[]string, opts *AccordionOptions, changes *int) func(c *ui.Context) {
-	return func(c *ui.Context) {
+	snapshot(t, "accordion", 400, 300, func() {
 		items := []AccordionItem{
-			{ID: "a", Title: "Choir", Content: func() { ui.Text(c, "Twelve voices, two at the altar.") }},
-			{ID: "b", Title: "Nave", Content: func() { ui.Text(c, "Pews of black oak, polished for the feast.") }},
+			{ID: "a", Title: "Choir", Content: func() { ui.Text("Twelve voices, two at the altar.") }},
+			{ID: "b", Title: "Nave", Content: func() { ui.Text("Pews of black oak, polished for the feast.") }},
 			{ID: "x", Title: "Locked", Disabled: true, Content: func() {}},
 			{ID: "c", Title: "Crypt", Content: func() {}},
 		}
-		ui.Column(c).Padding(16).Children(func() { Accordion(c, open, items, *opts) })
-	}
+		ui.Column().Style(s.Padding(16)).Children(func() {
+			Accordion(ui.NewSignalFunc([]string{"b"}, slices.Equal[[]string]), items, AccordionOptions{})
+		})
+	})
 }

@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package datetime
 
 import (
@@ -11,22 +9,19 @@ import (
 	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
-func dayViewTester(day *core.Date, events []CalendarEvent, opts CalendarDayViewOptions, changes *[]CalendarChange) *ui.Tester {
+func dayViewTester(t *testing.T, day *ui.Signal[core.Date], events []CalendarEvent, opts CalendarDayViewOptions, disabled bool, changes *[]CalendarChange) *ui.Tester {
+	t.Helper()
 	opts.Location, opts.Today = calTokyo, calendarToday
 	opts.Now = time.Date(2026, time.October, 14, 10, 30, 0, 0, calTokyo)
-	return ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if ch, ok := CalendarDayView(c, day, events, opts).Changed(); ok {
-			*changes = append(*changes, ch)
-		}
-	}, 600, 900)
+	opts.OnEventChange = func(ch CalendarChange) { *changes = append(*changes, ch) }
+	return calendarOpen(t, 600, 900, func() { CalendarDayView(day, events, opts).Disabled(disabled) })
 }
 
 func TestCalendarDayViewOverlapSideBySide(t *testing.T) {
-	day := oct(14)
+	day := ui.NewSignal(oct(14))
 	evs := []CalendarEvent{calEvent("a", 14, 9, 0, 120), calEvent("b", 14, 9, 30, 60), calEvent("c", 14, 10, 0, 60), calEvent("d", 14, 12, 0, 30)}
 	var ch []CalendarChange
-	tt := dayViewTester(&day, evs, CalendarDayViewOptions{}, &ch)
+	tt := dayViewTester(t, day, evs, CalendarDayViewOptions{}, false, &ch)
 	a, _ := tt.Find("Event a, 09:00 – 11:00")
 	b, _ := tt.Find("Event b, 09:30 – 10:30")
 	c, _ := tt.Find("Event c, 10:00 – 11:00")
@@ -37,9 +32,9 @@ func TestCalendarDayViewOverlapSideBySide(t *testing.T) {
 }
 
 func TestCalendarDayViewNavigationSlotAndDisabled(t *testing.T) {
-	day := oct(14)
+	day := ui.NewSignal(oct(14))
 	var ch []CalendarChange
-	tt := dayViewTester(&day, nil, CalendarDayViewOptions{SlotMinutes: 15}, &ch)
+	tt := dayViewTester(t, day, nil, CalendarDayViewOptions{SlotMinutes: 15}, false, &ch)
 	if !tt.HasText("Wednesday, October 14, 2026") {
 		t.Fatalf("title %v", tt.Texts()[:4])
 	}
@@ -49,35 +44,33 @@ func TestCalendarDayViewNavigationSlotAndDisabled(t *testing.T) {
 		t.Fatalf("15-minute slot create %+v", ch)
 	}
 	_ = tt.Click("Next day")
-	if day != oct(15) {
-		t.Fatalf("day %v", day)
+	if day.Peek() != oct(15) {
+		t.Fatalf("day %v", day.Peek())
 	}
-	d := oct(14)
+	day.Set(oct(20))
+	if tt.Frame(); !tt.HasText("Tuesday, October 20, 2026") {
+		t.Fatalf("a day set from outside: %v", tt.Texts()[:4])
+	}
+	d := ui.NewSignal(oct(14))
 	ch = nil
-	tt = dayViewTester(&d, nil, CalendarDayViewOptions{Disabled: true}, &ch)
+	tt = dayViewTester(t, d, nil, CalendarDayViewOptions{}, true, &ch)
 	_ = tt.Click("Schedule, Wednesday, October 14, 2026")
 	tt.Key(0, ui.KeyEnter)
 	_ = tt.Click("Previous day")
-	if len(ch) != 0 || d != oct(14) {
+	if len(ch) != 0 || d.Peek() != oct(14) {
 		t.Fatal("disabled day view reacted")
 	}
-	defer func() {
-		if recover() == nil {
-			t.Fatal("expected panic without a day")
-		}
-	}()
-	zero := core.Date{}
-	dayViewTester(&zero, nil, CalendarDayViewOptions{}, &ch)
+	calendarPanics(t, "mujica: CalendarDayView needs a day", func() {
+		CalendarDayView(ui.NewSignal(core.Date{}), []CalendarEvent(nil), CalendarDayViewOptions{Location: calTokyo})
+	})
 }
 
 func TestCalendarDayViewSnapshot(t *testing.T) {
-	day := oct(14)
+	day := ui.NewSignal(oct(14))
 	evs := []CalendarEvent{calEvent("a", 14, 9, 0, 120), calEvent("b", 14, 9, 30, 60), calEvent("c", 14, 10, 0, 60), calEvent("d", 14, 12, 0, 30)}
 	evs[1].Color, evs[2].Color = EventInfo, EventSuccess
-	snapshot(t, "calendar_day_view", 560, 860, func(c *ui.Context) {
-		ui.Column(c).Padding(16).Children(func() {
-			CalendarDayView(c, &day, evs, CalendarDayViewOptions{Location: calTokyo, Today: calendarToday,
-				Now: time.Date(2026, time.October, 14, 10, 30, 0, 0, calTokyo)})
-		})
-	})
+	snapshot(t, "calendar_day_view", 560, 860, calendarPage(func() {
+		CalendarDayView(day, evs, CalendarDayViewOptions{Location: calTokyo, Today: calendarToday,
+			Now: time.Date(2026, time.October, 14, 10, 30, 0, 0, calTokyo)})
+	}))
 }

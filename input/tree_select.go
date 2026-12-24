@@ -1,13 +1,13 @@
-//go:build mujica_old
-
 package input
 
 import (
+	"cmp"
 	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -32,101 +32,321 @@ const (
 	TreeSelectIndependent
 )
 
-// TreeSelectOptions configure a TreeSelect.
+// TreeSelectOptions configure a TreeSelect; all are read once.
 type TreeSelectOptions struct {
 	Multiple bool
 	Rule     TreeSelectRule
 	// Placeholder shows while nothing is chosen; empty uses "Select…".
 	Placeholder string
 	// MaxTags is how many chosen nodes show as tags before "+N"; zero is 3.
-	MaxTags  int
-	Disabled bool
+	MaxTags int
 	// Label names the field for assistive technology.
 	Label string
 }
 
-type treeSelectState struct {
-	open     bool
-	query    string
-	expanded map[string]bool
-	// focus is the ID of the row to focus as it is built; "\x00" is the first row.
-	focus string
-}
-
-type treeSelectKey struct{}
-
-// treeSelectRow is a visible row: its node, depth and parent.
-type treeSelectRow struct {
-	node   *TreeSelectNode
-	depth  int
-	parent string
+// treeSelect is the state of one TreeSelect; expanded outlives the popup.
+type treeSelect struct {
+	root     ui.Element
+	selected *ui.Signal[[]string]
+	open     *ui.Signal[bool]
+	nodes    func() []TreeSelectNode
+	byID     *ui.Memo[map[string]*TreeSelectNode]
+	expanded *ui.Set[string]
+	opts     TreeSelectOptions
 }
 
 // TreeSelect chooses one node, or several with Multiple, from a searchable tree in a popup.
-func TreeSelect(c *ui.Context, selected *[]string, nodes []TreeSelectNode, opts TreeSelectOptions) core.ChoiceResult {
-	if !opts.Multiple && len(*selected) > 1 {
-		panic("mujica: single TreeSelect holds more than one ID")
+func TreeSelect[V ui.ListValue[TreeSelectNode]](selected *ui.Signal[[]string], nodes V, opts TreeSelectOptions) ui.Element {
+	title := titled("TreeSelect", opts.Label)
+	if selected == nil {
+		panic(title + " requires non-nil value signal")
 	}
-	k := core.Tokens(c)
-	before := slices.Clone(*selected)
-	tr := ui.ButtonBase(c).Disabled(opts.Disabled).Role(ui.RolePopUpButton)
-	if opts.Label != "" {
-		tr.Label(opts.Label)
+	t := &treeSelect{selected: selected, open: ui.NewSignal(false), nodes: core.List[TreeSelectNode](nodes), expanded: ui.NewSet[string](), opts: opts}
+	if t.nodes == nil {
+		panic("mujica: " + labeled("TreeSelect", opts.Label) + " requires non-nil nodes")
 	}
-	st := *ui.Local(tr, treeSelectKey{}, func() *treeSelectState { return &treeSelectState{expanded: map[string]bool{}} })
-	if opts.Disabled {
-		st.open = false
-	}
-	if tr.Clicked() || (!st.open && tr.Shortcut(0, ui.KeyDown) && !tr.IsDisabled()) {
-		st.open, st.query = !st.open, ""
-	}
-	labels := map[string]string{}
-	treeSelectWalk(nodes, func(n *TreeSelectNode) { labels[n.ID] = n.Label })
-	SelectField(c, tr, st.open, func() {
-		switch {
-		case len(*selected) == 0:
-			ui.Text(c, selectOr(opts.Placeholder, core.Msg(c, "select.placeholder"))).SingleLine().TextColor(k.TextMuted).Grow(1)
-		case !opts.Multiple:
-			ui.Text(c, labels[(*selected)[0]]).SingleLine().Grow(1).Shrink(1)
-		default:
-			options := make([]SelectOption[string], 0, len(labels))
-			for _, id := range *selected {
-				options = append(options, SelectOption[string]{Value: id, Label: labels[id]})
-			}
-			MultiSelectTags(c, selected, options, MultiSelectOptions{MaxTags: opts.MaxTags, Disabled: opts.Disabled})
+	t.byID = ui.NewMemoFunc(func() map[string]*TreeSelectNode {
+		var all []*TreeSelectNode
+		treeSelectWalk(t.nodes(), func(n *TreeSelectNode) { all = append(all, n) })
+		core.Unique(all, func(n *TreeSelectNode) string { return n.ID }, title)
+		of := make(map[string]*TreeSelectNode, len(all))
+		for _, n := range all {
+			of[n.ID] = n
+		}
+		return of
+	}, nil)
+	ui.Effect(func() {
+		t.byID.Get()
+		if !opts.Multiple && len(selected.Get()) > 1 {
+			panic("mujica: single TreeSelect holds more than one ID")
 		}
 	})
-	ui.PopoverBase(c, tr, &st.open, func(panel ui.Element) {
-		SelectPanel(c, panel)
-		panel.MinWidth(max(tr.Bounds().W, 260))
-		ui.Column(c).Gap(4).Children(func() {
-			if SelectSearch(c, &st.query, core.Msg(c, "tree_select.search")).Shortcut(0, ui.KeyDown) {
-				st.focus = "\x00"
+	placeholder := cmp.Or(opts.Placeholder, core.Msg("select.placeholder"))
+	t.root = ui.ButtonBase().Role(ui.RolePopUpButton).OnClick(func() { t.open.Set(!t.open.Peek()) })
+	if opts.Label != "" {
+		t.root.Label(opts.Label)
+	}
+	t.root.OnKey(func(k ui.KeyEvent) bool {
+		if k.Key != ui.KeyDown || k.Mods != 0 || t.open.Peek() {
+			return false
+		}
+		t.open.Set(true)
+		return true
+	})
+	SelectField(t.root, t.open.Get, func() {
+		if opts.Multiple {
+			MultiSelectTags(selected, func() []SelectOption[string] {
+				chosen := selected.Get()
+				options := make([]SelectOption[string], len(chosen))
+				for i, id := range chosen {
+					options[i] = SelectOption[string]{Value: id, Label: t.label(id)}
+				}
+				return options
+			}, MultiSelectOptions{Placeholder: opts.Placeholder, MaxTags: opts.MaxTags}).OnChange(t.report)
+			return
+		}
+		none := func() bool { return len(selected.Get()) == 0 }
+		ui.Text(func() string {
+			if none() {
+				return placeholder
 			}
-			rows := treeSelectVisible(nodes, st)
-			if len(rows) == 0 {
-				SelectNote(c, core.Msg(c, "tree_select.no_results"))
+			return t.label(selected.Get()[0])
+		}).Style(s.SingleLine(true), s.Grow(1), s.Shrink(1), s.When(none, s.TextColor(s.Palette.TextMuted)))
+	})
+	size := t.root.Size()
+	core.CloseBlocked(t.root, t.open, nil, func() {
+		ui.PopoverBase(t.root, t.open, func(panel ui.Element) {
+			name := cmp.Or(opts.Label, placeholder)
+			SelectPanel(panel, name).Style(s.MinWidth(func() float32 { return max(size.Get().Width, 260) }))
+			ui.Column().Style(s.Gap(4), s.Align(s.Stretch)).Children(func() { t.popup(name) })
+		}, ui.Placement{Offset: 4})
+	})
+	return t.root
+}
+
+// label is the label of node id, or "" for one gone.
+func (t *treeSelect) label(id string) string {
+	if n := t.byID.Get()[id]; n != nil {
+		return n.Label
+	}
+	return ""
+}
+
+func (t *treeSelect) report() {
+	slog.Debug("mujica: tree select changed", "label", t.opts.Label, "selected", t.selected.Peek())
+	t.root.SetChanged()
+}
+
+// choose takes a click, Enter or Space on node id.
+func (t *treeSelect) choose(id string) {
+	n := t.byID.Peek()[id]
+	if n == nil || n.Disabled {
+		return
+	}
+	was, now := t.selected.Peek(), []string{id}
+	if t.opts.Multiple {
+		now = treeSelectToggle(n, was, treeSelectCheck(n, was, t.opts) != internal.Checked, t.opts)
+	} else {
+		t.open.Set(false)
+	}
+	if !slices.Equal(was, now) {
+		t.selected.Set(now)
+		t.report()
+	}
+}
+
+// treeSelectShown is the tree that shows: all of it, or the matches of a search and their ancestors.
+type treeSelectShown struct {
+	searching bool
+	roots     []string
+	// kids holds every branch, a match without matching children too.
+	kids map[string][]string
+}
+
+func treeSelectFilter(nodes []TreeSelectNode, query string) treeSelectShown {
+	q := strings.ToLower(strings.TrimSpace(query))
+	shown := treeSelectShown{searching: q != "", kids: map[string][]string{}}
+	var visit func(ns []TreeSelectNode) []string
+	visit = func(ns []TreeSelectNode) []string {
+		ids := []string{}
+		for i := range ns {
+			n := &ns[i]
+			below := visit(n.Children)
+			if !strings.Contains(strings.ToLower(n.Label), q) && len(below) == 0 {
+				continue
+			}
+			ids = append(ids, n.ID)
+			if len(n.Children) > 0 {
+				shown.kids[n.ID] = below
+			}
+		}
+		return ids
+	}
+	shown.roots = visit(nodes)
+	return shown
+}
+
+// popup is made anew on each opening, and its query with it.
+func (t *treeSelect) popup(name string) {
+	// at is the row the keys are on, checked the rows told as chosen, found the open branches of a search.
+	query, at, checked, found := ui.NewSignal(""), ui.NewSignal(""), ui.NewSet[string](), ui.NewSet[string]()
+	shown := ui.NewMemoFunc(func() treeSelectShown { return treeSelectFilter(t.nodes(), query.Get()) }, nil)
+	var enter func()
+	SelectSearch(query, core.Msg("tree_select.search")).OnKey(func(k ui.KeyEvent) bool {
+		if k.Key != ui.KeyDown || k.Mods != 0 || len(shown.Peek().roots) == 0 {
+			return false
+		}
+		enter()
+		return true
+	})
+	ui.Show(func() bool { return len(shown.Get().roots) == 0 }, func() { SelectNote(core.Msg("tree_select.no_results")) }, func() {
+		var tree ui.Element
+		list := ui.TreeBase(func() []string { return shown.Get().roots }, func(id string) string { return id },
+			func(id string) []string { return shown.Get().kids[id] },
+			func(id string, r ui.TreeRow) {
+				t.row(id, r, func() bool { return r.Focused() && tree.FocusVisible() })
+			})
+		list.Select(at).SelectMany(checked).SelectionColor(s.Transparent)
+		list.Style(s.MaxHeight(300), s.Padding(4)).Label(name)
+		tree = list.Element.FocusRing(false).Multiselectable(t.opts.Multiple).OnKey(func(k ui.KeyEvent) bool {
+			if k.Mods != 0 || k.Key != ui.KeyEnter && k.Key != ui.KeySpace {
+				return false
+			}
+			t.choose(at.Peek())
+			return true
+		})
+		// MyGo's keys and clicks choose rows of their own, which this takes back.
+		ui.WatchFunc(func() []string {
+			checked.Keys()
+			return t.checked()
+		}, func(ids, _ []string) { checked.Replace(ids...) }, nil)
+		// A search opens every branch and leaves the user's own as they were.
+		ui.WatchFunc(shown.Get, func(now, _ treeSelectShown) {
+			if !now.searching {
+				list.Expanded(t.expanded)
 				return
 			}
-			shown := make(map[string]bool, len(rows))
-			for _, r := range rows {
-				shown[r.node.ID] = true
+			branches := make([]string, 0, len(now.kids))
+			for id := range now.kids {
+				branches = append(branches, id)
 			}
-			ui.Scroll(c).MaxHeight(300).Padding(4).Children(func() {
-				ui.Column(c).FocusGroup(ui.Vertical).Children(func() {
-					entry := slices.IndexFunc(rows, func(r treeSelectRow) bool { return !r.node.Disabled })
-					for i, r := range rows {
-						treeSelectRowView(c, st, selected, r, i == entry, shown, opts)
-					}
-				})
+			found.Replace(branches...)
+			list.Expanded(found)
+		}, nil)
+		enter = func() {
+			open := t.expanded
+			if shown.Peek().searching {
+				open = found
+			}
+			if i, id := t.first(shown.Peek(), open); id != "" {
+				at.Set(id)
+				list.ScrollTo(i, 0)
+			}
+			tree.Focus()
+		}
+	})
+}
+
+// checked lists the nodes that show as chosen, parents by the rule.
+func (t *treeSelect) checked() []string {
+	var ids []string
+	for id, n := range t.byID.Get() {
+		if treeSelectCheck(n, t.selected.Get(), t.opts) == internal.Checked {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+// first finds the first enabled row that shows, and its place.
+func (t *treeSelect) first(shown treeSelectShown, open *ui.Set[string]) (int, string) {
+	i, of := -1, t.byID.Peek()
+	var visit func(ids []string) string
+	visit = func(ids []string) string {
+		for _, id := range ids {
+			if i++; !of[id].Disabled {
+				return id
+			}
+			if open.PeekHas(id) {
+				if in := visit(shown.kids[id]); in != "" {
+					return in
+				}
+			}
+		}
+		return ""
+	}
+	return i, visit(shown.roots)
+}
+
+// row fills the row of node id: its arrow and its label, with a check box in multiple mode.
+func (t *treeSelect) row(id string, r ui.TreeRow, focused func() bool) {
+	k, d := core.Tokens(), core.Density()
+	expand, collapse, partly := core.Msg("tree_select.expand"), core.Msg("tree_select.collapse"), core.Msg("tree_select.mixed")
+	label, off := func() string { return t.label(id) }, func() bool { n := t.byID.Get()[id]; return n != nil && n.Disabled }
+	state := ui.NewMemo(func() internal.CheckState {
+		if n := t.byID.Get()[id]; n != nil {
+			return treeSelectCheck(n, t.selected.Get(), t.opts)
+		}
+		return internal.Unchecked
+	})
+	chosen, mixed := func() bool { return state.Get() == internal.Checked }, func() bool { return state.Get() == internal.Mixed }
+	r.Element().Label(label).AccessDisabled(off).OnClick(func() { t.choose(id) }).Description(func() string {
+		if mixed() {
+			return partly
+		}
+		return ""
+	})
+	ui.Row().Style(s.Gap(2), s.Padding(0, 0, 0, float32(r.Depth())*18)).Children(func() {
+		arrow := r.Arrow().Style(s.Size(s.Length(theme.MinHitSize), s.Length(theme.MinHitSize)), s.NoShrink(true), s.Radius(theme.ControlRadius))
+		if r.HasChildren() {
+			arrow.Role(ui.RoleButton).Label(func() string {
+				if r.Expanded() {
+					return fmt.Sprintf(collapse, label())
+				}
+				return fmt.Sprintf(expand, label())
+			}).Style(s.Cursor(s.CursorPointer), s.Hover(s.Background(k.SurfaceHover)))
+			mark := ui.NewMemo(func() string {
+				if r.Expanded() {
+					return "chevron-down"
+				}
+				return "chevron-right"
 			})
+			arrow.Draw(func(p *ui.Painter, rc ui.Rect) {
+				in := (rc.W - 16) / 2
+				internal.Mark(p, ui.Rect{X: rc.X + in, Y: rc.Y + in, W: 16, H: 16}, mark.Peek(), k.TextMuted)
+			})
+			ui.Effect(func() {
+				mark.Get()
+				arrow.Repaint()
+			})
+		}
+		b := ui.Row().Style(s.MinHeight(d.ControlHeight()), s.Padding(0, d.Unit()*2), s.Gap(d.Unit()*2), s.Grow(1),
+			s.Radius(theme.ControlRadius), s.Cursor(s.CursorPointer), s.TextColor(k.Text), s.Hover(s.Background(k.SurfaceHover)))
+		b.Disabled(off).DrawOver(func(p *ui.Painter, rc ui.Rect) {
+			if ui.Untrack(focused) {
+				p.FocusRing(rc, theme.ControlRadius)
+			}
+		})
+		ui.Effect(func() {
+			focused()
+			b.Repaint()
+		})
+		if !t.opts.Multiple {
+			b.Style(s.When(chosen, s.Background(k.Selection), s.TextColor(k.AccentText), s.Hover(s.Background(k.Selection)))).Children(func() {
+				ui.Text(label).Style(s.SingleLine(true), s.Grow(1))
+				SelectCheck(chosen)
+			})
+			return
+		}
+		b.Children(func() {
+			box := ui.Box().Style(s.Size(16, 16), s.NoShrink(true)).Draw(func(p *ui.Painter, rc ui.Rect) { internal.CheckBox(p, rc, state.Peek(), k, false) })
+			ui.Effect(func() {
+				state.Get()
+				box.Repaint()
+			})
+			ui.Text(label).Style(s.SingleLine(true))
 		})
 	})
-	changed := !slices.Equal(before, *selected)
-	if changed {
-		slog.Debug("mujica: tree select changed", "label", opts.Label, "selected", *selected)
-	}
-	return core.NewChoiceResult(tr, changed)
 }
 
 func treeSelectWalk(nodes []TreeSelectNode, fn func(n *TreeSelectNode)) {
@@ -136,32 +356,15 @@ func treeSelectWalk(nodes []TreeSelectNode, fn func(n *TreeSelectNode)) {
 	}
 }
 
-// treeSelectVisible lists the rows to show: expanded ones, or matches and their ancestors.
-func treeSelectVisible(nodes []TreeSelectNode, st *treeSelectState) []treeSelectRow {
-	q := strings.ToLower(strings.TrimSpace(st.query))
-	var rows []treeSelectRow
-	var visit func(ns []TreeSelectNode, depth int, parent string) bool
-	visit = func(ns []TreeSelectNode, depth int, parent string) bool {
-		found := false
-		for i := range ns {
-			n := &ns[i]
-			at := len(rows)
-			rows = append(rows, treeSelectRow{n, depth, parent})
-			self := q == "" || strings.Contains(strings.ToLower(n.Label), q)
-			below := false
-			if q != "" || st.expanded[n.ID] {
-				below = visit(n.Children, depth+1, n.ID)
-			}
-			if q != "" && !self && !below {
-				rows = rows[:at]
-				continue
-			}
-			found = true
+// treeSelectLeaves lists the enabled leaves below n.
+func treeSelectLeaves(n *TreeSelectNode) []string {
+	var ids []string
+	treeSelectWalk(n.Children, func(x *TreeSelectNode) {
+		if len(x.Children) == 0 && !x.Disabled {
+			ids = append(ids, x.ID)
 		}
-		return found
-	}
-	visit(nodes, 0, "")
-	return rows
+	})
+	return ids
 }
 
 // treeSelectCheck returns a node's check state: its own in single mode, else by the rule.
@@ -172,19 +375,16 @@ func treeSelectCheck(n *TreeSelectNode, selected []string, opts TreeSelectOption
 		}
 		return internal.Unchecked
 	}
-	on, all := 0, 0
-	treeSelectWalk(n.Children, func(x *TreeSelectNode) {
-		if len(x.Children) == 0 && !x.Disabled {
-			all++
-			if slices.Contains(selected, x.ID) {
-				on++
-			}
+	leaves, on := treeSelectLeaves(n), 0
+	for _, id := range leaves {
+		if slices.Contains(selected, id) {
+			on++
 		}
-	})
-	switch {
-	case on == 0:
+	}
+	switch on {
+	case 0:
 		return internal.Unchecked
-	case on == all:
+	case len(leaves):
 		return internal.Checked
 	}
 	return internal.Mixed
@@ -194,12 +394,7 @@ func treeSelectCheck(n *TreeSelectNode, selected []string, opts TreeSelectOption
 func treeSelectToggle(n *TreeSelectNode, selected []string, on bool, opts TreeSelectOptions) []string {
 	ids := []string{n.ID}
 	if opts.Rule == TreeSelectCascade && len(n.Children) > 0 {
-		ids = nil
-		treeSelectWalk(n.Children, func(x *TreeSelectNode) {
-			if len(x.Children) == 0 && !x.Disabled {
-				ids = append(ids, x.ID)
-			}
-		})
+		ids = treeSelectLeaves(n)
 	}
 	for _, id := range ids {
 		selected = MultiSelectSet(selected, id, false)
@@ -208,99 +403,4 @@ func treeSelectToggle(n *TreeSelectNode, selected []string, on bool, opts TreeSe
 		}
 	}
 	return selected
-}
-
-// treeSelectFirstChild returns the first child of n that shows and is enabled, or "".
-func treeSelectFirstChild(n *TreeSelectNode, shown map[string]bool) string {
-	for _, ch := range n.Children {
-		if shown[ch.ID] && !ch.Disabled {
-			return ch.ID
-		}
-	}
-	return ""
-}
-
-// treeSelectDescribe says what MyGo cannot set on custom rows (ui/element.go:282).
-func treeSelectDescribe(c *ui.Context, b ui.Element, branch, open bool, state internal.CheckState) {
-	var parts []string
-	if branch {
-		parts = append(parts, core.Msg(c, map[bool]string{true: "tree_select.expanded", false: "tree_select.collapsed"}[open]))
-	}
-	if state == internal.Mixed {
-		parts = append(parts, core.Msg(c, "tree_select.mixed"))
-	}
-	if len(parts) > 0 {
-		b.Description(strings.Join(parts, ", "))
-	}
-}
-
-func treeSelectRowView(c *ui.Context, st *treeSelectState, selected *[]string, r treeSelectRow, first bool, shown map[string]bool, opts TreeSelectOptions) {
-	k := core.Tokens(c)
-	d := core.Density(c)
-	n := r.node
-	branch := len(n.Children) > 0
-	open := branch && (st.expanded[n.ID] || strings.TrimSpace(st.query) != "")
-	ui.Row(c.Key(n.ID)).AlignItems(ui.Center).Gap(2).Padding(0, 0, 0, float32(r.depth)*18).Children(func() {
-		arrow := ui.Box(c).Size(theme.MinHitSize, theme.MinHitSize).Shrink(0).Radius(theme.ControlRadius)
-		if branch {
-			arrow.Role(ui.RoleButton).Label(fmt.Sprintf(core.Msg(c, map[bool]string{true: "tree_select.collapse", false: "tree_select.expand"}[open]), n.Label))
-			if arrow.Clicked() {
-				st.expanded[n.ID] = !st.expanded[n.ID]
-			}
-			if arrow.Hovered() {
-				arrow.Background(k.SurfaceHover)
-			}
-			arrow.Draw(func(p *ui.Painter, rc ui.Rect) {
-				in := (rc.W - 16) / 2
-				rc = ui.Rect{X: rc.X + in, Y: rc.Y + in, W: 16, H: 16}
-				internal.Mark(p, rc, map[bool]string{true: "chevron-down", false: "chevron-right"}[open], k.TextMuted)
-			})
-		}
-		state := treeSelectCheck(n, *selected, opts)
-		var b ui.Element
-		if opts.Multiple {
-			on := state == internal.Checked
-			b = MultiSelectCheck(c, k, &on, state, n.Label, n.Disabled)
-			if b.Changed() {
-				*selected = treeSelectToggle(n, *selected, on, opts)
-			}
-		} else {
-			chosen := state == internal.Checked
-			ui.Row(c).Grow(1).Disabled(n.Disabled).Children(func() {
-				b = ui.ButtonBase(c).MinHeight(d.ControlHeight()).Padding(0, d.Unit()*2).Gap(d.Unit() * 2).
-					Justify(ui.Start).Radius(theme.ControlRadius).Grow(1)
-			})
-			internal.Ring(b, k.Focus, theme.ControlRadius)
-			if b.Clicked() {
-				*selected, st.open = []string{n.ID}, false
-			}
-			b.Role(ui.RoleTreeItem).Selected(chosen).Background(ui.Transparent).TextColor(k.Text)
-			switch {
-			case chosen:
-				b.Background(k.Selection).TextColor(k.AccentText)
-			case b.Hovered():
-				b.Background(k.SurfaceHover)
-			}
-			b.Children(func() {
-				ui.Text(c, n.Label).SingleLine().Grow(1)
-				SelectCheck(c, chosen)
-			})
-		}
-		treeSelectDescribe(c, b, branch, open, state)
-		if st.focus == n.ID || first && st.focus == "\x00" {
-			b.Focus()
-			st.focus = ""
-		}
-		right, left := b.Shortcut(0, ui.KeyRight) && !b.IsDisabled(), b.Shortcut(0, ui.KeyLeft) && !b.IsDisabled()
-		switch {
-		case right && branch && !open:
-			st.expanded[n.ID] = true
-		case right && branch:
-			st.focus = treeSelectFirstChild(n, shown)
-		case left && open && st.expanded[n.ID]:
-			st.expanded[n.ID] = false
-		case left && r.parent != "":
-			st.focus = r.parent
-		}
-	})
 }

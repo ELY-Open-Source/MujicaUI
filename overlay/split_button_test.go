@@ -1,57 +1,53 @@
-//go:build mujica_old
-
 package overlay
 
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/input"
 )
 
-func splitButtonTester(dis *bool, runs *int, chosen *string) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Row(c).Padding(20).Children(func() {
-			r := SplitButton(c, "Save", SplitButtonOptions{Disabled: *dis}, func(m *PopupMenu) {
-				for _, s := range []string{"Save as…", "Save all"} {
-					if m.Item(s, PopupMenuItemOptions{}) {
-						*chosen = s
-					}
+type splitApp struct {
+	off    *ui.Signal[bool]
+	runs   int
+	chosen string
+}
+
+func newSplitApp(t *testing.T, off bool) (*splitApp, *ui.Tester) {
+	t.Helper()
+	a := &splitApp{off: ui.NewSignal(off)}
+	return a, open(t, 500, 300, func() {
+		ui.Row().Style(s.Padding(20)).Children(func() {
+			SplitButton("Save", func() { a.runs++ }, SplitButtonOptions{}, func(m *PopupMenu) {
+				for _, label := range []string{"Save as…", "Save all"} {
+					m.Item(label, PopupMenuItemOptions{}, func() { a.chosen = label })
 				}
-			})
-			if r.Changed() {
-				*runs++
-			}
+			}).Disabled(a.off)
 		})
-	}, 500, 300)
+	})
 }
 
 func TestSplitButtonMainAndMenu(t *testing.T) {
-	dis, runs, chosen := false, 0, ""
-	tt := splitButtonTester(&dis, &runs, &chosen)
-	if err := tt.Click("Save"); err != nil {
-		t.Fatal(err)
+	a, tt := newSplitApp(t, false)
+	main, _ := tt.Find("Save")
+	must(t, tt.Click("Save"))
+	if a.runs != 1 || tt.HasText("Save all") {
+		t.Fatalf("main click: runs %d, menu open %v", a.runs, tt.HasText("Save all"))
 	}
-	if runs != 1 || tt.HasText("Save all") {
-		t.Fatalf("main click: runs %d, menu open %v", runs, tt.HasText("Save all"))
+	must(t, tt.Click("More options"))
+	if item, _ := tt.Find("Save as…"); item.X > main.X+50 || item.Y < main.Y+main.H {
+		t.Fatalf("menu item %+v not below the start of the button %+v", item, main)
 	}
-	if err := tt.Click("More options"); err != nil {
-		t.Fatal(err)
-	}
-	if err := tt.Click("Save all"); err != nil {
-		t.Fatal(err)
-	}
-	if chosen != "Save all" || runs != 1 || tt.HasText("Save as…") {
-		t.Fatalf("menu choice %q runs %d", chosen, runs)
+	must(t, tt.Click("Save all"))
+	if a.chosen != "Save all" || a.runs != 1 || tt.HasText("Save as…") {
+		t.Fatalf("menu choice %q runs %d", a.chosen, a.runs)
 	}
 }
 
 func TestSplitButtonKeyboardHalves(t *testing.T) {
-	dis, runs, chosen := false, 0, ""
-	tt := splitButtonTester(&dis, &runs, &chosen)
+	a, tt := newSplitApp(t, false)
 	tt.Key(0, ui.KeyTab)
 	if !tt.Focused("Save") {
 		t.Fatal("first Tab misses the main half")
@@ -62,43 +58,54 @@ func TestSplitButtonKeyboardHalves(t *testing.T) {
 		t.Fatal("second Tab misses the menu half")
 	}
 	tt.Key(0, ui.KeyDown)
-	if runs != 1 || !tt.HasText("Save as…") {
-		t.Fatalf("runs %d, menu %v", runs, tt.HasText("Save as…"))
+	if a.runs != 1 || !tt.HasText("Save as…") {
+		t.Fatalf("runs %d, menu %v", a.runs, tt.HasText("Save as…"))
 	}
 	tt.Key(0, ui.KeyEnter)
-	if chosen != "Save as…" {
-		t.Fatalf("Enter chose %q", chosen)
+	if a.chosen != "Save as…" {
+		t.Fatalf("Enter chose %q", a.chosen)
+	}
+	if !tt.Focused("More options") {
+		t.Fatal("focus not back on the menu half")
 	}
 }
 
 func TestSplitButtonDisabled(t *testing.T) {
-	dis, runs, chosen := true, 0, ""
-	tt := splitButtonTester(&dis, &runs, &chosen)
+	a, tt := newSplitApp(t, true)
 	_ = tt.Click("Save")
 	_ = tt.Click("More options")
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyEnter)
-	if runs != 0 || tt.HasText("Save all") {
-		t.Fatalf("disabled: runs %d menu %v", runs, tt.HasText("Save all"))
+	if a.runs != 0 || tt.HasText("Save all") {
+		t.Fatalf("disabled: runs %d menu %v", a.runs, tt.HasText("Save all"))
 	}
-	defer func() {
-		if recover() == nil {
-			t.Fatal("Danger variant accepted")
-		}
-	}()
-	ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		SplitButton(c, "x", SplitButtonOptions{Variant: input.Danger}, func(*PopupMenu) {})
-	}, 200, 100)
+	a.off.Set(false)
+	tt.Frame()
+	must(t, tt.Click("More options"))
+	a.off.Set(true)
+	tt.Frame()
+	tt.Frame()
+	if tt.HasText("Save all") {
+		t.Fatal("the menu of a disabled button stayed open")
+	}
+}
+
+func TestSplitButtonChecksItsInput(t *testing.T) {
+	menu := func(*PopupMenu) {}
+	viewPanics(t, "mujica: SplitButton Variant 4 must be Primary or Secondary", func() {
+		SplitButton("x", nothing, SplitButtonOptions{Variant: input.Danger}, menu)
+	})
+	viewPanics(t, "mujica: SplitButton needs a label and a menu", func() { SplitButton("x", nothing, SplitButtonOptions{}, nil) })
+	viewPanics(t, `overlay: SplitButton "x" requires non-nil onClick`, func() { SplitButton("x", nil, SplitButtonOptions{}, menu) })
 }
 
 func TestSplitButtonSnapshot(t *testing.T) {
-	snapshot(t, "split_button", 460, 80, func(c *ui.Context) {
-		ui.Row(c).Padding(16).Gap(12).Children(func() {
-			menu := func(m *PopupMenu) { m.Item("Other", PopupMenuItemOptions{}) }
-			SplitButton(c, "Publish", SplitButtonOptions{}, menu)
-			SplitButton(c, "Export", SplitButtonOptions{Variant: input.Secondary}, menu)
-			SplitButton(c, "Merge", SplitButtonOptions{Disabled: true}, menu)
+	snapshot(t, "split_button", 460, 80, func() {
+		ui.Row().Style(s.Padding(16), s.Gap(12)).Children(func() {
+			menu := func(m *PopupMenu) { m.Item("Other", PopupMenuItemOptions{}, nothing) }
+			SplitButton("Publish", nothing, SplitButtonOptions{}, menu)
+			SplitButton("Export", nothing, SplitButtonOptions{Variant: input.Secondary}, menu)
+			SplitButton("Merge", nothing, SplitButtonOptions{}, menu).Disabled(true)
 		})
 	})
 }

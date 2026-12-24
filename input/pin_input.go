@@ -1,16 +1,15 @@
-//go:build mujica_old
-
 package input
 
 import (
+	"cmp"
 	"fmt"
 	"log/slog"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
@@ -18,152 +17,161 @@ import (
 type PinInputOptions struct {
 	Length int
 	// Label names the input; empty uses the built-in "Verification code".
-	Label    string
-	Disabled bool
-	// Invalid draws the cells in the danger color.
-	Invalid bool
+	Label string
+	// Invalid follows and draws the cells in the danger color.
+	Invalid func() bool
+	// OnComplete runs as the user fills the last cell.
+	OnComplete func()
 }
 
-// PinInputParts are the parts of a PinInput.
-type PinInputParts struct {
-	Element            ui.Element
-	changed, completed bool
+// pinInput takes what is typed into a PinInput; it is its ui.TextClient.
+type pinInput struct {
+	c       *ui.Context
+	value   *ui.Signal[string]
+	compose *ui.Signal[string]
+	n       int
+	full    func()
+	root    ui.Element
+	cells   []ui.Element
 }
 
-// Changed reports whether the user changed the code this frame.
-func (p PinInputParts) Changed() bool { return p.changed }
+// active is the cell the next digit goes to, or the last one.
+func (p *pinInput) active(value string) int { return min(len(value), p.n-1) }
 
-// Completed reports whether the user filled the last cell this frame.
-func (p PinInputParts) Completed() bool { return p.completed }
-
-// pinInputEvent is input taken between frames, applied in the next one.
-type pinInputEvent struct {
-	text      string
-	backspace bool
-	paste     bool
+// put makes the digits of text the value.
+func (p *pinInput) put(text string) {
+	var b strings.Builder
+	for _, r := range text {
+		if r >= '0' && r <= '9' {
+			b.WriteRune(r)
+		}
+	}
+	next, was := b.String(), p.value.Peek()
+	if len(next) > p.n {
+		next = next[:p.n]
+	}
+	if next == was {
+		return
+	}
+	p.value.Set(next)
+	p.root.SetChanged()
+	if len(next) == p.n && len(was) < p.n {
+		slog.Debug("mujica: pin input completed", "length", p.n)
+		if p.full != nil {
+			p.full()
+		}
+	}
 }
 
-type pinInputState struct {
-	queue   []pinInputEvent
-	compose string
+func (p *pinInput) paste() { p.put(p.c.Clipboard().Text()) }
+
+// key takes Backspace and the paste shortcut.
+func (p *pinInput) key(ev ui.KeyEvent) bool {
+	switch {
+	case ev.Mods == ui.Cmd && ev.Key == ui.KeyV:
+		p.paste()
+	case ev.Mods == 0 && ev.Key == ui.KeyBackspace:
+		if v := p.value.Peek(); v != "" {
+			p.put(v[:len(v)-1])
+		}
+	default:
+		return false
+	}
+	return true
+}
+
+func (p *pinInput) InsertText(text string, _ bool, _, _ int) {
+	p.compose.Set("")
+	p.put(p.value.Peek() + text)
+}
+
+func (p *pinInput) Compose(text string, _ int, _ bool, _, _ int) { p.compose.Set(text) }
+
+func (p *pinInput) EndComposition() { p.compose.Set("") }
+
+// TextInputState puts an input method's candidates below the active cell.
+func (p *pinInput) TextInputState() ui.TextInputState {
+	return ui.TextInputState{Caret: p.cells[p.active(p.value.Peek())].Bounds()}
+}
+
+// Command takes Paste of the Edit menu.
+func (p *pinInput) Command(name string, run bool) bool {
+	if name != "paste" {
+		return false
+	}
+	if run {
+		p.paste()
+	}
+	return true
 }
 
 // PinInput edits a fixed-length digit code, one cell per digit, keeping leading zeros.
-func PinInput(c *ui.Context, value *string, opts PinInputOptions) PinInputParts {
-	n := opts.Length
-	if n == 0 {
-		n = 6
+func PinInput(value *ui.Signal[string], opts PinInputOptions) ui.Element {
+	if value == nil {
+		panic(titled("PinInput", opts.Label) + " requires non-nil value signal")
 	}
-	if n < 0 || len(*value) > n || strings.Trim(*value, "0123456789") != "" {
-		panic(fmt.Sprintf("mujica: PinInput value %q does not fit %d digits", *value, n))
-	}
-	k := core.Tokens(c)
-	d := core.Density(c)
-	label := opts.Label
-	if label == "" {
-		label = core.Msg(c, "pin_input.label")
-	}
-	parts := PinInputParts{}
-	e := ui.Row(c).Gap(d.Unit() * 2).Shrink(0).Role(ui.RoleTextField).Label(label).Disabled(opts.Disabled)
-	parts.Element = e
-	st := ui.Local(e, "pin", func() pinInputState { return pinInputState{} })
-	put := func(s string) {
-		var b strings.Builder
-		for _, r := range s {
-			if r >= '0' && r <= '9' {
-				b.WriteRune(r)
-			}
-		}
-		next := b.String()
-		if len(next) > n {
-			next = next[:n]
-		}
-		if next == *value {
-			return
-		}
-		was := len(*value)
-		*value = next
-		parts.changed = true
-		if len(next) == n && was < n {
-			parts.completed = true
-			slog.Debug("mujica: pin input completed", "length", n)
-		}
-	}
-	disabled := e.IsDisabled()
-	if disabled {
-		st.queue, st.compose = st.queue[:0], ""
-	}
-	for _, ev := range st.queue {
-		switch {
-		case ev.paste:
-			put(c.ReadClipboard())
-		case ev.backspace && *value != "":
-			put((*value)[:len(*value)-1])
-		case ev.text != "":
-			put(*value + ev.text)
-		}
-	}
-	st.queue = st.queue[:0]
-	if !disabled {
-		e.Focusable().FocusRing(false).HandleInput(func(ev ui.InputEvent) bool {
-			switch {
-			case ev.Kind == ui.InputText:
-				st.queue = append(st.queue, pinInputEvent{text: ev.Text})
-				st.compose = ""
-			case ev.Kind == ui.InputCompose:
-				st.compose = ev.Text
-			case ev.Kind == ui.InputCommand && ev.Text == "paste",
-				ev.Kind == ui.InputKeyDown && ev.Mods == ui.Cmd && ev.Key == ui.KeyV:
-				st.queue = append(st.queue, pinInputEvent{paste: true})
-			case ev.Kind == ui.InputKeyDown && ev.Mods == 0 && ev.Key == ui.KeyBackspace:
-				st.queue = append(st.queue, pinInputEvent{backspace: true})
-			default:
-				return false
-			}
-			return true
-		})
-	}
-	size := d.ControlHeight() + d.Unit()*2
-	active := min(len(*value), n-1)
-	focused := e.Focused()
-	compose := st.compose
-	e.Description(fmt.Sprintf(core.Msg(c, "pin_input.filled"), len(*value), n))
-	e.TextCaret(ui.Rect{X: float32(active) * (size + d.Unit()*2), Y: 0, W: size, H: size})
-	e.Children(func() {
-		for i := range n {
-			cell := ui.Box(c).Size(size, size).Center().Radius(theme.ControlRadius).Background(k.Surface).Role(ui.RoleNone)
-			border := k.ControlBorder
-			switch {
-			case opts.Invalid:
-				border = k.Danger
-			case focused && i == active:
-				border = k.Focus
-			}
-			cell.Border(theme.BorderWidth, border)
-			ch := ""
-			if i < len(*value) {
-				ch = (*value)[i : i+1]
-			}
-			showCompose := focused && i == active && compose != ""
-			cell.Children(func() {
-				switch {
-				case showCompose:
-					ui.Text(c, compose).FontSize(core.FontSize(c, theme.H3Size)).Underline().SingleLine()
-				case ch != "":
-					ui.Text(c, ch).FontSize(core.FontSize(c, theme.H3Size)).FontFeatures("tnum").SingleLine()
-				}
-			})
-			caret := focused && i == active && len(*value) < n && !showCompose
-			cell.DrawOver(func(p *ui.Painter, r ui.Rect) {
-				if focused && i == active {
-					internal.FocusRing(p, r, theme.ControlRadius, k.Focus)
-				}
-				if caret {
-					h := r.H * 0.4
-					p.Fill(ui.Rect{X: r.X + r.W/2 - 0.5, Y: r.Y + (r.H-h)/2, W: 1, H: h}, k.Text, 0)
-				}
-			})
+	n := cmp.Or(opts.Length, 6)
+	ui.Effect(func() {
+		if v := value.Get(); len(v) > n || strings.Trim(v, "0123456789") != "" {
+			panic(fmt.Sprintf("mujica: PinInput value %q does not fit %d digits", v, n))
 		}
 	})
-	return parts
+	filled := core.Msg("pin_input.filled")
+	p := &pinInput{c: ui.Current(), value: value, compose: ui.NewSignal(""), n: n, full: opts.OnComplete, cells: make([]ui.Element, n)}
+	p.root = ui.Row().Role(ui.RoleTextField).Label(cmp.Or(opts.Label, core.Msg("pin_input.label"))).
+		Description(func() string { return fmt.Sprintf(filled, len(value.Get()), n) }).
+		TextClient(p).OnKey(p.key).FocusRing(false).Style(s.Gap(core.Density().Unit()*2), s.NoShrink(true))
+	return p.root.Children(func() {
+		for i := range n {
+			p.cells[i] = p.cell(i, optional(opts.Invalid))
+		}
+	})
+}
+
+// cell shows digit i, and the focus, the caret and what is composed while it is the active one.
+func (p *pinInput) cell(i int, invalid func() bool) ui.Element {
+	k, d := core.Tokens(), core.Density()
+	size := s.Length(d.ControlHeight() + d.Unit()*2)
+	font := s.Of(s.FontSize(core.FontSize(theme.H3Size)), s.SingleLine(true))
+	active := func() bool { return p.root.Focused() && p.active(p.value.Get()) == i }
+	composing := func() bool { return active() && p.compose.Get() != "" }
+	cell := ui.Box().Role(ui.RoleNone).Style(s.Size(size, size), s.Align(s.Center), s.Justify(s.Center), s.Radius(theme.ControlRadius),
+		s.Background(k.Surface), s.BorderWidth(theme.BorderWidth), s.BorderColor(func() s.Color {
+			switch {
+			case invalid():
+				return k.Danger
+			case active():
+				return k.Focus
+			}
+			return k.ControlBorder
+		}))
+	cell.Children(func() {
+		ui.Show(composing, func() {
+			ui.Text(p.compose).Style(font, s.Underline(true))
+		}, func() {
+			ui.Text(func() string {
+				if v := p.value.Get(); i < len(v) {
+					return v[i : i+1]
+				}
+				return ""
+			}).Style(font, s.FontFeatures("tnum"))
+		})
+	})
+	cell.DrawOver(func(pt *ui.Painter, r ui.Rect) {
+		if !ui.Untrack(active) {
+			return
+		}
+		pt.FocusRing(r, theme.ControlRadius)
+		if len(p.value.Peek()) < p.n && p.compose.Peek() == "" {
+			h := r.H * 0.4
+			pt.Fill(ui.Rect{X: r.X + r.W/2 - 0.5, Y: r.Y + (r.H-h)/2, W: 1, H: h}, k.Text, 0)
+		}
+	})
+	ui.Effect(func() {
+		active()
+		composing()
+		p.value.Get()
+		cell.Repaint()
+	})
+	return cell
 }

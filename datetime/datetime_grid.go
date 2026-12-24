@@ -1,19 +1,17 @@
-//go:build mujica_old
-
 package datetime
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/icons"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
-// datetimeGridConfig describes a page of month or year cells, addressed by ordinal.
+// datetimeGridConfig describes a page of month or year cells, addressed by ordinal; bindings run its funcs, which follow what they read.
 type datetimeGridConfig struct {
-	// pageOf returns the first ordinal and count of the page holding o.
+	// pageOf returns the first ordinal and count of the page holding o; every page has the same count.
 	pageOf  func(o int) (start, n int)
 	cols    int
 	page    int
@@ -30,125 +28,86 @@ type datetimeGridConfig struct {
 	autoFocus bool
 }
 
-// datetimeGrid draws the page of *cursor and returns the ordinal picked, if any.
-func datetimeGrid(c *ui.Context, cursor *int, cfg datetimeGridConfig) (picked int, ok bool) {
-	k := core.Tokens(c)
-	d := core.Density(c)
-	root := ui.Column(c).Gap(d.Unit() * 2).Shrink(0).Width(d.ControlHeight() * 7)
-	keyed := ui.Local(root, "datetime-grid-keys", func() bool { return false })
-	root.Children(func() {
-		start, _ := cfg.pageOf(*cursor)
-		ui.Row(c).AlignItems(ui.Center).Gap(d.Unit()).BorderWidth(0, 0, theme.BorderWidth, 0).BorderColor(k.Border).
-			PaddingY(d.Unit()).Children(func() {
-			if core.IconAction(c, icons.Must("chevron-left"), cfg.prev).Clicked() {
-				*cursor, *keyed = *cursor-cfg.page, false
-			}
-			ui.Text(c, cfg.title(start)).Font(theme.SerifFont).FontSize(core.FontSize(c, theme.BodySize+2)).Bold().
-				TextColor(k.Text).Grow(1).TextAlign(ui.Center).SingleLine()
-			if core.IconAction(c, icons.Must("chevron-right"), cfg.next).Clicked() {
-				*cursor, *keyed = *cursor+cfg.page, false
-			}
+// datetimeGrid draws the page of cursor; a click on an enabled cell runs onPick. Its cells stay as the page changes.
+func datetimeGrid(cursor *ui.Signal[int], cfg datetimeGridConfig, onPick func(o int)) ui.Element {
+	c, k, d := ui.Current(), core.Tokens(), core.Density()
+	start := ui.NewMemo(func() int {
+		first, _ := cfg.pageOf(cursor.Get())
+		return first
+	})
+	_, n := cfg.pageOf(cursor.Peek())
+	return ui.Column().Style(s.Gap(d.Unit()*2), s.NoShrink(true), s.Width(d.ControlHeight()*7)).Children(func() {
+		ui.Row().Style(s.Align(s.Center), s.Gap(d.Unit()), s.BorderWidth(0, 0, theme.BorderWidth, 0), s.BorderColor(k.Border), s.Padding(d.Unit(), 0)).Children(func() {
+			core.IconAction(icons.Must("chevron-left"), cfg.prev, func() { cursor.Set(cursor.Peek() - cfg.page) })
+			calendarTitle(func() string { return cfg.title(start.Get()) })
+			core.IconAction(icons.Must("chevron-right"), cfg.next, func() { cursor.Set(cursor.Peek() + cfg.page) })
 		})
-		cells := ui.Column(c).Gap(d.Unit()).FocusGroup(ui.Horizontal | ui.Vertical)
-		moved := true
-		switch {
-		case cells.Shortcut(0, ui.KeyLeft):
-			*cursor--
-		case cells.Shortcut(0, ui.KeyRight):
-			*cursor++
-		case cells.Shortcut(0, ui.KeyUp):
-			*cursor -= cfg.cols
-		case cells.Shortcut(0, ui.KeyDown):
-			*cursor += cfg.cols
-		case cells.Shortcut(0, ui.KeyPageUp):
-			*cursor -= cfg.page
-		case cells.Shortcut(0, ui.KeyPageDown):
-			*cursor += cfg.page
-		case cells.Shortcut(0, ui.KeyHome):
-			*cursor, _ = datetimeGridBounds(*cursor, cfg)
-		case cells.Shortcut(0, ui.KeyEnd):
-			_, *cursor = datetimeGridBounds(*cursor, cfg)
-		default:
-			moved = false
-		}
-		if moved {
-			*keyed = true
-		}
-		start, n := cfg.pageOf(*cursor)
-		w := d.ControlHeight() * 7 / float32(cfg.cols)
-		cells.Children(func() {
+		cells := make([]ui.Element, n)
+		at := func() ui.Element { return cells[cursor.Peek()-start.Peek()] }
+		grid := ui.Column().Style(s.Gap(d.Unit())).FocusGroup(ui.Horizontal | ui.Vertical)
+		grid.OnKey(func(ev ui.KeyEvent) bool {
+			to, ok := datetimeGridKey(cursor.Peek(), ev, cfg)
+			if ok {
+				cursor.Set(to)
+				// The cells show the new page once this handler is done.
+				c.Post(func() { at().Focus(ui.FocusOptions{FocusVisible: true}) })
+			}
+			return ok
+		})
+		grid.Children(func() {
 			for r := 0; r < n; r += cfg.cols {
-				ui.Row(c).Children(func() {
-					for o := start + r; o < start+min(r+cfg.cols, n); o++ {
-						if datetimeGridCell(c, o, start, *cursor, cfg, w, moved, *keyed) {
-							picked, ok = o, true
-							*cursor, *keyed = o, false
-						}
+				ui.Row().Children(func() {
+					for i := r; i < min(r+cfg.cols, n); i++ {
+						o := func() int { return start.Get() + i }
+						cells[i] = calendarCell(calendarCellConfig{
+							w: d.ControlHeight() * 7 / float32(cfg.cols), h: d.ControlHeight(), mark: 6,
+							label: func() string { return cfg.label(o()) },
+							text:  func() string { return cfg.text(o()) },
+							look: func() calendarCellLook {
+								v := o()
+								return calendarCellLook{chosen: cfg.chosen(v), enabled: cfg.enabled(v), current: cfg.current(v), muted: cfg.muted(v, start.Get())}
+							},
+							onPick: func() {
+								v := start.Peek() + i
+								onPick(v)
+								cursor.Set(v)
+							},
+						})
 					}
 				})
 			}
 		})
+		if cfg.autoFocus && ui.Untrack(func() bool { return cfg.enabled(cursor.Get()) }) {
+			at().AutoFocus()
+		}
 	})
-	return picked, ok
 }
 
-// datetimeGridCell draws one month or year cell and reports whether it was picked.
-func datetimeGridCell(c *ui.Context, o, start, cursor int, cfg datetimeGridConfig, w float32, focus, keyed bool) bool {
-	k := core.Tokens(c)
-	d := core.Density(c)
-	enabled, chosen := cfg.enabled(o), cfg.chosen(o)
-	sel := o - 1
-	if chosen {
-		sel = o
+// datetimeGridKey is where a key moves the cursor from o.
+func datetimeGridKey(o int, ev ui.KeyEvent, cfg datetimeGridConfig) (to int, ok bool) {
+	if ev.Mods != 0 {
+		return o, false
 	}
-	cell := ui.RadioBase(c, &sel, o).Size(w, d.ControlHeight()).Center().Radius(theme.ControlRadius).
-		Label(cfg.label(o)).Disabled(!enabled).FocusRing(false)
-	if o == cursor && enabled {
-		if focus {
-			cell.Focus()
-		} else if cfg.autoFocus {
-			core.AutoFocus(c, cell)
-		}
+	first, last := datetimeGridBounds(o, cfg)
+	switch ev.Key {
+	case ui.KeyLeft:
+		return o - 1, true
+	case ui.KeyRight:
+		return o + 1, true
+	case ui.KeyUp:
+		return o - cfg.cols, true
+	case ui.KeyDown:
+		return o + cfg.cols, true
+	case ui.KeyPageUp:
+		return o - cfg.page, true
+	case ui.KeyPageDown:
+		return o + cfg.page, true
+	case ui.KeyHome:
+		return first, true
+	case ui.KeyEnd:
+		return last, true
 	}
-	fg := k.Text
-	if cfg.muted(o, start) {
-		fg = k.TextMuted
-	}
-	switch {
-	case chosen:
-		cell.Background(k.Accent)
-		fg = k.OnAccent
-		if cell.Hovered() {
-			cell.Background(k.AccentHover)
-		}
-	case cell.Pressed():
-		cell.Background(k.Selection)
-	case cell.Hovered():
-		cell.Background(k.SurfaceHover)
-	}
-	current := cfg.current(o)
-	ring := cell.FocusVisible() || cell.Focused() && keyed
-	cell.DrawOver(func(p *ui.Painter, r ui.Rect) {
-		if chosen {
-			core.DatetimeSelectedMark(p, r, k.OnAccent)
-		}
-		if current {
-			p.FillPath(internal.Diamond(r.X+r.W/2, r.Y+r.H-6, 5), fg)
-		}
-		if ring {
-			internal.FocusRing(p, r, theme.ControlRadius, k.Focus)
-		}
-	})
-	cell.Children(func() {
-		t := ui.Text(c, cfg.text(o)).TextColor(fg).FontFeatures("tnum").SingleLine()
-		if current {
-			t.Bold()
-		}
-		if !enabled {
-			t.Strikethrough()
-		}
-	})
-	return cell.Clicked() && enabled
+	return o, false
 }
 
 // datetimeGridBounds returns the page's own first and last ordinals.
@@ -166,36 +125,51 @@ func datetimeGridBounds(o int, cfg datetimeGridConfig) (first, last int) {
 
 // datetimeGridField is the field and popup shared by MonthPicker and YearPicker.
 type datetimeGridField struct {
-	text, placeholder, label string
-	clearable, hasValue      bool
-	disabled, readOnly       bool
-	// home is the ordinal the popup opens on.
-	home int
+	// text follows and is empty without a value.
+	text               func() string
+	placeholder, label string
+	clearable          bool
+	// readOnly follows; nil is false.
+	readOnly func() bool
+	// home is the ordinal the popup opens on, read at each opening.
+	home func() int
 }
 
-// datetimeGridPicker draws f and its popup; reports a pick or clear.
-func datetimeGridPicker(c *ui.Context, f datetimeGridField, cfg datetimeGridConfig) (col ui.Element, picked int, ok, cleared bool) {
-	d := core.Density(c)
-	col = ui.Column(c).Width(d.ControlHeight() * 6).Gap(d.Unit()).AlignItems(ui.Stretch).Disabled(f.disabled)
-	open := ui.Local(col, "datetime-grid-open", func() bool { return false })
-	cursor := ui.Local(col, "datetime-grid-cursor", func() int { return 0 })
-	col.Children(func() {
-		field := core.DatetimeField(c, ui.Row(c), false, f.readOnly)
+// datetimeGridPicker draws f and its popup; onPick gets the ordinal picked, onClear runs on the clear button.
+func datetimeGridPicker(f datetimeGridField, cfg datetimeGridConfig, onPick func(o int), onClear func()) ui.Element {
+	d := core.Density()
+	open, cursor := ui.NewSignal(false), ui.NewSignal(0)
+	readOnly := func() bool { return f.readOnly != nil && f.readOnly() }
+	toggle := func() {
+		if !readOnly() {
+			cursor.Set(f.home())
+			open.Set(!open.Peek())
+		}
+	}
+	col := ui.Column().Style(s.Width(d.ControlHeight()*6), s.Gap(d.Unit()), s.Align(s.Stretch))
+	return col.Children(func() {
+		field := core.DatetimeField(ui.Row(), nil, f.readOnly)
 		field.Children(func() {
-			t := core.DatetimeTrigger(c, f.text, f.placeholder, "calendar").Label(f.label).Description(f.text)
-			if !f.readOnly && (t.Clicked() || !*open && t.Shortcut(0, ui.KeyDown)) {
-				*open, *cursor = !*open, f.home
-			}
-			if f.clearable && f.hasValue && !f.readOnly && core.IconAction(c, icons.Must("x"), core.Msg(c, "calendar.clear")).Clicked() {
-				cleared = true
+			core.DatetimeTrigger(f.text, f.placeholder, "calendar", toggle).Label(f.label).Description(f.text).
+				OnKey(func(ev ui.KeyEvent) bool {
+					if ev.Key != ui.KeyDown || ev.Mods != 0 || open.Peek() || readOnly() {
+						return false
+					}
+					toggle()
+					return true
+				})
+			if f.clearable {
+				ui.Show(func() bool { return f.text() != "" && !readOnly() }, func() {
+					core.IconAction(icons.Must("x"), core.Msg("calendar.clear"), onClear)
+				})
 			}
 		})
-		core.DatetimePopup(c, field, open, f.readOnly, func() {
+		core.DatetimePopup(field, open, f.readOnly, func() {
 			cfg.autoFocus = true
-			if picked, ok = datetimeGrid(c, cursor, cfg); ok {
-				*open = false
-			}
+			datetimeGrid(cursor, cfg, func(o int) {
+				open.Set(false)
+				onPick(o)
+			})
 		})
 	})
-	return col, picked, ok, cleared
 }

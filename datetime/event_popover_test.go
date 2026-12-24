@@ -1,14 +1,12 @@
-//go:build mujica_old
-
 package datetime
 
 import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/input"
 )
 
@@ -22,94 +20,91 @@ func calRichEvent() CalendarEvent {
 }
 
 type popoverProbe struct {
-	open           bool
-	opts           EventPopoverOptions
-	edits, deletes int
+	open, readOnly, disabled *ui.Signal[bool]
+	edits, deletes           int
 }
 
-func (p *popoverProbe) tester() *ui.Tester {
-	p.opts.Location = calTokyo
-	return ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Padding(16).Children(func() {
-			b := input.Button(c, "Details", input.ButtonOptions{Variant: input.Secondary})
-			if b.Clicked() {
-				p.open = true
-			}
-			r := EventPopover(c, b, &p.open, calRichEvent(), p.opts)
-			if r.Edit() {
-				p.edits++
-			}
-			if r.Delete() {
-				p.deletes++
-			}
-		})
-	}, 600, 500)
+func newPopoverProbe(readOnly bool) *popoverProbe {
+	return &popoverProbe{open: ui.NewSignal(false), readOnly: ui.NewSignal(readOnly), disabled: ui.NewSignal(false)}
+}
+
+// eventDetails is the button the popover of a test stands beside.
+func eventDetails(open *ui.Signal[bool]) ui.Element {
+	return input.Button("Details", func() { open.Set(true) }, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Secondary }})
+}
+
+func (p *popoverProbe) tester(t *testing.T) *ui.Tester {
+	t.Helper()
+	return calendarOpen(t, 600, 500, calendarPage(func() {
+		EventPopover(eventDetails(p.open), p.open, calFixed(calRichEvent()), EventPopoverOptions{Location: calTokyo, ReadOnly: p.readOnly.Get,
+			Disabled: p.disabled.Get, OnEdit: func() { p.edits++ }, OnDelete: func() { p.deletes++ }})
+	}))
 }
 
 func TestEventPopoverSummaryAndActions(t *testing.T) {
-	p := &popoverProbe{}
-	tt := p.tester()
+	p := newPopoverProbe(false)
+	tt := p.tester(t)
 	_ = tt.Click("Details")
-	for _, s := range []string{"Masquerade rehearsal", "Wednesday, October 14, 2026 · 19:00 – 21:00", "Rehearsal hall",
+	for _, line := range []string{"Masquerade rehearsal", "Wednesday, October 14, 2026 · 19:00 – 21:00", "Rehearsal hall",
 		"Weekly on Wednesday", "2 guests: Sakiko Togawa, Mutsumi Wakaba", "15 minutes before, 1 hour before"} {
-		if !tt.HasText(s) {
-			t.Fatalf("missing %q in %v", s, tt.Texts())
+		if !tt.HasText(line) {
+			t.Fatalf("missing %q in %v", line, tt.Texts())
 		}
 	}
 	_ = tt.Click("Edit")
-	if p.edits != 1 || p.open {
+	if p.edits != 1 || p.open.Peek() {
 		t.Fatal("Edit should report and close")
 	}
 	_ = tt.Click("Details")
 	tt.Key(0, ui.KeyTab)
 	_ = tt.Click("Delete")
-	if p.deletes != 1 || p.open {
+	if p.deletes != 1 || p.open.Peek() {
 		t.Fatal("Delete should report and close")
 	}
 	_ = tt.Click("Details")
 	tt.Key(0, ui.KeyEscape)
-	if p.open {
+	if p.open.Peek() {
 		t.Fatal("Escape should close")
 	}
 }
 
 func TestEventPopoverReadOnlyAndDisabled(t *testing.T) {
-	p := &popoverProbe{opts: EventPopoverOptions{ReadOnly: true}}
-	tt := p.tester()
+	p := newPopoverProbe(true)
+	tt := p.tester(t)
 	_ = tt.Click("Details")
 	if tt.HasText("Edit") || tt.HasText("Delete") || !tt.HasText("Rehearsal hall") {
 		t.Fatal("read-only popover shows actions")
 	}
-	p.opts.ReadOnly, p.opts.Disabled = false, true
+	p.readOnly.Set(false)
+	p.disabled.Set(true)
 	tt.Frame()
-	if p.open || tt.HasText("Rehearsal hall") {
+	if p.open.Peek() || tt.HasText("Rehearsal hall") {
 		t.Fatal("disabling should close the popover")
 	}
-	defer func() {
-		if recover() == nil {
-			t.Fatal("expected panic without Location")
-		}
-	}()
-	ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		open := true
-		EventPopover(c, ui.Box(c), &open, calRichEvent(), EventPopoverOptions{})
-	}, 10, 10)
+	calendarPanics(t, "mujica: EventPopover needs a Location", func() {
+		EventPopover(ui.Box(), ui.NewSignal(true), calFixed(calRichEvent()), EventPopoverOptions{})
+	})
+}
+
+func TestEventPopoverFollowsEvent(t *testing.T) {
+	ev, open := ui.NewSignalFunc(calRichEvent(), nil), ui.NewSignal(false)
+	tt := calendarOpen(t, 600, 500, calendarPage(func() {
+		EventPopover(eventDetails(open), open, ev.Get, EventPopoverOptions{Location: calTokyo})
+	}))
+	calendarClick(t, tt, "Details")
+	next := calRichEvent()
+	next.Title, next.Location, next.Attendees = "Fitting", "", nil
+	ev.Set(next)
+	if tt.Frame(); !tt.HasText("Fitting") || tt.HasText("Rehearsal hall") || tt.HasText("guests") || tt.HasText("Masquerade") {
+		t.Fatalf("texts %v", tt.Texts())
+	}
 }
 
 func TestEventPopoverSnapshot(t *testing.T) {
-	snapshot(t, "event_popover", 460, 400, func(c *ui.Context) {
-		ui.Row(c).Padding(16).Children(func() {
-			b := input.Button(c, "Details", input.ButtonOptions{Variant: input.Secondary})
-			// Open once the anchor is laid out.
-			frames := ui.Local(c.Root(), "frames", func() int { return 0 })
-			*frames++
-			if *frames == 1 {
-				c.Invalidate()
-			}
-			open := *frames > 1
-			EventPopover(c, b, &open, calRichEvent(), EventPopoverOptions{Location: calTokyo})
+	snapshot(t, "event_popover", 460, 400, func() {
+		open := ui.NewSignal(true)
+		ui.Row().Style(s.Padding(16)).Children(func() {
+			EventPopover(eventDetails(open), open, calFixed(calRichEvent()), EventPopoverOptions{Location: calTokyo})
 		})
 	})
 }

@@ -1,52 +1,45 @@
-//go:build mujica_old
-
 package input
 
 import (
 	"bytes"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 func TestSliderFineStepNearEnds(t *testing.T) {
-	v, changes := 99.2, 0
-	tt := sliderTester(&v, SliderOptions{Step: 0.1, Label: "Gain"}, &changes)
-	tt.Key(0, ui.KeyTab)
-	tt.Key(0, ui.KeyRight)
-	if v != 99.3 {
-		t.Fatalf("Right from 99.2: %v", v)
+	v, changes := ui.NewSignal(99.2), 0
+	tt := sliderTester(t, v, SliderOptions{Step: 0.1, Label: "Gain"}, &changes)
+	keys(tt, ui.KeyTab, ui.KeyRight)
+	if v.Peek() != 99.3 {
+		t.Fatalf("Right from 99.2: %v", v.Peek())
 	}
 	tt.Key(0, ui.KeyEnd)
-	if v != 100 {
-		t.Fatalf("End: %v", v)
+	if v.Peek() != 100 {
+		t.Fatalf("End: %v", v.Peek())
 	}
-	v = 0.5
+	v.Set(0.5)
 	tt.Frame()
 	tt.Key(0, ui.KeyLeft)
-	if v != 0.4 {
-		t.Fatalf("Left from 0.5: %v", v)
+	if v.Peek() != 0.4 {
+		t.Fatalf("Left from 0.5: %v", v.Peek())
 	}
 	tt.Key(0, ui.KeyHome)
-	if v != 0 {
-		t.Fatalf("Home: %v", v)
+	if v.Peek() != 0 {
+		t.Fatalf("Home: %v", v.Peek())
 	}
 }
 
 func TestRangeSliderFineStepNearEnds(t *testing.T) {
-	low, high, changes := 0.3, 99.8, 0
-	tt := rangeTester(&low, &high, RangeSliderOptions{Step: 0.1, Label: "Band"}, &changes)
-	tt.Key(0, ui.KeyTab)
-	tt.Key(0, ui.KeyLeft)
-	if low != 0.2 {
-		t.Fatalf("Left from 0.3: %v", low)
+	r, tt := rangeTester(t, 0.3, 99.8, RangeSliderOptions{Step: 0.1, Label: "Band"})
+	keys(tt, ui.KeyTab, ui.KeyLeft)
+	if r.low.Peek() != 0.2 {
+		t.Fatalf("Left from 0.3: %v", r.low.Peek())
 	}
-	tt.Key(0, ui.KeyTab)
-	tt.Key(0, ui.KeyRight)
-	if high != 99.9 {
-		t.Fatalf("Right from 99.8: %v", high)
+	keys(tt, ui.KeyTab, ui.KeyRight)
+	if r.high.Peek() != 99.9 {
+		t.Fatalf("Right from 99.8: %v", r.high.Peek())
 	}
 }
 
@@ -67,21 +60,18 @@ func TestSliderFormatKeepsStepDecimals(t *testing.T) {
 }
 
 func TestSliderMarksFollowTextScale(t *testing.T) {
-	render := func(scale float32) []byte {
-		v, low, high := 50.0, 20.0, 80.0
-		marks := []SliderMark{{Value: 0, Label: "Low"}, {Value: 100, Label: "High"}}
-		tt := ui.NewTester(func(c *ui.Context) {
-			core.Use(c, core.Settings{})
-			ui.Column(c).Width(300).Children(func() {
-				Slider(c, &v, SliderOptions{Marks: marks})
-				RangeSlider(c, &low, &high, RangeSliderOptions{Marks: marks})
-			})
-		}, 320, 200)
-		tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: scale})
-		tt.Frame()
-		return encode(t, tt.Image())
-	}
-	if bytes.Equal(render(1), render(2)) {
-		t.Fatal("mark captions ignore the text scale")
+	marks := []SliderMark{{Value: 0, Label: "Low"}, {Value: 100, Label: "High"}}
+	for name, slider := range map[string]func(){
+		"Slider":      func() { Slider(ui.NewSignal(50.0), SliderOptions{Marks: marks}) },
+		"RangeSlider": func() { RangeSlider(ui.NewSignal(20.0), ui.NewSignal(80.0), RangeSliderOptions{Marks: marks}) },
+	} {
+		render := func(scale float32) []byte {
+			tt := open(t, 320, 200, func() { ui.Column().Style(s.Width(300)).Children(slider) })
+			tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: scale})
+			return picture(t, tt)
+		}
+		if bytes.Equal(render(1), render(2)) {
+			t.Errorf("%s: mark captions ignore the text scale", name)
+		}
 	}
 }

@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package input
 
 import (
@@ -7,112 +5,85 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 // Keys delivered in the frame a control or option turns disabled must change nothing.
 
 func TestMultiSelectBackspaceAsItDisables(t *testing.T) {
-	values, disabled := []int{1, 2}, false
-	tt := choiceBetween(func(c *ui.Context) {
-		MultiSelect(c, &values, multiSelectTestOptions, MultiSelectOptions{Disabled: disabled, Label: "Flowers"})
+	values, off := multiSelectValues(1, 2), ui.NewSignal(false)
+	tt := choiceBetween(t, func() {
+		MultiSelect(values, multiSelectTestOptions, MultiSelectOptions{Label: "Flowers"}).Disabled(off)
 	})
-	_ = tt.Click("Before")
+	must(t, tt.Click("Before"))
 	tt.Key(0, ui.KeyTab)
 	if !tt.Focused("Flowers") {
 		t.Fatal("field not focused")
 	}
-	disabled = true
+	off.Set(true)
 	tt.Key(0, ui.KeyBackspace)
-	if !slices.Equal(values, []int{1, 2}) {
-		t.Fatalf("Backspace removed a value: %v", values)
+	if !slices.Equal(values.Peek(), []int{1, 2}) {
+		t.Fatalf("Backspace removed a value: %v", values.Peek())
 	}
 }
 
 func TestComboboxEnterAsItDisables(t *testing.T) {
-	value, disabled := "", false
-	tt := choiceBetween(func(c *ui.Context) {
-		Combobox(c, &value, comboboxTestFonts, ComboboxOptions{AllowCustom: true, Disabled: disabled, Label: "Font"})
-	})
-	_ = tt.Click("Before")
-	tt.Key(0, ui.KeyTab)
-	tt.Type("Caslon")
-	tt.Key(0, ui.KeyEscape)
-	disabled = true
-	tt.Key(0, ui.KeyEnter)
-	if value != "" {
-		t.Fatalf("Enter submitted %q", value)
+	r := comboboxTester(t, "", ComboboxOptions{AllowCustom: true})
+	must(t, r.tt.Click("Other"))
+	r.tt.Key(0, ui.KeyTab)
+	r.tt.Type("Caslon")
+	r.tt.Key(0, ui.KeyEscape)
+	r.off.Set(true)
+	r.tt.Key(0, ui.KeyEnter)
+	if r.value.Peek() != "" || r.changes != 0 {
+		t.Fatalf("Enter submitted %q, changes %d", r.value.Peek(), r.changes)
 	}
 }
 
 func TestCascaderRightAsRowDisables(t *testing.T) {
-	var path []string
-	f := newCascaderFake()
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		Cascader(c, &path, CascaderOptions{Level: f.level, Load: f.load, AnyLevel: true, Label: "Place"})
-	}, 700, 500)
-	tt.Key(0, ui.KeyTab)
-	tt.Key(0, ui.KeyDown)
+	path, changes, f := cascaderPath(), 0, newCascaderFake()
+	tt := cascaderTester(t, path, f, true, &changes)
+	keys(tt, ui.KeyTab, ui.KeyDown)
 	if !tt.Focused("Europe") {
 		t.Fatal("Europe not focused")
 	}
-	roots := f.levels[""]
+	roots := f.levels.Peek()[""]
 	roots.Nodes = slices.Clone(roots.Nodes)
 	roots.Nodes[0].Disabled = true
-	f.levels[""] = roots
+	f.finish("", roots)
 	tt.Key(0, ui.KeyRight)
-	if len(path) != 0 || len(f.loads) != 0 {
-		t.Fatalf("Right on a disabled row chose %v, loaded %v", path, f.loads)
+	if len(path.Peek()) != 0 || len(f.loads) != 0 || changes != 0 {
+		t.Fatalf("Right on a disabled row chose %v, loaded %v, changes %d", path.Peek(), f.loads, changes)
 	}
 }
 
 func TestSelectEnterOnOptionAsItDisables(t *testing.T) {
-	v := "apple"
-	options := slices.Clone(selectTestOptions)
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		Select(c, &v, options, SelectOptions{Label: "Fruit"})
-	}, 400, 400)
-	tt.Key(0, ui.KeyTab)
-	tt.Key(0, ui.KeyDown)
-	tt.Key(0, ui.KeyDown)
-	options[1].Disabled = true
+	v, options := ui.NewSignal("apple"), ui.NewSignalFunc(selectTestOptions, nil)
+	tt := open(t, 400, 400, func() { Select(v, options, SelectOptions{Label: "Fruit"}) })
+	keys(tt, ui.KeyTab, ui.KeyDown, ui.KeyDown)
+	if !tt.Focused("Banana") {
+		t.Fatal("Banana not focused")
+	}
+	now := slices.Clone(selectTestOptions)
+	now[1].Disabled = true
+	options.Set(now)
 	tt.Key(0, ui.KeyEnter)
-	if v != "apple" {
-		t.Fatalf("Enter chose the disabled option: %q", v)
+	if v.Peek() != "apple" {
+		t.Fatalf("Enter chose the disabled option: %q", v.Peek())
 	}
 }
 
 func TestEntryFocusSkipsDisabledFirstRow(t *testing.T) {
-	var path []string
-	f := &cascaderFake{levels: map[string]CascaderLevel{
-		"": {Nodes: []CascaderNode{{Value: "aq", Label: "Antarctica", Disabled: true}, {Value: "eu", Label: "Europe", Leaf: true}}},
-	}}
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		Cascader(c, &path, CascaderOptions{Level: f.level, Load: f.load, Label: "Place"})
-	}, 700, 500)
-	tt.Key(0, ui.KeyTab)
-	tt.Key(0, ui.KeyDown)
+	changes, f := 0, newCascaderFake()
+	f.finish("", CascaderLevel{Nodes: []CascaderNode{{Value: "aq", Label: "Antarctica", Disabled: true}, {Value: "eu", Label: "Europe", Leaf: true}}})
+	tt := cascaderTester(t, cascaderPath(), f, false, &changes)
+	keys(tt, ui.KeyTab, ui.KeyDown)
 	if !tt.Focused("Europe") {
 		t.Fatal("cascader entry did not reach the first enabled row")
 	}
 	nodes := []TreeSelectNode{{ID: "a", Label: "Archived", Disabled: true}, {ID: "b", Label: "Brass"}, {ID: "c", Label: "Copper"}}
-	var sel []string
-	tt = ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		TreeSelect(c, &sel, nodes, TreeSelectOptions{Label: "Metal"})
-	}, 500, 500)
-	tt.Key(0, ui.KeyTab)
-	tt.Key(0, ui.KeyEnter)
+	tt = open(t, 500, 500, func() { TreeSelect(treeSelectValues(), nodes, TreeSelectOptions{Label: "Metal"}) })
+	keys(tt, ui.KeyTab, ui.KeyEnter, ui.KeyDown)
+	treeSelectAt(t, tt, "Brass")
 	tt.Key(0, ui.KeyDown)
-	if !tt.Focused("Brass") {
-		t.Fatal("tree entry did not reach the first enabled row")
-	}
-	tt.Key(0, ui.KeyDown)
-	if !tt.Focused("Copper") {
-		t.Fatal("arrows stopped working after entry")
-	}
+	treeSelectAt(t, tt, "Copper")
 }

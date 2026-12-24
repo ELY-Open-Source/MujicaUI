@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package data
 
 import (
@@ -7,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -23,61 +22,69 @@ type StatisticOptions struct {
 	Prefix, Suffix, Unit string
 	// Format replaces the built-in grouped decimal formatting.
 	Format func(v float64) string
-	// Change, when set, shows the caller's change with a sign and an arrow.
-	Change     *float64
+	// Change follows, and shows the caller's change with a sign and an arrow; nil shows none.
+	Change     func() float64
 	ChangeUnit string
 	// ChangeNote explains the change, as "vs last week".
 	ChangeNote string
 }
 
-// Statistic shows a headline number with its title, unit and change.
-func Statistic(c *ui.Context, value float64, opts StatisticOptions) ui.Element {
+// Statistic shows a headline number, which follows value, with its title, unit and change.
+func Statistic[V ui.FloatValue](value V, opts StatisticOptions) ui.Element {
 	if opts.Precision < 0 {
 		panic("mujica: Statistic with negative Precision")
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
+	need(value, "Statistic", "value")
+	k, u, read := core.Tokens(), core.Density().Unit(), core.Num(value)
 	format := opts.Format
 	if format == nil {
 		format = func(v float64) string { return StatisticFormat(v, opts.Precision) }
 	}
-	num := opts.Prefix + format(value) + opts.Suffix
-	spoken := strings.TrimSpace(opts.Title + " " + num + " " + opts.Unit)
-	e := ui.Column(c).Gap(u).Role(ui.RoleGroup)
-	e.Children(func() {
-		if opts.Title != "" {
-			ui.Text(c, opts.Title).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted)
+	num := func() string { return opts.Prefix + format(read()) + opts.Suffix }
+	change := func() string { return StatisticSigned(opts.Change(), opts.Precision) + opts.ChangeUnit }
+	caption := s.Of(s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(k.TextMuted))
+	up, flat, down := core.Msg("statistic.up"), core.Msg("statistic.flat"), core.Msg("statistic.down")
+	return ui.Column().Style(s.Gap(u)).Role(ui.RoleGroup).Label(func() string {
+		spoken := strings.TrimSpace(opts.Title + " " + num() + " " + opts.Unit)
+		if opts.Change == nil {
+			return spoken
 		}
-		ui.Row(c).Gap(u).AlignItems(ui.End).Children(func() {
-			ui.Text(c, num).Font(theme.SerifFont).FontSize(core.FontSize(c, theme.H1Size)).FontWeight(600).LineHeight(1.2).SingleLine()
+		return spoken + ", " + bySign(opts.Change(), up, flat, down) + " " + change()
+	}).Children(func() {
+		if opts.Title != "" {
+			ui.Text(opts.Title).Style(caption)
+		}
+		ui.Row().Style(s.Gap(u), s.Align(s.End)).Children(func() {
+			ui.Text(num).Style(s.Font(theme.SerifFont), s.FontSize(core.FontSize(theme.H1Size)), s.FontWeight(600), s.LineHeight(1.2), s.SingleLine(true))
 			if opts.Unit != "" {
-				ui.Text(c, opts.Unit).TextColor(k.TextMuted).Padding(0, 0, u, 0)
+				ui.Text(opts.Unit).Style(s.TextColor(k.TextMuted), s.Padding(0, 0, u, 0))
 			}
 		})
 		if opts.Change == nil {
 			return
 		}
-		ch := *opts.Change
-		col, icon, word := k.TextMuted, "minus", core.Msg(c, "statistic.flat")
-		switch {
-		case ch > 0:
-			col, icon, word = k.Success, "arrow-up", core.Msg(c, "statistic.up")
-		case ch < 0:
-			col, icon, word = k.Danger, "arrow-down", core.Msg(c, "statistic.down")
-		}
-		text := StatisticSigned(ch, opts.Precision) + opts.ChangeUnit
-		spoken += ", " + word + " " + text
-		ui.Row(c).Gap(u).AlignItems(ui.Center).Wrap().Children(func() {
-			ui.Row(c).Gap(u / 2).AlignItems(ui.Center).TextColor(col).Children(func() {
-				ui.Icon(c, icons.Must(icon)).Size(14, 14)
-				ui.Text(c, text).FontWeight(600).SingleLine()
+		rise, level, fall := icons.Must("arrow-up"), icons.Must("minus"), icons.Must("arrow-down")
+		ui.Row().Style(s.Gap(u), s.Wrap(true)).Children(func() {
+			ui.Row().Style(s.Gap(u/2), s.TextColor(func() s.Color { return bySign(opts.Change(), k.Success, k.TextMuted, k.Danger) })).Children(func() {
+				ui.Icon(func() *ui.SVG { return bySign(opts.Change(), rise, level, fall) }).Style(iconSize(14))
+				ui.Text(change).Style(s.FontWeight(600), s.SingleLine(true))
 			})
 			if opts.ChangeNote != "" {
-				ui.Text(c, opts.ChangeNote).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted)
+				ui.Text(opts.ChangeNote).Style(caption)
 			}
 		})
 	})
-	return e.Label(spoken)
+}
+
+// bySign picks up for a rise, down for a fall and flat for neither.
+func bySign[T any](change float64, up, flat, down T) T {
+	switch {
+	case change > 0:
+		return up
+	case change < 0:
+		return down
+	}
+	return flat
 }
 
 // StatisticFormat writes v with p decimals and comma-grouped thousands.

@@ -1,17 +1,14 @@
-//go:build mujica_old
-
 package overlay
 
 import (
-	"fmt"
 	"log/slog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/icons"
 	"github.com/ELY-Open-Source/MujicaUI/input"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
@@ -22,73 +19,56 @@ type SplitButtonOptions struct {
 	Icon    *ui.SVG
 	// MenuLabel names the menu half; empty uses "More options".
 	MenuLabel string
-	Disabled  bool
 }
 
-// SplitButton runs its main action from the left half and opens build's menu from the right; each half takes focus.
-func SplitButton(c *ui.Context, label string, opts SplitButtonOptions, build func(m *PopupMenu)) core.ChoiceResult {
-	if label == "" || build == nil {
+// SplitButton runs onClick from the left half and opens build's menu from the right; each half takes focus.
+func SplitButton[L ui.StringValue](label L, onClick func(), opts SplitButtonOptions, build func(m *PopupMenu)) ui.Element {
+	text := core.Str(label)
+	if ui.Untrack(text) == "" || build == nil {
 		panic("mujica: SplitButton needs a label and a menu")
 	}
-	if opts.Variant != input.Primary && opts.Variant != input.Secondary {
-		panic(fmt.Sprintf("mujica: SplitButton Variant %d must be Primary or Secondary", opts.Variant))
-	}
-	k := core.Tokens(c)
-	d := core.Density(c)
+	checkVariant(opts.Variant)
+	need(onClick != nil, named("SplitButton", ui.Untrack(text)), "onClick")
+	k, d := core.Tokens(), core.Density()
+	u := d.Unit()
 	menuName := opts.MenuLabel
 	if menuName == "" {
-		menuName = core.Msg(c, "split_button.more")
+		menuName = core.Msg("split_button.more")
 	}
-	group := ui.Row(c).AlignItems(ui.Stretch).Disabled(opts.Disabled)
-	disabled := group.IsDisabled()
-	open := ui.Local(group, "split_button.open", func() bool { return false })
-	if disabled {
-		*open = false
-	}
-	var clicked bool
+	open := ui.NewSignal(false)
+	group := ui.Row().Style(s.Align(s.Stretch))
 	group.Children(func() {
-		main := ui.ButtonBase(c).MinHeight(d.ControlHeight()).Padding(0, d.Unit()*4).Gap(d.Unit()*2).
-			Radius(theme.ControlRadius, 0, 0, theme.ControlRadius)
-		splitButtonLook(c, k, main, opts.Variant, false)
-		main.Children(func() {
-			if opts.Icon != nil {
-				ui.Icon(c, opts.Icon).Size(16, 16)
-			}
-			ui.Text(c, label).SingleLine()
+		main := ui.ButtonBase().OnClick(func() {
+			slog.Debug("mujica: split_button action", "label", ui.Untrack(text))
+			onClick()
 		})
-		clicked = main.Clicked() && !disabled
+		main.Style(s.MinHeight(d.ControlHeight()), s.Padding(0, u*4), s.Gap(u*2), s.Radius(theme.ControlRadius, 0, 0, theme.ControlRadius),
+			input.ButtonColors(k, opts.Variant, true)).Children(func() {
+			if opts.Icon != nil {
+				ui.Icon(opts.Icon).Style(s.Size(16, 16))
+			}
+			ui.Text(text).Style(s.SingleLine(true))
+		})
 		if opts.Variant == input.Primary {
-			ui.Box(c).Width(theme.BorderWidth).Background(k.OnAccent.Alpha(0.45)).Role(ui.RoleNone)
+			ui.Box().Style(s.Width(theme.BorderWidth), s.Background(k.OnAccent.Alpha(0.45))).Role(ui.RoleNone)
 		}
-		more := ui.ButtonBase(c).Role(ui.RoleMenuButton).Label(menuName).MinHeight(d.ControlHeight()).Width(theme.MinHitSize+d.Unit()).
-			Radius(0, theme.ControlRadius, theme.ControlRadius, 0)
-		splitButtonLook(c, k, more, opts.Variant, *open)
-		if opts.Variant == input.Secondary {
-			more.BorderWidth(theme.BorderWidth, theme.BorderWidth, theme.BorderWidth, 0)
-		}
-		more.Children(func() { ui.Icon(c, icons.Must("chevron-down")).Size(14, 14) })
-		if !disabled && (more.Clicked() || more.Shortcut(0, ui.KeyDown)) {
-			*open = true
+		show := func() {
 			slog.Debug("mujica: split_button open")
+			open.Set(true)
 		}
-		// A tip coming and going ahead of the open menu would re-key its items.
-		if !*open {
-			more.Tooltip(menuName)
+		more := ui.ButtonBase().Role(ui.RoleMenuButton).Label(menuName).HasPopup(ui.PopupMenu).OnClick(show).OnShortcut(0, ui.KeyDown, show)
+		more.Style(s.MinHeight(d.ControlHeight()), s.Width(theme.MinHitSize+u), s.Radius(0, theme.ControlRadius, theme.ControlRadius, 0),
+			input.ButtonColors(k, opts.Variant, true), openColor(open, opts.Variant))
+		if opts.Variant == input.Secondary {
+			more.Style(s.BorderWidth(theme.BorderWidth, theme.BorderWidth, theme.BorderWidth, 0))
 		}
-		PopupMenuOpen(c, group, open, build)
+		more.Tooltip(func() string {
+			if open.Get() {
+				return ""
+			}
+			return menuName
+		}).Children(func() { ui.Icon(icons.Must("chevron-down")).Style(s.Size(14, 14)) })
 	})
-	if clicked {
-		slog.Debug("mujica: split_button action", "label", label)
-	}
-	return core.NewChoiceResult(group, clicked)
-}
-
-// splitButtonLook colors one half as a Button of variant v would be.
-func splitButtonLook(c *ui.Context, k theme.Tokens, b ui.Element, v input.ButtonVariant, open bool) {
-	internal.Ring(b, k.Focus, theme.ControlRadius)
-	bg, fg, border := input.ButtonColors(k, v, b.Hovered() && !b.IsDisabled(), b.Pressed() || open)
-	b.Background(bg).TextColor(fg).Transition(core.ColorFade)
-	if border.A > 0 {
-		b.Border(theme.BorderWidth, border)
-	}
+	PopupMenuOpen(group, open, build)
+	return group
 }

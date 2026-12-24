@@ -1,31 +1,33 @@
-//go:build mujica_old
-
 package datetime
 
 import (
+	"cmp"
 	"fmt"
 	"log/slog"
 	"math"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/input"
 )
 
-// DurationPickerOptions configure a DurationPicker.
+// DurationPickerOptions configure a DurationPicker; all are read once.
 type DurationPickerOptions struct {
 	// Seconds adds a seconds field.
 	Seconds bool
 	// Min and Max bound the duration; zero Max means 99:59:59.
 	Min, Max time.Duration
-	Disabled bool
 	Label    string
 }
 
-// DurationPicker edits hours, minutes and seconds within a range.
-func DurationPicker(c *ui.Context, value *time.Duration, opts DurationPickerOptions) core.ChoiceResult {
+// DurationPicker edits value in hours, minutes and seconds within a range.
+func DurationPicker(value *ui.Signal[time.Duration], opts DurationPickerOptions) ui.Element {
+	if value == nil {
+		panic(fmt.Sprintf("mujica: %s requires non-nil value signal", pickerTitle("DurationPicker", opts.Label)))
+	}
 	hi := opts.Max
 	if hi == 0 {
 		hi = 99*time.Hour + 59*time.Minute + 59*time.Second
@@ -34,55 +36,70 @@ func DurationPicker(c *ui.Context, value *time.Duration, opts DurationPickerOpti
 	if opts.Seconds {
 		unit = time.Second
 	}
-	switch {
-	case opts.Min < 0 || hi < opts.Min:
+	if opts.Min < 0 || hi < opts.Min {
 		panic(fmt.Sprintf("mujica: DurationPicker range %v..%v is not valid", opts.Min, hi))
-	case *value < 0 || *value%unit != 0:
-		panic(fmt.Sprintf("mujica: DurationPicker value %v is negative or finer than the fields", *value))
 	}
-	d := core.Density(c)
-	label := opts.Label
-	if label == "" {
-		label = core.Msg(c, "duration_picker.label")
+	var draft [3]*ui.Signal[float64]
+	for i, v := range durationParts(value.Peek()) {
+		draft[i] = ui.NewSignal(v)
 	}
-	col := ui.Column(c).Gap(d.Unit()).Role(ui.RoleGroup).Label(label).Disabled(opts.Disabled)
-	draft := ui.Local(col, "duration-draft", func() [3]float64 { return durationParts(*value) })
-	seen := ui.Local(col, "duration-seen", func() time.Duration { return *value })
-	if *seen != *value {
-		*draft, *seen = durationParts(*value), *value
+	reset := func(to time.Duration) {
+		for i, v := range durationParts(to) {
+			draft[i].Set(v)
+		}
 	}
-	changed, edited := false, false
-	col.Children(func() {
-		ui.Row(c).Gap(d.Unit() * 2).AlignItems(ui.Center).Children(func() {
+	ui.Watch(func() time.Duration {
+		v := value.Get()
+		if v < 0 || v%unit != 0 {
+			panic(fmt.Sprintf("mujica: DurationPicker value %v is negative or finer than the fields", v))
+		}
+		return v
+	}, func(v, _ time.Duration) { reset(v) })
+	total := func() time.Duration {
+		return time.Duration(draft[0].Get())*time.Hour + time.Duration(draft[1].Get())*time.Minute + time.Duration(draft[2].Get())*time.Second
+	}
+	problem := func() string {
+		if v := total(); v < opts.Min || v > hi {
+			return fmt.Sprintf(core.Msg("duration_picker.range"), DurationText(opts.Min), DurationText(hi))
+		}
+		return ""
+	}
+	d := core.Density()
+	root := ui.Column().Style(s.Gap(d.Unit())).Role(ui.RoleGroup).Label(cmp.Or(opts.Label, core.Msg("duration_picker.label")))
+	commit := func() {
+		from, to := value.Peek(), total()
+		if to == from || problem() != "" {
+			return
+		}
+		slog.Debug("mujica: duration_picker change", "from", from, "to", to)
+		value.Set(to)
+		root.SetChanged()
+		if v := value.Peek(); v != to {
+			// The caller answered with another value.
+			reset(v)
+		}
+	}
+	return root.Children(func() {
+		ui.Row().Style(s.Gap(d.Unit()*2), s.Align(s.Center)).Children(func() {
 			fields := []struct {
 				key string
 				max float64
 			}{{"duration_picker.hours", math.Floor(hi.Hours())}, {"duration_picker.minutes", 59}, {"duration_picker.seconds", 59}}
+			if !opts.Seconds {
+				fields = fields[:2]
+			}
 			for i, f := range fields {
-				if i == 2 && !opts.Seconds {
-					break
-				}
-				ui.Row(c).Gap(d.Unit()).AlignItems(ui.Center).Children(func() {
-					ui.Box(c).Width(d.ControlHeight() * 3.2).Children(func() {
-						r := input.NumberInput(c, &draft[i], input.NumberInputOptions{Min: 0, Max: f.max, Label: core.Msg(c, f.key), Disabled: opts.Disabled})
-						edited = edited || r.Changed()
+				ui.Row().Style(s.Gap(d.Unit()), s.Align(s.Center)).Children(func() {
+					ui.Box().Style(s.Width(d.ControlHeight() * 3.2)).Children(func() {
+						field, _ := input.NumberInput(draft[i], input.NumberInputOptions{Min: 0, Max: f.max, Label: core.Msg(f.key)})
+						field.OnChange(commit)
 					})
-					ui.Text(c, core.Msg(c, f.key+"_unit")).TextColor(core.Tokens(c).TextMuted)
+					ui.Text(core.Msg(f.key + "_unit")).Style(s.TextColor(s.Palette.TextMuted))
 				})
 			}
 		})
-		total := time.Duration(draft[0])*time.Hour + time.Duration(draft[1])*time.Minute + time.Duration(draft[2])*time.Second
-		problem := ""
-		if total < opts.Min || total > hi {
-			problem = fmt.Sprintf(core.Msg(c, "duration_picker.range"), DurationText(c, opts.Min), DurationText(c, hi))
-		}
-		if edited && problem == "" && total != *value && !col.IsDisabled() {
-			slog.Debug("mujica: duration_picker change", "from", *value, "to", total)
-			*value, *seen, changed = total, total, true
-		}
-		core.DatetimeError(c, problem)
+		core.DatetimeError(problem)
 	})
-	return core.NewChoiceResult(col, changed)
 }
 
 func durationParts(v time.Duration) [3]float64 {
@@ -90,7 +107,7 @@ func durationParts(v time.Duration) [3]float64 {
 }
 
 // DurationText words a duration, as "1 h 30 min".
-func DurationText(c *ui.Context, v time.Duration) string {
+func DurationText(v time.Duration) string {
 	p := durationParts(v)
 	s := ""
 	for i, key := range []string{"duration_picker.hours_unit", "duration_picker.minutes_unit", "duration_picker.seconds_unit"} {
@@ -98,7 +115,7 @@ func DurationText(c *ui.Context, v time.Duration) string {
 			if s != "" {
 				s += " "
 			}
-			s += fmt.Sprintf("%d %s", int(p[i]), core.Msg(c, key))
+			s += fmt.Sprintf("%d %s", int(p[i]), core.Msg(key))
 		}
 	}
 	return s

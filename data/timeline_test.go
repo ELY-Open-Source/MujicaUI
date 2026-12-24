@@ -1,28 +1,24 @@
-//go:build mujica_old
-
 package data
 
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 var timelineItems = []TimelineItem{
-	{Time: "06:00", Title: "Matins sung", Content: "The choir gathered before dawn.", Status: TimelineDone},
-	{Time: "09:00", Title: "Relics moved", Status: TimelineActive,
+	{ID: "1", Time: "06:00", Title: "Matins sung", Content: "The choir gathered before dawn.", Status: TimelineDone},
+	{ID: "2", Time: "09:00", Title: "Relics moved", Status: TimelineActive,
 		Content: "The reliquaries travel from the crypt to the high altar, carried in procession by four acolytes in black and wine."},
-	{Time: "12:00", Title: "Bell cracked", Status: TimelineError},
-	{Time: "18:00", Title: "Vespers"},
+	{ID: "3", Time: "12:00", Title: "Bell cracked", Status: TimelineError},
+	{ID: "4", Time: "18:00", Title: "Vespers"},
 }
 
 func TestTimelineOrderAndStatus(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Width(260).Children(func() { Timeline(c, timelineItems) })
-	}, 300, 600)
+	tt := show(t, 300, 600, func() {
+		ui.Column().Style(s.Width(260)).Children(func() { Timeline(timelineItems) })
+	})
 	var ys []float32
 	for _, title := range []string{"Matins sung", "Relics moved", "Bell cracked", "Vespers"} {
 		r, ok := tt.Find(title)
@@ -48,7 +44,24 @@ func TestTimelineOrderAndStatus(t *testing.T) {
 }
 
 func TestTimelineSnapshot(t *testing.T) {
-	snapshot(t, "timeline", 420, 380, func(c *ui.Context) {
-		ui.Column(c).Padding(20).Children(func() { Timeline(c, timelineItems) })
+	snapshot(t, "timeline", 420, 380, func() {
+		ui.Column().Style(s.Padding(20)).Children(func() { Timeline(timelineItems) })
 	})
+}
+
+func TestTimelineFollows(t *testing.T) {
+	items := ui.NewSignalFunc(timelineItems[:2], nil)
+	tt := show(t, 300, 600, func() { Timeline(items) })
+	items.Set(timelineItems[1:])
+	tt.Frame()
+	if tt.HasText("Matins sung") || !tt.HasText("Vespers") {
+		t.Fatalf("not followed: %q", tt.Texts())
+	}
+	changed := timelineItems[1]
+	changed.Status = TimelineWarning
+	items.Set([]TimelineItem{changed})
+	tt.Frame()
+	if tt.HasText("Current") || !tt.HasText("Warning") {
+		t.Fatalf("a changed event stays as it was: %q", tt.Texts())
+	}
 }

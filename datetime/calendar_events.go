@@ -1,12 +1,12 @@
-//go:build mujica_old
-
 package datetime
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -57,34 +57,13 @@ type CalendarChange struct {
 	AllDay     bool
 }
 
-// CalendarViewResult is a view and what the user asked.
-type CalendarViewResult struct {
-	Element ui.Element
-	opened  string
-	change  *CalendarChange
-	day     core.Date
-}
-
-// Opened returns the event the user activated.
-func (r CalendarViewResult) Opened() (string, bool) { return r.opened, r.opened != "" }
-
-// Changed returns the move, resize or creation the user made.
-func (r CalendarViewResult) Changed() (CalendarChange, bool) {
-	if r.change == nil {
-		return CalendarChange{}, false
-	}
-	return *r.change, true
-}
-
-// DayChosen returns the day the user activated.
-func (r CalendarViewResult) DayChosen() (core.Date, bool) { return r.day, !r.day.IsZero() }
-
 // eventPalette maps EventColor to tokens at 3:1 on Surface.
-func eventPalette(k theme.Tokens) [6]ui.Color {
-	return [6]ui.Color{k.AccentText, k.Info, k.Success, k.Warning, k.Danger, k.TextMuted}
+func eventPalette(k theme.Tokens) [6]s.Color {
+	return [6]s.Color{k.AccentText, k.Info, k.Success, k.Warning, k.Danger, k.TextMuted}
 }
 
-func EventTone(k theme.Tokens, c EventColor) ui.Color {
+// EventTone returns the color of c among the tokens k.
+func EventTone(k theme.Tokens, c EventColor) s.Color {
 	if c < EventAccent || c > EventNeutral {
 		panic(fmt.Sprintf("mujica: EventColor %d out of range", c))
 	}
@@ -103,42 +82,76 @@ func eventsCheck(name string, events []CalendarEvent) {
 	}
 }
 
-// eventsCache holds data derived from events overlapping a span.
-type eventsCache[T any] struct {
-	first    *CalendarEvent
-	n        int
-	version  int
-	from, to time.Time
-	value    T
-	valid    bool
+// calendarSource is the checked list of events a view shows.
+type calendarSource struct {
+	all *ui.Memo[[]CalendarEvent]
 }
 
-// eventsDerived rebuilds build(hits) only when events or span change.
-func eventsDerived[T any](e ui.Element, key string, events []CalendarEvent, version int, from, to time.Time, build func(hits []int) T) T {
-	cache := ui.Local(e, key, func() *eventsCache[T] { return &eventsCache[T]{} })
-	var first *CalendarEvent
-	if len(events) > 0 {
-		first = &events[0]
+// calendarSourceOf reads events for the view name, again as the list or version changes, and checks them each time.
+func calendarSourceOf[V ui.ListValue[CalendarEvent]](name, label string, events V, version func() int) calendarSource {
+	title := "mujica: " + name
+	if label != "" {
+		title = fmt.Sprintf("mujica: %s %q", name, label)
 	}
-	if x := *cache; x.valid && x.first == first && x.n == len(events) && x.version == version && x.from.Equal(from) && x.to.Equal(to) {
-		return x.value
+	read := core.List[CalendarEvent](events)
+	if read == nil {
+		panic("mujica: " + name + " requires non-nil events")
 	}
-	hits := []int{}
-	for i, ev := range events {
+	return calendarSource{ui.NewMemoFunc(func() []CalendarEvent {
+		if version != nil {
+			version()
+		}
+		list := read()
+		eventsCheck(name, list)
+		core.Unique(list, func(e CalendarEvent) string { return e.ID }, title)
+		return list
+	}, nil)}
+}
+
+// find returns the event of an ID as the list is now.
+func (src calendarSource) find(id string) (CalendarEvent, bool) {
+	i := slices.IndexFunc(src.all.Peek(), func(e CalendarEvent) bool { return e.ID == id })
+	if i < 0 {
+		return CalendarEvent{}, false
+	}
+	return src.all.Peek()[i], true
+}
+
+// calendarSpan is what a view shows of its events: those overlapping its days, by ID, and their layout.
+type calendarSpan[T any] struct {
+	byID map[string]CalendarEvent
+	lay  T
+}
+
+// calendarSpanOf lays out the events overlapping [from, to), in order of start, again as either changes.
+func calendarSpanOf[T any](src calendarSource, span func() (from, to time.Time), build func(hits []CalendarEvent) T) *ui.Memo[calendarSpan[T]] {
+	return ui.NewMemoFunc(func() calendarSpan[T] {
+		from, to := span()
+		hits := eventsWithin(src.all.Get(), from, to)
+		out := calendarSpan[T]{byID: make(map[string]CalendarEvent, len(hits)), lay: build(hits)}
+		for _, ev := range hits {
+			out.byID[ev.ID] = ev
+		}
+		return out
+	}, nil)
+}
+
+// eventsWithin returns the events overlapping [from, to) by start, the longer first.
+func eventsWithin(events []CalendarEvent, from, to time.Time) []CalendarEvent {
+	var hits []CalendarEvent
+	for _, ev := range events {
 		if ev.Start.Before(to) && ev.End.After(from) {
-			hits = append(hits, i)
+			hits = append(hits, ev)
 		}
 	}
 	sort.SliceStable(hits, func(a, b int) bool {
-		x, y := events[hits[a]], events[hits[b]]
+		x, y := hits[a], hits[b]
 		if !x.Start.Equal(y.Start) {
 			return x.Start.Before(y.Start)
 		}
 		return x.End.After(y.End)
 	})
-	v := build(hits)
-	**cache = eventsCache[T]{first, len(events), version, from, to, v, true}
-	return v
+	return hits
 }
 
 // eventSpan is a placed interval, in any unit.
@@ -162,23 +175,23 @@ func eventColumns(spans []eventSpan) (col, cols []int) {
 		cluster, ends = cluster[:0], ends[:0]
 	}
 	for _, i := range order {
-		s := spans[i]
-		if len(cluster) > 0 && s.from >= clusterEnd {
+		sp := spans[i]
+		if len(cluster) > 0 && sp.from >= clusterEnd {
 			flush()
 		}
 		placed := false
-		for c, end := range ends {
-			if end <= s.from {
-				ends[c], col[i], placed = s.to, c, true
+		for at, end := range ends {
+			if end <= sp.from {
+				ends[at], col[i], placed = sp.to, at, true
 				break
 			}
 		}
 		if !placed {
 			col[i] = len(ends)
-			ends = append(ends, s.to)
+			ends = append(ends, sp.to)
 		}
 		cluster = append(cluster, i)
-		clusterEnd = max(clusterEnd, s.to)
+		clusterEnd = max(clusterEnd, sp.to)
 	}
 	flush()
 	return col, cols
@@ -190,28 +203,27 @@ func eventDayStart(d core.Date, loc *time.Location) time.Time {
 }
 
 // eventTimeText formats an event's wall-clock span in loc.
-func eventTimeText(c *ui.Context, ev CalendarEvent, loc *time.Location, hour12 bool) string {
+func eventTimeText(ev CalendarEvent, loc *time.Location, hour12 bool) string {
 	if ev.AllDay {
-		return core.Msg(c, "event_chip.all_day")
+		return core.Msg("event_chip.all_day")
 	}
 	cfg := timeConfig{hour12: hour12}
-	s, e := ev.Start.In(loc), ev.End.In(loc)
-	text := timeText(c, TimeOfDay{s.Hour(), s.Minute(), 0}, cfg) + " – " + timeText(c, TimeOfDay{e.Hour(), e.Minute(), 0}, cfg)
-	return text
+	from, to := ev.Start.In(loc), ev.End.In(loc)
+	return timeText(TimeOfDay{from.Hour(), from.Minute(), 0}, cfg) + " – " + timeText(TimeOfDay{to.Hour(), to.Minute(), 0}, cfg)
 }
 
 // eventShift moves ev by days, keeping wall time.
-func eventShift(c *ui.Context, ev CalendarEvent, days int, loc *time.Location) (CalendarChange, string) {
-	s, e := ev.Start.In(loc), ev.End.In(loc)
+func eventShift(ev CalendarEvent, days int, loc *time.Location) (CalendarChange, string) {
+	from, to := ev.Start.In(loc), ev.End.In(loc)
 	ch := CalendarChange{Kind: CalendarMove, ID: ev.ID, AllDay: ev.AllDay}
 	if ev.AllDay {
-		ch.Start, ch.End = eventDayStart(core.DateOf(s).AddDays(days), loc), eventDayStart(core.DateOf(e).AddDays(days), loc)
+		ch.Start, ch.End = eventDayStart(core.DateOf(from).AddDays(days), loc), eventDayStart(core.DateOf(to).AddDays(days), loc)
 		return ch, ""
 	}
-	day := core.DateOf(s).AddDays(days)
-	wall := TimeOfDay{s.Hour(), s.Minute(), s.Second()}
+	day := core.DateOf(from).AddDays(days)
+	wall := TimeOfDay{from.Hour(), from.Minute(), from.Second()}
 	at, n := dateTimeResolve(day, wall, loc)
-	if p := eventWallProblem(c, day, wall, loc, n); p != "" {
+	if p := eventWallProblem(day, wall, loc, n); p != "" {
 		return ch, p
 	}
 	ch.Start, ch.End = at, at.Add(ev.End.Sub(ev.Start))
@@ -219,7 +231,7 @@ func eventShift(c *ui.Context, ev CalendarEvent, days int, loc *time.Location) (
 }
 
 // eventWallProblem reports a wall time DST skips or repeats.
-func eventWallProblem(c *ui.Context, day core.Date, wall TimeOfDay, loc *time.Location, n int) string {
+func eventWallProblem(day core.Date, wall TimeOfDay, loc *time.Location, n int) string {
 	key := ""
 	switch {
 	case n == 0:
@@ -229,7 +241,7 @@ func eventWallProblem(c *ui.Context, day core.Date, wall TimeOfDay, loc *time.Lo
 	default:
 		return ""
 	}
-	return fmt.Sprintf(core.Msg(c, key), day.String()+" "+fmt.Sprintf("%02d:%02d", wall.Hour, wall.Minute), loc.String())
+	return fmt.Sprintf(core.Msg(key), day.String()+" "+fmt.Sprintf("%02d:%02d", wall.Hour, wall.Minute), loc.String())
 }
 
 // eventLocation panics without a caller zone; views never assume UTC.

@@ -1,96 +1,109 @@
-//go:build mujica_old
-
 package datetime
 
 import (
 	"fmt"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
-// timeColumns lists choosable values per segment and reports whether a choice edited *draft.
-func timeColumns(c *ui.Context, draft *TimeOfDay, cfg timeConfig, fresh bool) (picked timePart, edited bool) {
-	k := core.Tokens(c)
-	d := core.Density(c)
+// columns lists the choosable values of each part.
+func (e *timeEditor) columns() {
+	d := core.Density()
 	h := d.ControlHeight() - 4
-	within := func(lo, hi TimeOfDay) bool { return hi.Compare(cfg.min) >= 0 && lo.Compare(cfg.max) <= 0 }
-	ui.Row(c).Gap(d.Unit()).Children(func() {
-		for _, part := range timeParts(cfg) {
-			t := *draft
-			var options []TimeOfDay
-			switch part {
-			case timeHourPart:
-				for v := range 24 {
-					if !cfg.hour12 || v/12 == t.Hour/12 {
-						options = append(options, TimeOfDay{v, t.Minute, t.Second})
-					}
-				}
-			case timeMinutePart:
-				for v := 0; v < 60; v += cfg.minuteStep {
-					options = append(options, TimeOfDay{t.Hour, v, t.Second})
-				}
-			case timeSecondPart:
-				for v := 0; v < 60; v += cfg.secondStep {
-					options = append(options, TimeOfDay{t.Hour, t.Minute, v})
-				}
-			case timePeriodPart:
-				options = []TimeOfDay{{t.Hour % 12, t.Minute, t.Second}, {t.Hour%12 + 12, t.Minute, t.Second}}
-			}
-			name := core.Msg(c, timePartNames[part])
-			ui.Scroll(c).Height(h * 6).Width(d.ControlHeight() * 1.5).Children(func() {
-				ui.Column(c).FocusGroup(ui.Vertical).Role(ui.RoleRadioGroup).Label(name).Children(func() {
-					for _, o := range options {
-						var lo, hi TimeOfDay
-						text := ""
-						switch part {
-						case timeHourPart:
-							lo, hi = TimeOfDay{o.Hour, 0, 0}, TimeOfDay{o.Hour, 59, 59}
-							text = fmt.Sprintf("%02d", o.Hour)
-							if cfg.hour12 {
-								text = fmt.Sprintf("%d", timeHour12(o.Hour))
-							}
-						case timeMinutePart:
-							lo, hi = TimeOfDay{o.Hour, o.Minute, 0}, TimeOfDay{o.Hour, o.Minute, 59}
-							text = fmt.Sprintf("%02d", o.Minute)
-						case timeSecondPart:
-							lo, hi = o, o
-							text = fmt.Sprintf("%02d", o.Second)
-						case timePeriodPart:
-							lo, hi = TimeOfDay{o.Hour / 12 * 12, 0, 0}, TimeOfDay{o.Hour/12*12 + 11, 59, 59}
-							text = timePeriod(c, o.Hour)
-						}
-						sel := t
-						item := ui.RadioBase(c, &sel, o).Height(h).FillWidth().Center().Radius(theme.ControlRadius).
-							Disabled(!within(lo, hi)).Label(text)
-						fg := k.Text
-						switch {
-						case o == t:
-							item.Background(k.Accent)
-							fg = k.OnAccent
-							if fresh {
-								item.ScrollIntoView()
-							}
-						case item.Pressed():
-							item.Background(k.Selection)
-						case item.Hovered():
-							item.Background(k.SurfaceHover)
-						}
-						internal.Ring(item, k.Focus, theme.ControlRadius)
-						if o == t {
-							item.Draw(func(p *ui.Painter, r ui.Rect) { core.DatetimeSelectedMark(p, r, k.OnAccent) })
-						}
-						item.Children(func() { ui.Text(c, text).TextColor(fg).FontFeatures("tnum") })
-						if item.Clicked() {
-							*draft, picked, edited = o, part, true
-						}
-					}
+	ui.Row().Style(s.Gap(d.Unit())).Children(func() {
+		for _, part := range timeParts(e.cfg) {
+			ui.ScrollView().Style(s.Height(h*6), s.Width(d.ControlHeight()*1.5)).Children(func() {
+				ui.Column().FocusGroup(ui.Vertical).Role(ui.RoleRadioGroup).Label(core.Msg(timePartNames[part])).Children(func() {
+					ui.For(func() []int { return timeColumnValues(e.draft.Get(), part, e.cfg) }, func(v int) int { return v }, func(v int) { e.option(part, v, h) })
 				})
 			})
 		}
 	})
-	return picked, edited
+}
+
+// timeColumnValues are the values a column offers: an hour is 0 to 23, a period 0 or 1.
+func timeColumnValues(t TimeOfDay, part timePart, cfg timeConfig) []int {
+	from, to, step := 0, 60, 1
+	switch part {
+	case timeHourPart:
+		to = 24
+		if cfg.hour12 {
+			from = t.Hour / 12 * 12
+			to = from + 12
+		}
+	case timeMinutePart:
+		step = cfg.minuteStep
+	case timeSecondPart:
+		step = cfg.secondStep
+	case timePeriodPart:
+		to = 2
+	}
+	var values []int
+	for v := from; v < to; v += step {
+		values = append(values, v)
+	}
+	return values
+}
+
+// timeColumnTime is t with v of a column in part, and the first and last time v stands for.
+func timeColumnTime(t TimeOfDay, part timePart, v int) (o, lo, hi TimeOfDay) {
+	switch part {
+	case timeHourPart:
+		return TimeOfDay{v, t.Minute, t.Second}, TimeOfDay{v, 0, 0}, TimeOfDay{v, 59, 59}
+	case timeMinutePart:
+		return TimeOfDay{t.Hour, v, t.Second}, TimeOfDay{t.Hour, v, 0}, TimeOfDay{t.Hour, v, 59}
+	case timeSecondPart:
+		o = TimeOfDay{t.Hour, t.Minute, v}
+		return o, o, o
+	}
+	return TimeOfDay{t.Hour%12 + v*12, t.Minute, t.Second}, TimeOfDay{v * 12, 0, 0}, TimeOfDay{v*12 + 11, 59, 59}
+}
+
+// option makes the row of v in the column of part.
+func (e *timeEditor) option(part timePart, v int, h float32) {
+	k, cfg := core.Tokens(), e.cfg
+	text := fmt.Sprintf("%02d", v)
+	switch {
+	case part == timePeriodPart:
+		text = timePeriod(v * 12)
+	case part == timeHourPart && cfg.hour12:
+		text = fmt.Sprintf("%d", timeHour12(v))
+	}
+	on := ui.NewMemo(func() bool {
+		o, _, _ := timeColumnTime(e.draft.Get(), part, v)
+		return o == e.draft.Get()
+	})
+	item := ui.ButtonBase().Role(ui.RoleRadio).Checked(on).Label(text).
+		Disabled(func() bool {
+			_, lo, hi := timeColumnTime(e.draft.Get(), part, v)
+			return hi.Compare(cfg.min) < 0 || lo.Compare(cfg.max) > 0
+		}).
+		OnClick(func() {
+			o, _, _ := timeColumnTime(e.draft.Peek(), part, v)
+			e.set(part, o)
+		}).
+		Draw(func(p *ui.Painter, r ui.Rect) {
+			if on.Peek() {
+				core.DatetimeSelectedMark(p, r, k.OnAccent)
+			}
+		})
+	ui.Effect(func() {
+		on.Get()
+		item.Repaint()
+	})
+	item.Style(s.Height(h), s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true), s.Radius(theme.ControlRadius),
+		s.Dynamic(func() s.Attr {
+			if on.Get() {
+				return s.Of(s.Background(k.Accent), s.TextColor(k.OnAccent))
+			}
+			return s.Of(s.TextColor(k.Text), s.Hover(s.Background(k.SurfaceHover)), s.Pressed(s.Background(k.Selection)))
+		}))
+	item.Children(func() { ui.Text(text).Style(s.FontFeatures("tnum")) })
+	if on.Peek() {
+		item.ScrollIntoView(ui.ScrollIntoViewOptions{})
+	}
 }

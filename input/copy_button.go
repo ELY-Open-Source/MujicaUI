@@ -1,11 +1,10 @@
-//go:build mujica_old
-
 package input
 
 import (
 	"log/slog"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -19,49 +18,52 @@ const copyButtonShown = 2 * time.Second
 // CopyButtonOptions configure a CopyButton.
 type CopyButtonOptions struct {
 	// Label shows beside the icon; empty makes a square icon button.
-	Label    string
-	Disabled bool
+	Label string
+	// OnCopy runs after the text went to the clipboard.
+	OnCopy func()
 }
 
-// CopyButton puts text on the clipboard, then shows and announces Copied for two seconds.
-func CopyButton(c *ui.Context, text string, opts CopyButtonOptions) core.ChoiceResult {
-	copied := core.Msg(c, "copy_button.copied")
-	name := core.Msg(c, "copy_button.copy")
-	label, icon := opts.Label, icons.Must("copy")
-	var b ui.Element
-	box := ui.Box(c)
-	at := ui.Local(box, "copy_button.at", func() time.Time { return time.Time{} })
-	left := copyButtonShown - c.Now().Sub(*at)
-	done := !at.IsZero() && left > 0
-	if done {
-		icon, name = icons.Must("check"), copied
-		if label != "" {
-			label = copied
-		}
-		c.After(left)
+// CopyButton puts text, which follows, on the clipboard, then shows and announces Copied for two seconds.
+func CopyButton[V ui.StringValue](text V, opts CopyButtonOptions) ui.Element {
+	if core.IsNil(text) {
+		panic("mujica: CopyButton requires non-nil text")
 	}
-	box.Children(func() {
-		bo := ButtonOptions{Variant: Secondary, Icon: icon, Disabled: opts.Disabled}
-		if opts.Label == "" {
-			bo.Label = name
+	c, read, done, stop := ui.Current(), core.Str(text), ui.NewSignal(false), func() {}
+	ui.OnCleanup(func() { stop() })
+	copied, idle, check, sheets := core.Msg("copy_button.copied"), core.Msg("copy_button.copy"), icons.Must("check"), icons.Must("copy")
+	if opts.Label != "" {
+		idle = opts.Label
+	}
+	name := func() string {
+		if done.Get() {
+			return copied
 		}
-		b = Button(c, label, bo)
-		if opts.Label == "" {
-			b.Padding(0).Size(core.Density(c).ControlHeight(), core.Density(c).ControlHeight()).Tooltip(name)
-		} else {
-			// Room for the longer word, so the width holds.
-			w1, _ := c.MeasureText(0, ui.Span{Text: copied})
-			w2, _ := c.MeasureText(0, ui.Span{Text: opts.Label})
-			b.MinWidth(max(w1, w2) + buttonSpinnerSize + core.Density(c).Unit()*10 + 2*theme.BorderWidth)
+		return idle
+	}
+	icon := func() *ui.SVG {
+		if done.Get() {
+			return check
 		}
-	})
-	if b.Clicked() && !b.IsDisabled() {
-		c.WriteClipboard(text)
-		*at = c.Now()
+		return sheets
+	}
+	write := func() {
+		now := read()
+		c.WriteClipboard(now)
+		done.Set(true)
+		stop()
+		stop = c.After(copyButtonShown, func() { done.Set(false) })
 		c.Announce(copied)
-		c.Invalidate()
-		slog.Debug("mujica: copy_button copied", "bytes", len(text))
-		return core.NewChoiceResult(box, true)
+		slog.Debug("mujica: copy_button copied", "bytes", len(now))
+		if opts.OnCopy != nil {
+			opts.OnCopy()
+		}
 	}
-	return core.NewChoiceResult(box, false)
+	variant := func() ButtonVariant { return Secondary }
+	if opts.Label == "" {
+		return IconButton(icon, name, write, IconButtonOptions{Variant: variant})
+	}
+	// Room for the longer word, so the width holds.
+	wide := max(c.ShapeText(copied, s.Of(), 0).Width, c.ShapeText(opts.Label, s.Of(), 0).Width)
+	return Button(name, write, ButtonOptions{Variant: variant, Icon: icon}).
+		Style(s.MinWidth(wide + buttonSpinnerSize + core.Density().Unit()*10 + 2*theme.BorderWidth))
 }

@@ -1,13 +1,14 @@
-//go:build mujica_old
-
 package datetime
 
 import (
 	"log/slog"
+	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -20,149 +21,203 @@ type EventEditorOptions struct {
 	Location  *time.Location
 	Hour12    bool
 	WeekStart WeekStart
-	Disabled  bool
 	Label     string
+	// OnSave runs once a valid draft is written to the event.
+	OnSave func()
+	// OnCancel runs as the user discards the draft.
+	OnCancel func()
 }
 
-// EventEditorResult is the editor and its save or cancel.
-type EventEditorResult struct {
-	Element  ui.Element
-	saved    bool
-	canceled bool
+// eventDraft is the copy of an event being edited, and whether Save was tried.
+type eventDraft struct {
+	// from is the event as the draft was made.
+	from            CalendarEvent
+	title, location *ui.Signal[string]
+	allDay, tried   *ui.Signal[bool]
+	start, end      *ui.Signal[time.Time]
+	names           *ui.Signal[[]string]
+	attendees       *ui.Signal[[]Attendee]
+	reminders       *ui.Signal[[]time.Duration]
+	repeat          *ui.Signal[Recurrence]
 }
 
-// Saved reports a valid draft written to the event.
-func (r EventEditorResult) Saved() bool { return r.saved }
-
-// Canceled reports that the user discarded the draft.
-func (r EventEditorResult) Canceled() bool { return r.canceled }
-
-// eventEditorState is the draft and whether Save was tried.
-type eventEditorState struct {
-	draft  CalendarEvent
-	tried  bool
-	origin string
+func newEventDraft(ev CalendarEvent) *eventDraft {
+	ev = eventCopy(ev)
+	return &eventDraft{from: ev, title: ui.NewSignal(ev.Title), location: ui.NewSignal(ev.Location), allDay: ui.NewSignal(ev.AllDay), tried: ui.NewSignal(false),
+		start: ui.NewSignal(ev.Start), end: ui.NewSignal(ev.End), names: ui.NewSignalFunc(eventNames(ev.Attendees), nil),
+		attendees: ui.NewSignalFunc(ev.Attendees, nil), reminders: ui.NewSignalFunc(ev.Reminders, nil), repeat: ui.NewSignalFunc(ev.Repeat, nil)}
 }
 
-// EventEditor edits a copy of *ev; Save checks and writes.
-func EventEditor(c *ui.Context, ev *CalendarEvent, opts EventEditorOptions) EventEditorResult {
+// load begins a new draft of ev.
+func (dr *eventDraft) load(ev CalendarEvent) {
+	ev = eventCopy(ev)
+	dr.from = ev
+	dr.tried.Set(false)
+	dr.title.Set(ev.Title)
+	dr.location.Set(ev.Location)
+	dr.allDay.Set(ev.AllDay)
+	dr.start.Set(ev.Start)
+	dr.end.Set(ev.End)
+	dr.names.Set(eventNames(ev.Attendees))
+	dr.attendees.Set(ev.Attendees)
+	dr.reminders.Set(ev.Reminders)
+	dr.repeat.Set(ev.Repeat)
+}
+
+// event is the draft as it is now.
+func (dr *eventDraft) event() CalendarEvent {
+	ev := dr.from
+	ev.Title, ev.Location, ev.AllDay, ev.Start, ev.End = dr.title.Get(), dr.location.Get(), dr.allDay.Get(), dr.start.Get(), dr.end.Get()
+	ev.Attendees, ev.Reminders, ev.Repeat = dr.attendees.Get(), dr.reminders.Get(), dr.repeat.Get()
+	return eventCopy(ev)
+}
+
+// EventEditor edits a copy of ev; Save checks and writes. The caller makes ev with ui.NewSignalFunc.
+func EventEditor(ev *ui.Signal[CalendarEvent], opts EventEditorOptions) ui.Element {
 	loc := eventLocation("EventEditor", opts.Location)
-	d := core.Density(c)
+	if ev == nil {
+		panic("mujica: EventEditor requires non-nil value signal")
+	}
+	d, dr := core.Density(), newEventDraft(ev.Peek())
+	ui.Watch(func() string { return ev.Get().ID }, func(_, _ string) { dr.load(ev.Peek()) })
 	label := opts.Label
 	if label == "" {
-		label = core.Msg(c, "event_editor.label")
+		label = core.Msg("event_editor.label")
 	}
-	r := EventEditorResult{}
-	root := ui.Column(c).Gap(d.Unit() * 4).Role(ui.RoleGroup).Label(label).Disabled(opts.Disabled)
-	r.Element = root
-	st := ui.Local(root, "event-editor", func() *eventEditorState { return nil })
-	if *st == nil || (*st).origin != ev.ID {
-		*st = &eventEditorState{draft: eventCopy(*ev), origin: ev.ID}
-	}
-	s := *st
-	dr := &s.draft
-	problems := eventEditorProblems(c, *dr, s.tried)
-	root.Children(func() {
-		input.FormField(c, core.Msg(c, "event_editor.title"), input.FormFieldOptions{Required: true, Error: problems["title"]}, func() ui.Element {
-			return input.TextInput(c, &dr.Title, input.TextInputOptions{Label: core.Msg(c, "event_editor.title"), Disabled: opts.Disabled, Error: problems["title"]}).Input
-		})
-		input.Checkbox(c, &dr.AllDay, core.Msg(c, "event_editor.all_day"), input.CheckboxOptions{Disabled: opts.Disabled})
-		ui.Row(c).Gap(d.Unit() * 3).Wrap().AlignItems(ui.Start).Children(func() {
-			for _, f := range []struct {
-				key string
-				t   *time.Time
-			}{{"event_editor.starts", &dr.Start}, {"event_editor.ends", &dr.End}} {
-				input.FormField(c, core.Msg(c, f.key), input.FormFieldOptions{Error: problems[f.key]}, func() ui.Element {
-					if dr.AllDay {
-						day := core.DateOf(f.t.In(loc))
-						r := DatePicker(c, &day, DatePickerOptions{Label: core.Msg(c, f.key), WeekStart: opts.WeekStart, Disabled: opts.Disabled})
-						if r.Changed() {
-							*f.t = eventDayStart(day, loc)
-						}
-						return r.Input
-					}
-					return DateTimePicker(c, f.t, DateTimePickerOptions{Location: loc, Hour12: opts.Hour12, MinuteStep: 5,
-						WeekStart: opts.WeekStart, Label: core.Msg(c, f.key), Disabled: opts.Disabled}).Element
-				})
-			}
-		})
-		input.FormField(c, core.Msg(c, "event_editor.where"), input.FormFieldOptions{}, func() ui.Element {
-			return input.TextInput(c, &dr.Location, input.TextInputOptions{Label: core.Msg(c, "event_editor.where"), Disabled: opts.Disabled}).Input
-		})
-		input.FormField(c, core.Msg(c, "event_editor.guests"), input.FormFieldOptions{Description: core.Msg(c, "event_editor.guests_help")}, func() ui.Element {
-			names := make([]string, len(dr.Attendees))
-			for i, a := range dr.Attendees {
-				names[i] = a.Name
-			}
-			p := input.TagsInput(c, &names, input.TagsInputOptions{Label: core.Msg(c, "event_editor.guests"), Disabled: opts.Disabled})
-			if p.Changed() {
-				dr.Attendees = eventAttendees(dr.Attendees, names)
-			}
-			return p.Input
-		})
-		if len(dr.Attendees) > 0 {
-			AttendeeList(c, dr.Attendees, AttendeeListOptions{Disabled: opts.Disabled})
+	problems := ui.NewMemo(func() eventProblems { return eventEditorProblems(dr.event(), dr.tried.Get()) })
+	repeatStart := func() core.Date { return core.DateOf(dr.start.Get().In(loc)) }
+	root := ui.Column().Style(s.Gap(d.Unit() * 4)).Role(ui.RoleGroup).Label(label)
+	cancel := func() {
+		slog.Debug("mujica: event_editor cancel", "id", ev.Peek().ID)
+		dr.load(ev.Peek())
+		if opts.OnCancel != nil {
+			opts.OnCancel()
 		}
-		input.FormField(c, core.Msg(c, "event_editor.reminders"), input.FormFieldOptions{}, func() ui.Element {
-			return ReminderPicker(c, &dr.Reminders, ReminderPickerOptions{Disabled: opts.Disabled}).Element
+	}
+	save := func() {
+		dr.tried.Set(true)
+		out := dr.event()
+		if eventEditorProblems(out, true) != (eventProblems{}) || RecurrenceProblem(out.Repeat, repeatStart()) != "" {
+			slog.Debug("mujica: event_editor invalid", "id", ev.Peek().ID)
+			return
+		}
+		slog.Debug("mujica: event_editor save", "id", ev.Peek().ID)
+		if out.AllDay {
+			first, last := core.DateOf(out.Start.In(loc)), core.DateOf(out.End.Add(-time.Nanosecond).In(loc))
+			out.Start, out.End = eventDayStart(first, loc), eventDayStart(last.AddDays(1), loc)
+		}
+		if !reflect.DeepEqual(out, ev.Peek()) {
+			ev.Set(out)
+			root.SetChanged()
+		}
+		if opts.OnSave != nil {
+			opts.OnSave()
+		}
+	}
+	return root.Children(func() {
+		title := core.Msg("event_editor.title")
+		noTitle := func() string { return problems.Get().title }
+		input.FormField(title, input.FormFieldOptions{Required: true, Error: noTitle}, func() ui.Element {
+			_, in := input.TextInput(dr.title, input.TextInputOptions{Label: title, Error: noTitle})
+			return in
 		})
-		var rec RecurrenceResult
-		input.FormField(c, core.Msg(c, "recurrence_editor.repeat"), input.FormFieldOptions{}, func() ui.Element {
-			rec = RecurrenceEditor(c, &dr.Repeat, RecurrenceEditorOptions{Start: core.DateOf(dr.Start.In(loc)), WeekStart: opts.WeekStart, Disabled: opts.Disabled})
-			return rec.Element
+		input.Checkbox(dr.allDay, core.Msg("event_editor.all_day"), input.CheckboxOptions{})
+		ui.Row().Style(s.Gap(d.Unit()*3), s.Wrap(true), s.Align(s.Start)).Children(func() {
+			dr.when(core.Msg("event_editor.starts"), dr.start, func() string { return problems.Get().starts }, loc, opts)
+			dr.when(core.Msg("event_editor.ends"), dr.end, func() string { return problems.Get().ends }, loc, opts)
 		})
-		core.DatetimeFooter(c, func() {
-			if input.Button(c, core.Msg(c, "calendar.cancel"), input.ButtonOptions{Variant: input.Secondary}).Clicked() && !root.IsDisabled() {
-				slog.Debug("mujica: event_editor cancel", "id", ev.ID)
-				*st, r.canceled = nil, true
-			}
-			if input.Button(c, core.Msg(c, "event_editor.save"), input.ButtonOptions{}).Clicked() && !root.IsDisabled() {
-				s.tried = true
-				if len(eventEditorProblems(c, *dr, true)) == 0 && rec.Problem() == "" {
-					slog.Debug("mujica: event_editor save", "id", ev.ID)
-					out := eventCopy(*dr)
-					if out.AllDay {
-						first, last := core.DateOf(out.Start.In(loc)), core.DateOf(out.End.Add(-time.Nanosecond).In(loc))
-						out.Start, out.End = eventDayStart(first, loc), eventDayStart(last.AddDays(1), loc)
-					}
-					*ev, r.saved = out, true
-				} else {
-					slog.Debug("mujica: event_editor invalid", "id", ev.ID)
-				}
-			}
+		where := core.Msg("event_editor.where")
+		input.FormField(where, input.FormFieldOptions{}, func() ui.Element {
+			_, in := input.TextInput(dr.location, input.TextInputOptions{Label: where})
+			return in
+		})
+		guests, help := core.Msg("event_editor.guests"), core.Msg("event_editor.guests_help")
+		input.FormField(guests, input.FormFieldOptions{Description: func() string { return help }}, func() ui.Element {
+			tags, in := input.TagsInput(dr.names, input.TagsInputOptions{Label: guests})
+			tags.OnChange(func() { dr.attendees.Set(eventAttendees(dr.attendees.Peek(), dr.names.Peek())) })
+			return in
+		})
+		ui.Show(func() bool { return len(dr.attendees.Get()) > 0 }, func() { AttendeeList(dr.attendees, AttendeeListOptions{}) })
+		input.FormField(core.Msg("event_editor.reminders"), input.FormFieldOptions{}, func() ui.Element {
+			return ReminderPicker(dr.reminders, ReminderPickerOptions{})
+		})
+		input.FormField(core.Msg("recurrence_editor.repeat"), input.FormFieldOptions{}, func() ui.Element {
+			return RecurrenceEditor(dr.repeat, RecurrenceEditorOptions{Start: repeatStart, WeekStart: opts.WeekStart})
+		})
+		core.DatetimeFooter(func() {
+			input.Button(core.Msg("calendar.cancel"), cancel, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Secondary }})
+			input.Button(core.Msg("event_editor.save"), save, input.ButtonOptions{})
 		})
 	})
-	return r
 }
 
+// when edits one end of the event: a day while it lasts all day, else a day and time.
+func (dr *eventDraft) when(label string, at *ui.Signal[time.Time], problem func() string, loc *time.Location, opts EventEditorOptions) {
+	field := input.FormFieldOptions{Error: problem}
+	ui.Show(dr.allDay, func() {
+		input.FormField(label, field, func() ui.Element {
+			day := ui.NewSignal(core.DateOf(at.Peek().In(loc)))
+			ui.Watch(at.Get, func(t, _ time.Time) { day.Set(core.DateOf(t.In(loc))) })
+			root, in := DatePicker(day, DatePickerOptions{Label: label, WeekStart: opts.WeekStart})
+			root.OnChange(func() { at.Set(eventDayStart(day.Peek(), loc)) })
+			return in
+		})
+	}, func() {
+		input.FormField(label, field, func() ui.Element {
+			return DateTimePicker(at, DateTimePickerOptions{Location: loc, Hour12: opts.Hour12, MinuteStep: 5, WeekStart: opts.WeekStart, Label: label})
+		})
+	})
+}
+
+// eventProblems are the errors of a draft by field.
+type eventProblems struct{ title, starts, ends string }
+
 // eventEditorProblems checks a draft once Save was tried.
-func eventEditorProblems(c *ui.Context, ev CalendarEvent, tried bool) map[string]string {
-	p := map[string]string{}
+func eventEditorProblems(ev CalendarEvent, tried bool) (p eventProblems) {
 	if !tried {
 		return p
 	}
 	if strings.TrimSpace(ev.Title) == "" {
-		p["title"] = core.Msg(c, "event_editor.need_title")
+		p.title = core.Msg("event_editor.need_title")
 	}
 	if ev.Start.IsZero() {
-		p["event_editor.starts"] = core.Msg(c, "event_editor.need_start")
+		p.starts = core.Msg("event_editor.need_start")
 	}
 	if !ev.End.After(ev.Start) {
-		p["event_editor.ends"] = core.Msg(c, "event_editor.end_order")
+		p.ends = core.Msg("event_editor.end_order")
 	}
 	return p
 }
 
-// eventAttendees keeps known attendees and adds new ones.
+// eventNames are the names of attendees, each once, as tags are unique.
+func eventNames(all []Attendee) []string {
+	var names []string
+	for _, a := range all {
+		if !slices.Contains(names, a.Name) {
+			names = append(names, a.Name)
+		}
+	}
+	return names
+}
+
+// eventAttendees keeps known attendees and adds new ones, whose ID is the name, numbered if taken.
 func eventAttendees(old []Attendee, names []string) []Attendee {
 	out := make([]Attendee, 0, len(names))
-	for _, n := range names {
-		i := slices.IndexFunc(old, func(a Attendee) bool { return a.Name == n })
-		if i >= 0 {
-			out = append(out, old[i])
-		} else {
-			out = append(out, Attendee{Name: n})
+	for _, name := range names {
+		known := len(out)
+		for _, a := range old {
+			if a.Name == name {
+				out = append(out, a)
+			}
 		}
+		if len(out) > known {
+			continue
+		}
+		id := name
+		for n := 2; slices.ContainsFunc(slices.Concat(old, out), func(a Attendee) bool { return a.ID == id }); n++ {
+			id = name + " " + strconv.Itoa(n)
+		}
+		out = append(out, Attendee{ID: id, Name: name})
 	}
 	return out
 }

@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
+	"github.com/ELY-Open-Source/MujicaUI/input"
 	"github.com/ELY-Open-Source/MujicaUI/internal/snaptest"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
@@ -17,7 +18,7 @@ func TestEditableTextBlurConfirms(t *testing.T) {
 	tt := open(t, 300, 120, func() {
 		ui.Column().Children(func() {
 			EditableText(name, EditableTextOptions{}).OnChange(func() { changed++ })
-			ui.Button("Other")
+			input.Button("Other", func() {}, input.ButtonOptions{})
 		})
 	})
 	tt.Key(0, ui.KeyTab)
@@ -258,7 +259,7 @@ func TestEditableTextInputFocusRing(t *testing.T) {
 	tt := snaptest.Open(t, 300, 160, core.Settings{Mode: core.Light}, ui.TesterOptions{ReduceMotion: true}, func() {
 		ui.Column().Style(s.Padding(20), s.Gap(20), s.Align(s.Start)).Children(func() {
 			EditableText(name, EditableTextOptions{Label: "File name"})
-			ui.Button("Other")
+			input.Button("Other", func() {}, input.ButtonOptions{})
 		})
 	})
 	tt.Key(0, ui.KeyTab)

@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package data
 
 import (
@@ -7,33 +5,32 @@ import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/input"
+	"github.com/ELY-Open-Source/MujicaUI/internal/snaptest"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
-func cardView(decorated bool) func(c *ui.Context) {
-	return func(c *ui.Context) {
-		ui.Column(c).Padding(20).AlignItems(ui.Start).Children(func() {
-			Card(c, CardOptions{Title: "Archive", Decorated: decorated, Footer: func() {
-				input.Button(c, "Open", input.ButtonOptions{})
+func cardView(decorated bool) func() {
+	return func() {
+		ui.Column().Style(s.Padding(20), s.Align(s.Start)).Children(func() {
+			Card(CardOptions{Title: "Archive", Decorated: decorated, Footer: func() {
+				input.Button("Open", func() {}, input.ButtonOptions{})
 			}}, func() {
-				ui.Text(c, "Letters of the court")
-			}).Width(260)
+				ui.Text("Letters of the court")
+			}).Style(s.Width(260))
 		})
 	}
 }
 
 func TestCardSlots(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{Mode: core.Light})
-		cardView(false)(c)
-	}, 400, 300)
-	for _, s := range []string{"Archive", "Letters of the court", "Open"} {
-		if !tt.HasText(s) {
-			t.Fatalf("missing %q in %q", s, tt.Texts())
+	tt := showLight(t, 400, 300, cardView(false))
+	for _, text := range []string{"Archive", "Letters of the court", "Open"} {
+		if !tt.HasText(text) {
+			t.Fatalf("missing %q in %q", text, tt.Texts())
 		}
 	}
 	title, _ := tt.Find("Archive")
@@ -45,10 +42,7 @@ func TestCardSlots(t *testing.T) {
 }
 
 func TestCardNoTitleNoFooter(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		Card(c, CardOptions{}, func() { ui.Text(c, "Only body") })
-	}, 300, 200)
+	tt := show(t, 300, 200, func() { Card(CardOptions{}, func() { ui.Text("Only body") }) })
 	if got := tt.Texts(); len(got) != 1 || got[0] != "Only body" {
 		t.Fatalf("texts %q", got)
 	}
@@ -56,15 +50,14 @@ func TestCardNoTitleNoFooter(t *testing.T) {
 
 func TestCardDecorationColor(t *testing.T) {
 	for _, dec := range []bool{false, true} {
-		var bounds ui.Rect
-		tt := ui.NewTester(func(c *ui.Context) {
-			core.Use(c, core.Settings{Mode: core.Light})
-			ui.Column(c).Padding(20).AlignItems(ui.Start).Children(func() {
-				bounds = Card(c, CardOptions{Title: "T", Decorated: dec}, func() {}).Width(200).Bounds()
+		var card ui.Element
+		tt := showLight(t, 300, 200, func() {
+			ui.Column().Style(s.Padding(20), s.Align(s.Start)).Children(func() {
+				card = Card(CardOptions{Title: "T", Decorated: dec}, func() {}).Style(s.Width(200))
 			})
-		}, 300, 200)
+		})
 		tt.Frame()
-		img := tt.Image()
+		img, bounds := tt.Image(), card.Bounds()
 		// The inner corner diamond sits at the inset corner.
 		px := img.At(int(bounds.X+cardInset), int(bounds.Y+cardInset))
 		want := toRGBA(theme.Light().Ornament)
@@ -74,27 +67,22 @@ func TestCardDecorationColor(t *testing.T) {
 	}
 }
 
-func toRGBA(c ui.Color) color.RGBA { return color.RGBA{c.R, c.G, c.B, c.A} }
+func toRGBA(c s.Color) color.RGBA { return color.RGBA{R: c.R, G: c.G, B: c.B, A: c.A} }
 
 func TestCardSnapshot(t *testing.T) {
-	snapshot(t, "card", 640, 240, func(c *ui.Context) {
-		ui.Row(c).Padding(20).Gap(20).AlignItems(ui.Start).Children(func() {
-			Card(c, CardOptions{Title: "Archive", Footer: func() {
-				input.Button(c, "Open", input.ButtonOptions{Variant: input.Secondary})
-			}}, func() { ui.Text(c, "Letters of the court, sealed in wine-red wax.") }).Width(280)
-			Card(c, CardOptions{Title: "Chapel", Decorated: true, Footer: func() {
-				input.Button(c, "Enter", input.ButtonOptions{})
-			}}, func() { ui.Text(c, "Vespers at seven; candles by the north door.") }).Width(280)
+	snapshot(t, "card", 640, 240, func() {
+		ui.Row().Style(s.Padding(20), s.Gap(20), s.Align(s.Start)).Children(func() {
+			Card(CardOptions{Title: "Archive", Footer: func() {
+				input.Button("Open", func() {}, input.ButtonOptions{Variant: always(input.Secondary)})
+			}}, func() { ui.Text("Letters of the court, sealed in wine-red wax.") }).Style(s.Width(280))
+			Card(CardOptions{Title: "Chapel", Decorated: true, Footer: func() {
+				input.Button("Enter", func() {}, input.ButtonOptions{})
+			}}, func() { ui.Text("Vespers at seven; candles by the north door.") }).Style(s.Width(280))
 		})
 	})
 	for _, d := range []theme.Density{theme.Compact, theme.Comfortable} {
-		snapshot(t, "card-"+strings.ToLower(d.String()), 640, 260, func(c *ui.Context) {
-			mode := core.Light
-			if core.Tokens(c).Dark {
-				mode = core.Dark
-			}
-			core.Use(c, core.Settings{Mode: mode, Density: d})
-			cardView(true)(c)
-		})
+		snaptest.Run(t, "card-"+strings.ToLower(d.String()), 640, 260, func() {
+			core.Use(func() core.Settings { return core.Settings{Density: d} }, cardView(true))
+		}, nil)
 	}
 }

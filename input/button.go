@@ -1,12 +1,13 @@
-//go:build mujica_old
-
 package input
 
 import (
+	"fmt"
+	"reflect"
+
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
@@ -23,11 +24,12 @@ const (
 
 // ButtonOptions configure a Button.
 type ButtonOptions struct {
-	Variant ButtonVariant
-	// Icon goes before the label.
-	Icon     *ui.SVG
-	Loading  bool
-	Disabled bool
+	// Variant follows; nil is Primary.
+	Variant func() ButtonVariant
+	// Icon follows and goes before the label; nil shows none.
+	Icon func() *ui.SVG
+	// Loading follows: it shows a spinner, keeps the size and blocks clicks.
+	Loading func() bool
 	// Label names an icon-only button for assistive technology; required without a label.
 	Label string
 }
@@ -35,72 +37,99 @@ type ButtonOptions struct {
 // buttonSpinnerSize is the leading icon slot, which the spinner takes while loading.
 const buttonSpinnerSize float32 = 16
 
-// Button is a push button. Loading keeps its size and blocks clicks.
-func Button(c *ui.Context, label string, opts ButtonOptions) ui.Element {
-	if label == "" && opts.Label == "" {
+// Button is a push button; a click, Enter or Space runs onClick.
+func Button[L ui.StringValue](label L, onClick func(), opts ButtonOptions) ui.Element {
+	fixed := reflect.TypeOf(label).Kind() == reflect.String
+	if core.IsNil(label) || fixed && core.Str(label)() == "" && opts.Label == "" {
 		panic("mujica: Button without a label needs Label to name it")
 	}
-	k := core.Tokens(c)
-	d := core.Density(c)
-	pad, gap := d.Unit()*4, d.Unit()*2
-	if opts.Loading && opts.Icon == nil && label != "" {
-		// The spinner slot comes out of the padding, so the width holds.
-		pad -= (buttonSpinnerSize + gap) / 2
+	text := core.Str(label)
+	name := func() string {
+		if opts.Label != "" {
+			return opts.Label
+		}
+		return text()
 	}
-	b := ui.ButtonBase(c).MinHeight(d.ControlHeight()).MinWidth(theme.MinHitSize).
-		Padding(0, pad).Gap(gap).Radius(theme.ControlRadius).
-		Disabled(opts.Disabled || opts.Loading)
-	internal.Ring(b, k.Focus, theme.ControlRadius)
+	if onClick == nil {
+		panic(fmt.Sprintf("mujica: Button %q requires non-nil onClick", ui.Untrack(name)))
+	}
+	icon, loading := optional(opts.Icon), optional(opts.Loading)
+	variant := ui.NewMemo(func() ButtonVariant {
+		v := optional(opts.Variant)()
+		if v < Primary || v > Danger {
+			panic(fmt.Sprintf("mujica: Button %q invalid Variant %d", name(), v))
+		}
+		return v
+	})
+	k, d := core.Tokens(), core.Density()
+	pad, gap := d.Unit()*4, d.Unit()*2
+	b := ui.ButtonBase().Busy(loading).OnClick(func() {
+		if !loading() {
+			onClick()
+		}
+	})
 	if opts.Label != "" {
 		b.Label(opts.Label)
 	}
-	bg, fg, border := ButtonColors(k, opts.Variant, b.Hovered() && !opts.Disabled, b.Pressed())
-	b.Background(bg).TextColor(fg)
-	if border.A > 0 {
-		b.Border(theme.BorderWidth, border)
-	}
-	b.Children(func() {
-		if opts.Loading {
-			core.Spinner(c, core.SpinnerOptions{Size: buttonSpinnerSize, Color: fg})
-		} else if opts.Icon != nil {
-			ui.Icon(c, opts.Icon).Size(buttonSpinnerSize, buttonSpinnerSize)
-		}
-		if label != "" {
-			ui.Text(c, label).SingleLine()
-		}
+	b.Style(s.MinHeight(d.ControlHeight()), s.MinWidth(theme.MinHitSize), s.Gap(gap), s.Radius(theme.ControlRadius),
+		s.PaddingX(func() float32 {
+			if loading() && icon() == nil && text() != "" {
+				// The spinner slot comes out of the padding, so the width holds.
+				return pad - (buttonSpinnerSize+gap)/2
+			}
+			return pad
+		}),
+		s.Dynamic(func() s.Attr { return ButtonColors(k, variant.Get(), !loading()) }),
+		// Dimmed as a disabled button, which would drop the focus.
+		s.When(loading, s.Opacity(0.5)))
+	return b.Children(func() {
+		ui.Show(loading, func() {
+			ui.DynamicOn(variant.Get, func(v ButtonVariant) {
+				core.Spinner(core.SpinnerOptions{Size: buttonSpinnerSize, Color: buttonInk(k, v)}).Style(s.NoShrink(true))
+			})
+		}, func() { iconOf(icon, buttonSpinnerSize) })
+		ui.Show(func() bool { return text() != "" }, func() { ui.Text(text).Style(s.SingleLine(true)) })
 	})
-	return b
 }
 
-func ButtonColors(k theme.Tokens, v ButtonVariant, hover, pressed bool) (bg, fg, border ui.Color) {
+func iconSize(size float32) s.Attr {
+	return s.Of(s.Size(s.Length(size), s.Length(size)), s.NoShrink(true))
+}
+
+// buttonInk is the color of a variant's text and spinner.
+func buttonInk(k theme.Tokens, v ButtonVariant) s.Color {
 	switch v {
 	case Secondary:
-		bg, fg, border = k.Surface, k.Text, k.ControlBorder
-	case Outline:
-		bg, fg, border = ui.Transparent, k.AccentText, k.AccentText
-	case Ghost:
-		bg, fg = ui.Transparent, k.AccentText
+		return k.Text
+	case Outline, Ghost:
+		return k.AccentText
 	case Danger:
-		bg, fg = k.DangerFill, k.OnDanger
-		if pressed {
-			bg = k.DangerFill.Mix(ui.RGB(0, 0, 0), 0.25)
-		} else if hover {
-			bg = k.DangerFill.Mix(ui.RGB(0, 0, 0), 0.12)
-		}
-		return
+		return k.OnDanger
+	}
+	return k.OnAccent
+}
+
+// ButtonColors is the look of a variant; without press, a press looks like hover.
+func ButtonColors(k theme.Tokens, v ButtonVariant, press bool) s.Attr {
+	bg, hover, pressed, border := s.Transparent, k.SurfaceHover, k.Selection, s.Transparent
+	switch v {
+	case Secondary:
+		bg, border = k.Surface, k.ControlBorder
+	case Outline:
+		border = k.AccentText
+	case Ghost:
+	case Danger:
+		black := s.RGB(0, 0, 0)
+		bg, hover, pressed = k.DangerFill, k.DangerFill.Mix(black, 0.12), k.DangerFill.Mix(black, 0.25)
 	default:
-		bg, fg = k.Accent, k.OnAccent
-		if pressed {
-			bg = k.AccentPressed
-		} else if hover {
-			bg = k.AccentHover
-		}
-		return
+		bg, hover, pressed = k.Accent, k.AccentHover, k.AccentPressed
 	}
-	if pressed {
-		bg = k.Selection
-	} else if hover {
-		bg = k.SurfaceHover
+	if !press {
+		pressed = hover
 	}
-	return
+	look := []s.Attr{s.Background(bg), s.TextColor(buttonInk(k, v)), s.Hover(s.Background(hover)), s.Pressed(s.Background(pressed))}
+	if border != s.Transparent {
+		look = append(look, s.BorderWidth(theme.BorderWidth), s.BorderColor(border))
+	}
+	return s.Of(look...)
 }

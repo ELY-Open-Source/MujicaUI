@@ -1,20 +1,21 @@
-//go:build mujica_old
-
 package datetime
 
 import (
+	"cmp"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 	_ "time/tzdata"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
+	"github.com/ELY-Open-Source/MujicaUI/icons"
 	"github.com/ELY-Open-Source/MujicaUI/input"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
@@ -24,10 +25,9 @@ type TimezoneSelectOptions struct {
 	Zones []string
 	// Common are pinned first; empty uses a built-in short list.
 	Common []string
-	// Now dates the offsets; zero uses the system clock.
-	Now      time.Time
-	Disabled bool
-	Label    string
+	// Now follows and dates the offsets; nil is the window's clock.
+	Now   func() time.Time
+	Label string
 }
 
 var timezoneCommon = []string{"UTC", "Asia/Shanghai", "Asia/Tokyo", "Europe/London", "Europe/Paris", "America/New_York", "America/Los_Angeles"}
@@ -70,8 +70,12 @@ func TimezoneOffset(loc *time.Location, t time.Time) string {
 	return fmt.Sprintf("UTC%s%02d:%02d", sign, off/3600, off%3600/60)
 }
 
-// TimezoneSelect searches zones by name or offset into *zone.
-func TimezoneSelect(c *ui.Context, zone *string, opts TimezoneSelectOptions) core.ChoiceResult {
+// TimezoneSelect searches zones by name or offset into zone.
+func TimezoneSelect(zone *ui.Signal[string], opts TimezoneSelectOptions) ui.Element {
+	title := pickerTitle("TimezoneSelect", opts.Label)
+	if zone == nil {
+		panic(fmt.Sprintf("mujica: %s requires non-nil value signal", title))
+	}
 	zones, common := opts.Zones, opts.Common
 	if len(zones) == 0 {
 		zones = timezoneWorld
@@ -79,83 +83,78 @@ func TimezoneSelect(c *ui.Context, zone *string, opts TimezoneSelectOptions) cor
 	if len(common) == 0 {
 		common = timezoneCommon
 	}
-	for _, z := range append(append([]string{}, zones...), common...) {
-		timezoneLoad(z)
+	for _, names := range [][]string{zones, common} {
+		for _, z := range names {
+			timezoneLoad(z)
+		}
+		core.Unique(names, func(z string) string { return z }, "mujica: "+title)
 	}
-	if *zone != "" {
-		timezoneLoad(*zone)
+	now := minuteClock(opts.Now)
+	text := ui.NewMemo(func() string {
+		z := zone.Get()
+		if z == "" {
+			return ""
+		}
+		return TimezoneOffset(timezoneLoad(z), now()) + " · " + timezoneName(z)
+	})
+	d, open := core.Density(), ui.NewSignal(false)
+	root := ui.Column().Style(s.Width(d.ControlHeight()*9), s.Gap(d.Unit()), s.Align(s.Stretch))
+	choose := func(name string) {
+		open.Set(false)
+		if from := zone.Peek(); name != from {
+			slog.Debug("mujica: timezone_select change", "from", from, "to", name)
+			zone.Set(name)
+			root.SetChanged()
+		}
 	}
-	now := opts.Now
-	if now.IsZero() {
-		now = c.Now()
-	}
-	k := core.Tokens(c)
-	d := core.Density(c)
-	label := opts.Label
-	if label == "" {
-		label = core.Msg(c, "timezone_select.label")
-	}
-	old := *zone
-	col := ui.Column(c).Width(d.ControlHeight() * 9).Gap(d.Unit()).AlignItems(ui.Stretch).Disabled(opts.Disabled)
-	open := ui.Local(col, "timezone-open", func() bool { return false })
-	query := ui.Local(col, "timezone-query", func() string { return "" })
-	hi := ui.Local(col, "timezone-highlight", func() int { return 0 })
-	shown := ui.Local(col, "timezone-shown", func() int { return -1 })
-	text := ""
-	if *zone != "" {
-		text = TimezoneOffset(timezoneLoad(*zone), now) + " · " + timezoneName(*zone)
-	}
-	col.Children(func() {
-		field := core.DatetimeField(c, ui.Row(c), false, false)
-		field.Children(func() {
-			t := core.DatetimeTrigger(c, text, core.Msg(c, "timezone_select.placeholder"), "clock").Label(label).Description(text)
-			if !t.IsDisabled() && (t.Clicked() || !*open && t.Shortcut(0, ui.KeyDown)) {
-				*open, *query, *hi = !*open, "", 0
-			}
-		})
-		core.DatetimePopup(c, field, open, false, func() {
-			list := timezoneFilter(zones, common, *query, now)
-			in := input.TextInput(c, query, input.TextInputOptions{Placeholder: core.Msg(c, "timezone_select.search"), Label: core.Msg(c, "timezone_select.search")})
-			core.AutoFocus(c, in.Input)
-			if in.Changed() {
-				*hi = 0
-			}
-			if !in.Input.IsDisabled() {
-				switch {
-				case in.Input.Shortcut(0, ui.KeyDown):
-					*hi = min(*hi+1, len(list)-1)
-				case in.Input.Shortcut(0, ui.KeyUp):
-					*hi = max(*hi-1, 0)
-				case in.Submitted() && len(list) > 0:
-					*zone, *open = list[*hi].name, false
-				}
-			}
-			defer func() { *shown = *hi }()
-			_, wh := c.Size()
-			ui.Scroll(c).MaxHeight(min(d.ControlHeight()*8, wh/2)).Children(func() {
-				if len(list) == 0 {
-					ui.Text(c, core.Msg(c, "timezone_select.empty")).TextColor(k.TextMuted).Padding(d.Unit() * 2)
-				}
-				for i, z := range list {
-					if i == 0 || z.common != list[i-1].common {
-						key := "timezone_select.all"
-						if z.common {
-							key = "timezone_select.common"
-						}
-						ui.Text(c, core.Msg(c, key)).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted).Padding(d.Unit(), d.Unit()*2)
-					}
-					if timezoneRow(c, z, i == *hi, i == *hi && *hi != *shown, z.name == *zone) {
-						*zone, *open = z.name, false
-					}
-				}
-			})
+	return root.Children(func() {
+		field := pickerTrigger{text: text.Get, placeholder: core.Msg("timezone_select.placeholder"), icon: "clock",
+			label: cmp.Or(opts.Label, core.Msg("timezone_select.label"))}.field(open)
+		core.DatetimePopup(field, open, nil, func() {
+			timezonePanel(func(query string) []timezoneEntry { return timezoneFilter(zones, common, query, now()) }, zone.Get, choose)
 		})
 	})
-	changed := *zone != old
-	if changed {
-		slog.Debug("mujica: timezone_select change", "from", old, "to", *zone)
+}
+
+// pickerTrigger is the field of a picker, whose button toggles the popup.
+type pickerTrigger struct {
+	text                     func() string
+	placeholder, icon, label string
+	// problem and readOnly follow; nil is none.
+	problem  func() string
+	readOnly func() bool
+	// opened runs before the popup shows.
+	opened func()
+	// more makes content after the button.
+	more func()
+}
+
+// field makes the field; Down on its button opens the popup too.
+func (p pickerTrigger) field(open *ui.Signal[bool]) ui.Element {
+	problem, readOnly := followed(p.problem), followed(p.readOnly)
+	toggle := func() {
+		if readOnly() {
+			return
+		}
+		if !open.Peek() && p.opened != nil {
+			p.opened()
+		}
+		open.Set(!open.Peek())
 	}
-	return core.NewChoiceResult(col, changed)
+	field := core.DatetimeField(ui.Row(), func() bool { return problem() != "" }, readOnly)
+	return field.Children(func() {
+		core.DatetimeTrigger(p.text, p.placeholder, p.icon, toggle).Label(p.label).Description(p.text).Error(problem).
+			OnKey(func(ev ui.KeyEvent) bool {
+				if ev.Mods != 0 || ev.Key != ui.KeyDown || open.Peek() || readOnly() {
+					return false
+				}
+				toggle()
+				return true
+			})
+		if p.more != nil {
+			p.more()
+		}
+	})
 }
 
 type timezoneEntry struct {
@@ -185,28 +184,81 @@ func timezoneName(z string) string {
 	return strings.ReplaceAll(z, "_", " ")
 }
 
-// timezoneRow draws one zone; it reports a click.
-func timezoneRow(c *ui.Context, z timezoneEntry, highlighted, reveal, chosen bool) bool {
-	k := core.Tokens(c)
-	d := core.Density(c)
-	b := ui.ButtonBase(c).MinHeight(d.ControlHeight()).Justify(ui.Start).Gap(d.Unit() * 3).PaddingX(d.Unit() * 2).Radius(theme.ControlRadius).
-		Label(z.offset + " " + timezoneName(z.name))
-	internal.Ring(b, k.Focus, theme.ControlRadius)
-	switch {
-	case chosen || highlighted:
-		b.Background(k.Selection)
-	case b.Hovered():
-		b.Background(k.SurfaceHover)
+// timezoneLine is a line of the list: a zone, or a heading with its message key.
+type timezoneLine struct {
+	timezoneEntry
+	heading string
+}
+
+// timezoneLines puts a heading above the common zones and above all.
+func timezoneLines(list []timezoneEntry) []timezoneLine {
+	var lines []timezoneLine
+	for i, z := range list {
+		if i == 0 || z.common != list[i-1].common {
+			key := "timezone_select.all"
+			if z.common {
+				key = "timezone_select.common"
+			}
+			lines = append(lines, timezoneLine{heading: key})
+		}
+		lines = append(lines, timezoneLine{timezoneEntry: z})
 	}
-	if reveal {
-		b.ScrollIntoView()
-	}
-	b.Children(func() {
-		ui.Text(c, z.offset).Width(d.ControlHeight() * 2.4).Shrink(0).FontFeatures("tnum").TextColor(k.TextMuted)
-		ui.Text(c, timezoneName(z.name)).TextColor(k.Text).Grow(1).Shrink(1).SingleLine().Ellipsis("…")
-		if chosen {
-			ui.Box(c).Size(16, 16).Shrink(0).Draw(func(p *ui.Painter, r ui.Rect) { internal.Mark(p, r, "check", k.AccentText) })
+	return lines
+}
+
+// timezonePanel makes the search field and the list that filter gives for its text; choose takes a zone's name.
+func timezonePanel(filter func(query string) []timezoneEntry, chosen func() string, choose func(name string)) {
+	c, k, d := ui.Current(), core.Tokens(), core.Density()
+	query, at := ui.NewSignal(""), ui.NewSignal(0)
+	list := ui.NewMemoFunc(func() []timezoneEntry { return filter(query.Get()) }, slices.Equal[[]timezoneEntry])
+	lit := ui.NewMemo(func() timezoneEntry {
+		if i := at.Get(); i < len(list.Get()) {
+			return list.Get()[i]
+		}
+		return timezoneEntry{}
+	})
+	search := core.Msg("timezone_select.search")
+	field, in := input.TextInput(query, input.TextInputOptions{Placeholder: search, Label: search, OnSubmit: func() {
+		if z := lit.Peek(); z.name != "" {
+			choose(z.name)
+		}
+	}})
+	field.OnChange(func() { at.Set(0) })
+	in.AutoFocus()
+	in.OnShortcut(0, ui.KeyDown, func() { at.Set(max(min(at.Peek()+1, len(list.Peek())-1), 0)) })
+	in.OnShortcut(0, ui.KeyUp, func() { at.Set(max(at.Peek()-1, 0)) })
+	size := c.Size()
+	ui.ScrollView().Style(s.MaxHeight(func() float32 { return min(d.ControlHeight()*8, size.Get().Height/2) })).Children(func() {
+		ui.Show(func() bool { return len(list.Get()) == 0 }, func() {
+			ui.Text(core.Msg("timezone_select.empty")).Style(s.TextColor(k.TextMuted), s.Padding(d.Unit()*2))
+		})
+		ui.For(func() []timezoneLine { return timezoneLines(list.Get()) }, func(l timezoneLine) timezoneLine { return l }, func(l timezoneLine) {
+			if l.heading != "" {
+				ui.Text(core.Msg(l.heading)).Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(k.TextMuted), s.Padding(d.Unit(), d.Unit()*2))
+				return
+			}
+			timezoneRow(l.timezoneEntry, func() bool { return lit.Get() == l.timezoneEntry }, func() bool { return chosen() == l.name }, func() { choose(l.name) })
+		})
+	})
+}
+
+// timezoneRow makes one zone; highlighted and chosen follow.
+func timezoneRow(z timezoneEntry, highlighted, chosen func() bool, onClick func()) {
+	k, d, name := core.Tokens(), core.Density(), timezoneName(z.name)
+	row := ui.ButtonBase().Label(z.offset + " " + name).OnClick(onClick)
+	row.Style(s.MinHeight(d.ControlHeight()), s.Justify(s.Start), s.Gap(d.Unit()*3), s.Padding(0, d.Unit()*2), s.Radius(theme.ControlRadius),
+		s.Hover(s.Background(k.SurfaceHover)),
+		s.When(func() bool { return chosen() || highlighted() }, s.Background(k.Selection), s.Hover(s.Background(k.Selection))))
+	ui.Watch(highlighted, func(on, _ bool) {
+		if on {
+			row.ScrollIntoView(ui.ScrollIntoViewOptions{})
 		}
 	})
-	return b.Clicked() && !b.IsDisabled()
+	row.Children(func() {
+		ui.Text(z.offset).Style(s.Width(d.ControlHeight()*2.4), s.NoShrink(true), s.FontFeatures("tnum"), s.TextColor(k.TextMuted))
+		ui.Text(name).Style(s.TextColor(k.Text), s.Grow(1), s.Shrink(1), s.SingleLine(true), s.Ellipsis("…"))
+		ui.Show(chosen, func() {
+			ui.Icon(icons.Must("check")).Style(s.Size(16, 16), s.NoShrink(true), s.TextColor(k.AccentText))
+		})
+	})
 }

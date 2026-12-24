@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package overlay
 
 import (
@@ -8,7 +6,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/input"
 )
 
@@ -27,25 +24,22 @@ func overlayInWindow(t *testing.T, tt *ui.Tester, w, h float32, labels ...string
 }
 
 func TestDialogActionsStayInWindowAtLargeText(t *testing.T) {
-	open, name := true, "Ophelia"
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		Dialog(c, &open, DialogOptions{Title: "Rename", Description: overlayLongText, Actions: func() {
-			input.Button(c, "Cancel", input.ButtonOptions{Variant: input.Secondary})
-			input.Button(c, "Save", input.ButtonOptions{})
-		}}, func() { ui.TextInput(c, &name) })
-	}, 800, 600)
+	tt := open(t, 800, 600, func() {
+		name := ui.NewSignal("Ophelia")
+		Dialog(ui.NewSignal(true), DialogOptions{Title: fixed("Rename"), Description: fixed(overlayLongText), Actions: func() {
+			button("Cancel", input.Secondary)
+			button("Save", input.Primary)
+		}}, func() { ui.TextInput(name).Label("Name") })
+	})
 	tt.SetPreferences(ui.Preferences{TextScale: 2})
 	tt.Frame()
 	overlayInWindow(t, tt, 800, 600, "Cancel", "Save")
 }
 
 func TestAlertDialogActionsStayInWindowAtLargeText(t *testing.T) {
-	open := true
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		AlertDialog(c, &open, AlertDialogOptions{Title: "Burn?", Description: overlayLongText, ConfirmText: "letters"})
-	}, 800, 600)
+	tt := open(t, 800, 600, func() {
+		AlertDialog(ui.NewSignal(true), AlertDialogOptions{Title: fixed("Burn?"), Description: fixed(overlayLongText), ConfirmText: fixed("letters")})
+	})
 	tt.SetPreferences(ui.Preferences{TextScale: 2})
 	tt.Frame()
 	overlayInWindow(t, tt, 800, 600, "Cancel", "Delete", "Type “letters” to confirm")
@@ -53,19 +47,15 @@ func TestAlertDialogActionsStayInWindowAtLargeText(t *testing.T) {
 
 func TestOverlayPanelFitsWindow(t *testing.T) {
 	for _, modal := range []bool{true, false} {
-		open := true
-		var panel ui.Rect
-		tt := ui.NewTester(func(c *ui.Context) {
-			core.Use(c, core.Settings{})
-			if p := Overlay(c, &open, OverlayOptions{Modal: modal}, func() {
-				ui.Text(c, strings.Repeat(overlayLongText, 6))
-				input.Button(c, "Done", input.ButtonOptions{})
-			}); p.Valid() {
-				panel = p.Bounds()
-			}
-		}, 600, 400)
+		tt := open(t, 600, 400, func() {
+			Overlay(ui.NewSignal(true), OverlayOptions{Modal: modal, Label: "Panel"}, func() {
+				ui.Text(strings.Repeat(overlayLongText, 6))
+				button("Done", input.Primary)
+			})
+		})
 		tt.Frame()
-		if panel.X < 16 || panel.Y < 16 || panel.X+panel.W > 584 || panel.Y+panel.H > 384 {
+		panel := bounds(t, tt, ui.RoleDialog, "Panel")
+		if panel.W == 0 || panel.X < 16 || panel.Y < 16 || panel.X+panel.W > 584 || panel.Y+panel.H > 384 {
 			t.Errorf("modal %v: panel %+v outside the window minus Inset", modal, panel)
 		}
 	}

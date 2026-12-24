@@ -1,12 +1,13 @@
-//go:build mujica_old
-
 package datetime
 
 import (
+	"cmp"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -25,7 +26,7 @@ type StopwatchState struct {
 }
 
 // Elapsed returns the time measured at now.
-func (s *StopwatchState) Elapsed(now time.Time) time.Duration {
+func (s StopwatchState) Elapsed(now time.Time) time.Duration {
 	if s.running {
 		return s.base + now.Sub(s.since)
 	}
@@ -33,88 +34,140 @@ func (s *StopwatchState) Elapsed(now time.Time) time.Duration {
 }
 
 // Running reports whether the stopwatch is counting.
-func (s *StopwatchState) Running() bool { return s.running }
+func (s StopwatchState) Running() bool { return s.running }
 
 // StopwatchOptions configure a Stopwatch.
 type StopwatchOptions struct {
-	// Now fixes the clock and stops ticking.
-	Now      time.Time
-	Disabled bool
-	Label    string
+	// Now follows and stops ticking; nil is the window's clock.
+	Now   func() time.Time
+	Label string
 }
 
-// Stopwatch measures time with laps, ticking while running and shown.
-func Stopwatch(c *ui.Context, s *StopwatchState, opts StopwatchOptions) core.ChoiceResult {
-	k := core.Tokens(c)
-	d := core.Density(c)
-	now := opts.Now
-	live := now.IsZero()
-	if live {
-		now = c.Now()
+// Stopwatch measures time with laps in state, ticking while running and shown; the caller makes state with ui.NewSignalFunc.
+func Stopwatch(state *ui.Signal[StopwatchState], opts StopwatchOptions) ui.Element {
+	if state == nil {
+		panic(fmt.Sprintf("mujica: %s requires non-nil value signal", pickerTitle("Stopwatch", opts.Label)))
 	}
-	label := opts.Label
-	if label == "" {
-		label = core.Msg(c, "stopwatch.label")
-	}
-	changed := false
-	col := ui.Column(c).Gap(d.Unit() * 3).Role(ui.RoleGroup).Label(label).Disabled(opts.Disabled)
-	act := func(what string, fn func()) {
-		if col.IsDisabled() {
-			return
+	c, k, d := ui.Current(), core.Tokens(), core.Density()
+	now := tickingClock(opts.Now, func() time.Time { return state.Get().since }, func(at time.Time) time.Duration {
+		sw := state.Get()
+		if !sw.running {
+			return 0
 		}
-		fn()
-		changed = true
-		slog.Debug("mujica: stopwatch "+what, "elapsed", s.Elapsed(now))
-	}
-	col.Children(func() {
-		el := s.Elapsed(now)
-		ui.Text(c, StopwatchText(el)).Font(theme.MonoFont).FontSize(core.FontSize(c, theme.H1Size)).TextColor(k.Text).FontFeatures("tnum").
-			Label(label + ", " + StopwatchText(el))
-		ui.Row(c).Gap(d.Unit() * 2).Children(func() {
-			start, variant := "stopwatch.start", input.Primary
-			if s.running {
-				start, variant = "stopwatch.pause", input.Secondary
-			} else if el > 0 {
-				start = "stopwatch.resume"
-			}
-			if input.Button(c, core.Msg(c, start), input.ButtonOptions{Variant: variant}).Clicked() {
-				act("toggle", func() {
-					if s.running {
-						s.base, s.running = s.Elapsed(now), false
-					} else {
-						s.since, s.running = now, true
-					}
-				})
-			}
-			if input.Button(c, core.Msg(c, "stopwatch.lap"), input.ButtonOptions{Variant: input.Secondary, Disabled: !s.running}).Clicked() {
-				act("lap", func() { s.Laps = append(s.Laps, s.Elapsed(now)) })
-			}
-			if input.Button(c, core.Msg(c, "stopwatch.reset"), input.ButtonOptions{Variant: input.Ghost, Disabled: s.running || el == 0 && len(s.Laps) == 0}).Clicked() {
-				act("reset", func() { *s = StopwatchState{} })
-			}
-		})
-		if len(s.Laps) > 0 {
-			ui.Column(c).Role(ui.RoleList).Children(func() {
-				for i := len(s.Laps) - 1; i >= 0; i-- {
-					split := s.Laps[i]
-					if i > 0 {
-						split -= s.Laps[i-1]
-					}
-					row := ui.Row(c).MinHeight(d.ControlHeight()).AlignItems(ui.Center).Gap(d.Unit() * 4).Role(ui.RoleListItem)
-					row.DrawOver(func(p *ui.Painter, r ui.Rect) { internal.Rule(p, r.X, r.X+r.W, r.Y+r.H-1, k.Border) })
-					row.Children(func() {
-						ui.Text(c, fmt.Sprintf(core.Msg(c, "stopwatch.lap_n"), i+1)).Width(d.ControlHeight() * 2).TextColor(k.TextMuted)
-						ui.Text(c, StopwatchText(split)).Font(theme.MonoFont).FontFeatures("tnum").TextColor(k.Text).Grow(1)
-						ui.Text(c, StopwatchText(s.Laps[i])).Font(theme.MonoFont).FontFeatures("tnum").TextColor(k.TextMuted)
-					})
-				}
-			})
-		}
+		return 100*time.Millisecond - sw.Elapsed(at)%(100*time.Millisecond)
 	})
-	if s.running && live {
-		c.After(100*time.Millisecond - s.Elapsed(now)%(100*time.Millisecond))
+	elapsed := ui.NewMemo(func() time.Duration { return state.Get().Elapsed(now()) })
+	running := func() bool { return state.Get().running }
+	label := cmp.Or(opts.Label, core.Msg("stopwatch.label"))
+	root := ui.Column().Style(s.Gap(d.Unit() * 3)).Role(ui.RoleGroup).Label(label)
+	act := func(what string, change func(sw *StopwatchState, at time.Time)) func() {
+		return func() {
+			at := c.Now()
+			if opts.Now != nil {
+				at = opts.Now()
+			}
+			sw := state.Peek()
+			sw.Laps = slices.Clone(sw.Laps)
+			change(&sw, at)
+			slog.Debug("mujica: stopwatch "+what, "elapsed", sw.Elapsed(at))
+			state.Set(sw)
+			root.SetChanged()
+		}
 	}
-	return core.NewChoiceResult(col, changed)
+	return root.Children(func() {
+		text := func() string { return StopwatchText(elapsed.Get()) }
+		ui.Text(text).Style(s.Font(theme.MonoFont), s.FontSize(core.FontSize(theme.H1Size)), s.TextColor(k.Text), s.FontFeatures("tnum")).
+			Label(func() string { return label + ", " + text() })
+		ui.Row().Style(s.Gap(d.Unit() * 2)).Children(func() {
+			input.Button(func() string {
+				switch {
+				case running():
+					return core.Msg("stopwatch.pause")
+				case elapsed.Get() > 0:
+					return core.Msg("stopwatch.resume")
+				}
+				return core.Msg("stopwatch.start")
+			}, act("toggle", func(sw *StopwatchState, at time.Time) {
+				if sw.running {
+					sw.base, sw.running = sw.Elapsed(at), false
+				} else {
+					sw.since, sw.running = at, true
+				}
+			}), input.ButtonOptions{Variant: func() input.ButtonVariant {
+				if running() {
+					return input.Secondary
+				}
+				return input.Primary
+			}})
+			input.Button(core.Msg("stopwatch.lap"), act("lap", func(sw *StopwatchState, at time.Time) { sw.Laps = append(sw.Laps, sw.Elapsed(at)) }),
+				input.ButtonOptions{Variant: buttonVariant(input.Secondary)}).Disabled(func() bool { return !running() })
+			input.Button(core.Msg("stopwatch.reset"), act("reset", func(sw *StopwatchState, _ time.Time) { *sw = StopwatchState{} }),
+				input.ButtonOptions{Variant: buttonVariant(input.Ghost)}).
+				Disabled(func() bool { return running() || elapsed.Get() == 0 && len(state.Get().Laps) == 0 })
+		})
+		ui.Show(func() bool { return len(state.Get().Laps) > 0 }, func() {
+			ui.Column().Role(ui.RoleList).Children(func() {
+				ui.For(func() []stopwatchLap { return stopwatchLaps(state.Get().Laps) }, func(l stopwatchLap) int { return l.n }, stopwatchRow)
+			})
+		})
+	})
+}
+
+// stopwatchLap is lap n, counted from 1.
+type stopwatchLap struct {
+	n            int
+	split, total time.Duration
+}
+
+// stopwatchLaps lists the laps, newest first.
+func stopwatchLaps(laps []time.Duration) []stopwatchLap {
+	rows := make([]stopwatchLap, 0, len(laps))
+	before := time.Duration(0)
+	for i, total := range laps {
+		rows = append(rows, stopwatchLap{i + 1, total - before, total})
+		before = total
+	}
+	slices.Reverse(rows)
+	return rows
+}
+
+func stopwatchRow(l stopwatchLap) {
+	k, d := core.Tokens(), core.Density()
+	figures := s.Of(s.Font(theme.MonoFont), s.FontFeatures("tnum"))
+	ui.Row().Style(s.MinHeight(d.ControlHeight()), s.Align(s.Center), s.Gap(d.Unit()*4)).Role(ui.RoleListItem).
+		DrawOver(func(p *ui.Painter, r ui.Rect) { internal.Rule(p, r.X, r.X+r.W, r.Y+r.H-1, k.Border) }).
+		Children(func() {
+			ui.Text(fmt.Sprintf(core.Msg("stopwatch.lap_n"), l.n)).Style(s.Width(d.ControlHeight()*2), s.TextColor(k.TextMuted))
+			ui.Text(StopwatchText(l.split)).Style(figures, s.TextColor(k.Text), s.Grow(1))
+			ui.Text(StopwatchText(l.total)).Style(figures, s.TextColor(k.TextMuted))
+		})
+}
+
+// buttonVariant is a fixed variant for ButtonOptions.
+func buttonVariant(v input.ButtonVariant) func() input.ButtonVariant {
+	return func() input.ButtonVariant { return v }
+}
+
+// tickingClock reads fixed, else the window's clock: it looks again as key changes and after wait, where 0 stops it.
+func tickingClock(fixed, key func() time.Time, wait func(now time.Time) time.Duration) func() time.Time {
+	if fixed != nil {
+		return fixed
+	}
+	type tick struct {
+		key  time.Time
+		wait time.Duration
+	}
+	c := ui.Current()
+	now := ui.NewSignal(c.Now())
+	ui.WatchFunc(func() tick { return tick{key(), wait(now.Get())} }, func(v, was tick) {
+		if v.key != was.key {
+			now.Set(c.Now())
+		}
+		if v.wait > 0 {
+			ui.OnCleanup(c.After(v.wait, func() { now.Set(c.Now()) }))
+		}
+	}, nil)
+	return now.Get
 }
 
 // StopwatchText formats elapsed time as 01:02.3, with hours when needed.

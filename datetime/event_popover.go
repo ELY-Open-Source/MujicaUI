@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package datetime
 
 import (
@@ -7,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -21,98 +20,107 @@ type EventPopoverOptions struct {
 	// Location is the zone times show in; required.
 	Location *time.Location
 	Hour12   bool
-	// ReadOnly hides the edit and delete actions.
-	ReadOnly bool
-	Disabled bool
+	// ReadOnly follows and hides the edit and delete actions; nil is false.
+	ReadOnly func() bool
+	// Disabled follows and keeps the popover closed; nil is false.
+	Disabled func() bool
+	// OnEdit runs on a click on Edit, which closes the popover.
+	OnEdit func()
+	// OnDelete runs on a click on Delete, which closes the popover.
+	OnDelete func()
 }
 
-// EventPopoverResult is the popover and the action the user chose.
-type EventPopoverResult struct {
-	Element ui.Element
-	edit    bool
-	del     bool
-}
-
-// Edit reports a click on Edit.
-func (r EventPopoverResult) Edit() bool { return r.edit }
-
-// Delete reports a click on Delete.
-func (r EventPopoverResult) Delete() bool { return r.del }
-
-// EventPopover summarizes an event beside anchor while *open.
-func EventPopover(c *ui.Context, anchor ui.Element, open *bool, ev CalendarEvent, opts EventPopoverOptions) EventPopoverResult {
+// EventPopover summarizes ev, which follows, beside anchor while open.
+func EventPopover(anchor ui.Element, open *ui.Signal[bool], ev func() CalendarEvent, opts EventPopoverOptions) {
 	loc := eventLocation("EventPopover", opts.Location)
-	k := core.Tokens(c)
-	d := core.Density(c)
-	var r EventPopoverResult
-	if *open && (opts.Disabled || anchor.IsDisabled()) {
-		slog.Debug("mujica: event_popover close", "disabled", true)
-		*open = false
+	if ev == nil {
+		panic("mujica: EventPopover requires non-nil ev")
 	}
-	r.Element = ui.PopoverBase(c, anchor, open, func(panel ui.Element) {
-		core.OverlayStyle(c, panel, core.OverlayEnter(c, panel))
-		ww, wh := c.Size()
-		panel.Margin(d.Unit(), 0, 0, 0).Padding(d.Unit() * 4).Gap(d.Unit() * 2).Width(min(d.ControlHeight()*9, ww-16)).MaxHeight(wh - 16).
-			Role(ui.RoleDialog).Label(ev.Title)
-		ui.Row(c).Gap(d.Unit() * 2).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(10, 10).Shrink(0).Draw(func(p *ui.Painter, rr ui.Rect) {
-				p.FillPath(internal.Diamond(rr.X+rr.W/2, rr.Y+rr.H/2, rr.W), EventTone(k, ev.Color))
-			})
-			ui.Text(c, ev.Title).Font(theme.SerifFont).FontSize(core.FontSize(c, theme.H3Size)).TextColor(k.Text).Grow(1).Shrink(1)
-			if core.IconAction(c, icons.Must("x"), core.Msg(c, "event_popover.close")).Clicked() {
-				*open = false
+	d := core.Density()
+	act := func(name string, then func()) func() {
+		return func() {
+			slog.Debug("mujica: event_popover "+name, "id", ev().ID)
+			open.Set(false)
+			if then != nil {
+				then()
 			}
-		})
-		ui.Scroll(c).Shrink(1).Children(func() {
-			ui.Column(c).Gap(d.Unit() * 2).Children(func() {
-				for _, line := range eventPopoverLines(c, ev, loc, opts.Hour12) {
-					ui.Row(c).Gap(d.Unit() * 2).AlignItems(ui.Start).Children(func() {
-						ui.Icon(c, icons.Must(line[0])).Size(16, 16).TextColor(k.TextMuted)
-						ui.Text(c, line[1]).TextColor(k.Text).Grow(1).Shrink(1)
-					})
-				}
-			})
-		})
-		if opts.ReadOnly {
-			return
 		}
-		core.DatetimeFooter(c, func() {
-			if input.Button(c, core.Msg(c, "event_popover.delete"), input.ButtonOptions{Variant: input.Danger}).Clicked() {
-				slog.Debug("mujica: event_popover delete", "id", ev.ID)
-				r.del, *open = true, false
-			}
-			if input.Button(c, core.Msg(c, "event_popover.edit"), input.ButtonOptions{Variant: input.Secondary}).Clicked() {
-				slog.Debug("mujica: event_popover edit", "id", ev.ID)
-				r.edit, *open = true, false
-			}
+	}
+	core.CloseBlocked(anchor, open, opts.Disabled, func() {
+		ui.PopoverBase(anchor, open, func(panel ui.Element) {
+			size := ui.Current().Size()
+			panel.Role(ui.RoleDialog).Label(func() string { return ev().Title }).
+				Style(core.OverlayStyle(), s.Padding(d.Unit()*4), s.Gap(d.Unit()*2), s.Dynamic(func() s.Attr {
+					return s.Of(s.Width(min(d.ControlHeight()*9, size.Get().Width-16)), s.MaxHeight(size.Get().Height-16))
+				}))
+			eventPopoverBody(ev, loc, opts.Hour12, func() { open.Set(false) })
+			ui.Show(func() bool { return opts.ReadOnly == nil || !opts.ReadOnly() }, func() {
+				core.DatetimeFooter(func() {
+					input.Button(core.Msg("event_popover.delete"), act("delete", opts.OnDelete), input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Danger }})
+					input.Button(core.Msg("event_popover.edit"), act("edit", opts.OnEdit), input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Secondary }})
+				})
+			})
+		}, ui.Placement{Offset: d.Unit()})
+	})
+}
+
+// eventPopoverBody is the title row and the summary.
+func eventPopoverBody(ev func() CalendarEvent, loc *time.Location, hour12 bool, onClose func()) {
+	k, d := core.Tokens(), core.Density()
+	tone := ui.NewMemo(func() EventColor {
+		e := ev()
+		EventTone(k, e.Color)
+		return e.Color
+	})
+	ui.Row().Style(s.Gap(d.Unit()*2), s.Align(s.Center)).Children(func() {
+		dot := ui.Box().Style(s.Size(10, 10), s.NoShrink(true))
+		dot.Draw(func(p *ui.Painter, r ui.Rect) {
+			p.FillPath(internal.Diamond(r.X+r.W/2, r.Y+r.H/2, r.W), EventTone(k, tone.Peek()))
+		})
+		ui.Effect(func() {
+			tone.Get()
+			dot.Repaint()
+		})
+		ui.Text(func() string { return ev().Title }).Style(s.Font(theme.SerifFont), s.FontSize(core.FontSize(theme.H3Size)), s.TextColor(k.Text), s.Grow(1), s.Shrink(1))
+		core.IconAction(icons.Must("x"), core.Msg("event_popover.close"), onClose)
+	})
+	ui.ScrollView().Style(s.Shrink(1)).Children(func() {
+		ui.Column().Style(s.Gap(d.Unit() * 2)).Children(func() {
+			ui.For(func() []eventLine { return eventPopoverLines(ev(), loc, hour12) }, func(l eventLine) string { return l.icon }, func(l eventLine) {
+				ui.Row().Style(s.Gap(d.Unit()*2), s.Align(s.Start)).Children(func() {
+					ui.Icon(icons.Must(l.icon)).Style(s.Size(16, 16), s.TextColor(k.TextMuted), s.AlignSelf(s.Start))
+					ui.Text(l.text).Style(s.TextColor(k.Text), s.Grow(1), s.Shrink(1))
+				})
+			})
 		})
 	})
-	return r
 }
 
+// eventLine is one line of the summary; every icon stands once.
+type eventLine struct{ icon, text string }
+
 // eventPopoverLines lists icon and text pairs for the summary.
-func eventPopoverLines(c *ui.Context, ev CalendarEvent, loc *time.Location, hour12 bool) [][2]string {
-	s := ev.Start.In(loc)
-	lines := [][2]string{{"clock", core.DatetimeDayLabel(c, core.DateOf(s)) + " · " + eventTimeText(c, ev, loc, hour12)}}
+func eventPopoverLines(ev CalendarEvent, loc *time.Location, hour12 bool) []eventLine {
+	lines := []eventLine{{"clock", core.DatetimeDayLabel(core.DateOf(ev.Start.In(loc))) + " · " + eventTimeText(ev, loc, hour12)}}
 	if ev.Location != "" {
-		lines = append(lines, [2]string{"house", ev.Location})
+		lines = append(lines, eventLine{"house", ev.Location})
 	}
 	if ev.Repeat.Unit != RepeatNone {
-		lines = append(lines, [2]string{"refresh-cw", RecurrenceSummary(c, ev.Repeat)})
+		lines = append(lines, eventLine{"refresh-cw", RecurrenceSummary(ev.Repeat)})
 	}
 	if len(ev.Attendees) > 0 {
 		var names []string
 		for _, a := range ev.Attendees {
 			names = append(names, a.Name)
 		}
-		lines = append(lines, [2]string{"user", core.CalendarCount(c, "event_popover.guests", len(names)) + ": " + strings.Join(names, ", ")})
+		lines = append(lines, eventLine{"user", core.CalendarCount("event_popover.guests", len(names)) + ": " + strings.Join(names, ", ")})
 	}
 	if len(ev.Reminders) > 0 {
 		var rs []string
 		for _, d := range ev.Reminders {
-			rs = append(rs, ReminderText(c, d))
+			rs = append(rs, ReminderText(d))
 		}
-		lines = append(lines, [2]string{"bell", strings.Join(rs, core.Msg(c, "recurrence_editor.list_sep"))})
+		lines = append(lines, eventLine{"bell", strings.Join(rs, core.Msg("recurrence_editor.list_sep"))})
 	}
 	return lines
 }

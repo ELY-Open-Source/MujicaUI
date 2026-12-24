@@ -1,128 +1,102 @@
-//go:build mujica_old
-
 package overlay
 
 import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/input"
 )
 
 type popoverApp struct {
-	open            bool
-	top             float32
-	panel, anchor   ui.Rect
+	open            *ui.Signal[bool]
 	behind, applied int
 }
 
-func (a *popoverApp) view(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	ui.Column(c).Padding(a.top, 0, 0, 40).Gap(8).Children(func() {
-		b := input.Button(c, "Filter", input.ButtonOptions{})
-		if b.Clicked() {
-			a.open = !a.open
-		}
-		a.anchor = b.Bounds()
-		if input.Button(c, "Behind", input.ButtonOptions{}).Clicked() {
-			a.behind++
-		}
-		if p := Popover(c, b, &a.open, PopoverOptions{Title: "Filter rows"}, func() {
-			if input.Button(c, "Apply", input.ButtonOptions{}).Clicked() {
-				a.applied++
-				a.open = false
-			}
-		}); p.Valid() {
-			a.panel = p.Bounds()
-		}
+func newPopoverApp(t *testing.T, top float32) (*popoverApp, *ui.Tester) {
+	t.Helper()
+	a := &popoverApp{open: ui.NewSignal(false)}
+	return a, open(t, 400, 300, func() {
+		ui.Column().Style(s.Padding(top, 0, 0, 40), s.Gap(8)).Children(func() {
+			b := input.Button("Filter", func() { a.open.Set(!a.open.Peek()) }, input.ButtonOptions{})
+			input.Button("Behind", func() { a.behind++ }, input.ButtonOptions{})
+			Popover(b, a.open, PopoverOptions{Title: fixed("Filter rows")}, func() {
+				input.Button("Apply", func() {
+					a.applied++
+					a.open.Set(false)
+				}, input.ButtonOptions{})
+			})
+		})
 	})
 }
 
 func TestPopoverOpensBelowAndFlips(t *testing.T) {
-	a := &popoverApp{top: 20}
-	tt := ui.NewTester(a.view, 400, 300)
-	_ = tt.Click("Filter")
+	a, tt := newPopoverApp(t, 20)
+	must(t, tt.Click("Filter"))
 	tt.Frame()
-	if !a.open || a.panel.Y < a.anchor.Y+a.anchor.H {
-		t.Fatalf("below: open %v panel %+v anchor %+v", a.open, a.panel, a.anchor)
+	anchor, panel := bounds(t, tt, ui.RoleButton, "Filter"), bounds(t, tt, ui.RolePopup, "Filter rows")
+	if !a.open.Peek() || panel.Y < anchor.Y+anchor.H {
+		t.Fatalf("below: open %v panel %+v anchor %+v", a.open.Peek(), panel, anchor)
 	}
-	a = &popoverApp{top: 240}
-	tt = ui.NewTester(a.view, 400, 300)
-	_ = tt.Click("Filter")
+	_, tt = newPopoverApp(t, 240)
+	must(t, tt.Click("Filter"))
 	tt.Frame()
-	if a.panel.Y+a.panel.H > a.anchor.Y {
-		t.Fatalf("no flip: panel %+v anchor %+v", a.panel, a.anchor)
+	anchor, panel = bounds(t, tt, ui.RoleButton, "Filter"), bounds(t, tt, ui.RolePopup, "Filter rows")
+	if panel.Y+panel.H > anchor.Y {
+		t.Fatalf("no flip: panel %+v anchor %+v", panel, anchor)
 	}
 }
 
 func TestPopoverOutsideClickAndEscape(t *testing.T) {
-	a := &popoverApp{top: 20}
-	tt := ui.NewTester(a.view, 400, 300)
-	_ = tt.Click("Filter")
-	tt.ClickAt(390, 290)
-	if a.open || a.behind != 0 {
-		t.Fatalf("outside click: open %v behind %d", a.open, a.behind)
+	a, tt := newPopoverApp(t, 20)
+	must(t, tt.Click("Filter"))
+	tt.ClickAt(ui.Point{X: 390, Y: 290})
+	if a.open.Peek() || a.behind != 0 {
+		t.Fatalf("outside click: open %v behind %d", a.open.Peek(), a.behind)
 	}
-	_ = tt.Click("Filter")
+	must(t, tt.Click("Filter"))
 	tt.Key(0, ui.KeyTab) // focus follows the anchor into the panel
 	if !tt.Focused("Apply") {
 		t.Fatal("Tab did not enter the popover")
 	}
 	tt.Key(0, ui.KeyEscape)
-	if a.open || !tt.Focused("Filter") {
-		t.Fatalf("Escape: open %v anchor focused %v", a.open, tt.Focused("Filter"))
+	if a.open.Peek() || !tt.Focused("Filter") {
+		t.Fatalf("Escape: open %v anchor focused %v", a.open.Peek(), tt.Focused("Filter"))
 	}
-	_ = tt.Click("Filter")
-	_ = tt.Click("Apply")
-	if a.applied != 1 || a.open {
-		t.Fatalf("applied %d open %v", a.applied, a.open)
+	must(t, tt.Click("Filter"))
+	must(t, tt.Click("Apply"))
+	if a.applied != 1 || a.open.Peek() {
+		t.Fatalf("applied %d open %v", a.applied, a.open.Peek())
 	}
 }
 
 func TestPopoverFitsWindow(t *testing.T) {
-	open := true
-	var panel ui.Rect
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Padding(30).Children(func() {
-			b := input.Button(c, "Filter", input.ButtonOptions{})
-			if p := Popover(c, b, &open, PopoverOptions{Width: 1000}, func() {
-				ui.Text(c, strings.Repeat("Long row of guests. ", 200))
-				input.Button(c, "Bottom", input.ButtonOptions{})
-			}); p.Valid() {
-				panel = p.Bounds()
-			}
+	tt := open(t, 400, 300, func() {
+		padded(30, 0, func() {
+			Popover(button("Filter", input.Primary), ui.NewSignal(true), PopoverOptions{Width: 1000, Label: "Panel"}, func() {
+				ui.Text(strings.Repeat("Long row of guests. ", 200))
+				button("Bottom", input.Primary)
+			})
 		})
-	}, 400, 300)
+	})
 	tt.Frame()
-	if panel.W > 400 || panel.X < 0 || panel.Y+panel.H > 300 {
+	panel := bounds(t, tt, ui.RolePopup, "Panel")
+	if panel.W == 0 || panel.W > 400 || panel.X < 0 || panel.Y+panel.H > 300 {
 		t.Fatalf("panel %+v outside the 400×300 window", panel)
 	}
 }
 
-func TestPopoverNeedsAnchor(t *testing.T) {
-	defer func() {
-		if recover() == nil {
-			t.Fatal("no panic")
-		}
-	}()
-	open := true
-	ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		Popover(c, ui.Element{}, &open, PopoverOptions{}, nil)
-	}, 200, 200)
+func TestPopoverChecksItsInput(t *testing.T) {
+	viewPanics(t, "mujica: Popover needs an anchor", func() { Popover(ui.Element{}, ui.NewSignal(true), PopoverOptions{}, nil) })
 }
 
 func TestPopoverSnapshot(t *testing.T) {
-	snapshot(t, "popover", 420, 260, func(c *ui.Context) {
-		open := true
-		ui.Column(c).Padding(24).AlignItems(ui.Start).Children(func() {
-			b := input.Button(c, "Guests", input.ButtonOptions{Variant: input.Secondary})
-			Popover(c, b, &open, PopoverOptions{Title: "Guest list", Width: 240}, func() {
-				ui.Text(c, "Twelve guests confirmed; three await a reply.").TextColor(core.Tokens(c).TextMuted)
+	snapshot(t, "popover", 420, 260, func() {
+		padded(24, 0, func() {
+			Popover(button("Guests", input.Secondary), ui.NewSignal(true), PopoverOptions{Title: fixed("Guest list"), Width: 240}, func() {
+				ui.Text("Twelve guests confirmed; three await a reply.").Style(s.TextColor(s.Palette.TextMuted))
 			})
 		})
 	})

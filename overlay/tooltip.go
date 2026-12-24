@@ -1,11 +1,10 @@
-//go:build mujica_old
-
 package overlay
 
 import (
 	"log/slog"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -18,69 +17,77 @@ type TooltipOptions struct {
 	Delay time.Duration
 }
 
-// TooltipState tracks when the anchor became hot and whether Escape hid the tip.
-type TooltipState struct {
-	Since     time.Time
-	Dismissed bool
-}
-
 const tooltipMaxWidth = 240
 
-// Tooltip shows a non-interactive tip by anchor after hover or keyboard focus rests on it for Delay.
-func Tooltip(c *ui.Context, anchor ui.Element, text string, opts TooltipOptions) ui.Element {
+// Tooltip shows a non-interactive tip by anchor after hover or keyboard focus rests on it for Delay, and returns anchor, which cannot be a Text.
+func Tooltip[T ui.StringValue](anchor ui.Element, text T, opts TooltipOptions) ui.Element {
 	if !anchor.Valid() {
 		panic("mujica: Tooltip needs an anchor")
 	}
 	if opts.Delay < 0 {
 		panic("mujica: Tooltip Delay is negative")
 	}
-	if text == "" {
-		return anchor
-	}
-	anchor.Description(text)
-	st := ui.Local(anchor, "mujica.tooltip", func() TooltipState { return TooltipState{} })
-	hot := anchor.Hovered() || anchor.FocusVisible()
-	if !hot {
-		st.Since, st.Dismissed = time.Time{}, false
-		return anchor
-	}
-	if st.Dismissed {
-		return anchor
-	}
-	if st.Since.IsZero() {
-		st.Since = c.Now()
-	}
 	delay := opts.Delay
 	if delay == 0 {
 		delay = 500 * time.Millisecond
 	}
-	if wait := delay - c.Now().Sub(st.Since); wait > 0 {
-		c.After(wait)
-		return anchor
-	}
-	if core.OverlayEscape(c, st) {
-		slog.Debug("mujica: tooltip dismiss")
-		st.Dismissed = true
-		return anchor
-	}
-	tooltipShow(c, anchor.Bounds(), text)
+	tip := core.Str(text)
+	anchor.Description(tip)
+	over, later, shown := hovering(anchor), newTimer(), ui.NewSignal(false)
+	ui.Watch(func() bool { return over() || anchor.FocusVisible() }, func(hot, _ bool) {
+		later.stop()
+		shown.Set(false)
+		if hot {
+			later.start(delay, func() { shown.Set(true) })
+		}
+	})
+	u, k := core.Density().Unit(), core.Tokens()
+	padX, padY := u*2.5, u*1.5
+	ui.Show(func() bool { return shown.Get() && tip() != "" }, func() {
+		ui.AttachTo(anchor, ui.Placement{Align: s.Center, Offset: 6}, func(panel ui.Element) {
+			panel.Role(ui.RoleTooltip).IgnoreInput(true).OverlayShortcut(0, ui.KeyEscape, func() {
+				slog.Debug("mujica: tooltip dismiss")
+				shown.Set(false)
+			})
+			panel.Style(s.MaxWidth(tooltipMaxWidth+2*(padX+theme.BorderWidth)), s.Padding(padY, padX), s.Radius(theme.ControlRadius),
+				s.Background(k.Text), s.TextColor(k.Background), s.BorderWidth(theme.BorderWidth), s.BorderColor(k.Text), s.LineHeight(theme.LineHeight))
+			ui.Text(tip).Style(s.FontSize(core.FontSize(theme.CaptionSize + 1)))
+		})
+	})
 	return anchor
 }
 
-// tooltipShow draws the tip below a, or above it when there is no room.
-func tooltipShow(c *ui.Context, a ui.Rect, text string) {
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	size := core.FontSize(c, theme.CaptionSize+1)
-	tw, th := c.MeasureText(tooltipMaxWidth, ui.Span{Text: text, Size: size, Font: c.Theme().Font})
-	padX, padY := u*2.5, u*1.5
-	w, h := tw+2*(padX+theme.BorderWidth)+1, th+2*(padY+theme.BorderWidth)
-	x, y := core.PlaceOverlay(c, ui.Rect{X: a.X + a.W/2 - w/2, Y: a.Y, W: w, H: a.H}, w, h, 6)
-	ui.Overlay(c, func() {
-		ui.Box(c).Absolute().Left(x).Top(y).Width(w).Padding(padY, padX).Radius(theme.ControlRadius).
-			Background(k.Text).TextColor(k.Background).Border(theme.BorderWidth, k.Text).
-			PassThrough().Role(ui.RoleTooltip).Children(func() {
-			ui.Text(c, text).FontSize(size)
-		})
+// hovering tells whether the pointer is on el without its OnHover, which its maker owns: a probe in el takes a width then.
+func hovering(el ui.Element) func() bool {
+	var probe ui.Element
+	el.Group().Children(func() {
+		probe = ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Size(0, 0), s.GroupHover(s.Width(1))).PassThrough(true).Role(ui.RoleNone)
 	})
+	ui.OnCleanup(probe.Remove)
+	size := probe.Size()
+	return func() bool { return size.Get().Width > 0 }
+}
+
+// timer runs one func later, until its component goes.
+type timer struct {
+	c      *ui.Context
+	cancel func()
+}
+
+func newTimer() *timer {
+	t := &timer{c: ui.Current()}
+	ui.OnCleanup(t.stop)
+	return t
+}
+
+func (t *timer) start(d time.Duration, fn func()) {
+	t.stop()
+	t.cancel = t.c.After(d, fn)
+}
+
+func (t *timer) stop() {
+	if t.cancel != nil {
+		t.cancel()
+		t.cancel = nil
+	}
 }

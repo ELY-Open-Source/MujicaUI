@@ -1,33 +1,24 @@
-//go:build mujica_old
-
 package input
 
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 func TestPasswordInputMaskPasteAndReveal(t *testing.T) {
-	pw, changes, submits := "", 0, 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		r := PasswordInput(c, &pw, PasswordInputOptions{Label: "Password"})
-		if r.Changed() {
-			changes++
-		}
-		if r.Submitted() {
-			submits++
-		}
-	}, 400, 200)
-	_ = tt.Click("Password")
+	pw, changes, submits := ui.NewSignal(""), 0, 0
+	tt := open(t, 400, 200, func() {
+		root, _ := PasswordInput(pw, PasswordInputOptions{Label: "Password", OnSubmit: func() { submits++ }})
+		root.OnChange(func() { changes++ })
+	})
+	must(t, tt.Click("Password"))
 	tt.SetClipboard("s3cr")
 	tt.Command("paste")
 	tt.Type("et")
-	if pw != "s3cret" || changes != 2 {
-		t.Fatalf("value matched %v (length %d), changes %d", pw == "s3cret", len(pw), changes)
+	if pw.Peek() != "s3cret" || changes != 2 {
+		t.Fatalf("value matched %v (length %d), changes %d", pw.Peek() == "s3cret", len(pw.Peek()), changes)
 	}
 	tt.SetClipboard("")
 	tt.Command("selectAll")
@@ -35,18 +26,19 @@ func TestPasswordInputMaskPasteAndReveal(t *testing.T) {
 	if tt.Clipboard() != "" {
 		t.Fatalf("masked field copied %d characters", len(tt.Clipboard()))
 	}
-	for _, s := range tt.Texts() {
-		if s == "s3cret" {
+	for _, text := range tt.Texts() {
+		if text == "s3cret" {
 			t.Fatal("masked password shows in the texts")
 		}
 	}
-	if err := tt.Click("Show password"); err != nil {
-		t.Fatal(err)
+	if info := access(t, tt, "Password"); !info.Password || info.Value == "s3cret" {
+		t.Fatalf("assistive technology reads the masked value: password %v", info.Password)
 	}
-	if _, ok := tt.Find("Hide password"); !ok || pw != "s3cret" {
-		t.Fatalf("after reveal: value matched %v, hide toggle shown %v", pw == "s3cret", ok)
+	must(t, tt.Click("Show password"))
+	if _, ok := tt.Find("Hide password"); !ok || pw.Peek() != "s3cret" {
+		t.Fatalf("after reveal: value matched %v, hide toggle shown %v", pw.Peek() == "s3cret", ok)
 	}
-	_ = tt.Click("Password")
+	must(t, tt.Click("Password"))
 	tt.Command("selectAll")
 	tt.Command("copy")
 	if tt.Clipboard() != "s3cret" {
@@ -56,37 +48,39 @@ func TestPasswordInputMaskPasteAndReveal(t *testing.T) {
 	if submits != 1 {
 		t.Fatalf("submits %d", submits)
 	}
-	_ = tt.Click("Hide password")
-	if _, ok := tt.Find("Show password"); !ok {
+	pw.Set("outside")
+	tt.Frame()
+	if got := access(t, tt, "Password").Value; got != "outside" || changes != 2 {
+		t.Fatalf("set from outside: shows %q, changes %d", got, changes)
+	}
+	must(t, tt.Click("Hide password"))
+	if _, ok := tt.Find("Show password"); !ok || !access(t, tt, "Password").Password {
 		t.Fatal("hide did not mask again")
+	}
+	if changes != 2 {
+		t.Fatalf("the toggle was heard as an edit: %d", changes)
 	}
 }
 
 func TestPasswordInputToggleByKeyboard(t *testing.T) {
-	pw := "x"
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		PasswordInput(c, &pw, PasswordInputOptions{Label: "PIN"})
-	}, 400, 200)
-	tt.Key(0, ui.KeyTab)
-	tt.Key(0, ui.KeyTab)
-	tt.Key(0, ui.KeySpace)
+	tt := open(t, 400, 200, func() { PasswordInput(ui.NewSignal("x"), PasswordInputOptions{Label: "PIN"}) })
+	keys(tt, ui.KeyTab, ui.KeyTab, ui.KeySpace)
 	if _, ok := tt.Find("Hide password"); !ok {
 		t.Fatal("Space on the toggle did not reveal")
 	}
 }
 
 func TestPasswordInputDisabled(t *testing.T) {
-	pw := "locked"
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		PasswordInput(c, &pw, PasswordInputOptions{Label: "Off", Disabled: true})
-	}, 400, 200)
-	_ = tt.Click("Show password")
-	_ = tt.Click("Off")
+	pw := ui.NewSignal("locked")
+	tt := open(t, 400, 200, func() {
+		root, _ := PasswordInput(pw, PasswordInputOptions{Label: "Off"})
+		root.Disabled(true)
+	})
+	must(t, tt.Click("Show password"))
+	must(t, tt.Click("Off"))
 	tt.Type("zz")
-	if pw != "locked" {
-		t.Fatalf("disabled value matched %v (length %d)", pw == "locked", len(pw))
+	if pw.Peek() != "locked" {
+		t.Fatalf("disabled value matched %v (length %d)", pw.Peek() == "locked", len(pw.Peek()))
 	}
 	if _, ok := tt.Find("Show password"); !ok {
 		t.Fatal("disabled toggle revealed")
@@ -94,12 +88,11 @@ func TestPasswordInputDisabled(t *testing.T) {
 }
 
 func TestPasswordInputSnapshot(t *testing.T) {
-	snapshot(t, "password_input", 420, 220, func(c *ui.Context) {
-		a, b, e := "", "versailles", "short"
-		ui.Column(c).Padding(24).Gap(12).Width(320).Children(func() {
-			PasswordInput(c, &a, PasswordInputOptions{Label: "A", Placeholder: "Password"})
-			PasswordInput(c, &b, PasswordInputOptions{Label: "B"})
-			PasswordInput(c, &e, PasswordInputOptions{Label: "E", Error: "At least 8 characters"})
+	snapshot(t, "password_input", 420, 220, func() {
+		ui.Column().Style(s.Padding(24), s.Gap(12), s.Width(320)).Children(func() {
+			PasswordInput(ui.NewSignal(""), PasswordInputOptions{Label: "A", Placeholder: "Password"})
+			PasswordInput(ui.NewSignal("versailles"), PasswordInputOptions{Label: "B"})
+			PasswordInput(ui.NewSignal("short"), PasswordInputOptions{Label: "E", Error: fixed("At least 8 characters")})
 		})
 	})
 }

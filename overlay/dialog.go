@@ -1,10 +1,7 @@
-//go:build mujica_old
-
 package overlay
 
 import (
-	"log/slog"
-
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -15,118 +12,97 @@ import (
 
 // DialogOptions configure a Dialog. Title is required.
 type DialogOptions struct {
-	Title       string
-	Description string
+	// Title and Description follow.
+	Title       func() string
+	Description func() string
 	// Width is 440 DIPs when zero; the window always bounds it.
 	Width float32
 	// Decorated draws the double border, corner ornaments and title rule.
 	Decorated bool
 	// Actions builds the footer, usually buttons, aligned to the end.
 	Actions func()
-	// KeepOnBackdrop ignores clicks on the backdrop.
-	KeepOnBackdrop bool
-	// KeepOnEscape ignores Escape.
-	KeepOnEscape bool
-	// HideClose removes the close button from the header.
-	HideClose bool
+	// KeepOnBackdrop follows and ignores clicks on the backdrop.
+	KeepOnBackdrop func() bool
+	// KeepOnEscape follows and ignores Escape.
+	KeepOnEscape func() bool
+	// HideClose follows and removes the close button from the header.
+	HideClose func() bool
+	// OnClose runs as the user closes the dialog; setting open again keeps it.
+	OnClose func()
 }
 
-// Dialog shows a modal dialog while *open is true, trapping and then restoring the focus.
-func Dialog(c *ui.Context, open *bool, opts DialogOptions, content func()) ui.Element {
-	if opts.Title == "" {
+// Dialog shows a modal dialog while open is true, trapping and then restoring the focus; content may be nil and runs at each opening.
+func Dialog(open *ui.Signal[bool], opts DialogOptions, content func()) {
+	if opts.Title == nil {
 		panic("mujica: Dialog needs a Title")
 	}
-	site, focus := core.OverlaySite(c)
-	if !*open {
-		focus.Closed(c, site)
-		return ui.Element{}
-	}
-	core.OverlayLayer(c, open)
-	k := core.Tokens(c)
-	shown, backClicked, closed := true, false, false
-	panel := ui.DialogBase(c, &shown, func(back, panel ui.Element) {
-		backClicked = back.Clicked()
-		p := core.OverlayEnter(c, panel)
-		back.Background(OverlayScrim(k).Alpha(p)).Padding(16)
-		DialogPanel(c, panel, opts.Width, opts.Decorated, p)
-		panel.Label(opts.Title)
-		if opts.Description != "" {
-			panel.Description(opts.Description)
+	need(open != nil, named("Dialog", ui.Untrack(opts.Title)), "open signal")
+	description, hideClose := optional(opts.Description), optional(opts.HideClose)
+	l := newLayer("dialog", open, func(backdrop bool) bool {
+		if backdrop {
+			return ui.Untrack(optional(opts.KeepOnBackdrop))
 		}
-		closed = dialogHeader(c, opts.Title, opts.Decorated, !opts.HideClose, "dialog.close")
+		return ui.Untrack(optional(opts.KeepOnEscape))
+	}, opts.OnClose)
+	l.dialog(func(back, panel ui.Element) {
+		back.Style(s.Background(OverlayScrim), s.Padding(16))
+		DialogPanel(panel, opts.Width, opts.Decorated)
+		panel.Label(opts.Title).Description(description)
+		dialogHeader(opts.Title, opts.Decorated, func() bool { return !hideClose() }, "dialog.close", l)
 		// Description and content scroll together so the actions always keep their room.
-		ui.Scroll(c).Shrink(1).Gap(core.Density(c).Unit() * 3).Children(func() {
-			if opts.Description != "" {
-				ui.Text(c, opts.Description).TextColor(k.TextMuted)
-			}
+		ui.ScrollView().Style(s.Shrink(1), s.Gap(core.Density().Unit()*3)).Children(func() {
+			showText(description, s.TextColor(s.Palette.TextMuted))
 			if content != nil {
 				content()
 			}
 		})
 		if opts.Actions != nil {
-			dialogActions(c, opts.Actions)
+			dialogActions(opts.Actions)
 		}
 	})
-	focus.Shown(panel)
-	switch {
-	case closed:
-		slog.Debug("mujica: dialog close", "by", "button")
-		*open = false
-	case !shown && backClicked && !opts.KeepOnBackdrop:
-		slog.Debug("mujica: dialog close", "by", "backdrop")
-		*open = false
-	case !shown && !backClicked && !opts.KeepOnEscape:
-		slog.Debug("mujica: dialog close", "by", "escape")
-		*open = false
-	}
-	return panel
 }
 
-// DialogPanel styles a centered dialog panel at entrance progress p.
-func DialogPanel(c *ui.Context, panel ui.Element, width float32, decorated bool, p float32) {
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
+// DialogPanel styles a centered dialog panel; zero width is 440 DIPs.
+func DialogPanel(panel ui.Element, width float32, decorated bool) {
+	need(panel.Valid(), "DialogPanel", "panel")
+	u := core.Density().Unit()
 	if width == 0 {
 		width = 440
 	}
-	w, h := c.Size()
-	core.OverlayStyle(c, panel, p)
-	panel.Width(width).MaxWidth(w-32).MaxHeight(h-32).Padding(u*6).Gap(u*3).Margin(8*(1-p), 0, 0, 0)
+	panel.Style(core.OverlayStyle(), enterFrom(s.Y(4)), s.Width(width), within(16), s.Padding(u*6), s.Gap(u*3), s.Align(s.Stretch))
 	if decorated {
-		panel.Border(theme.BorderWidth, k.Ornament).Padding(u*6 + 6).DrawOver(func(pt *ui.Painter, r ui.Rect) {
-			internal.Frame(pt, r, 5, 7, k.Ornament)
+		ink := core.Tokens().Ornament
+		panel.Style(s.BorderColor(ink), s.Padding(u*6+6)).DrawOver(func(p *ui.Painter, r ui.Rect) {
+			internal.Frame(p, r, 5, 7, ink)
 		})
 	}
 }
 
-// dialogHeader builds the title and close button; it reports a close click.
-func dialogHeader(c *ui.Context, title string, decorated, closable bool, closeKey string) bool {
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	clicked := false
-	ui.Column(c).Gap(u).Shrink(0).Children(func() {
-		ui.Row(c).Gap(u * 3).AlignItems(ui.Start).Children(func() {
-			ui.Text(c, title).Font(theme.SerifFont).FontSize(core.FontSize(c, theme.H3Size)).FontWeight(600).Grow(1)
-			if closable {
-				clicked = core.IconAction(c, icons.Must("x"), core.Msg(c, closeKey)).Margin(-4, -4, 0, 0).Clicked()
-			}
+// dialogHeader builds the title and, while closable, the button that closes l.
+func dialogHeader(title func() string, decorated bool, closable func() bool, closeKey string, l *layer) {
+	u := core.Density().Unit()
+	ui.Column().Style(s.Gap(u), s.NoShrink(true), s.Align(s.Stretch)).Children(func() {
+		ui.Row().Style(s.Gap(u*3), s.Align(s.Start)).Children(func() {
+			dialogTitle(title)
+			ui.Show(closable, func() {
+				core.IconAction(icons.Must("x"), core.Msg(closeKey), func() { l.close("button") }).Style(s.Margin(-4, -4, 0, 0), s.NoShrink(true))
+			})
 		})
 		if decorated {
-			dialogRule(c, k.Ornament)
+			ink := core.Tokens().Ornament
+			ui.Box().Role(ui.RoleNone).Style(s.Width(s.Fill), s.Height(9), s.Margin(2, 0, 2, 0)).Draw(func(p *ui.Painter, r ui.Rect) {
+				internal.RuleDiamond(p, r, 10, 7, ink)
+			})
 		}
 	})
-	return clicked
 }
 
-// dialogRule is the ornament line under a decorated title.
-func dialogRule(c *ui.Context, ink ui.Color) {
-	ui.Box(c).FillWidth().Height(9).Margin(2, 0, 2, 0).Draw(func(p *ui.Painter, r ui.Rect) {
-		internal.RuleDiamond(p, r, 10, 7, ink)
-	})
+func dialogTitle(title func() string) {
+	ui.Text(title).Style(s.Font(theme.SerifFont), s.FontSize(core.FontSize(theme.H3Size)), s.FontWeight(600), s.Grow(1), s.Shrink(1))
 }
 
 // dialogActions lays out a dialog footer.
-func dialogActions(c *ui.Context, actions func()) {
-	u := core.Density(c).Unit()
-	ui.Row(c).Gap(u*2).Justify(ui.End).Wrap().Shrink(0).Margin(u*2, 0, 0, 0).Children(actions)
+func dialogActions(actions func()) {
+	u := core.Density().Unit()
+	ui.Row().Style(s.Gap(u*2), s.Justify(s.End), s.Wrap(true), s.NoShrink(true), s.Margin(u*2, 0, 0, 0)).Children(actions)
 }

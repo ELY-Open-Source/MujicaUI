@@ -1,12 +1,12 @@
-//go:build mujica_old
-
 package input
 
 import (
 	"log/slog"
+	"slices"
 	"strings"
 	"unicode"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -15,19 +15,13 @@ import (
 
 // MaskedInputOptions configure a MaskedInput.
 type MaskedInputOptions struct {
-	// Mask is required: 9 takes a digit, a a letter, * either; anything else shows as is.
-	Mask     string
-	Label    string
-	Disabled bool
-	// Error marks the value invalid and shows the message below.
-	Error string
-}
-
-// maskedInputState is the caret over the typed characters and any input method composition.
-type maskedInputState struct {
-	caret              int
-	compose            string
-	changed, submitted bool
+	// Mask is required and follows: 9 takes a digit, a a letter, * either; anything else shows as is.
+	Mask  func() string
+	Label string
+	// Error follows, marks the value invalid and shows the message below.
+	Error func() string
+	// OnSubmit runs on Enter.
+	OnSubmit func()
 }
 
 // maskedInputFits reports whether r may fill the mask slot m.
@@ -77,138 +71,183 @@ func maskedInputAt(mask []rune, n int) int {
 	return len(mask)
 }
 
-// MaskedInput edits *value, the characters typed into Mask's slots; an input method's composition commits only when done.
-func MaskedInput(c *ui.Context, value *string, opts MaskedInputOptions) InputResult {
-	if value == nil {
-		panic("mujica: MaskedInput needs a value")
-	}
-	mask := []rune(opts.Mask)
-	var slots []rune
-	for _, m := range mask {
-		if maskedInputSlot(m) {
-			slots = append(slots, m)
-		}
-	}
+// maskedInputSlots are the slots of mask, of which there must be one.
+func maskedInputSlots(mask string) []rune {
+	slots := slices.DeleteFunc([]rune(mask), func(m rune) bool { return !maskedInputSlot(m) })
 	if len(slots) == 0 {
 		panic("mujica: MaskedInput Mask has no slots")
 	}
-	raw := []rune(*value)
+	return slots
+}
+
+// maskedInputHolds reports whether each of raw fits its slot; raw is no longer than slots.
+func maskedInputHolds(slots, raw []rune) bool {
+	for i, r := range raw {
+		if !maskedInputFits(slots[i], r) {
+			return false
+		}
+	}
+	return true
+}
+
+// maskedInputView is the field's text, cut at the caret and at the end of what is filled.
+type maskedInputView struct{ before, after, rest string }
+
+// maskedInput is the editor of one MaskedInput.
+type maskedInput struct {
+	c     *ui.Context
+	value *ui.Signal[string]
+	mask  func() string
+	// caret goes over the typed characters; compose is what an input method has not committed.
+	caret      *ui.Signal[int]
+	compose    *ui.Signal[string]
+	submit     func()
+	root, head ui.Element
+}
+
+// MaskedInput edits value, the characters typed into Mask's slots; an input method's composition commits only when done. in is the text field inside root, for focus.
+func MaskedInput(value *ui.Signal[string], opts MaskedInputOptions) (root, in ui.Element) {
+	if value == nil {
+		panic("mujica: MaskedInput needs a value")
+	}
+	m := &maskedInput{c: ui.Current(), value: value, mask: optional(opts.Mask), compose: ui.NewSignal(""),
+		caret: ui.NewSignal(len([]rune(value.Peek()))), submit: opts.OnSubmit}
+	ui.Watch(func() int { return len([]rune(value.Get())) }, func(n, _ int) { m.caret.Set(min(m.caret.Peek(), n)) })
+	return textInputFrame(textInputLook{err: opts.Error}, func(root, _ ui.Element) ui.Element {
+		m.root = root
+		return m.field(opts.Label)
+	})
+}
+
+// view checks the value against the mask and lays it out.
+func (m *maskedInput) view() maskedInputView {
+	mask, raw := m.mask(), []rune(m.value.Get())
+	slots := maskedInputSlots(mask)
 	if len(raw) > len(slots) {
 		panic("mujica: MaskedInput value is longer than its Mask")
 	}
-	for i, r := range raw {
-		if !maskedInputFits(slots[i], r) {
-			panic("mujica: MaskedInput value does not fit its Mask")
+	if !maskedInputHolds(slots, raw) {
+		panic("mujica: MaskedInput value does not fit its Mask")
+	}
+	all, shown := []rune(mask), []rune(MaskFormat(mask, string(raw)))
+	at, filled := maskedInputAt(all, min(m.caret.Get(), len(raw))), maskedInputAt(all, len(raw))
+	return maskedInputView{string(shown[:at]), string(shown[at:max(at, filled)]), string(shown[max(at, filled):])}
+}
+
+func (m *maskedInput) field(label string) ui.Element {
+	view := ui.NewMemo(m.view)
+	in := ui.Row().Role(ui.RoleTextField).Label(label).
+		Description(func() string { return MaskFormat(m.mask(), m.value.Get()) }).TextClient(m).OnKey(m.key)
+	in.Style(s.Grow(1), s.Cursor(s.CursorText)).Children(func() {
+		ink := s.Of(s.TextColor(s.Palette.Text), s.FontSize(core.FontSize(theme.BodySize)), s.SingleLine(true))
+		m.head = ui.Text(func() string { return view.Get().before }).PreserveSpaces().Style(ink)
+		ui.Text(m.compose).Style(ink, s.Underline(true))
+		ui.Text(func() string { return view.Get().after }).PreserveSpaces().Style(ink)
+		ui.Text(func() string { return view.Get().rest }).Style(ink, s.TextColor(s.Palette.TextMuted))
+	})
+	in.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		if in.Focused() && m.compose.Peek() == "" {
+			head := m.head.LayoutBounds()
+			p.Fill(ui.Rect{X: r.X + head.W, Y: r.Y + (r.H-head.H)/2, W: 1, H: head.H}, s.Palette.Text, 0)
+		}
+	})
+	ui.Effect(func() {
+		view.Get()
+		m.compose.Get()
+		in.Repaint()
+	})
+	return in
+}
+
+// insert types what fits of text at the caret.
+func (m *maskedInput) insert(text string) {
+	slots, raw, at := maskedInputSlots(m.mask()), []rune(m.value.Peek()), m.caret.Peek()
+	n := len(raw)
+	for _, ch := range text {
+		if next := slices.Insert(slices.Clone(raw), at, ch); len(raw) < len(slots) && maskedInputHolds(slots, next) {
+			raw = next
+			at++
 		}
 	}
-	k := core.Tokens(c)
-	var r InputResult
-	look := &textInputLook{disabled: opts.Disabled, err: opts.Error}
-	r.Element, r.Input = textInputFrame(c, look, func(frame ui.Element) ui.Element {
-		in := ui.Row(c).Grow(1).Focusable().Role(ui.RoleTextField).Label(opts.Label).Description(MaskFormat(opts.Mask, *value))
-		st := ui.Local(in, "masked_input", func() *maskedInputState { return &maskedInputState{caret: len(raw)} })
-		s := *st
-		s.caret = min(s.caret, len(raw))
-		insert := func(text string) {
-			for _, ch := range text {
-				if s.caret < len(slots) && len(raw) < len(slots) && maskedInputFits(slots[s.caret], ch) {
-					raw = append(raw[:s.caret], append([]rune{ch}, raw[s.caret:]...)...)
-					s.caret++
-					s.changed = true
-				}
-			}
-		}
-		disabled := in.IsDisabled()
-		svc := c.Services()
-		in.HandleInput(func(ev ui.InputEvent) bool {
-			if disabled {
-				return false
-			}
-			raw = []rune(*value)
-			switch ev.Kind {
-			case ui.InputText:
-				s.compose = ""
-				insert(ev.Text)
-			case ui.InputCompose:
-				s.compose = ev.Text
-			case ui.InputCommand:
-				switch ev.Text {
-				case "paste":
-					insert(svc.ReadClipboard())
-				case "copy":
-					svc.WriteClipboard(*value)
-				default:
-					return false
-				}
-			case ui.InputKeyDown:
-				if s.compose != "" {
-					return false // the input method owns the keys while composing
-				}
-				switch ev.Key {
-				case ui.KeyBackspace:
-					if s.caret > 0 {
-						raw = append(raw[:s.caret-1], raw[s.caret:]...)
-						s.caret--
-						s.changed = true
-					}
-				case ui.KeyDelete:
-					if s.caret < len(raw) {
-						raw = append(raw[:s.caret], raw[s.caret+1:]...)
-						s.changed = true
-					}
-				case ui.KeyLeft:
-					s.caret = max(0, s.caret-1)
-				case ui.KeyRight:
-					s.caret = min(len(raw), s.caret+1)
-				case ui.KeyHome:
-					s.caret = 0
-				case ui.KeyEnd:
-					s.caret = len(raw)
-				case ui.KeyEnter:
-					s.submitted = true
-				default:
-					return false
-				}
-			default:
-				return false
-			}
-			*value = string(raw)
-			return true
-		})
-		if s.changed {
-			r.changed, s.changed = true, false
-		}
-		if s.submitted {
-			r.submitted, s.submitted = true, false
-		}
-		shown := []rune(MaskFormat(opts.Mask, *value))
-		at := maskedInputAt(mask, s.caret)
-		size := core.FontSize(c, theme.BodySize)
-		w, h := c.MeasureText(0, ui.Span{Text: string(shown[:at]), Size: size})
-		if h == 0 {
-			_, h = c.MeasureText(0, ui.Span{Text: "0", Size: size})
-		}
-		in.MinHeight(h).TextCaret(ui.Rect{X: w, Y: 0, W: 1, H: h}).Cursor(ui.CursorText)
-		filled := maskedInputAt(mask, len([]rune(*value)))
-		in.Children(func() {
-			ui.Text(c, string(shown[:at])).TextColor(k.Text).FontSize(size).SingleLine()
-			if s.compose != "" {
-				ui.Text(c, s.compose).TextColor(k.Text).FontSize(size).Underline().SingleLine()
-			}
-			if at < filled {
-				ui.Text(c, string(shown[at:filled])).TextColor(k.Text).FontSize(size).SingleLine()
-			}
-			ui.Text(c, string(shown[max(at, filled):])).TextColor(k.TextMuted).FontSize(size).SingleLine()
-		})
-		in.DrawOver(func(p *ui.Painter, rr ui.Rect) {
-			if in.Focused() && !in.IsDisabled() && s.compose == "" {
-				p.Fill(ui.Rect{X: rr.X + w, Y: rr.Y + (rr.H-h)/2, W: 1, H: h}, k.Text, 0)
-			}
-		})
-		return in
-	}, nil)
-	if r.changed {
-		slog.Debug("mujica: masked_input change", "filled", len([]rune(*value)), "slots", len(slots))
+	if len(raw) != n {
+		m.edit(slots, raw, at)
 	}
-	return r
+}
+
+// remove takes out the character at i, unless a later one would come to a slot of another kind.
+func (m *maskedInput) remove(i int) {
+	slots, raw := maskedInputSlots(m.mask()), []rune(m.value.Peek())
+	if i < 0 || i >= len(raw) {
+		return
+	}
+	if raw = slices.Delete(raw, i, i+1); maskedInputHolds(slots, raw) {
+		m.edit(slots, raw, i)
+	}
+}
+
+func (m *maskedInput) edit(slots, raw []rune, caret int) {
+	m.caret.Set(caret)
+	m.value.Set(string(raw))
+	slog.Debug("mujica: masked_input change", "filled", len(raw), "slots", len(slots))
+	m.root.SetChanged()
+}
+
+func (m *maskedInput) key(ev ui.KeyEvent) bool {
+	if m.compose.Peek() != "" {
+		return false // the input method owns the keys while composing
+	}
+	at, end := m.caret.Peek(), len([]rune(m.value.Peek()))
+	switch ev.Key {
+	case ui.KeyBackspace:
+		m.remove(at - 1)
+	case ui.KeyDelete:
+		m.remove(at)
+	case ui.KeyLeft:
+		m.caret.Set(max(0, at-1))
+	case ui.KeyRight:
+		m.caret.Set(min(end, at+1))
+	case ui.KeyHome:
+		m.caret.Set(0)
+	case ui.KeyEnd:
+		m.caret.Set(end)
+	case ui.KeyEnter:
+		if m.submit != nil {
+			m.submit()
+		}
+	default:
+		return false
+	}
+	return true
+}
+
+// InsertText takes typed text, an input method's too.
+func (m *maskedInput) InsertText(text string, _ bool, _, _ int) {
+	m.compose.Set("")
+	m.insert(text)
+}
+
+// Compose shows what an input method has not committed.
+func (m *maskedInput) Compose(text string, _ int, _ bool, _, _ int) { m.compose.Set(text) }
+
+// EndComposition drops it as the field loses the focus.
+func (m *maskedInput) EndComposition() { m.compose.Set("") }
+
+// TextInputState puts an input method's candidates at the caret.
+func (m *maskedInput) TextInputState() ui.TextInputState {
+	r := m.head.Bounds()
+	return ui.TextInputState{Caret: ui.Rect{X: r.X + r.W, Y: r.Y, W: 1, H: r.H}}
+}
+
+// Command takes the Edit menu's copy and paste.
+func (m *maskedInput) Command(name string, run bool) bool {
+	switch {
+	case name != "paste" && name != "copy":
+		return false
+	case !run:
+	case name == "paste":
+		m.insert(m.c.Clipboard().Text())
+	default:
+		m.c.WriteClipboard(m.value.Peek())
+	}
+	return true
 }

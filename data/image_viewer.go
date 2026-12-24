@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package data
 
 import (
@@ -7,17 +5,17 @@ import (
 	"log/slog"
 	"math"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
-	"github.com/ELY-Open-Source/MujicaUI/icons"
-	"github.com/ELY-Open-Source/MujicaUI/input"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
 // ViewerImage is one picture of an ImageViewer.
 type ViewerImage struct {
+	// ID identifies the picture; required, unique.
+	ID string
 	// Source is a *ui.Bitmap or *ui.SVG; required.
 	Source ui.ImageSource
 	// Alt describes the picture for assistive technology and the caption.
@@ -32,139 +30,247 @@ const (
 	viewerPanStep  = 48
 )
 
-type viewerState struct {
-	image      int
-	zoom, x, y float32
+// ImageViewerOptions configure an ImageViewer.
+type ImageViewerOptions struct {
+	// OnChange runs as the user moves to the picture at index.
+	OnChange func(index int)
+	// OnClose runs as the user closes the viewer; setting open again keeps it.
+	OnClose func()
 }
 
-// ImageViewer shows images[*index] over the window while *open, with zoom, pan and switching; Element is nil while closed.
-func ImageViewer(c *ui.Context, open *bool, index *int, images []ViewerImage) core.ChoiceResult {
-	var v core.ChoiceResult
-	if !*open {
-		return v
+// viewerPose is how the picture shows: its zoom, and how far it is moved from the middle.
+type viewerPose struct{ zoom, x, y float32 }
+
+// imageViewer is one opening of an ImageViewer.
+type imageViewer struct {
+	c        *ui.Context
+	index    *ui.Signal[int]
+	all      *ui.Memo[[]ViewerImage]
+	pose     *ui.Signal[viewerPose]
+	stage    ui.Element
+	buttons  []viewerButton
+	position string
+	onChange func(index int)
+}
+
+// viewerButton is a button and when it is off.
+type viewerButton struct {
+	ui.Element
+	off func() bool
+}
+
+// ImageViewer shows the image at index over the window while open, with zoom, pan and switching.
+func ImageViewer[V ui.ListValue[ViewerImage]](open *ui.Signal[bool], index *ui.Signal[int], images V, opts ImageViewerOptions) {
+	need(open, "ImageViewer", "open signal")
+	if index == nil {
+		panic("mujica: ImageViewer requires non-nil value signal")
 	}
-	if len(images) == 0 || *index < 0 || *index >= len(images) {
+	all := itemsOf[ViewerImage](images, func(img ViewerImage) string { return img.ID }, "ImageViewer")
+	c, k, u := ui.Current(), core.Tokens(), core.Density().Unit()
+	window, shown := c.Size(), viewerShown(open, opts.OnClose)
+	core.OverlaySite(shown)
+	ui.DialogBase(shown, func(back, panel ui.Element) {
+		v := &imageViewer{c: c, index: index, all: all, pose: ui.NewSignal(viewerPose{zoom: 1}), position: core.Msg("image_viewer.position"), onChange: opts.OnChange}
+		back.Style(s.Background(s.RGBA(0, 0, 0, 0.55)))
+		panel.Style(s.Background(k.Surface), s.BorderWidth(theme.BorderWidth), s.BorderColor(k.Border), s.Radius(theme.PopupRadius), s.LineHeight(theme.LineHeight),
+			s.Width(func() float32 { return window.Get().Width - u*12 }), s.Height(func() float32 { return window.Get().Height - u*12 }),
+			s.Padding(u*3), s.Gap(u*3)).Label(core.Msg("image_viewer.title")).OnKey(v.keys())
+		ui.Watch(index.Get, func(_, _ int) { v.pose.Set(viewerPose{zoom: 1}) })
+		v.tools(func() { shown.Set(false) })
+		ui.Row().Style(s.Grow(1), s.MinHeight(0), s.Gap(u*2)).Children(func() {
+			v.button("chevron-left", "image_viewer.prev", func() { v.goTo(index.Peek() - 1) }, func() bool { return index.Get() == 0 })
+			v.picture()
+			v.button("chevron-right", "image_viewer.next", func() { v.goTo(index.Peek() + 1) }, func() bool { return index.Get() == len(all.Get())-1 })
+		})
+		alt := func() string { return v.image().Alt }
+		ui.Show(func() bool { return alt() != "" }, func() {
+			ui.Text(alt).Style(s.TextColor(k.TextMuted), s.TextAlign(s.Center), s.Width(s.Fill))
+		})
+	})
+}
+
+// viewerShown drives the dialog for open, telling a close by the user from the app's own.
+func viewerShown(open *ui.Signal[bool], onClose func()) *ui.Signal[bool] {
+	shown := ui.NewSignal(open.Peek())
+	ui.Watch(open.Get, func(on, _ bool) { shown.Set(on) })
+	ui.Watch(shown.Get, func(on, _ bool) {
+		if on || !open.Peek() {
+			return
+		}
+		slog.Debug("mujica: image_viewer close")
+		open.Set(false)
+		if onClose != nil {
+			onClose()
+		}
+		// The caller refuses by setting open again.
+		shown.Set(open.Peek())
+	})
+	return shown
+}
+
+// image follows and returns the picture shown.
+func (v *imageViewer) image() ViewerImage {
+	i, all := v.index.Get(), v.all.Get()
+	if i < 0 || i >= len(all) {
 		panic("mujica: ImageViewer index out of range")
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	w, h := c.Size()
-	v.Element = ui.DialogBase(c, open, func(back, panel ui.Element) {
-		back.Background(ui.RGBA(0, 0, 0, 0.55))
-		panel.Background(k.Surface).Border(theme.BorderWidth, k.Border).Radius(theme.PopupRadius).
-			Size(w-u*12, h-u*12).Padding(u * 3).Gap(u * 3).Label(core.Msg(c, "image_viewer.title"))
-		st := ui.Local(panel, "view", func() viewerState { return viewerState{image: -1} })
-		if st.image != *index {
-			*st = viewerState{image: *index, zoom: 1}
-		}
-		goTo := func(i int) {
-			if i < 0 || i >= len(images) || i == *index {
-				return
-			}
-			*index, v = i, core.NewChoiceResult(v.Element, true)
-			*st = viewerState{image: i, zoom: 1}
-			c.Announce(fmt.Sprintf(core.Msg(c, "image_viewer.position"), i+1, len(images)))
-			slog.Debug("mujica: image_viewer image", "index", i)
-		}
-		zoom := func(f float32) {
-			st.zoom = float32(math.Max(viewerMinZoom, math.Min(viewerMaxZoom, float64(st.zoom*f))))
-		}
-		viewerKeys(panel, st, zoom, goTo, *index)
-		img := images[*index]
-		tool := func(icon, label string, disabled bool) bool {
-			return input.Button(c, "", input.ButtonOptions{Variant: input.Ghost, Icon: icons.Must(icon), Label: core.Msg(c, label), Disabled: disabled}).Clicked()
-		}
-		ui.Row(c).Gap(u).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, fmt.Sprintf(core.Msg(c, "image_viewer.position"), *index+1, len(images))).TextColor(k.TextMuted).Grow(1)
-			if tool("zoom-out", "image_viewer.zoomOut", st.zoom <= viewerMinZoom) {
-				zoom(1 / viewerZoomStep)
-			}
-			ui.Text(c, fmt.Sprintf("%d%%", int(math.Round(float64(st.zoom*100))))).Width(48).TextAlign(ui.Center).SingleLine()
-			if tool("zoom-in", "image_viewer.zoomIn", st.zoom >= viewerMaxZoom) {
-				zoom(viewerZoomStep)
-			}
-			if tool("maximize", "image_viewer.fit", st.zoom == 1 && st.x == 0 && st.y == 0) {
-				*st = viewerState{image: *index, zoom: 1}
-			}
-			if tool("x", "image_viewer.close", false) {
-				*open = false
-			}
-		})
-		ui.Row(c).Grow(1).MinHeight(0).Gap(u * 2).AlignItems(ui.Center).Children(func() {
-			if tool("chevron-left", "image_viewer.prev", *index == 0) {
-				goTo(*index - 1)
-			}
-			stage := core.AutoFocus(c, ui.Box(c).Grow(1).FillHeight().MinWidth(0).Focusable()).Clip().
-				Radius(theme.ControlRadius).Background(k.Background).Role(ui.RoleImage).Label(img.Alt).Cursor(ui.CursorGrab)
-			internal.Ring(stage, k.Focus, theme.ControlRadius)
-			if dx, dy, ok := stage.Dragged(); ok {
-				st.x, st.y = st.x+dx, st.y+dy
-			}
-			stage.HandleInput(func(ev ui.InputEvent) bool {
-				if ev.Kind != ui.InputScroll || ev.DY == 0 {
-					return false
-				}
-				if ev.DY < 0 {
-					zoom(viewerZoomStep)
-				} else {
-					zoom(1 / viewerZoomStep)
-				}
-				return true
-			})
-			iw, ih := ViewerSize(img.Source)
-			place := func(r ui.Rect) (dw, dh, mx, my float32) {
-				fit := float32(math.Min(float64(r.W/iw), float64(r.H/ih)))
-				dw, dh = iw*fit*st.zoom, ih*fit*st.zoom
-				// The picture cannot be dragged past its edges.
-				return dw, dh, max(0, (dw-r.W)/2), max(0, (dh-r.H)/2)
-			}
-			if b := stage.Bounds(); b.W > 0 {
-				_, _, mx, my := place(b)
-				st.x, st.y = min(mx, max(-mx, st.x)), min(my, max(-my, st.y))
-			}
-			x, y := st.x, st.y
-			stage.Draw(func(p *ui.Painter, r ui.Rect) {
-				dw, dh, mx, my := place(r)
-				ox, oy := min(mx, max(-mx, x)), min(my, max(-my, y))
-				p.Clip(r, theme.ControlRadius, func() {
-					p.Image(img.Source, ui.Rect{X: r.X + (r.W-dw)/2 + ox, Y: r.Y + (r.H-dh)/2 + oy, W: dw, H: dh}, ui.FillBox)
-				})
-			})
-			if tool("chevron-right", "image_viewer.next", *index == len(images)-1) {
-				goTo(*index + 1)
-			}
-		})
-		if img.Alt != "" {
-			ui.Text(c, img.Alt).TextColor(k.TextMuted).TextAlign(ui.Center).FillWidth()
-		}
-	})
-	if !*open {
-		slog.Debug("mujica: image_viewer close")
-	}
-	return v
+	return all[i]
 }
 
-// viewerKeys, anywhere in the panel, zooms with + - 0, switches with Left and Right, and pans with Shift+arrows.
-func viewerKeys(panel ui.Element, st *viewerState, zoom func(float32), goTo func(int), at int) {
-	switch {
-	case panel.Shortcut(0, ui.KeyEqual), panel.Shortcut(ui.Shift, ui.KeyEqual):
-		zoom(viewerZoomStep)
-	case panel.Shortcut(0, ui.KeyMinus):
-		zoom(1 / viewerZoomStep)
-	case panel.Shortcut(0, ui.Key0):
-		*st = viewerState{image: st.image, zoom: 1}
-	case panel.Shortcut(0, ui.KeyLeft):
-		goTo(at - 1)
-	case panel.Shortcut(0, ui.KeyRight):
-		goTo(at + 1)
-	case panel.Shortcut(ui.Shift, ui.KeyLeft):
-		st.x += viewerPanStep
-	case panel.Shortcut(ui.Shift, ui.KeyRight):
-		st.x -= viewerPanStep
-	case panel.Shortcut(ui.Shift, ui.KeyUp):
-		st.y += viewerPanStep
-	case panel.Shortcut(ui.Shift, ui.KeyDown):
-		st.y -= viewerPanStep
+func (v *imageViewer) goTo(i int) {
+	n := len(v.all.Peek())
+	if i < 0 || i >= n || i == v.index.Peek() {
+		return
+	}
+	v.index.Set(i)
+	v.keepFocus()
+	v.c.Announce(fmt.Sprintf(v.position, i+1, n))
+	slog.Debug("mujica: image_viewer image", "index", i)
+	if v.onChange != nil {
+		v.onChange(i)
+	}
+}
+
+func (v *imageViewer) button(icon, label string, onClick func(), off func() bool) {
+	b := iconButton(icon, core.Msg(label), onClick).Disabled(off)
+	v.buttons = append(v.buttons, viewerButton{b, off})
+}
+
+// keepFocus gives the focus of a button about to turn off, which would drop it, to the stage.
+func (v *imageViewer) keepFocus() {
+	for _, b := range v.buttons {
+		if b.Focused() && ui.Untrack(b.off) {
+			v.stage.Focus()
+		}
+	}
+}
+
+// tools is the position, the zoom buttons and the close button.
+func (v *imageViewer) tools(shut func()) {
+	k, u := core.Tokens(), core.Density().Unit()
+	ui.Row().Style(s.Gap(u), s.NoShrink(true)).Children(func() {
+		ui.Text(func() string { v.image(); return fmt.Sprintf(v.position, v.index.Get()+1, len(v.all.Get())) }).Style(s.TextColor(k.TextMuted), s.Grow(1))
+		v.button("zoom-out", "image_viewer.zoomOut", func() { v.zoom(1 / viewerZoomStep) }, func() bool { return v.pose.Get().zoom <= viewerMinZoom })
+		ui.Text(func() string { return fmt.Sprintf("%d%%", int(math.Round(float64(v.pose.Get().zoom*100)))) }).
+			Style(s.Width(48), s.TextAlign(s.Center), s.SingleLine(true))
+		v.button("zoom-in", "image_viewer.zoomIn", func() { v.zoom(viewerZoomStep) }, func() bool { return v.pose.Get().zoom >= viewerMaxZoom })
+		v.button("maximize", "image_viewer.fit", func() { v.show(viewerPose{zoom: 1}) }, func() bool { return v.pose.Get() == viewerPose{zoom: 1} })
+		iconButton("x", core.Msg("image_viewer.close"), shut)
+	})
+}
+
+// picture is the stage: it draws the picture, which the pointer drags and the wheel zooms.
+func (v *imageViewer) picture() {
+	k := core.Tokens()
+	var from ui.Point
+	drag := false
+	v.stage = ui.Box().Focusable().AutoFocus().Role(ui.RoleImage).Label(func() string { return v.image().Alt }).
+		Style(s.Grow(1), s.AlignSelf(s.Stretch), s.MinWidth(0), s.Overflow(s.Clip), s.Radius(theme.ControlRadius), s.Background(k.Background), s.Cursor(s.CursorGrab)).
+		OnPointer(func(e ui.PointerEvent) {
+			switch e.Kind {
+			case ui.PointerPress:
+				drag, from = e.Button == 0, e.Window
+			case ui.PointerMove:
+				if drag {
+					v.pan(e.Window.X-from.X, e.Window.Y-from.Y)
+					from = e.Window
+				}
+			default:
+				drag = false
+			}
+		}).
+		OnScroll(func(e ui.ScrollEvent) bool {
+			switch {
+			case e.DY < 0:
+				v.zoom(viewerZoomStep)
+			case e.DY > 0:
+				v.zoom(1 / viewerZoomStep)
+			default:
+				return false
+			}
+			return true
+		})
+	v.stage.Draw(func(p *ui.Painter, r ui.Rect) {
+		img, pose := ui.Untrack(v.image), v.pose.Peek()
+		dw, dh, mx, my := viewerPlace(img, pose.zoom, r)
+		ox, oy := min(mx, max(-mx, pose.x)), min(my, max(-my, pose.y))
+		p.Clip(r, theme.ControlRadius, func() {
+			p.Image(img.Source, ui.Rect{X: r.X + (r.W-dw)/2 + ox, Y: r.Y + (r.H-dh)/2 + oy, W: dw, H: dh}, ui.FillBox)
+		})
+	})
+	ui.Effect(func() {
+		v.image()
+		v.pose.Get()
+		v.stage.Repaint()
+	})
+}
+
+// viewerPlace is the size img is drawn at in r, and how far it may move: not past its edges.
+func viewerPlace(img ViewerImage, zoom float32, r ui.Rect) (dw, dh, mx, my float32) {
+	iw, ih := ViewerSize(img.Source)
+	fit := min(r.W/iw, r.H/ih)
+	dw, dh = iw*fit*zoom, ih*fit*zoom
+	return dw, dh, max(0, (dw-r.W)/2), max(0, (dh-r.H)/2)
+}
+
+// show sets the pose, the picture kept within its edges.
+func (v *imageViewer) show(p viewerPose) {
+	if b := v.stage.Bounds(); b.W > 0 {
+		_, _, mx, my := viewerPlace(ui.Untrack(v.image), p.zoom, b)
+		p.x, p.y = min(mx, max(-mx, p.x)), min(my, max(-my, p.y))
+	}
+	v.pose.Set(p)
+	v.keepFocus()
+}
+
+func (v *imageViewer) zoom(by float32) {
+	p := v.pose.Peek()
+	p.zoom = max(viewerMinZoom, min(viewerMaxZoom, p.zoom*by))
+	v.show(p)
+}
+
+func (v *imageViewer) pan(dx, dy float32) {
+	p := v.pose.Peek()
+	p.x, p.y = p.x+dx, p.y+dy
+	v.show(p)
+}
+
+// keys, anywhere in the panel, zooms with + - 0, switches with Left and Right, and pans with Shift+arrows.
+func (v *imageViewer) keys() func(ui.KeyEvent) bool {
+	held := true
+	return func(e ui.KeyEvent) bool {
+		// A key held since before the viewer opened is not meant for it.
+		held = held && e.Repeat
+		if held {
+			return true
+		}
+		type press struct {
+			mods ui.Modifiers
+			key  ui.Key
+		}
+		switch (press{e.Mods, e.Key}) {
+		case press{0, ui.KeyEqual}, press{ui.Shift, ui.KeyEqual}:
+			v.zoom(viewerZoomStep)
+		case press{0, ui.KeyMinus}:
+			v.zoom(1 / viewerZoomStep)
+		case press{0, ui.Key0}:
+			v.show(viewerPose{zoom: 1})
+		case press{0, ui.KeyLeft}:
+			v.goTo(v.index.Peek() - 1)
+		case press{0, ui.KeyRight}:
+			v.goTo(v.index.Peek() + 1)
+		case press{ui.Shift, ui.KeyLeft}:
+			v.pan(viewerPanStep, 0)
+		case press{ui.Shift, ui.KeyRight}:
+			v.pan(-viewerPanStep, 0)
+		case press{ui.Shift, ui.KeyUp}:
+			v.pan(0, viewerPanStep)
+		case press{ui.Shift, ui.KeyDown}:
+			v.pan(0, -viewerPanStep)
+		default:
+			return false
+		}
+		return true
 	}
 }
 

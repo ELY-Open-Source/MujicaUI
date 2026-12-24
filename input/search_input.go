@@ -1,12 +1,12 @@
-//go:build mujica_old
-
 package input
 
 import (
+	"cmp"
 	"fmt"
 	"log/slog"
 	"runtime"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -19,126 +19,123 @@ type SearchInputOptions struct {
 	// Placeholder is empty for the built-in "Search" or "Find".
 	Placeholder string
 	// Label names the field; empty uses the placeholder.
-	Label    string
-	Disabled bool
+	Label string
 	// Find turns on find-bar mode: match count, previous and next.
 	Find bool
-	// Matches is how many matches the caller found for the query.
-	Matches int
-	// Current is the chosen match index; Find mode requires it.
-	Current *int
+	// Matches follows and is how many matches the caller found for the query.
+	Matches func() int
+	// Current is the chosen match index; Find mode requires it and keeps it inside Matches.
+	Current *ui.Signal[int]
+	// OnMove runs after the user went to another match, which OnChange does not hear.
+	OnMove func()
+	// OnSubmit runs on Enter, which goes to the next match in Find mode instead.
+	OnSubmit func()
 }
 
-// SearchInputResult adds find-bar moves to InputResult.
-type SearchInputResult struct {
-	InputResult
-	moved bool
-}
-
-// Moved reports that the user went to another match this frame.
-func (r SearchInputResult) Moved() bool { return r.moved }
-
-// SearchInput is a search field with clear, or a find bar with match navigation.
-func SearchInput(c *ui.Context, query *string, opts SearchInputOptions) SearchInputResult {
+// SearchInput is a search field with clear, or a find bar with match navigation; in is the text field inside root.
+func SearchInput(query *ui.Signal[string], opts SearchInputOptions) (root, in ui.Element) {
 	if query == nil {
 		panic("mujica: SearchInput needs a query")
 	}
 	if opts.Find && opts.Current == nil {
 		panic("mujica: SearchInput Find mode needs Current")
 	}
-	if opts.Matches < 0 {
-		panic("mujica: SearchInput Matches is negative")
-	}
-	k := core.Tokens(c)
-	place := opts.Placeholder
-	if place == "" {
-		place = core.Msg(c, "search_input.search")
-		if opts.Find {
-			place = core.Msg(c, "search_input.find")
+	matches := ui.NewMemo(func() int {
+		n := optional(opts.Matches)()
+		if n < 0 {
+			panic("mujica: SearchInput Matches is negative")
 		}
+		return n
+	})
+	place := core.Msg("search_input.search")
+	if opts.Find {
+		place = core.Msg("search_input.find")
 	}
-	name := opts.Label
-	if name == "" {
-		name = place
+	place = cmp.Or(opts.Placeholder, place)
+	return textInputFrame(textInputLook{}, func(root, frame ui.Element) ui.Element {
+		step, submit := searchInputStep(frame, matches, opts), opts.OnSubmit
+		if opts.Find {
+			submit = func() { step(1) }
+		}
+		ui.Icon(icons.Must("search")).Style(iconSize(16), s.TextColor(core.Tokens().TextMuted))
+		ed := ui.TextInputBase(query).Placeholder(place).OnSubmit(submit).OnChange(func() { root.SetChanged() })
+		ed.Label(cmp.Or(opts.Label, place)).Style(textInputRoom(10))
+		textInputClear(frame, ed.Element, func() bool { return query.Get() != "" }, func() {
+			query.Set("")
+			slog.Debug("mujica: search_input clear")
+			root.SetChanged()
+		})
+		if opts.Find {
+			ed.OnKey(func(ev ui.KeyEvent) bool {
+				if ev.Key != ui.KeyEnter || ev.Mods != ui.Shift {
+					return false
+				}
+				step(-1)
+				return true
+			})
+			searchInputFindControls(query, matches, opts.Current, step)
+		}
+		return ed.Element
+	})
+}
+
+// searchInputStep keeps Current inside the matches and returns what moves it, by the shortcuts too.
+func searchInputStep(frame ui.Element, matches *ui.Memo[int], opts SearchInputOptions) func(d int) {
+	// Read without Find too, so that a bad count panics.
+	ui.Watch(func() [2]int {
+		if !opts.Find {
+			return [2]int{matches.Get()}
+		}
+		return [2]int{matches.Get(), opts.Current.Get()}
+	}, func(now, _ [2]int) {
+		if fit := max(0, min(now[1], now[0]-1)); fit != now[1] {
+			opts.Current.Set(fit)
+		}
+	})
+	if !opts.Find {
+		return nil
 	}
-	var r SearchInputResult
-	look := &textInputLook{disabled: opts.Disabled}
+	disabled := core.Disabled(frame)
 	step := func(d int) {
-		if opts.Matches == 0 || look.disabled {
+		n := matches.Peek()
+		if n == 0 || disabled() {
 			return
 		}
-		*opts.Current = (*opts.Current + d + opts.Matches) % opts.Matches
-		r.moved = true
-		slog.Debug("mujica: search_input move", "current", *opts.Current)
+		opts.Current.Set((opts.Current.Peek() + d + n) % n)
+		slog.Debug("mujica: search_input move", "current", opts.Current.Peek())
+		if opts.OnMove != nil {
+			opts.OnMove()
+		}
 	}
-	if opts.Find {
-		*opts.Current = max(0, min(*opts.Current, opts.Matches-1))
+	mods, key := ui.Modifiers(0), ui.KeyF3
+	if runtime.GOOS == "darwin" {
+		mods, key = ui.Cmd, ui.KeyG
 	}
-	r.Element, r.Input = textInputFrame(c, look, func(frame ui.Element) ui.Element {
-		if opts.Find {
-			// Built inside the frame, where step knows of disabled ancestors.
-			mac := runtime.GOOS == "darwin"
-			switch {
-			case mac && c.Shortcut(ui.Cmd, ui.KeyG), !mac && c.Shortcut(0, ui.KeyF3):
-				step(1)
-			case mac && c.Shortcut(ui.Shift|ui.Cmd, ui.KeyG), !mac && c.Shortcut(ui.Shift, ui.KeyF3):
-				step(-1)
-			}
-		}
-		ui.Icon(c, icons.Must("search")).Size(16, 16).Shrink(0).TextColor(k.TextMuted)
-		back := ui.Local(frame, "back", func() bool { return false })
-		in := TextInputEditor(c, frame, query, look.disabled, ui.TextInputBase).Grow(1).MinWidth(core.Density(c).Unit() * 10).Placeholder(place).Label(name)
-		r.changed = in.Changed() && !look.disabled
-		if opts.Find {
-			// Shift+Enter would reach the editor as a plain submit.
-			in.HandleInput(func(ev ui.InputEvent) bool {
-				if ev.Kind == ui.InputKeyDown && ev.Key == ui.KeyEnter && ev.Mods == ui.Shift {
-					*back = true
-					return true
-				}
-				return false
-			})
-			switch {
-			case *back:
-				*back = false
-				step(-1)
-			case in.Submitted():
-				step(1)
-			}
-		} else {
-			r.submitted = in.Submitted() && !look.disabled
-		}
-		if *query != "" && !look.disabled && textInputClear(c, in) {
-			*query = ""
-			r.changed = true
-			slog.Debug("mujica: search_input clear")
-		}
-		if opts.Find {
-			searchInputFindControls(c, *query, opts.Matches, *opts.Current, step)
-		}
-		return in
-	}, nil)
-	return r
+	ui.Shortcut(mods, key, func() { step(1) })
+	ui.Shortcut(ui.Shift|mods, key, func() { step(-1) })
+	return step
 }
 
 // searchInputFindControls shows the match count with previous and next buttons.
-func searchInputFindControls(c *ui.Context, query string, matches, current int, step func(int)) {
-	k := core.Tokens(c)
-	status := core.Msg(c, "search_input.none")
-	switch {
-	case query == "":
-		status = ""
-	case matches > 0:
-		status = fmt.Sprintf(core.Msg(c, "search_input.count"), current+1, matches)
-	}
-	ui.Text(c, status).TextColor(k.TextMuted).FontSize(core.FontSize(c, theme.CaptionSize)).FontFeatures("tnum").
-		SingleLine().Shrink(0).Role(ui.RoleStatus)
-	ui.Box(c).Width(theme.BorderWidth).Height(16).Background(k.Border).Shrink(0)
-	opts := IconButtonOptions{Variant: Ghost, Disabled: matches == 0}
-	if IconButton(c, icons.Must("chevron-up"), core.Msg(c, "search_input.previous"), opts).Size(theme.MinHitSize, theme.MinHitSize).MinHeight(theme.MinHitSize).Clicked() {
-		step(-1)
-	}
-	if IconButton(c, icons.Must("chevron-down"), core.Msg(c, "search_input.next"), opts).Size(theme.MinHitSize, theme.MinHitSize).MinHeight(theme.MinHitSize).Clicked() {
-		step(1)
+func searchInputFindControls(query *ui.Signal[string], matches *ui.Memo[int], current *ui.Signal[int], step func(int)) {
+	k, none, count := core.Tokens(), core.Msg("search_input.none"), core.Msg("search_input.count")
+	ui.Text(func() string {
+		switch n := matches.Get(); {
+		case query.Get() == "":
+			return ""
+		case n > 0:
+			return fmt.Sprintf(count, max(0, min(current.Get(), n-1))+1, n)
+		}
+		return none
+	}).Style(s.TextColor(k.TextMuted), s.FontSize(core.FontSize(theme.CaptionSize)), s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true)).
+		Role(ui.RoleStatus)
+	ui.Box().Style(s.Width(theme.BorderWidth), s.Height(16), s.Background(k.Border), s.NoShrink(true))
+	for _, b := range []struct {
+		icon, name string
+		by         int
+	}{{"chevron-up", "search_input.previous", -1}, {"chevron-down", "search_input.next", 1}} {
+		IconButton(icons.Must(b.icon), core.Msg(b.name), func() { step(b.by) }, IconButtonOptions{Variant: func() ButtonVariant { return Ghost }}).
+			Disabled(func() bool { return matches.Get() == 0 }).
+			Style(s.Size(s.Length(theme.MinHitSize), s.Length(theme.MinHitSize)), s.MinHeight(theme.MinHitSize))
 	}
 }

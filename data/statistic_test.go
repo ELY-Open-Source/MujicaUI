@@ -1,14 +1,11 @@
-//go:build mujica_old
-
 package data
 
 import (
 	"math"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 func TestStatisticFormat(t *testing.T) {
@@ -37,14 +34,12 @@ func TestStatisticChange(t *testing.T) {
 		text   string
 		word   string
 	}{{3.26, "+3.3%", "up"}, {-1.5, "−1.5%", "down"}, {0, "0.0%", "unchanged"}} {
-		ch := tc.change
-		tt := ui.NewTester(func(c *ui.Context) {
-			core.Use(c, core.Settings{})
-			Statistic(c, 12840, StatisticOptions{Title: "Pilgrims", Prefix: "≈", Unit: "souls", Precision: 1, Change: &ch, ChangeUnit: "%", ChangeNote: "vs last feast"})
-		}, 400, 200)
-		for _, s := range []string{"Pilgrims", "≈12,840.0", "souls", tc.text, "vs last feast"} {
-			if !tt.HasText(s) {
-				t.Fatalf("%v: missing %q in %q", tc.change, s, tt.Texts())
+		tt := show(t, 400, 200, func() {
+			Statistic(12840.0, StatisticOptions{Title: "Pilgrims", Prefix: "≈", Unit: "souls", Precision: 1, Change: always(tc.change), ChangeUnit: "%", ChangeNote: "vs last feast"})
+		})
+		for _, text := range []string{"Pilgrims", "≈12,840.0", "souls", tc.text, "vs last feast"} {
+			if !tt.HasText(text) {
+				t.Fatalf("%v: missing %q in %q", tc.change, text, tt.Texts())
 			}
 		}
 		want := "Pilgrims ≈12,840.0 souls, " + tc.word + " " + tc.text
@@ -54,47 +49,49 @@ func TestStatisticChange(t *testing.T) {
 	}
 }
 
+func TestStatisticFollows(t *testing.T) {
+	value, change := ui.NewSignal(1.0), ui.NewSignal(2.0)
+	tt := show(t, 400, 200, func() { Statistic(value, StatisticOptions{Title: "Bells", Change: change.Get}) })
+	value.Set(1500)
+	change.Set(-4)
+	tt.Frame()
+	if _, ok := tt.Find("Bells 1,500, down −4"); !ok || !tt.HasText("1,500") || !tt.HasText("−4") {
+		t.Fatalf("not followed: %q", tt.Texts())
+	}
+}
+
 func TestStatisticCustomFormatAndBadPrecision(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		Statistic(c, 0.5, StatisticOptions{Format: func(v float64) string { return "half" }})
-	}, 200, 100)
+	tt := show(t, 200, 100, func() {
+		Statistic(0.5, StatisticOptions{Format: func(v float64) string { return "half" }})
+	})
 	if !tt.HasText("half") {
 		t.Fatalf("custom format: %q", tt.Texts())
 	}
-	defer func() {
-		if recover() == nil {
-			t.Fatal("no panic")
-		}
-	}()
-	ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		Statistic(c, 1, StatisticOptions{Precision: -1})
-	}, 100, 100)
+	panics(t, "mujica: Statistic with negative Precision", func() {
+		show(t, 100, 100, func() { Statistic(1.0, StatisticOptions{Precision: -1}) })
+	})
 }
 
 func TestStatisticSnapshot(t *testing.T) {
-	up, down := 12.5, -3.0
-	snapshot(t, "statistic", 560, 140, func(c *ui.Context) {
-		ui.Row(c).Padding(20).Gap(40).AlignItems(ui.Start).Children(func() {
-			Statistic(c, 12840, StatisticOptions{Title: "Pilgrims", Unit: "souls", Change: &up, ChangeUnit: "%", Precision: 1, ChangeNote: "vs last feast"})
-			Statistic(c, 3.75, StatisticOptions{Title: "Tithe", Prefix: "£", Precision: 2, Change: &down, ChangeUnit: "%"})
-			Statistic(c, 7, StatisticOptions{Title: "Bells"})
+	snapshot(t, "statistic", 560, 140, func() {
+		ui.Row().Style(s.Padding(20), s.Gap(40), s.Align(s.Start)).Children(func() {
+			Statistic(12840.0, StatisticOptions{Title: "Pilgrims", Unit: "souls", Change: always(12.5), ChangeUnit: "%", Precision: 1, ChangeNote: "vs last feast"})
+			Statistic(3.75, StatisticOptions{Title: "Tithe", Prefix: "£", Precision: 2, Change: always(-3.0), ChangeUnit: "%"})
+			Statistic(7.0, StatisticOptions{Title: "Bells"})
 		})
 	})
 }
 
 func TestStatisticTextScale(t *testing.T) {
-	var h float32
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).AlignItems(ui.Start).Children(func() { h = Statistic(c, 7, StatisticOptions{}).Bounds().H })
-	}, 300, 300)
+	var e ui.Element
+	tt := show(t, 300, 300, func() {
+		ui.Column().Style(s.Align(s.Start)).Children(func() { e = Statistic(7.0, StatisticOptions{}) })
+	})
 	tt.Frame()
-	base := h
+	base := e.Bounds().H
 	tt.SetPreferences(ui.Preferences{TextScale: 2})
 	tt.Frame()
-	if h < base*1.8 {
+	if h := e.Bounds().H; h < base*1.8 {
 		t.Fatalf("height %v at 200%%, %v at 100%%", h, base)
 	}
 }

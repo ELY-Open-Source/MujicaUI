@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package input
 
 import (
@@ -9,15 +7,15 @@ import (
 	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/icons"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
-// NumberInputOptions configure a NumberInput.
+// NumberInputOptions configure a NumberInput. All but Error is read once.
 type NumberInputOptions struct {
 	// Min and Max bound the value; equal bounds (the zero value) mean no bounds.
 	Min, Max float64
@@ -31,10 +29,9 @@ type NumberInputOptions struct {
 	StepperOnly bool
 	Placeholder string
 	// Label names the field for assistive technology.
-	Label    string
-	Disabled bool
-	// Error marks the value invalid and shows the message below.
-	Error string
+	Label string
+	// Error follows, marks the value invalid and shows the message below.
+	Error func() string
 }
 
 // NumberInputSpec is NumberInputOptions resolved.
@@ -131,193 +128,198 @@ func NumberInputResolve(opts NumberInputOptions) NumberInputSpec {
 	return s
 }
 
-// NumberInput edits *value as a number; Up and Down step it.
-func NumberInput(c *ui.Context, value *float64, opts NumberInputOptions) InputResult {
+// numberInput is the value of one NumberInput and what the user did to it.
+type numberInput struct {
+	NumberInputSpec
+	value *ui.Signal[float64]
+	root  ui.Element
+}
+
+// set applies an edit of the user, on the grid.
+func (n *numberInput) set(v float64) {
+	if !math.IsNaN(v) {
+		v = n.clamp(v)
+	}
+	if numberInputSame(v, n.value.Peek()) {
+		return
+	}
+	n.value.Set(v)
+	slog.Debug("mujica: number_input change", "value", v)
+	n.root.SetChanged()
+}
+
+func (n *numberInput) step(by int) { n.set(n.StepBy(n.value.Peek(), by)) }
+
+// NumberInput edits value as a number; Up and Down step it. in is the part of root that takes the keys.
+func NumberInput(value *ui.Signal[float64], opts NumberInputOptions) (root, in ui.Element) {
 	if value == nil {
 		panic("mujica: NumberInput needs a value")
 	}
 	if opts.StepperOnly && opts.AllowEmpty {
 		panic("mujica: NumberInput StepperOnly cannot be empty")
 	}
-	if math.IsNaN(*value) && !opts.AllowEmpty {
-		panic("mujica: NumberInput value is NaN without AllowEmpty")
-	}
-	s := NumberInputResolve(opts)
-	if opts.StepperOnly {
-		return numberInputStepper(c, value, s, opts)
-	}
-	var r InputResult
-	set := func(v float64) {
-		if !math.IsNaN(v) {
-			v = s.clamp(v)
-		}
-		if v != *value && !(math.IsNaN(v) && math.IsNaN(*value)) {
-			*value = v
-			r.changed = true
-		}
-	}
-	stepBy := func(n int) { set(s.StepBy(*value, n)) }
-	look := &textInputLook{disabled: opts.Disabled, err: opts.Error}
-	r.Element, r.Input = textInputFrame(c, look, func(frame ui.Element) ui.Element {
-		text := ui.Local(frame, "text", func() string { return s.format(*value) })
-		invalid := ui.Local(frame, "invalid", func() string { return "" })
-		seen := ui.Local(frame, "seen", func() float64 { return *value })
-		if !numberInputSame(*seen, *value) {
-			// Set from outside: the text follows, and a typing error goes.
-			*text, *invalid = s.format(*value), ""
-		}
-		in := TextInputEditor(c, frame, text, look.disabled, ui.TextInputBase).Grow(1).MinWidth(core.Density(c).Unit() * 12).
-			Placeholder(opts.Placeholder).Label(opts.Label)
-		if in.Changed() && !look.disabled {
-			*invalid = numberInputParse(c, s, *text, opts.AllowEmpty, set)
-		}
-		switch {
-		case look.disabled:
-		case in.Shortcut(0, ui.KeyUp):
-			stepBy(1)
-			*text, *invalid = s.format(*value), ""
-		case in.Shortcut(0, ui.KeyDown):
-			stepBy(-1)
-			*text, *invalid = s.format(*value), ""
-		}
-		if !in.Focused() && *invalid == "" {
-			// Leaving shows the value rounded; invalid text stays to be fixed.
-			*text = s.format(*value)
-		}
-		defer func() { *seen = *value }()
-		for _, b := range []struct {
-			name  string
-			icon  string
-			delta int
-			can   bool
-		}{
-			{core.Msg(c, "number_input.decrease"), "minus", -1, math.IsNaN(*value) || *value > s.Lo},
-			{core.Msg(c, "number_input.increase"), "plus", 1, math.IsNaN(*value) || *value < s.Hi},
-		} {
-			if NumberInputButton(c, b.icon, b.name, b.can) {
-				stepBy(b.delta)
-				*text, *invalid = s.format(*value), ""
-				in.Focus()
-			}
-		}
-		if look.err == "" {
-			look.err = *invalid
-		}
-		return in
-	}, nil)
-	if r.changed {
-		slog.Debug("mujica: number_input change", "value", *value)
-	}
-	return r
-}
-
-// numberInputParse applies typed text and returns why it is invalid, if it is.
-func numberInputParse(c *ui.Context, s NumberInputSpec, text string, allowEmpty bool, set func(float64)) string {
-	t := strings.TrimSpace(text)
-	if t == "" && allowEmpty {
-		set(math.NaN())
-		return ""
-	}
-	v, err := strconv.ParseFloat(t, 64)
-	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
-		return core.Msg(c, "number_input.invalid")
-	}
-	if v < s.Lo || v > s.Hi {
-		return fmt.Sprintf(core.Msg(c, "number_input.range"), s.format(s.Lo), s.format(s.Hi))
-	}
-	set(v)
-	return ""
-}
-
-// NumberInputButton builds a pointer-only step button; Up and Down are its keys.
-func NumberInputButton(c *ui.Context, icon, name string, can bool) bool {
-	k := core.Tokens(c)
-	b := ui.Box(c).Size(theme.MinHitSize, theme.MinHitSize).Shrink(0).Center().Radius(theme.ControlRadius).
-		Role(ui.RoleButton).Label(name).Cursor(ui.CursorPointer).Disabled(!can)
-	fg := k.TextMuted
-	if b.Pressed() {
-		b.Background(k.Selection)
-		fg = k.Text
-	} else if b.Hovered() {
-		b.Background(k.SurfaceHover)
-		fg = k.Text
-	}
-	b.Children(func() { ui.Icon(c, icons.Must(icon)).Size(14, 14).TextColor(fg) })
-	return b.Clicked()
-}
-
-// numberInputStepper shows the value beside up and down arrows; it steps itself.
-func numberInputStepper(c *ui.Context, value *float64, s NumberInputSpec, opts NumberInputOptions) InputResult {
-	k := core.Tokens(c)
-	d := core.Density(c)
-	var r InputResult
-	r.Element = ui.Column(c).Gap(d.Unit()).Shrink(0).Disabled(opts.Disabled)
-	disabled := r.Element.IsDisabled()
-	set := func(v float64) {
-		if v != *value && !disabled {
-			*value = v
-			r.changed = true
-		}
-	}
-	r.Element.Children(func() {
-		ui.Row(c).Gap(d.Unit() * 2).MinHeight(d.ControlHeight()).Children(func() {
-			ui.Text(c, s.format(*value)).FontFeatures("tnum").MinWidth(d.Unit() * 8).TextAlign(ui.End)
-			border := k.ControlBorder
-			if opts.Error != "" {
-				border = k.Danger
-			}
-			st := ui.Column(c).Focusable().Shrink(0).Width(d.Unit()*6).Radius(theme.ControlRadius).Clip().
-				Background(k.Surface).Border(theme.BorderWidth, border).Role(ui.RoleStepper).Label(opts.Label).
-				Description(s.format(*value)).Error(opts.Error)
-			internal.Ring(st, k.Focus, theme.ControlRadius)
-			switch {
-			case st.Shortcut(0, ui.KeyUp), st.Shortcut(0, ui.KeyRight):
-				set(s.StepBy(*value, 1))
-			case st.Shortcut(0, ui.KeyDown), st.Shortcut(0, ui.KeyLeft):
-				set(s.StepBy(*value, -1))
-			case st.Shortcut(0, ui.KeyHome):
-				set(s.Lo)
-			case st.Shortcut(0, ui.KeyEnd):
-				set(s.Hi)
-			}
-			st.Children(func() {
-				if numberInputArrow(c, "chevron-up", *value < s.Hi, false) {
-					set(s.StepBy(*value, 1))
-					st.Focus()
-				}
-				if numberInputArrow(c, "chevron-down", *value > s.Lo, true) {
-					set(s.StepBy(*value, -1))
-					st.Focus()
-				}
-			})
-			r.Input = st
-		})
-		if opts.Error != "" {
-			ui.Text(c, opts.Error).TextColor(k.Danger).FontSize(core.FontSize(c, theme.CaptionSize))
+	n := &numberInput{NumberInputSpec: NumberInputResolve(opts), value: value}
+	ui.Effect(func() {
+		if math.IsNaN(value.Get()) && !opts.AllowEmpty {
+			panic("mujica: NumberInput value is NaN without AllowEmpty")
 		}
 	})
-	if r.changed {
-		slog.Debug("mujica: number_input step", "value", *value)
+	if opts.StepperOnly {
+		return n.stepper(opts)
 	}
-	return r
+	text, invalid := ui.NewSignal(n.format(value.Peek())), ui.NewSignal("")
+	show := func() {
+		text.Set(n.format(value.Peek()))
+		invalid.Set("")
+	}
+	// typed is the value the text already stands for, so that typing is not reformatted.
+	typed := value.Peek()
+	ui.WatchFunc(value.Get, func(v, _ float64) {
+		if !numberInputSame(v, typed) {
+			typed = v
+			show()
+		}
+	}, numberInputSame)
+	parse := numberInputParser(n.NumberInputSpec, opts.AllowEmpty)
+	step := func(by int) func() {
+		return func() {
+			n.step(by)
+			show()
+		}
+	}
+	problem := func() string {
+		if opts.Error != nil {
+			if text := opts.Error(); text != "" {
+				return text
+			}
+		}
+		return invalid.Get()
+	}
+	return textInputFrame(textInputLook{err: problem}, func(root, _ ui.Element) ui.Element {
+		n.root = root
+		ed := ui.TextInputBase(text).Placeholder(opts.Placeholder)
+		ed.OnChange(func() {
+			v, why := parse(text.Peek())
+			invalid.Set(why)
+			if why == "" {
+				if !math.IsNaN(v) {
+					v = n.clamp(v)
+				}
+				typed = v
+				n.set(v)
+			}
+			if now := value.Peek(); why == "" && !numberInputSame(now, typed) {
+				// The caller answered the edit with another value.
+				typed = now
+				show()
+			}
+		})
+		in := ed.Label(opts.Label).Style(textInputRoom(12)).OnShortcut(0, ui.KeyUp, step(1)).OnShortcut(0, ui.KeyDown, step(-1))
+		in.OnFocus(func(on bool) {
+			if !on && invalid.Peek() == "" {
+				// Leaving shows the value rounded; invalid text stays to be fixed.
+				show()
+			}
+		})
+		button := func(icon, name string, by int, can func(v float64) bool) {
+			NumberInputButton(icon, name, func() bool { return math.IsNaN(value.Get()) || can(value.Get()) }, func() {
+				step(by)()
+				in.Focus()
+			})
+		}
+		button("minus", core.Msg("number_input.decrease"), -1, func(v float64) bool { return v > n.Lo })
+		button("plus", core.Msg("number_input.increase"), 1, func(v float64) bool { return v < n.Hi })
+		return in
+	})
 }
 
-// numberInputArrow builds one half of the stepper and reports a click.
-func numberInputArrow(c *ui.Context, icon string, can, lower bool) bool {
-	k := core.Tokens(c)
-	h := core.Density(c).ControlHeight()/2 - theme.BorderWidth
-	a := ui.Box(c).Height(h).Center().Role(ui.RoleNone).Cursor(ui.CursorPointer).Disabled(!can)
-	if lower {
-		a.BorderWidth(theme.BorderWidth, 0, 0, 0).BorderColor(k.Border)
+// numberInputParser reads typed text and says why it is invalid, if it is.
+func numberInputParser(n NumberInputSpec, allowEmpty bool) func(text string) (float64, string) {
+	invalid := core.Msg("number_input.invalid")
+	outside := fmt.Sprintf(core.Msg("number_input.range"), n.format(n.Lo), n.format(n.Hi))
+	return func(text string) (float64, string) {
+		t := strings.TrimSpace(text)
+		if t == "" && allowEmpty {
+			return math.NaN(), ""
+		}
+		v, err := strconv.ParseFloat(t, 64)
+		switch {
+		case err != nil || math.IsNaN(v) || math.IsInf(v, 0):
+			return 0, invalid
+		case v < n.Lo || v > n.Hi:
+			return 0, outside
+		}
+		return v, ""
 	}
-	fg := k.TextMuted
-	if a.Pressed() {
-		a.Background(k.Selection)
-		fg = k.Text
-	} else if a.Hovered() {
-		a.Background(k.SurfaceHover)
-		fg = k.Text
+}
+
+// NumberInputButton builds a pointer-only step button, off while can is false; Up and Down are its keys.
+func NumberInputButton(icon, name string, can func() bool, onClick func()) ui.Element {
+	if can == nil || onClick == nil {
+		panic(fmt.Sprintf("mujica: NumberInputButton %q requires non-nil can and onClick", name))
 	}
-	a.Children(func() { ui.Icon(c, icons.Must(icon)).Size(12, 12).TextColor(fg) })
-	return a.Clicked()
+	k := core.Tokens()
+	return ui.Box().Role(ui.RoleButton).Label(name).Disabled(func() bool { return !can() }).OnClick(onClick).
+		Style(fieldButton(k), s.Pressed(s.Background(k.Selection), s.TextColor(k.Text))).
+		Children(func() { ui.Icon(icons.Must(icon)).Style(s.Size(14, 14)) })
+}
+
+// stepper shows the value beside up and down arrows; the part with the arrows takes the keys.
+func (n *numberInput) stepper(opts NumberInputOptions) (root, in ui.Element) {
+	k, d := core.Tokens(), core.Density()
+	problem := optional(opts.Error)
+	wrong, shown := func() bool { return problem() != "" }, func() string { return n.format(n.value.Get()) }
+	root = ui.Column().Style(s.Gap(d.Unit()), s.NoShrink(true))
+	n.root = root
+	root.Children(func() {
+		ui.Row().Style(s.Gap(d.Unit()*2), s.MinHeight(d.ControlHeight())).Children(func() {
+			ui.Text(shown).Style(s.FontFeatures("tnum"), s.MinWidth(d.Unit()*8), s.TextAlign(s.End))
+			in = ui.Column().Focusable().Role(ui.RoleStepper).Label(opts.Label).Description(shown).Error(problem)
+			in.Style(s.NoShrink(true), s.Width(d.Unit()*6), s.Radius(theme.ControlRadius), s.Overflow(s.Clip), s.Background(k.Surface),
+				s.BorderWidth(theme.BorderWidth), s.BorderColor(k.ControlBorder), s.When(wrong, s.BorderColor(k.Danger)))
+			in.OnKey(func(ev ui.KeyEvent) bool {
+				if ev.Mods != 0 {
+					return false
+				}
+				switch ev.Key {
+				case ui.KeyUp, ui.KeyRight:
+					n.step(1)
+				case ui.KeyDown, ui.KeyLeft:
+					n.step(-1)
+				case ui.KeyHome:
+					n.set(n.Lo)
+				case ui.KeyEnd:
+					n.set(n.Hi)
+				default:
+					return false
+				}
+				return true
+			})
+			in.Children(func() {
+				arrow := func(icon string, by int, can func() bool) ui.Element {
+					return numberInputArrow(icon, can, func() {
+						n.step(by)
+						in.Focus()
+					})
+				}
+				arrow("chevron-up", 1, func() bool { return n.value.Get() < n.Hi })
+				arrow("chevron-down", -1, func() bool { return n.value.Get() > n.Lo }).
+					Style(s.BorderWidth(theme.BorderWidth, 0, 0, 0), s.BorderColor(k.Border))
+			})
+		})
+		ui.Show(wrong, func() {
+			ui.Text(problem).Style(s.TextColor(k.Danger), s.FontSize(core.FontSize(theme.CaptionSize)))
+		})
+	})
+	return root, in
+}
+
+// numberInputArrow builds one half of the stepper.
+func numberInputArrow(icon string, can func() bool, onClick func()) ui.Element {
+	k := core.Tokens()
+	h := core.Density().ControlHeight()/2 - theme.BorderWidth
+	return ui.Box().Role(ui.RoleNone).Disabled(func() bool { return !can() }).OnClick(onClick).
+		Style(s.Height(h), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), s.TextColor(k.TextMuted),
+			s.Hover(s.Background(k.SurfaceHover), s.TextColor(k.Text)), s.Pressed(s.Background(k.Selection), s.TextColor(k.Text))).
+		Children(func() { ui.Icon(icons.Must(icon)).Style(s.Size(12, 12)) })
 }

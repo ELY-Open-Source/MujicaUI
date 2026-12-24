@@ -1,71 +1,67 @@
-//go:build mujica_old
-
 package data
 
 import (
 	"cmp"
 	"fmt"
+	"slices"
 	"strconv"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 type ttHarness struct {
-	kids     map[string][]string
+	*treeHarness
 	size     map[string]int
-	status   map[string]DataStatus
-	loads    int
-	st       TreeTableState[string]
+	sort     *ui.Signal[ui.SortOrder]
+	layout   *ui.Signal[ui.TableLayout]
 	opts     TreeTableOptions[string]
 	compares int
 	sorts    int
-	c        *ui.Context
 }
 
 func newTTHarness() *ttHarness {
 	h := &ttHarness{
-		kids:   map[string][]string{"Vestry": {"Stole", "Alb", "Cope"}, "Belfry": {}},
-		size:   map[string]int{"Vestry": 9, "Belfry": 4, "Stole": 2, "Alb": 5, "Cope": 1, "Organ": 7},
-		status: map[string]DataStatus{"Belfry": DataUnloaded},
+		treeHarness: newTreeHarness(),
+		size:        map[string]int{"Vestry": 9, "Belfry": 4, "Stole": 2, "Alb": 5, "Cope": 1, "Organ": 7},
 	}
-	text := func(n string) { ui.Text(h.c, n).SingleLine() }
+	h.kids = map[string][]string{"Vestry": {"Stole", "Alb", "Cope"}, "Belfry": {}}
+	h.status = map[string]DataStatus{"Belfry": DataUnloaded}
+	h.roots.Set([]string{"Vestry", "Belfry", "Organ"})
+	h.sort, h.layout = tableSignals(nil, nil)
 	h.opts = TreeTableOptions[string]{
-		Roots:      []string{"Vestry", "Belfry", "Organ"},
-		Children:   func(n string) []string { return h.kids[n] },
+		Roots:      h.roots.Get,
+		Children:   h.treeHarness.opts.Children,
 		Label:      func(n string) string { return n },
-		ItemStatus: func(n string) DataStatus { return h.status[n] },
-		Load:       func(n string) { h.loads++; h.status[n] = DataLoading },
+		ItemStatus: h.treeHarness.opts.ItemStatus,
+		Load:       h.treeHarness.opts.Load,
+		Open:       h.treeHarness.opts.Open,
+		Sort:       h.sort,
+		Layout:     h.layout,
+		OnSort:     func(ui.SortOrder) { h.sorts++ },
 		Columns: []TreeColumn[string]{
-			{ID: "name", Title: "Name", Cell: text,
+			{ID: "name", Title: "Name", Cell: func(n string) { ui.Text(n).Style(s.SingleLine(true)) },
 				Compare: func(a, b string) int { h.compares++; return cmp.Compare(a, b) }},
-			{ID: "size", Title: "Size", Width: 80, Align: ui.End,
-				Cell:    func(n string) { ui.Text(h.c, strconv.Itoa(h.size[n])) },
+			{ID: "size", Title: "Size", Width: 80, Align: s.End,
+				Cell:    func(n string) { ui.Text(strconv.Itoa(h.size[n])) },
 				Compare: func(a, b string) int { h.compares++; return cmp.Compare(h.size[a], h.size[b]) }},
 		},
 	}
 	return h
 }
 
-func (h *ttHarness) view(c *ui.Context) {
-	core.Use(c, core.Settings{Mode: core.Light})
-	h.c = c
-	ui.Column(c).Padding(10).Children(func() {
-		v := TreeTable(c, &h.st, h.opts)
-		v.Element.Size(360, 320)
-		if v.SortChanged() {
-			h.sorts++
-		}
+func (h *ttHarness) view() {
+	ui.Column().Style(s.Padding(10)).Children(func() {
+		TreeTable(h.selected, h.opts).Style(s.Size(360, 320)).OnChange(func() { h.changes++ })
 	})
 }
 
 func (h *ttHarness) order(tt *ui.Tester) string {
 	var out []string
-	for _, s := range tt.Texts() {
-		if _, ok := h.size[s]; ok && (len(out) == 0 || out[len(out)-1] != s) {
-			out = append(out, s)
+	for _, text := range tt.Texts() {
+		if _, ok := h.size[text]; ok && (len(out) == 0 || out[len(out)-1] != text) {
+			out = append(out, text)
 		}
 	}
 	return fmt.Sprint(out)
@@ -73,23 +69,19 @@ func (h *ttHarness) order(tt *ui.Tester) string {
 
 func TestTreeTableSortsSiblings(t *testing.T) {
 	h := newTTHarness()
-	tt := ui.NewTester(h.view, 400, 360)
-	h.st.SetOpen("Vestry", true)
+	tt := showLight(t, 400, 360, h.view)
+	h.opts.Open.Add("Vestry")
 	tt.Frame()
 	if got := h.order(tt); got != "[Vestry Stole Alb Cope Belfry Organ]" {
 		t.Fatalf("unsorted %s", got)
 	}
-	if err := tt.Click("Alb"); err != nil {
-		t.Fatal(err)
-	}
-	if err := tt.Click("Size"); err != nil {
-		t.Fatal(err)
-	}
+	must(t, tt.Click("Alb"))
+	must(t, tt.Click("Size"))
 	if got := h.order(tt); got != "[Belfry Organ Vestry Cope Stole Alb]" || h.sorts != 1 {
 		t.Fatalf("by size %s sorts %d", got, h.sorts)
 	}
-	if k, _ := h.st.Selected(); k != "Alb" {
-		t.Fatalf("selection moved to %q", k)
+	if k := h.selected.Peek(); k != "Alb" || h.changes != 1 {
+		t.Fatalf("selection moved to %q, changes %d", k, h.changes)
 	}
 	n := h.compares
 	tt.Frame()
@@ -105,93 +97,131 @@ func TestTreeTableSortsSiblings(t *testing.T) {
 
 func TestTreeTableLazyAndKeys(t *testing.T) {
 	h := newTTHarness()
-	tt := ui.NewTester(h.view, 400, 360)
+	tt := showLight(t, 400, 360, h.view)
+	open := h.opts.Open
 	_ = tt.Click("Belfry")
 	tt.Key(0, ui.KeyRight)
-	if !h.st.IsOpen("Belfry") || h.loads != 1 || !tt.HasText("Loading") {
-		t.Fatalf("open %v loads %d texts %q", h.st.IsOpen("Belfry"), h.loads, tt.Texts())
+	if !open.PeekHas("Belfry") || len(h.loads) != 1 || !tt.HasText("Loading") {
+		t.Fatalf("open %v loads %d texts %q", open.PeekHas("Belfry"), len(h.loads), tt.Texts())
 	}
 	h.kids["Belfry"] = []string{"Rope"}
 	h.size["Rope"] = 3
-	h.status["Belfry"] = DataReady
+	h.set("Belfry", DataReady)
+	tt.Frame()
 	tt.Key(0, ui.KeyRight)
-	if k, _ := h.st.Selected(); k != "Rope" {
+	if k := h.selected.Peek(); k != "Rope" {
 		t.Fatalf("Right chose %q", k)
 	}
 	tt.Key(0, ui.KeyLeft)
+	if k := h.selected.Peek(); k != "Belfry" || h.changes != 3 {
+		t.Fatalf("Left chose %q, changes %d", k, h.changes)
+	}
 	tt.Key(0, ui.KeyLeft)
-	if h.st.IsOpen("Belfry") || tt.HasText("Rope") {
+	if open.PeekHas("Belfry") || tt.HasText("Rope") {
 		t.Fatal("Left did not close")
+	}
+}
+
+func TestTreeTableArrow(t *testing.T) {
+	h := newTTHarness()
+	tt := showLight(t, 400, 360, h.view)
+	arrow := func() {
+		name, _ := tt.Find("Name")
+		row, _ := tt.Find("9")
+		tt.ClickAt(ui.Point{X: name.X + 18, Y: row.Y + row.H/2})
+	}
+	arrow()
+	if !h.opts.Open.PeekHas("Vestry") {
+		t.Fatal("the arrow did not open the item")
+	}
+	must(t, tt.Click("Alb"))
+	arrow()
+	if h.opts.Open.PeekHas("Vestry") || h.selected.Peek() != "Vestry" {
+		t.Fatalf("closing over the chosen item chose %q", h.selected.Peek())
+	}
+}
+
+func TestTreeTableOpensAllInside(t *testing.T) {
+	h := newTTHarness()
+	h.kids["Vestry"], h.kids["Stole"] = []string{"Stole"}, []string{"Alb"}
+	tt := showLight(t, 400, 360, h.view)
+	must(t, tt.Click("Vestry"))
+	tt.Key(treeAllMod(), ui.KeyRight)
+	if got := h.order(tt); got != "[Vestry Stole Alb Belfry Organ]" {
+		t.Fatalf("all inside: %s", got)
+	}
+	tt.Key(treeAllMod(), ui.KeyLeft)
+	if h.opts.Open.PeekHas("Vestry") || h.opts.Open.PeekHas("Stole") {
+		t.Fatal("not all closed")
 	}
 }
 
 func TestTreeTableLayout(t *testing.T) {
 	h := newTTHarness()
-	h.st.Layout = ui.TableLayout{Order: []string{"size", "name"}, Widths: map[string]float32{"size": 120}}
-	tt := ui.NewTester(h.view, 400, 360)
+	h.layout.Set(ui.TableLayout{Order: []string{"size", "name"}, Widths: map[string]float32{"size": 120}})
+	tt := showLight(t, 400, 360, h.view)
 	size, _ := tt.Find("Size")
 	name, _ := tt.Find("Name")
-	if size.X >= name.X || h.st.Layout.Widths["size"] != 120 {
-		t.Fatalf("layout lost: size %v name %v %v", size.X, name.X, h.st.Layout)
+	if l := h.layout.Peek(); size.X >= name.X || l.Widths["size"] != 120 {
+		t.Fatalf("layout lost: size %v name %v %v", size.X, name.X, l)
 	}
 }
 
 func TestTreeTableBadOptions(t *testing.T) {
 	h := newTTHarness()
 	h.opts.Columns[1].Cell = nil
-	defer func() {
-		if recover() == nil {
-			t.Fatal("no panic without Cell")
-		}
-	}()
-	ui.NewTester(h.view, 300, 300)
+	panics(t, "mujica: TreeTable column needs a unique ID and Cell: size", func() { showLight(t, 300, 300, h.view) })
 }
 
 func TestTreeTableLargeIsVirtualized(t *testing.T) {
 	roots, kids := bigTree()
-	var st TreeTableState[int]
-	rows := map[int]bool{}
-	cell := func(c *ui.Context) func(int) {
-		return func(n int) { rows[n] = true; ui.Text(c, strconv.Itoa(n)) }
+	open, selected, sort := ui.NewSet[int](), ui.NewSignal(-1), ui.NewSignal(ui.SortOrder{})
+	rows := map[int]int{}
+	cell := func(n int) {
+		rows[n]++
+		ui.OnCleanup(func() {
+			if rows[n]--; rows[n] == 0 {
+				delete(rows, n)
+			}
+		})
+		ui.Text(strconv.Itoa(n))
 	}
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		clear(rows)
-		TreeTable(c, &st, TreeTableOptions[int]{Roots: roots, Children: kids, Label: strconv.Itoa,
-			Columns: []TreeColumn[int]{{ID: "n", Title: "N", Cell: cell(c), Compare: cmp.Compare[int]}, {ID: "m", Title: "M", Cell: cell(c)}}}).Element.Size(320, 360)
-	}
-	tt := ui.NewTester(view, 400, 400)
+	tt := show(t, 400, 400, func() {
+		TreeTable(selected, TreeTableOptions[int]{Roots: always(roots), Children: kids, Label: strconv.Itoa, Open: open, Sort: sort,
+			Columns: []TreeColumn[int]{{ID: "n", Title: "N", Cell: cell, Compare: cmp.Compare[int]}, {ID: "m", Title: "M", Cell: cell}}}).Style(s.Size(320, 360))
+	})
 	const bound = 26 // see TestTreeLargeIsVirtualized
-	if len(rows) == 0 || len(rows) > bound || rows[1] {
+	if len(rows) == 0 || len(rows) > bound || rows[1] > 0 {
 		t.Fatalf("collapsed: %d rows", len(rows))
 	}
 	for _, r := range roots {
-		st.SetOpen(r, true)
+		open.Add(r)
 	}
 	tt.Frame()
-	if len(rows) > bound || st.Tree.Outline.Rows() != 100_000 {
-		t.Fatalf("open: %d rows of %d", len(rows), st.Tree.Outline.Rows())
+	if len(rows) > bound || rows[1] == 0 {
+		t.Fatalf("open: %d rows", len(rows))
 	}
-	st.Sort = ui.SortOrder{Column: "n", Descending: true}
+	sort.Set(ui.SortOrder{Column: "n", Descending: true})
 	tt.Frame()
-	if len(rows) > bound || st.Tree.Outline.Item(0) != 99_000 || st.Tree.Outline.Item(1) != 99_999 {
-		t.Fatalf("sorted: %d rows, first %d %d", len(rows), st.Tree.Outline.Item(0), st.Tree.Outline.Item(1))
+	var texts []string
+	for _, text := range tt.Texts() {
+		if _, err := strconv.Atoi(text); err == nil && !slices.Contains(texts, text) {
+			texts = append(texts, text)
+		}
+	}
+	if len(rows) > bound || len(texts) < 2 || texts[0] != "99000" || texts[1] != "99999" {
+		t.Fatalf("sorted: %d rows, first %q", len(rows), texts)
 	}
 }
 
 func TestTreeTableSnapshot(t *testing.T) {
-	snapshot(t, "tree_table", 420, 240, func(c *ui.Context) {
-		h := ui.Local(c.Root(), "h", func() *ttHarness {
-			h := newTTHarness()
-			h.st.SetOpen("Vestry", true)
-			h.st.Sort = ui.SortOrder{Column: "name"}
-			h.st.Tree.started, h.st.Tree.cursor, h.st.Tree.asked = true, 2, map[string]bool{}
-			h.st.Tree.Sel, h.st.Tree.Has = "Vestry", true
-			return h
-		})
-		(*h).c = c
-		ui.Column(c).Padding(16).Children(func() {
-			TreeTable(c, &(*h).st, (*h).opts).Element.Size(388, 208)
+	h := newTTHarness()
+	h.opts.Open.Add("Vestry")
+	h.sort.Set(ui.SortOrder{Column: "name"})
+	h.selected.Set("Vestry")
+	snapshot(t, "tree_table", 420, 240, func() {
+		ui.Column().Style(s.Padding(16)).Children(func() {
+			TreeTable(h.selected, h.opts).Style(s.Size(388, 208))
 		})
 	})
 }
@@ -201,47 +231,46 @@ func TestTreeTableSelectionFollowsLargeSort(t *testing.T) {
 	for i := range kids {
 		kids[i] = i + 1
 	}
-	var st TreeTableState[int]
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		TreeTable(c, &st, TreeTableOptions[int]{Roots: []int{0}, Label: strconv.Itoa,
+	selected, sort := ui.NewSignal(-1), ui.NewSignal(ui.SortOrder{})
+	tt := show(t, 400, 400, func() {
+		TreeTable(selected, TreeTableOptions[int]{Roots: always([]int{0}), Label: strconv.Itoa, Open: ui.NewSet(0), Sort: sort,
 			Children: func(n int) []int {
 				if n == 0 {
 					return kids
 				}
 				return nil
 			},
-			Columns: []TreeColumn[int]{{ID: "n", Title: "N", Cell: func(n int) { ui.Text(c, "#"+strconv.Itoa(n)) }, Compare: cmp.Compare[int]}},
-		}).Element.Size(320, 360)
-	}
-	st.SetOpen(0, true)
-	tt := ui.NewTester(view, 400, 400)
-	if err := tt.Click("#3"); err != nil {
-		t.Fatal(err)
-	}
-	st.Sort = ui.SortOrder{Column: "n", Descending: true}
+			Columns: []TreeColumn[int]{{ID: "n", Title: "N", Cell: func(n int) { ui.Text("#" + strconv.Itoa(n)) }, Compare: cmp.Compare[int]}},
+		}).Style(s.Size(320, 360))
+	})
+	must(t, tt.Click("#3"))
+	sort.Set(ui.SortOrder{Column: "n", Descending: true})
 	tt.Frame()
-	if k, ok := st.Selected(); !ok || k != 3 || st.Tree.Outline.Item(st.Tree.cursor) != 3 {
-		t.Fatalf("after sort: selected %d %v at row %d", k, ok, st.Tree.cursor)
+	if k := selected.Peek(); k != 3 {
+		t.Fatalf("after sort: selected %d", k)
+	}
+	tt.Key(0, ui.KeyDown)
+	if k := selected.Peek(); k != 2 {
+		t.Fatalf("Down after sort chose %d, want the item now below", k)
 	}
 }
 
 func TestTreeTableColumnMenuKeyboard(t *testing.T) {
 	h := newTTHarness()
-	tt := ui.NewTester(h.view, 420, 480)
+	tt := showLight(t, 420, 480, h.view)
 	tabTo(t, tt, "Columns")
 	tt.Key(0, ui.KeyEnter)
 	tabTo(t, tt, "Sort Size ascending")
 	tt.Key(0, ui.KeyEnter)
-	if h.st.Sort != (ui.SortOrder{Column: "size"}) || h.sorts != 1 {
-		t.Fatalf("sort %+v sorts %d", h.st.Sort, h.sorts)
+	if o := h.sort.Peek(); o != (ui.SortOrder{Column: "size"}) || h.sorts != 1 {
+		t.Fatalf("sort %+v sorts %d", o, h.sorts)
 	}
 	tabTo(t, tt, "Move Name right")
 	tt.Key(0, ui.KeyEnter)
 	tabTo(t, tt, "Make Name narrower")
 	tt.Key(0, ui.KeyEnter)
-	if fmt.Sprint(h.st.Layout.Order) != "[size name]" || h.st.Layout.Widths["name"] != 104 {
-		t.Fatalf("layout %+v", h.st.Layout)
+	if l := h.layout.Peek(); fmt.Sprint(l.Order) != "[size name]" || l.Widths["name"] != 104 {
+		t.Fatalf("layout %+v", l)
 	}
 	tt.Key(0, ui.KeyEscape)
 	if got := h.order(tt); got != "[Belfry Organ Vestry]" {
@@ -251,17 +280,15 @@ func TestTreeTableColumnMenuKeyboard(t *testing.T) {
 
 func TestTreeTableEmptyClearsSelection(t *testing.T) {
 	h := newTTHarness()
-	h.opts.Multiple = true
-	tt := ui.NewTester(h.view, 400, 360)
-	if err := tt.Click("Organ"); err != nil {
-		t.Fatal(err)
+	h.opts.Selection = ui.NewSet[string]()
+	tt := showLight(t, 400, 360, h.view)
+	must(t, tt.Click("Organ"))
+	if got := h.opts.Selection.PeekKeys(); h.selected.Peek() != "Organ" || len(got) != 1 {
+		t.Fatalf("selected %q %v", h.selected.Peek(), got)
 	}
-	if k, ok := h.st.Selected(); !ok || k != "Organ" || h.st.Selection.Len() != 1 {
-		t.Fatalf("selected %q %v", k, ok)
-	}
-	h.opts.Roots = nil
+	h.roots.Set(nil)
 	tt.Frame()
-	if k, ok := h.st.Selected(); ok || h.st.Selection.Len() != 0 {
-		t.Fatalf("empty table still selects %q (%d chosen)", k, h.st.Selection.Len())
+	if got := h.opts.Selection.PeekKeys(); len(got) != 0 {
+		t.Fatalf("empty table still selects %q", got)
 	}
 }

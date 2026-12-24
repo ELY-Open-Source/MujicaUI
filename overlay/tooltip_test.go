@@ -1,45 +1,39 @@
-//go:build mujica_old
-
 package overlay
 
 import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/input"
 )
 
 const tooltipTestDelay = 150 * time.Millisecond
 
-func tooltipTester(x, y float32) (*ui.Tester, *int) {
+func tooltipTester(t *testing.T, x, y float32) (*ui.Tester, *int) {
+	t.Helper()
 	clicks := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Padding(y, 0, 0, x).Children(func() {
-			b := input.Button(c, "Share", input.ButtonOptions{})
-			if b.Clicked() {
-				clicks++
-			}
-			Tooltip(c, b, "Share with the court", TooltipOptions{Delay: tooltipTestDelay})
+	tt := open(t, 400, 300, func() {
+		ui.Column().Style(s.Padding(y, 0, 0, x), s.Align(s.Start)).Children(func() {
+			Tooltip(input.Button("Share", func() { clicks++ }, input.ButtonOptions{}), "Share with the court", TooltipOptions{Delay: tooltipTestDelay})
 		})
-	}, 400, 300)
+	})
 	return tt, &clicks
 }
 
-// waitTooltip waits until the tip shows, however slow the machine.
+// waitTooltip waits until the tip shows.
 func waitTooltip(tt *ui.Tester) bool {
 	return overlayUntil(tt, func() bool { return tt.HasText("Share with the court") })
 }
 
 func TestTooltipHoverDelay(t *testing.T) {
-	tt, clicks := tooltipTester(40, 40)
+	tt, clicks := tooltipTester(t, 40, 40)
 	r, _ := tt.Find("Share")
-	start := time.Now()
-	tt.Move(r.X+4, r.Y+4)
-	if time.Since(start) < tooltipTestDelay && tt.HasText("Share with the court") {
+	near(t, tt, "Share")
+	tt.Advance(tooltipTestDelay / 2)
+	if tt.HasText("Share with the court") {
 		t.Fatal("tip showed before the delay")
 	}
 	waitTooltip(tt)
@@ -47,19 +41,19 @@ func TestTooltipHoverDelay(t *testing.T) {
 	if !ok || tip.Y < r.Y+r.H {
 		t.Fatalf("tip %+v ok %v below %+v", tip, ok, r)
 	}
-	tt.Move(400, 300)
+	tt.MoveTo(ui.Point{X: 399, Y: 299})
 	tt.Frame()
 	if tt.HasText("Share with the court") {
 		t.Fatal("tip stayed after leave")
 	}
-	_ = tt.Click("Share")
+	must(t, tt.Click("Share"))
 	if *clicks != 1 {
 		t.Fatalf("clicks %d", *clicks)
 	}
 }
 
 func TestTooltipFocusAndEscape(t *testing.T) {
-	tt, _ := tooltipTester(40, 40)
+	tt, _ := tooltipTester(t, 40, 40)
 	tt.Key(0, ui.KeyTab)
 	if !waitTooltip(tt) {
 		t.Fatal("no tip on keyboard focus")
@@ -75,9 +69,9 @@ func TestTooltipFocusAndEscape(t *testing.T) {
 }
 
 func TestTooltipEdgeFlips(t *testing.T) {
-	tt, _ := tooltipTester(330, 262)
+	tt, _ := tooltipTester(t, 330, 262)
 	r, _ := tt.Find("Share")
-	tt.Move(r.X+4, r.Y+4)
+	near(t, tt, "Share")
 	waitTooltip(tt)
 	tip, ok := tt.Find("Share with the court")
 	if !ok || tip.Y > r.Y || tip.X+tip.W > 400 {
@@ -88,10 +82,10 @@ func TestTooltipEdgeFlips(t *testing.T) {
 func TestTooltipScalesWithText(t *testing.T) {
 	widths := map[float32]float32{}
 	for _, scale := range []float32{1, 1.5} {
-		tt, _ := tooltipTester(20, 20)
+		tt, _ := tooltipTester(t, 20, 20)
 		tt.SetPreferences(ui.Preferences{TextScale: scale})
 		tt.Key(0, ui.KeyTab)
-		if !overlayUntil(tt, func() bool { return tt.HasText("Share with the court") }) {
+		if !waitTooltip(tt) {
 			t.Fatalf("scale %v: no tip", scale)
 		}
 		r, _ := tt.Find("Share with the court")
@@ -102,11 +96,30 @@ func TestTooltipScalesWithText(t *testing.T) {
 	}
 }
 
+func TestTooltipFollowsItsText(t *testing.T) {
+	text := ui.NewSignal("")
+	tt := open(t, 400, 300, func() { Tooltip(button("Share", input.Primary), text, TooltipOptions{Delay: time.Millisecond}) })
+	near(t, tt, "Share")
+	tt.Advance(20 * time.Millisecond)
+	if _, ok := tt.AccessByRole(ui.RoleTooltip, ""); ok {
+		t.Fatal("an empty tip shows")
+	}
+	text.Set("Now told")
+	tt.Frame()
+	if !tt.HasText("Now told") {
+		t.Fatalf("texts %q", tt.Texts())
+	}
+}
+
+func TestTooltipChecksItsInput(t *testing.T) {
+	viewPanics(t, "mujica: Tooltip needs an anchor", func() { Tooltip(ui.Element{}, "x", TooltipOptions{}) })
+	viewPanics(t, "mujica: Tooltip Delay is negative", func() { Tooltip(ui.Box(), "x", TooltipOptions{Delay: -1}) })
+}
+
 func TestTooltipSnapshot(t *testing.T) {
-	snapshotAfter(t, "tooltip", 360, 140, func(c *ui.Context) {
-		ui.Column(c).Padding(24).AlignItems(ui.Start).Children(func() {
-			b := input.Button(c, "Seal", input.ButtonOptions{Variant: input.Secondary})
-			Tooltip(c, b, "Seal the letter with wax", TooltipOptions{Delay: time.Millisecond})
+	snapshotAfterZero(t, "tooltip", 360, 140, func() {
+		padded(24, 0, func() {
+			Tooltip(button("Seal", input.Secondary), "Seal the letter with wax", TooltipOptions{Delay: time.Millisecond})
 		})
 	}, func(tt *ui.Tester) {
 		tt.Key(0, ui.KeyTab)

@@ -7,6 +7,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/ELY-Open-Source/MujicaUI/input"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
@@ -31,7 +32,7 @@ func TestDividerNeverFocused(t *testing.T) {
 		ui.Column().Children(func() {
 			Divider(DividerOptions{Label: "Section", Ornament: true})
 			Divider(DividerOptions{Ornament: true})
-			ui.Button("OK")
+			input.Button("OK", func() {}, input.ButtonOptions{})
 		})
 	})
 	tt.Key(0, ui.KeyTab)

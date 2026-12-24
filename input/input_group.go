@@ -1,25 +1,26 @@
-//go:build mujica_old
-
 package input
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
 // InputGroupButton is a button joined to an InputGroup's border.
 type InputGroupButton struct {
+	// ID is unique in the group.
+	ID string
 	// Label is shown, or names an icon-only button for assistive technology.
 	Label string
 	Icon  *ui.SVG
 	// IconOnly hides Label on screen; Icon is then required.
 	IconOnly bool
 	// Leading puts the button before the input.
-	Leading  bool
-	Disabled bool
+	Leading bool
+	// Disabled follows.
+	Disabled func() bool
 }
 
 // InputGroupOptions configure an InputGroup.
@@ -29,32 +30,23 @@ type InputGroupOptions struct {
 	Buttons        []InputGroupButton
 	Placeholder    string
 	// Label names the input when it is not inside a FormField.
-	Label    string
-	Disabled bool
-	// ReadOnly shows the value as selectable text that cannot change.
-	ReadOnly bool
-	// Invalid draws the border in the danger color.
-	Invalid bool
+	Label string
+	// ReadOnly follows and shows the value as selectable text that cannot change.
+	ReadOnly func() bool
+	// Invalid follows and draws the border in the danger color.
+	Invalid func() bool
+	// OnAction gets the ID of a button clicked.
+	OnAction func(id string)
+	// OnSubmit runs on Enter in the input.
+	OnSubmit func()
 }
 
-// InputGroupParts are the parts of an InputGroup.
-type InputGroupParts struct {
-	Group ui.Element
-	// Input takes the focus; it is selectable text when ReadOnly.
-	Input ui.Element
-	// Clicked is the index in Buttons of the button clicked, or -1.
-	Clicked int
-	locked  bool
-}
-
-// Changed reports whether the user edited the value this frame.
-func (p InputGroupParts) Changed() bool { return !p.locked && p.Input.Changed() }
-
-// Submitted reports whether Enter was pressed in the input.
-func (p InputGroupParts) Submitted() bool { return !p.locked && p.Input.Submitted() }
-
-// InputGroup joins an input, fixed text and buttons, each its own Tab stop, in one border.
-func InputGroup(c *ui.Context, value *string, opts InputGroupOptions) InputGroupParts {
+// InputGroup joins an input, fixed text and buttons, each its own Tab stop, in one border; in is the input inside root.
+func InputGroup(value *ui.Signal[string], opts InputGroupOptions) (root, in ui.Element) {
+	name := titled("InputGroup", opts.Label)
+	if value == nil {
+		panic(name + " requires non-nil value signal")
+	}
 	for _, b := range opts.Buttons {
 		if b.IconOnly && b.Icon == nil {
 			panic("mujica: InputGroupButton IconOnly needs an Icon")
@@ -63,139 +55,102 @@ func InputGroup(c *ui.Context, value *string, opts InputGroupOptions) InputGroup
 			panic("mujica: InputGroupButton needs a Label")
 		}
 	}
-	k := core.Tokens(c)
-	d := core.Density(c)
-	parts := InputGroupParts{Clicked: -1}
-	g := ui.Row(c).MinHeight(d.ControlHeight()).AlignItems(ui.Stretch).Radius(theme.ControlRadius).
-		Padding(theme.BorderWidth).Background(k.Surface).Disabled(opts.Disabled)
-	parts.Group = g
-	r := theme.ControlRadius - theme.BorderWidth
-	// Index of each segment, for its corners and separators.
-	n := len(opts.Buttons) + 1
-	if opts.Prefix != "" {
-		n++
-	}
-	if opts.Suffix != "" {
-		n++
-	}
-	seg := 0
-	segment := func(e ui.Element) {
-		var left, right float32
-		if seg == 0 {
-			left = r
-		}
-		if seg == n-1 {
-			right = r
-		}
-		e.Radius(left, right, right, left)
-		if seg > 0 {
-			e.BorderWidth(0, 0, 0, theme.BorderWidth).BorderColor(k.ControlBorder)
-		}
-		seg++
-	}
-	button := func(i int) {
-		b := opts.Buttons[i]
-		bb := ui.ButtonBase(c).MinHeight(theme.MinHitSize).Padding(0, d.Unit()*3).Gap(d.Unit() * 2).MinWidth(d.ControlHeight()).
-			Disabled(b.Disabled).TextColor(k.AccentText).Label(b.Label)
-		segment(bb)
-		internal.Ring(bb, k.Focus, theme.ControlRadius)
-		if bb.Pressed() {
-			bb.Background(k.Selection)
-		} else if bb.Hovered() {
-			bb.Background(k.SurfaceHover)
-		}
-		bb.Children(func() {
-			if b.Icon != nil {
-				ui.Icon(c, b.Icon).Size(16, 16)
-			}
-			if !b.IconOnly {
-				ui.Text(c, b.Label).SingleLine()
-			}
-		})
-		if bb.Clicked() {
-			parts.Clicked = i
-		}
-	}
-	addon := func(s string) {
-		a := ui.Row(c).Padding(0, d.Unit()*3).Background(k.Background).Shrink(0)
-		segment(a)
-		a.Children(func() { ui.Text(c, s).TextColor(k.TextMuted).SingleLine() })
-	}
-	g.Children(func() {
-		for i, b := range opts.Buttons {
-			if b.Leading {
-				button(i)
+	core.Unique(opts.Buttons, func(b InputGroupButton) string { return b.ID }, name)
+	k, d := core.Tokens(), core.Density()
+	readOnly, invalid := optional(opts.ReadOnly), optional(opts.Invalid)
+	var parts []func(edge s.Attr) ui.Element
+	buttons := func(leading bool) {
+		for _, b := range opts.Buttons {
+			if b.Leading == leading {
+				parts = append(parts, func(edge s.Attr) ui.Element { return inputGroupButton(b, opts.OnAction).Style(edge) })
 			}
 		}
-		if opts.Prefix != "" {
-			addon(opts.Prefix)
+	}
+	addon := func(text string) {
+		if text != "" {
+			parts = append(parts, func(edge s.Attr) ui.Element {
+				return ui.Row().Style(s.Padding(0, d.Unit()*3), s.Background(k.Background), s.NoShrink(true), edge).Children(func() {
+					ui.Text(text).Style(s.TextColor(k.TextMuted), s.SingleLine(true))
+				})
+			})
 		}
-		box := ui.Row(c).Grow(1).MinWidth(d.Unit()*12).Padding(0, d.Unit()*3)
-		segment(box)
-		box.Children(func() {
-			if opts.ReadOnly {
-				// As wide as MyGo makes a text input.
-				parts.Input = ui.Text(c, *value).SingleLine().Selectable().Focusable().FocusRing(false).Grow(1).Width(200).MinWidth(0)
-			} else {
-				parts.locked = box.IsDisabled()
-				parts.Input = inputGroupEditor(c, box, value, parts.locked).FocusRing(false).Grow(1).MinWidth(0).Placeholder(opts.Placeholder)
-			}
+	}
+	buttons(true)
+	addon(opts.Prefix)
+	parts = append(parts, func(edge s.Attr) ui.Element {
+		box := ui.Row().Style(s.Grow(1), s.MinWidth(d.Unit()*12), s.Padding(0, d.Unit()*3), edge)
+		return box.OnClick(func() { in.Focus() }).Children(func() {
+			ed := ui.TextInputBase(value).ReadOnly(readOnly).OnChange(func() { root.SetChanged() }).OnSubmit(func() {
+				if opts.OnSubmit != nil && !readOnly() {
+					opts.OnSubmit()
+				}
+			}).Placeholder(func() string {
+				if readOnly() {
+					return ""
+				}
+				return opts.Placeholder
+			})
+			in = ed.FocusRing(false).Style(textInputRoom(0))
 			if opts.Label != "" {
-				parts.Input.Label(opts.Label)
+				in.Label(opts.Label)
 			}
 		})
-		if box.Clicked() {
-			parts.Input.Focus()
-		}
-		if opts.Suffix != "" {
-			addon(opts.Suffix)
-		}
-		for i, b := range opts.Buttons {
-			if !b.Leading {
-				button(i)
-			}
+	})
+	addon(opts.Suffix)
+	buttons(false)
+
+	root = ui.Row().Style(s.MinHeight(d.ControlHeight()), s.Align(s.Stretch), s.Radius(theme.ControlRadius),
+		s.BorderWidth(theme.BorderWidth), s.Padding(theme.BorderWidth), s.Background(k.Surface))
+	root.Children(func() {
+		for i, part := range parts {
+			part(inputGroupEdge(i == 0, i == len(parts)-1, k))
 		}
 	})
-	in := parts.Input
-	border := k.ControlBorder
-	switch {
-	case opts.Invalid:
-		border = k.Danger
-	case in.Focused():
-		border = k.Focus
-	case g.Hovered() && !opts.Disabled:
-		border = k.ControlBorder.Mix(k.Text, 0.25)
-	}
-	g.Border(theme.BorderWidth, border)
-	g.DrawOver(func(p *ui.Painter, r ui.Rect) {
-		if in.Focused() {
-			internal.FocusRing(p, r, theme.ControlRadius, k.Focus)
+	root.Style(s.Dynamic(func() s.Attr {
+		switch {
+		case invalid():
+			return s.BorderColor(k.Danger)
+		case in.Focused():
+			return s.BorderColor(k.Focus)
 		}
-	})
-	return parts
+		now := core.Resolved()
+		return s.Of(s.BorderColor(k.ControlBorder), s.Hover(s.BorderColor(now.ControlBorder.Mix(now.Text, 0.25))))
+	}))
+	textInputRing(root, in.Focused)
+	return root, in
 }
 
-// inputGroupLock remembers locks so an unlocked input starts afresh.
-type inputGroupLock struct {
-	locked bool
-	gen    int
+// inputGroupEdge rounds a segment's outer corners and parts it from the one before.
+func inputGroupEdge(first, last bool, k theme.Tokens) s.Attr {
+	r := theme.ControlRadius - theme.BorderWidth
+	var left, right float32
+	if first {
+		left = r
+	}
+	if last {
+		right = r
+	}
+	edge := s.Radius(left, right, right, left)
+	if first {
+		return edge
+	}
+	return s.Of(edge, s.BorderWidth(0, 0, 0, theme.BorderWidth), s.BorderColor(k.ControlBorder))
 }
 
-// inputGroupEditor builds the input, or plain selectable text while locked, so no edit command runs.
-func inputGroupEditor(c *ui.Context, box ui.Element, value *string, locked bool) ui.Element {
-	lk := ui.Local(box, "lock", func() inputGroupLock { return inputGroupLock{} })
-	if lk.locked && !locked {
-		// A new identity drops the edits queued in the old editor while locked.
-		lk.gen++
-	}
-	lk.locked = locked
-	var in ui.Element
-	ui.Row(c.Key(lk.gen)).FillWidth().MinWidth(0).Children(func() {
-		if locked {
-			in = ui.Text(c, *value).SingleLine().Selectable()
-		} else {
-			in = ui.TextInputBase(c, value)
+func inputGroupButton(b InputGroupButton, onAction func(id string)) ui.Element {
+	k, d := core.Tokens(), core.Density()
+	e := ui.ButtonBase().Label(b.Label).Disabled(optional(b.Disabled)).OnClick(func() {
+		if onAction != nil {
+			onAction(b.ID)
 		}
 	})
-	return in
+	return e.Style(s.MinHeight(theme.MinHitSize), s.MinWidth(d.ControlHeight()), s.Padding(0, d.Unit()*3), s.Gap(d.Unit()*2), s.TextColor(k.AccentText),
+		s.Hover(s.Background(k.SurfaceHover)), s.Pressed(s.Background(k.Selection))).Children(func() {
+		if b.Icon != nil {
+			ui.Icon(b.Icon).Style(iconSize(16))
+		}
+		if !b.IconOnly {
+			ui.Text(b.Label).Style(s.SingleLine(true))
+		}
+	})
 }

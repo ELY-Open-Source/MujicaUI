@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package datetime
 
 import (
@@ -7,27 +5,20 @@ import (
 	"time"
 	_ "time/tzdata"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
-func dateTimeTester(t *testing.T, value *time.Time, opts DateTimePickerOptions, changes, cancels *int) *ui.Tester {
+func dateTimeTester(t *testing.T, value *ui.Signal[time.Time], opts DateTimePickerOptions, changes, cancels *int) *ui.Tester {
 	t.Helper()
-	opts.Today = calendarToday
-	opts.Label = "Meeting"
-	return ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{Mode: core.Light})
-		ui.Column(c).Padding(16).Children(func() {
-			r := DateTimePicker(c, value, opts)
-			if r.Changed() {
-				*changes++
-			}
-			if r.Canceled() {
-				*cancels++
-			}
+	opts.Today, opts.Label, opts.OnCancel = calendarToday, "Meeting", func() { *cancels++ }
+	return pickerOpen(t, 480, 640, func() {
+		ui.Column().Style(s.Padding(16), s.Gap(8)).Children(func() {
+			pickerProbe(DateTimePicker(value, opts), changes, nil)
 		})
-	}, 480, 640)
+	})
 }
 
 func newYork(t *testing.T) *time.Location {
@@ -57,9 +48,9 @@ func TestDateTimePickerConfirmInLocation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	v := time.Date(2026, time.October, 5, 23, 30, 0, 0, time.UTC) // 08:30 on Oct 6 in Tokyo
+	v := ui.NewSignal(time.Date(2026, time.October, 5, 23, 30, 0, 0, time.UTC)) // 08:30 on Oct 6 in Tokyo
 	n, x := 0, 0
-	tt := dateTimeTester(t, &v, DateTimePickerOptions{Location: tokyo}, &n, &x)
+	tt := dateTimeTester(t, v, DateTimePickerOptions{Location: tokyo}, &n, &x)
 	if !tt.HasText("2026-10-06 08:30 JST") {
 		t.Fatalf("value should show in the caller's zone: %v", tt.Texts())
 	}
@@ -72,27 +63,27 @@ func TestDateTimePickerConfirmInLocation(t *testing.T) {
 	}
 	_ = tt.Click("Confirm")
 	want := time.Date(2026, time.October, 9, 9, 30, 0, 0, tokyo)
-	if !v.Equal(want) || n != 1 || x != 0 || v.Location() != tokyo {
-		t.Fatalf("confirmed %v, want %v", v, want)
+	if !v.Peek().Equal(want) || n != 1 || x != 0 || v.Peek().Location() != tokyo {
+		t.Fatalf("confirmed %v, want %v", v.Peek(), want)
 	}
 	_ = tt.Click("Meeting")
 	_ = tt.Click(datetimeTestLabel(oct(20)))
 	_ = tt.Click("Cancel")
-	if !v.Equal(want) || x != 1 {
-		t.Fatalf("cancel changed %v", v)
+	if !v.Peek().Equal(want) || x != 1 {
+		t.Fatalf("cancel changed %v", v.Peek())
 	}
 }
 
 func TestDateTimePickerReportsDSTGap(t *testing.T) {
 	ny := newYork(t)
-	v := time.Date(2026, time.March, 7, 2, 30, 0, 0, ny)
+	v := ui.NewSignal(time.Date(2026, time.March, 7, 2, 30, 0, 0, ny))
 	n, x := 0, 0
-	tt := dateTimeTester(t, &v, DateTimePickerOptions{Location: ny, Today: core.Date{Year: 2026, Month: time.March, Day: 1}}, &n, &x)
+	tt := dateTimeTester(t, v, DateTimePickerOptions{Location: ny, Today: core.Date{Year: 2026, Month: time.March, Day: 1}}, &n, &x)
 	_ = tt.Click("Meeting")
 	_ = tt.Click("Sunday, March 8, 2026")
 	_ = tt.Click("Confirm")
-	if n != 0 || !v.Equal(time.Date(2026, time.March, 7, 2, 30, 0, 0, ny)) {
-		t.Fatalf("gap time was shifted into %v", v)
+	if n != 0 || !v.Peek().Equal(time.Date(2026, time.March, 7, 2, 30, 0, 0, ny)) {
+		t.Fatalf("gap time was shifted into %v", v.Peek())
 	}
 	if !tt.HasText("2026-03-08 02:30 does not exist in America/New_York: the clocks skip it.") {
 		t.Fatalf("missing gap error: %v", tt.Texts())
@@ -100,29 +91,29 @@ func TestDateTimePickerReportsDSTGap(t *testing.T) {
 	_ = tt.Click("Time: Hours")
 	tt.Key(0, ui.KeyUp)
 	_ = tt.Click("Confirm")
-	if n != 1 || !v.Equal(time.Date(2026, time.March, 8, 3, 30, 0, 0, ny)) {
-		t.Fatalf("after fixing: %v", v)
+	if n != 1 || !v.Peek().Equal(time.Date(2026, time.March, 8, 3, 30, 0, 0, ny)) {
+		t.Fatalf("after fixing: %v", v.Peek())
 	}
 }
 
 func TestDateTimePickerReportsAmbiguous(t *testing.T) {
 	ny := newYork(t)
-	v := time.Date(2026, time.October, 31, 1, 30, 0, 0, ny)
+	v := ui.NewSignal(time.Date(2026, time.October, 31, 1, 30, 0, 0, ny))
 	n, x := 0, 0
-	tt := dateTimeTester(t, &v, DateTimePickerOptions{Location: ny}, &n, &x)
+	tt := dateTimeTester(t, v, DateTimePickerOptions{Location: ny}, &n, &x)
 	_ = tt.Click("Meeting")
 	_ = tt.Click("Sunday, November 1, 2026")
 	_ = tt.Click("Confirm")
 	if n != 0 || !tt.HasText("2026-11-01 01:30 happens twice in America/New_York: the clocks repeat it.") {
-		t.Fatalf("ambiguous time accepted: %v %v", v, tt.Texts())
+		t.Fatalf("ambiguous time accepted: %v %v", v.Peek(), tt.Texts())
 	}
 }
 
 func TestDateTimePickerRange(t *testing.T) {
-	v := time.Time{}
+	v := ui.NewSignal(time.Time{})
 	n, x := 0, 0
 	maxT := time.Date(2026, time.October, 10, 12, 0, 0, 0, time.UTC)
-	tt := dateTimeTester(t, &v, DateTimePickerOptions{Location: time.UTC, Max: maxT}, &n, &x)
+	tt := dateTimeTester(t, v, DateTimePickerOptions{Location: time.UTC, Max: func() time.Time { return maxT }}, &n, &x)
 	_ = tt.Click("Meeting")
 	_ = tt.Click(datetimeTestLabel(oct(11)))
 	_ = tt.Click(datetimeTestLabel(oct(10)))
@@ -130,8 +121,8 @@ func TestDateTimePickerRange(t *testing.T) {
 	tt.Key(0, ui.Key1)
 	tt.Key(0, ui.Key3)
 	_ = tt.Click("Confirm")
-	if n != 0 || !v.IsZero() || !tt.HasText("Choose 2026-10-10 12:00 UTC or earlier.") {
-		t.Fatalf("past Max accepted: %v %v", v, tt.Texts())
+	if n != 0 || !v.Peek().IsZero() || !tt.HasText("Choose 2026-10-10 12:00 UTC or earlier.") {
+		t.Fatalf("past Max accepted: %v %v", v.Peek(), tt.Texts())
 	}
 }
 
@@ -141,16 +132,16 @@ func TestDateTimePickerNeedsLocation(t *testing.T) {
 			t.Fatal("expected panic without Location")
 		}
 	}()
-	v := time.Time{}
-	dateTimeTester(t, &v, DateTimePickerOptions{}, new(int), new(int))
+	v := ui.NewSignal(time.Time{})
+	dateTimeTester(t, v, DateTimePickerOptions{}, new(int), new(int))
 }
 
 func TestDateTimePickerSnapshot(t *testing.T) {
-	a, b := time.Date(2026, time.October, 14, 18, 45, 0, 0, time.UTC), time.Time{}
-	snapshot(t, "date_time_picker", 720, 80, func(c *ui.Context) {
-		ui.Row(c).Padding(16).Gap(16).Children(func() {
-			DateTimePicker(c, &b, DateTimePickerOptions{Location: time.UTC, Today: calendarToday})
-			DateTimePicker(c, &a, DateTimePickerOptions{Location: time.UTC, Today: calendarToday, Hour12: true})
+	a, b := ui.NewSignal(time.Date(2026, time.October, 14, 18, 45, 0, 0, time.UTC)), ui.NewSignal(time.Time{})
+	snapshot(t, "date_time_picker", 720, 80, func() {
+		ui.Row().Style(s.Padding(16), s.Gap(16)).Children(func() {
+			DateTimePicker(b, DateTimePickerOptions{Location: time.UTC, Today: calendarToday})
+			DateTimePicker(a, DateTimePickerOptions{Location: time.UTC, Today: calendarToday, Hour12: true})
 		})
 	})
 }

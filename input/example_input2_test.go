@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package input_test
 
 import (
@@ -11,88 +9,60 @@ import (
 	"github.com/ELY-Open-Source/MujicaUI/input"
 )
 
-func ExampleSelect() {
-	plan := ""
-	options := []input.SelectOption[string]{
-		{Value: "free", Label: "Free"},
-		{Value: "pro", Label: "Pro"},
-		{Value: "team", Label: "Team", Disabled: true},
-	}
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		input.Select(c, &plan, options, input.SelectOptions{Clearable: true, Label: "Plan"})
-	}
-	ui.Render(view, 400, 300, 1)
-}
-
-func ExampleMultiSelect() {
-	tags := []int{1}
-	options := []input.SelectOption[int]{
-		{Value: 1, Label: "Rose"},
-		{Value: 2, Label: "Lily"},
-		{Value: 3, Label: "Iris"},
-	}
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		input.MultiSelect(c, &tags, options, input.MultiSelectOptions{Max: 2, Label: "Flowers"})
-	}
-	ui.Render(view, 400, 300, 1)
-}
-
 func ExampleHoldToConfirm() {
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if input.HoldToConfirm(c, "Delete project", input.HoldToConfirmOptions{}).Changed() {
+	view := func() {
+		input.HoldToConfirm("Delete project", func() {
 			// delete the project
-		}
+		}, input.HoldToConfirmOptions{})
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }
 
 func ExampleScrubInput() {
-	opacity := 0.6
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		input.ScrubInput(c, "Opacity", &opacity, input.ScrubInputOptions{Max: 1, Step: 0.1})
+	opacity := ui.NewSignal(0.6)
+	view := func() {
+		input.ScrubInput("Opacity", opacity, input.ScrubInputOptions{Max: 1, Step: 0.1})
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }
 
 func ExampleForm() {
 	var state input.FormState
-	name := ""
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		res := input.Form(c, &state, input.FormOptions{}, func(f *input.FormScope) {
-			input.FormItem(c, f, "name", &name, input.FormItemOptions[string]{Label: "Name", Required: true}, func() ui.Element {
-				return input.InputGroup(c, &name, input.InputGroupOptions{Invalid: state.Error("name") != ""}).Input
+	name := ui.NewSignal("")
+	save := func() {
+		state.EndSubmit("") // after saving name
+	}
+	view := func() {
+		input.Form(&state, save, input.FormOptions{}, func(f *input.FormScope) {
+			input.FormItem(f, "name", name, input.FormItemOptions[string]{Label: "Name", Required: true}, func() ui.Element {
+				_, in := input.InputGroup(name, input.InputGroupOptions{Invalid: func() bool { return state.Error("name") != "" }})
+				return in
 			})
 		})
-		if res.Submitted() {
-			state.EndSubmit("") // after saving name
-		}
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }
 
 func ExampleFormField() {
-	email := ""
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		input.FormField(c, "Email", input.FormFieldOptions{Required: true, Description: "For receipts."}, func() ui.Element {
-			return input.InputGroup(c, &email, input.InputGroupOptions{}).Input
+	email := ui.NewSignal("")
+	view := func() {
+		input.FormField("Email", input.FormFieldOptions{Required: true, Description: func() string { return "For receipts." }}, func() ui.Element {
+			_, in := input.InputGroup(email, input.InputGroupOptions{})
+			return in
 		})
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }
 
 func ExamplePinInput() {
-	code := ""
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if input.PinInput(c, &code, input.PinInputOptions{Length: 6}).Completed() {
-			fmt.Println("verify", code)
-		}
+	code := ui.NewSignal("")
+	view := func() {
+		input.PinInput(code, input.PinInputOptions{Length: 6, OnComplete: func() { fmt.Println("verify", code.Peek()) }})
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }

@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+
+	"github.com/ELY-Open-Source/MujicaUI/input"
 )
 
 func TestTitleBarDefaultHeight(t *testing.T) {
@@ -17,7 +19,9 @@ func TestTitleBarDefaultHeight(t *testing.T) {
 func TestTitleBarClearsWindowControls(t *testing.T) {
 	var e ui.Element
 	tt := open(t, 400, 300, func() {
-		e = TitleBar("Archive", TitleBarOptions{Trailing: func() { ui.Button("Share") }})
+		e = TitleBar("Archive", TitleBarOptions{Trailing: func() {
+			input.Button("Share", func() {}, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Ghost }})
+		}})
 	})
 	tt.SetTitleBar(ui.TitleBar{Height: 52, Left: 78, Right: 40})
 	tt.Frame()
@@ -37,7 +41,9 @@ func TestTitleBarClearsWindowControls(t *testing.T) {
 func TestTitleBarSlotsStayClickable(t *testing.T) {
 	n := 0
 	tt := open(t, 400, 300, func() {
-		TitleBar("Archive", TitleBarOptions{Leading: func() { ui.Button("Menu").OnClick(func() { n++ }) }})
+		TitleBar("Archive", TitleBarOptions{Leading: func() {
+			input.Button("Menu", func() { n++ }, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Ghost }})
+		}})
 	})
 	must(t, tt.Click("Menu"))
 	if n != 1 {
@@ -47,7 +53,9 @@ func TestTitleBarSlotsStayClickable(t *testing.T) {
 
 func TestTitleBarLongTitleKeepsTools(t *testing.T) {
 	tt := open(t, 240, 100, func() {
-		TitleBar("A very long window title that cannot possibly fit in the bar", TitleBarOptions{Trailing: func() { ui.Button("Share") }})
+		TitleBar("A very long window title that cannot possibly fit in the bar", TitleBarOptions{Trailing: func() {
+			input.Button("Share", func() {}, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Ghost }})
+		}})
 	})
 	share, ok := tt.Find("Share")
 	if !ok || share.X+share.W > 240-12+0.5 {
@@ -71,7 +79,9 @@ func TestTitleBarRejects(t *testing.T) {
 
 func TestTitleBarSnapshot(t *testing.T) {
 	snapshot(t, "title_bar", 420, 60, func() {
-		TitleBar("Chronicle of the Court", TitleBarOptions{Trailing: func() { ui.Button("Share") }})
+		TitleBar("Chronicle of the Court", TitleBarOptions{Trailing: func() {
+			input.Button("Share", func() {}, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Ghost }})
+		}})
 	})
 }
 

@@ -1,10 +1,9 @@
-//go:build mujica_old
-
 package input_test
 
 import (
 	"fmt"
 	"log"
+	"slices"
 
 	"github.com/egoist/mygo/ui"
 
@@ -14,134 +13,156 @@ import (
 )
 
 func ExampleToggle() {
-	bold := false
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		input.Toggle(c, &bold, "", input.ToggleOptions{Icon: icons.Must("bold"), Label: "Bold"})
+	bold := ui.NewSignal(false)
+	view := func() {
+		core.Use(nil, func() {
+			input.Toggle(bold, "", input.ToggleOptions{Icon: icons.Must("bold"), Label: "Bold"})
+		})
 	}
 	ui.Render(view, 400, 300, 1)
+	// Output:
 }
 
 func ExampleToggleGroup() {
-	align := []string{"left"}
+	align := ui.NewSignalFunc([]string{"left"}, slices.Equal[[]string])
 	items := []input.ToggleItem[string]{
 		{Value: "left", Label: "Left"},
 		{Value: "center", Label: "Center"},
 		{Value: "right", Label: "Right"},
 	}
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		input.ToggleGroup(c, &align, items, input.ToggleGroupOptions{Label: "Align"})
+	view := func() {
+		core.Use(nil, func() {
+			input.ToggleGroup(align, items, input.ToggleGroupOptions{Label: "Align"})
+		})
 	}
 	ui.Render(view, 400, 300, 1)
+	// Output:
 }
 
 func ExampleRangeSlider() {
-	low, high := 20.0, 80.0
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		input.RangeSlider(c, &low, &high, input.RangeSliderOptions{Step: 10, Label: "Price"})
+	low, high := ui.NewSignal(20.0), ui.NewSignal(80.0)
+	view := func() {
+		core.Use(nil, func() {
+			input.RangeSlider(low, high, input.RangeSliderOptions{Step: 10, Label: "Price"})
+		})
 	}
 	ui.Render(view, 400, 300, 1)
+	// Output:
 }
 
 func ExampleCombobox() {
-	font := ""
+	font := ui.NewSignal("")
 	fonts := []string{"Garamond", "Georgia", "Didot"}
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		r := input.Combobox(c, &font, fonts, input.ComboboxOptions{AllowCustom: true, Label: "Font"})
-		if r.QueryChanged() {
-			log.Println("search:", r.Query())
-		}
+	view := func() {
+		core.Use(nil, func() {
+			input.Combobox(font, fonts, input.ComboboxOptions{
+				AllowCustom: true,
+				Label:       "Font",
+				OnQuery:     func(query string) { log.Println("search:", query) },
+			})
+		})
 	}
 	ui.Render(view, 400, 300, 1)
+	// Output:
 }
 
 func ExampleBulkActionBar() {
-	selected := 3
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		r := input.BulkActionBar(c, selected, input.BulkActionBarOptions{}, func() {
-			input.Button(c, "Archive", input.ButtonOptions{Variant: input.Secondary})
+	selected := ui.NewSignal(3)
+	view := func() {
+		core.Use(nil, func() {
+			input.BulkActionBar(selected.Get, func() {
+				input.Button("Archive", func() { log.Println("archive", selected.Peek()) }, input.ButtonOptions{
+					Variant: func() input.ButtonVariant { return input.Secondary },
+				})
+			}).OnChange(func() { selected.Set(0) })
 		})
-		if r.Changed() {
-			selected = 0
-		}
 	}
 	ui.Render(view, 400, 300, 1)
+	// Output:
 }
 
 func ExampleCurrencyInput() {
-	cents := int64(123450)
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		input.CurrencyInput(c, &cents, input.CurrencyInputOptions{Symbol: "$", Label: "Price"})
+	cents := ui.NewSignal(int64(123450))
+	view := func() {
+		core.Use(nil, func() {
+			input.CurrencyInput(cents, input.CurrencyInputOptions{Symbol: "$", Label: "Price"})
+		})
 	}
 	ui.Render(view, 400, 300, 1)
+	// Output:
 }
 
 func ExampleChoiceChips() {
-	var status []string
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		input.ChoiceChips(c, &status, []input.ToggleItem[string]{
-			{Value: "open", Label: "Open"}, {Value: "closed", Label: "Closed"},
-		}, input.ChoiceChipsOptions{Multiple: true, Label: "Status"})
+	status := ui.NewSignalFunc(nil, slices.Equal[[]string])
+	view := func() {
+		core.Use(nil, func() {
+			input.ChoiceChips(status, []input.ToggleItem[string]{
+				{Value: "open", Label: "Open"}, {Value: "closed", Label: "Closed"},
+			}, input.ChoiceChipsOptions{Multiple: true, Label: "Status"})
+		})
 	}
 	ui.Render(view, 400, 300, 1)
+	// Output:
 }
 
 func ExampleBanner() {
-	open := true
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		r := input.Banner(c, &open, "Maintenance tonight at 22:00.", input.BannerOptions{
-			Severity: core.SeverityWarning,
-			Action:   "Details",
+	open := ui.NewSignal(true)
+	view := func() {
+		core.Use(nil, func() {
+			input.Banner(open, "Maintenance tonight at 22:00.", input.BannerOptions{
+				Severity: func() core.Severity { return core.SeverityWarning },
+				Action:   func() string { return "Details" },
+				OnAction: func() { log.Println("show the details") },
+			})
 		})
-		if r.Action {
-			// show the details
-		}
 	}
 	ui.Render(view, 400, 300, 1)
+	// Output:
 }
 
 func ExampleResizablePanelGroup() {
-	var sizes []float32
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		r := input.ResizablePanelGroup(c, &sizes, []input.ResizablePanel{
-			{Label: "Files", Collapsible: true, Build: func() { ui.Text(c, "Files") }},
-			{Label: "Editor", Build: func() { ui.Text(c, "Editor") }},
-		}, input.ResizablePanelGroupOptions{})
-		if r.Committed {
-			// save sizes
-		}
+	sizes := ui.NewSignalFunc(nil, slices.Equal[[]float32])
+	view := func() {
+		core.Use(nil, func() {
+			input.ResizablePanelGroup(sizes, []input.ResizablePanel{
+				{ID: "files", Label: "Files", Collapsible: true, Build: func() { ui.Text("Files") }},
+				{ID: "editor", Label: "Editor", Build: func() { ui.Text("Editor") }},
+			}, input.ResizablePanelGroupOptions{
+				OnCommit: func() { log.Println("save", sizes.Peek()) },
+			})
+		})
 	}
 	ui.Render(view, 400, 300, 1)
+	// Output:
 }
 
 func ExampleCheckbox() {
-	var mail, calendar bool
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		input.CheckboxGroup(c, "Notifications", []input.CheckboxItem{
-			{Label: "Mail", Value: &mail},
-			{Label: "Calendar", Value: &calendar},
-		}, input.CheckboxGroupOptions{})
+	mail, calendar := ui.NewSignal(true), ui.NewSignal(false)
+	items := []input.CheckboxItem{
+		{ID: "mail", Label: "Mail", Value: mail},
+		{ID: "calendar", Label: "Calendar", Value: calendar},
+	}
+	view := func() {
+		core.Use(nil, func() {
+			input.CheckboxGroup("Notifications", items).OnChange(func() {
+				fmt.Println("mail", mail.Peek(), "calendar", calendar.Peek())
+			})
+		})
 	}
 	ui.Render(view, 400, 300, 1)
+	// Output:
 }
 
 func ExampleRadioGroup() {
-	size := "m"
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		items := []input.RadioItem[string]{{Value: "s", Label: "Small"}, {Value: "m", Label: "Medium"}, {Value: "l", Label: "Large"}}
-		if input.RadioGroup(c, &size, items, input.RadioGroupOptions{Label: "Size"}).Changed() {
-			fmt.Println("size", size)
-		}
+	size := ui.NewSignal("m")
+	items := []input.RadioItem[string]{{Value: "s", Label: "Small"}, {Value: "m", Label: "Medium"}, {Value: "l", Label: "Large"}}
+	view := func() {
+		core.Use(nil, func() {
+			input.RadioGroup(size, items, input.RadioGroupOptions{Label: "Size"}).OnChange(func() {
+				fmt.Println("size", size.Peek())
+			})
+		})
 	}
 	ui.Render(view, 400, 300, 1)
+	// Output:
 }

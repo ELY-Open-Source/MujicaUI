@@ -1,87 +1,80 @@
-//go:build mujica_old
-
 package input
 
 import (
+	"bytes"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
-func verticalTester(v *float64, opts *VerticalSliderOptions, n *int) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Row(c).Padding(20).Children(func() {
-			if VerticalSlider(c, v, *opts).Changed() {
-				*n++
-			}
+func verticalTester(t *testing.T, v *ui.Signal[float64], off *ui.Signal[bool], opts VerticalSliderOptions, n *int) *ui.Tester {
+	t.Helper()
+	return open(t, 300, 300, func() {
+		ui.Row().Style(s.Padding(20)).Children(func() {
+			VerticalSlider(v, opts).Disabled(off).OnChange(func() { *n++ })
 		})
-	}, 300, 300)
+	})
 }
 
 func TestVerticalSliderKeysAndPointer(t *testing.T) {
-	v := 0.0
-	opts := VerticalSliderOptions{Step: 10, Label: "Level", Height: 216}
-	n := 0
-	tt := verticalTester(&v, &opts, &n)
-	tt.Key(0, ui.KeyTab)
-	tt.Key(0, ui.KeyUp)
-	tt.Key(0, ui.KeyRight)
-	if v != 20 || n != 2 {
-		t.Fatalf("Up, Right: %v %d", v, n)
+	v, off, n := ui.NewSignal(0.0), ui.NewSignal(false), 0
+	tt := verticalTester(t, v, off, VerticalSliderOptions{Step: 10, Label: "Level", Height: 216}, &n)
+	keys(tt, ui.KeyTab, ui.KeyUp, ui.KeyRight)
+	if v.Peek() != 20 || n != 2 {
+		t.Fatalf("Up, Right: %v %d", v.Peek(), n)
 	}
 	tt.Key(0, ui.KeyDown)
-	if v != 10 {
-		t.Fatalf("Down: %v", v)
+	if v.Peek() != 10 {
+		t.Fatalf("Down: %v", v.Peek())
 	}
 	tt.Key(0, ui.KeyEnd)
-	if v != 100 {
-		t.Fatalf("End: %v", v)
+	if v.Peek() != 100 {
+		t.Fatalf("End: %v", v.Peek())
 	}
 	r, _ := tt.Find("Level")
 	// Track runs from y+8 (100) to y+208 (0): a quarter up is 25, snapped to 30 or 20.
-	tt.Press(r.X+r.W/2, r.Y+8+150)
-	tt.Release(r.X+r.W/2, r.Y+8+150)
-	if v != 30 && v != 20 {
-		t.Fatalf("press at a quarter height: %v", v)
+	at := ui.Point{X: r.X + r.W/2, Y: r.Y + 8 + 150}
+	tt.Press(at, 0)
+	tt.Release(at)
+	if v.Peek() != 30 && v.Peek() != 20 {
+		t.Fatalf("press at a quarter height: %v", v.Peek())
 	}
-	tt.Press(r.X+r.W/2, r.Y+8+150)
-	tt.Move(r.X+r.W/2, r.Y)
-	tt.Release(r.X+r.W/2, r.Y)
-	if v != 100 {
-		t.Fatalf("drag to the top: %v", v)
+	tt.Press(at, 0)
+	tt.MoveTo(ui.Point{X: at.X, Y: r.Y})
+	tt.Release(ui.Point{X: at.X, Y: r.Y})
+	if v.Peek() != 100 {
+		t.Fatalf("drag to the top: %v", v.Peek())
 	}
-	opts.Disabled = true
+	off.Set(true)
 	tt.Frame()
-	tt.Press(r.X+r.W/2, r.Y+200)
-	tt.Release(r.X+r.W/2, r.Y+200)
-	if v != 100 {
-		t.Fatalf("disabled slider moved: %v", v)
+	tt.ClickAt(ui.Point{X: at.X, Y: r.Y + 200})
+	if v.Peek() != 100 {
+		t.Fatalf("disabled slider moved: %v", v.Peek())
+	}
+}
+
+func TestVerticalSliderFollowsValue(t *testing.T) {
+	v, n := ui.NewSignal(20.0), 0
+	tt := verticalTester(t, v, ui.NewSignal(false), VerticalSliderOptions{Step: 10}, &n)
+	before := picture(t, tt)
+	v.Set(80)
+	if after := picture(t, tt); n != 0 || bytes.Equal(before, after) {
+		t.Fatalf("changes %d, drawn anew %v", n, !bytes.Equal(before, after))
 	}
 }
 
 func TestVerticalSliderRejects(t *testing.T) {
-	v := 0.0
-	for name, o := range map[string]VerticalSliderOptions{"height": {Height: -1}, "step": {Step: -1}} {
-		func() {
-			defer func() {
-				if recover() == nil {
-					t.Errorf("%s: no panic", name)
-				}
-			}()
-			ui.NewTester(func(c *ui.Context) { core.Use(c, core.Settings{}); VerticalSlider(c, &v, o) }, 200, 200)
-		}()
-	}
+	panics(t, "mujica: VerticalSlider Height must be finite and >= 0", func() { VerticalSlider(ui.NewSignal(0.0), VerticalSliderOptions{Height: -1}) })
+	panics(t, "mujica: slider needs Min < Max and Step >= 0", func() { VerticalSlider(ui.NewSignal(0.0), VerticalSliderOptions{Step: -1}) })
+	panics(t, "mujica: VerticalSlider needs a value", func() { VerticalSlider(nil, VerticalSliderOptions{}) })
 }
 
 func TestVerticalSliderSnapshot(t *testing.T) {
-	a, b := 40.0, 70.0
-	snapshot(t, "vertical_slider", 260, 220, func(c *ui.Context) {
-		ui.Row(c).Padding(16).Gap(24).Children(func() {
-			VerticalSlider(c, &a, VerticalSliderOptions{Marks: []SliderMark{{Value: 0, Label: "0"}, {Value: 50, Label: "50"}, {Value: 100, Label: "100"}}})
-			VerticalSlider(c, &b, VerticalSliderOptions{Disabled: true})
+	snapshot(t, "vertical_slider", 260, 220, func() {
+		ui.Row().Style(s.Padding(16), s.Gap(24)).Children(func() {
+			VerticalSlider(ui.NewSignal(40.0), VerticalSliderOptions{Marks: []SliderMark{{Value: 0, Label: "0"}, {Value: 50, Label: "50"}, {Value: 100, Label: "100"}}})
+			VerticalSlider(ui.NewSignal(70.0), VerticalSliderOptions{}).Disabled(true)
 		})
 	})
 }

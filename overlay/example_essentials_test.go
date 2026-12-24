@@ -1,8 +1,8 @@
-//go:build mujica_old
-
 package overlay_test
 
 import (
+	"fmt"
+
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -10,16 +10,11 @@ import (
 )
 
 func ExampleSplitButton() {
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		r := overlay.SplitButton(c, "Save", overlay.SplitButtonOptions{}, func(m *overlay.PopupMenu) {
-			if m.Item("Save as…", overlay.PopupMenuItemOptions{}) {
-				// ask for a file name
-			}
+	view := func() {
+		overlay.SplitButton("Save", func() { fmt.Println("save") }, overlay.SplitButtonOptions{}, func(m *overlay.PopupMenu) {
+			m.Item("Save as…", overlay.PopupMenuItemOptions{}, func() { fmt.Println("save as") })
 		})
-		if r.Changed() {
-			// save
-		}
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }

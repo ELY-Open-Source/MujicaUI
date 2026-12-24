@@ -1,12 +1,12 @@
-//go:build mujica_old
-
 package data
 
 import (
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -21,7 +21,7 @@ type DataColumn[R any] struct {
 	Title string
 	// Width is in DIPs; 0 shares the room left. MinWidth bounds resizing.
 	Width, MinWidth float32
-	Align           ui.Align
+	Align           s.Alignment
 	// Sortable lets a header click sort by the column; local mode needs Compare.
 	Sortable bool
 	// Compare orders two rows, as cmp.Compare does.
@@ -32,162 +32,127 @@ type DataColumn[R any] struct {
 	Cell func(r R)
 }
 
-// DataTableOptions configure a DataTable.
+// DataTableOptions configure a DataTable. A nil signal or set is the table's own.
 type DataTableOptions[R any, K comparable] struct {
 	Columns []DataColumn[R]
 	// Key returns a row's stable ID; required.
-	Key      func(r R) K
-	Multiple bool
-	// Controlled shows rows as given: the caller sorts and filters on SortChanged.
-	Controlled bool
-	// Version must change when rows change in place; a new slice is noticed.
-	Version int
-	// Empty replaces the built-in "No items" text.
-	Empty  string
-	Status DataStatus
-	Error  string
-}
-
-// DataTableState holds a DataTable's sort, filter, layout and selection.
-type DataTableState[K comparable] struct {
-	Sort ui.SortOrder
-	// Filter keeps rows whose cells contain it, ignoring case, in local mode.
-	Filter string
+	Key func(r R) K
+	// Selection holds the chosen row IDs of a table choosing several; nil chooses one.
+	Selection *ui.Set[K]
+	// Sort is the order a header click or the column menu sets.
+	Sort *ui.Signal[ui.SortOrder]
+	// Filter follows and keeps rows whose cells contain it, ignoring case, in local mode.
+	Filter func() string
 	// Hidden names the columns not shown, by ID.
-	Hidden map[string]bool
-	// Layout is the column order and widths the user set.
-	Layout ui.TableLayout
-	// Selection holds the chosen row IDs of a Multiple table.
-	Selection ui.Selection[K]
-	rows      ui.ListState
-	cursor    int
-	started   bool
-	sel       K
-	has       bool
-	toggled   bool
-	cache     dataTableCache[K]
+	Hidden *ui.Set[string]
+	// Layout is the column order and widths the user set; make it with ui.TableLayout.Equal.
+	Layout *ui.Signal[ui.TableLayout]
+	// Controlled shows rows as given: the caller sorts and filters on OnSort.
+	Controlled bool
+	// Version follows and must change when rows change in place; a new slice is noticed.
+	Version func() int
+	// Empty follows and replaces the built-in "No items" text.
+	Empty func() string
+	// Status and Error follow, as a List's.
+	Status func() DataStatus
+	Error  func() string
+	// OnSubmit runs on Enter or a double click on a row.
+	OnSubmit func(r R)
+	// OnSort runs as a header click or menu choice changes Sort.
+	OnSort func(order ui.SortOrder)
+	// OnRetry runs on a click on a failed load's retry.
+	OnRetry func()
 }
-
-// dataTableCache is the sorted, filtered view, rebuilt only when its inputs change.
-type dataTableCache[K comparable] struct {
-	valid   bool
-	first   any
-	n       int
-	version int
-	sort    ui.SortOrder
-	filter  string
-	view    []int
-	at      map[K]int
-}
-
-// Selected returns the chosen row's ID, or the last chosen of a Multiple table.
-func (s *DataTableState[K]) Selected() (K, bool) { return s.sel, s.has }
-
-// Rows returns how many rows the table shows after filtering.
-func (s *DataTableState[K]) Rows() int { return len(s.cache.view) }
-
-// VisibleRows returns the range of view rows built this frame.
-func (s *DataTableState[K]) VisibleRows() (first, last int) { return s.rows.Visible() }
-
-// DataTableView is a built DataTable and what happened to it in this frame.
-type DataTableView struct {
-	Element                           ui.Element
-	changed, submitted, sorted, retry bool
-}
-
-// Changed reports a new selection.
-func (v DataTableView) Changed() bool { return v.changed }
-
-// Submitted reports Enter or a double click on a row.
-func (v DataTableView) Submitted() bool { return v.submitted }
-
-// SortChanged reports a header click or menu choice that changed State.Sort.
-func (v DataTableView) SortChanged() bool { return v.sorted }
-
-// Retried reports a click on a failed load's retry.
-func (v DataTableView) Retried() bool { return v.retry }
 
 const dataTableMarkID = "mujica.select"
 
-// DataTable shows rows in columns, building only those in view.
-func DataTable[R any, K comparable](c *ui.Context, s *DataTableState[K], rows []R, opts DataTableOptions[R, K]) DataTableView {
+// DataTable shows rows in columns, building only those in view. selected is the chosen row's ID, or the last chosen with Selection; OnChange hears a new choice.
+func DataTable[R any, K comparable, V ui.ListValue[R]](selected *ui.Signal[K], rows V, opts DataTableOptions[R, K]) ui.Element {
 	dataTableCheck(opts)
-	if !s.started {
-		s.started, s.cursor = true, -1
+	if selected == nil {
+		panic("mujica: DataTable requires non-nil value signal")
 	}
-	k := core.Tokens(c)
-	d := core.Density(c)
-	before := s.Sort
-	var v DataTableView
-	v.Element = ui.Column(c).MinHeight(0).Gap(d.Unit() * 2)
-	v.Element.Children(func() {
-		if len(rows) > 0 {
-			ui.Row(c).Justify(ui.End).Children(func() {
-				tableColumnMenu(c, dataTableMenu(opts), &s.Sort, &s.Layout, &s.Hidden)
-			})
+	need(rows, "DataTable", "rows")
+	if opts.Hidden == nil {
+		opts.Hidden = ui.NewSet[string]()
+	}
+	sort, layout := tableSignals(opts.Sort, opts.Layout)
+	read, version, filter := core.List[R](rows), followed(opts.Version), followed(opts.Filter)
+	all := ui.NewMemoFunc(func() []R {
+		version()
+		now := read()
+		dataTableKeys(now, opts.Key)
+		return now
+	}, nil)
+	view := ui.NewMemoFunc(func() []R {
+		if opts.Controlled {
+			return all.Get()
 		}
-		dataTableRefresh(s, rows, opts)
-		if s.has {
-			if i, ok := s.cache.at[s.sel]; ok {
-				s.cursor = i
-			} else {
-				s.cursor = -1
-			}
+		now := all.Get()
+		at := DataTableRows(now, opts.Columns, sort.Get(), filter())
+		out := make([]R, len(at))
+		for i, j := range at {
+			out[i] = now[j]
 		}
-		view := s.cache.view
-		if len(view) == 0 {
-			empty := opts.Empty
-			if len(rows) > 0 {
-				empty = core.Msg(c, "data_table.noMatch")
-			}
-			v.retry = DataPlaceholder(c, opts.Status, opts.Error, empty, core.Msg(c, "list.empty"))
-			return
+		slog.Debug("mujica: data_table view", "rows", len(out), "of", len(now))
+		return out
+	}, nil)
+	if opts.Selection != nil {
+		ui.WatchFunc(all.Get, func(now, _ []R) { dataTablePrune(opts.Selection, now, opts.Key) }, nil)
+	}
+	none := func() bool { return len(all.Get()) == 0 }
+	root := ui.Column().Style(s.MinHeight(0), s.Gap(core.Density().Unit()*2))
+	onSort := func(order ui.SortOrder) {
+		slog.Debug("mujica: data_table sort", "column", order.Column, "descending", order.Descending)
+		if opts.OnSort != nil {
+			opts.OnSort(order)
 		}
-		vis, cols := dataTableColumns(dataRowUnit(c), s, opts)
-		s.rows.Key = func(i int) any { return opts.Key(rows[view[i]]) }
-		s.rows.Label = func(i int) string { return opts.Columns[vis[0]].Text(rows[view[i]]) }
-		s.rows.Selected, s.rows.Sort, s.rows.Columns = &s.cursor, &s.Sort, s.Layout
-		s.rows.Selection = nil
-		if opts.Multiple {
-			s.rows.Selection = &s.Selection
-		}
-		// Rows reach the data-row height of the density.
-		unit := dataRowUnit(c)
-		restore := DataSelectTheme(c, unit)
-		head := s.Sort
-		e := ui.Table(c, &s.rows, cols, len(view), func(row, col int) {
-			r := rows[view[row]]
-			if col == 0 {
-				dataTableMark(c, s, opts, opts.Key(r), row)
-				return
-			}
-			dc := opts.Columns[vis[col-1]]
-			if dc.Cell != nil {
-				dc.Cell(r)
-			} else {
-				ui.Text(c, dc.Text(r)).SingleLine()
-			}
+	}
+	return root.Children(func() {
+		ui.Show(none, nil, func() {
+			menu := &tableMenu{dataTableMenu(opts), sort, layout, opts.Hidden, onSort}
+			ui.Row().Style(s.Justify(s.End)).Children(menu.button)
 		})
-		restore()
-		e.Grow(1).MinHeight(0).Background(k.Surface).Border(theme.BorderWidth, k.Border).Radius(theme.ControlRadius)
-		internal.Ring(e, k.Focus, theme.ControlRadius)
-		s.Layout = s.rows.Columns
-		v.changed = e.Changed() && s.Sort == head || s.toggled
-		s.toggled = false
-		v.submitted = e.Submitted()
-		v.retry = dataFooter(c, opts.Status, opts.Error)
-		if s.cursor >= 0 && s.cursor < len(view) {
-			s.sel, s.has = opts.Key(rows[view[s.cursor]]), true
-		}
+		noMatch := core.Msg("data_table.noMatch")
+		ui.Show(func() bool { return len(view.Get()) == 0 }, func() {
+			DataPlaceholder(opts.Status, opts.Error, func() string {
+				if !none() {
+					return noMatch
+				}
+				return followed(opts.Empty)()
+			}, core.Msg("list.empty"), opts.OnRetry)
+		}, func() {
+			frame := &tableFrame{sort: sort, layout: layout, onSort: onSort, onChoice: func() {
+				slog.Debug("mujica: data_table select", "selected", selected.Peek())
+				root.SetChanged()
+			}}
+			visible := ui.NewMemoFunc(func() []int { return dataTableVisible(opts) }, slices.Equal[[]int])
+			ui.DynamicOn(func() string { return fmt.Sprint(visible.Get()) }, func(string) {
+				vis := visible.Peek()
+				frame.around(func(unit float32) (ui.Element, ui.Element) {
+					t := ui.Table(view, opts.Key, dataTableColumns(unit, vis, opts.Columns), func(r R, col int) {
+						if col == 0 {
+							dataTableMark(selected, opts.Selection, opts.Key(r), frame.onChoice)
+							return
+						}
+						if dc := opts.Columns[vis[col-1]]; dc.Cell != nil {
+							dc.Cell(r)
+						} else {
+							ui.Text(func() string { return dc.Text(r) }).Style(s.SingleLine(true))
+						}
+					}).Select(selected).RowLabel(opts.Columns[vis[0]].Text)
+					if opts.Selection != nil {
+						t.SelectMany(opts.Selection)
+					}
+					if opts.OnSubmit != nil {
+						t.OnActivate(opts.OnSubmit)
+					}
+					return frame.wire(t)
+				})
+			})
+			dataFooter(opts.Status, opts.Error, opts.OnRetry)
+		})
 	})
-	v.sorted = s.Sort != before
-	if v.sorted {
-		slog.Debug("mujica: data_table sort", "column", s.Sort.Column, "descending", s.Sort.Descending)
-	}
-	if v.changed {
-		slog.Debug("mujica: data_table select", "count", s.Selection.Len())
-	}
-	return v
 }
 
 func dataTableCheck[R any, K comparable](opts DataTableOptions[R, K]) {
@@ -206,60 +171,32 @@ func dataTableCheck[R any, K comparable](opts DataTableOptions[R, K]) {
 	}
 }
 
-// dataTableRefresh rebuilds the view only when rows, sort or filter changed.
-func dataTableRefresh[R any, K comparable](s *DataTableState[K], rows []R, opts DataTableOptions[R, K]) {
-	cc := &s.cache
-	var first any
-	if len(rows) > 0 {
-		first = &rows[0]
+// dataTableKeys panics on twin rows and on keys no lookup finds.
+func dataTableKeys[R any, K comparable](rows []R, key func(R) K) {
+	seen := make(map[K]bool, len(rows))
+	for _, r := range rows {
+		seen[key(r)] = true
 	}
-	sort, filter := s.Sort, s.Filter
-	if opts.Controlled {
-		sort, filter = ui.SortOrder{}, ""
-	}
-	data := !cc.valid || cc.first != first || cc.n != len(rows) || cc.version != opts.Version
-	if !data && cc.sort == sort && cc.filter == filter {
-		return
-	}
-	var view []int
-	if opts.Controlled {
-		view = make([]int, len(rows))
-		for i := range view {
-			view[i] = i
-		}
-	} else {
-		view = DataTableRows(rows, opts.Columns, sort, filter)
-	}
-	at := make(map[K]int, len(view))
-	for i, j := range view {
-		at[opts.Key(rows[j])] = i
-	}
-	if len(at) != len(view) {
+	if len(seen) != len(rows) {
 		panic("mujica: DataTable rows with duplicate keys")
 	}
-	*cc = dataTableCache[K]{valid: true, first: first, n: len(rows), version: opts.Version, sort: sort, filter: filter, view: view, at: at}
-	if data {
-		dataTablePrune(s, rows, opts)
-	}
-	slog.Debug("mujica: data_table view", "rows", len(view), "of", len(rows))
+	core.Unique(rows, key, "mujica: DataTable")
 }
 
 // dataTablePrune drops chosen IDs whose rows left the data.
-func dataTablePrune[R any, K comparable](s *DataTableState[K], rows []R, opts DataTableOptions[R, K]) {
-	all := s.cache.at
-	if len(s.cache.view) != len(rows) {
-		all = make(map[K]int, len(rows))
-		for i, r := range rows {
-			all[opts.Key(r)] = i
-		}
+func dataTablePrune[R any, K comparable](chosen *ui.Set[K], rows []R, key func(R) K) {
+	gone := map[K]bool{}
+	for _, id := range chosen.PeekKeys() {
+		gone[id] = true
 	}
-	for key := range s.Selection.All() {
-		if _, ok := all[key]; !ok {
-			s.Selection.Remove(key)
-		}
+	if len(gone) == 0 {
+		return
 	}
-	if _, ok := all[s.sel]; s.has && !ok {
-		s.has = false
+	for _, r := range rows {
+		delete(gone, key(r))
+	}
+	for id := range gone {
+		chosen.Delete(id)
 	}
 }
 
@@ -272,55 +209,50 @@ func dataTableMenu[R any, K comparable](opts DataTableOptions[R, K]) []tableColu
 	return cols
 }
 
-// dataRowUnit is the table spacing unit: rows reach the density's height and fit scaled text.
-func dataRowUnit(c *ui.Context) float32 {
-	// MyGo rows and the header are 8 units high with 1.5 units of padding above and below.
-	return max(core.Density(c).ControlHeight()/8, core.FontSize(c, theme.BodySize)*theme.LineHeight/5)
-}
-
-func dataTableColumns[R any, K comparable](unit float32, s *DataTableState[K], opts DataTableOptions[R, K]) ([]int, []ui.TableColumn) {
-	// The check box keeps its full hit width inside MyGo's 2.5-unit cell padding.
-	w := theme.MinHitSize + 5*unit
-	cols := []ui.TableColumn{{ID: dataTableMarkID, Width: w, Fixed: true, Align: ui.Center}}
+// dataTableVisible lists the columns shown, by index.
+func dataTableVisible[R any, K comparable](opts DataTableOptions[R, K]) []int {
 	var vis []int
 	for i, col := range opts.Columns {
-		if s.Hidden[col.ID] {
-			continue
+		if !opts.Hidden.Has(col.ID) {
+			vis = append(vis, i)
 		}
-		vis = append(vis, i)
-		cols = append(cols, ui.TableColumn{ID: col.ID, Title: col.Title, Width: col.Width, MinWidth: col.MinWidth, Align: col.Align, Sortable: col.Sortable})
 	}
 	if len(vis) == 0 {
 		panic("mujica: DataTable with every column hidden")
 	}
-	return vis, cols
+	return vis
+}
+
+func dataTableColumns[R any](unit float32, vis []int, columns []DataColumn[R]) []ui.TableColumn {
+	// The check box keeps its full hit width inside MyGo's 2.5-unit cell padding.
+	cols := []ui.TableColumn{{ID: dataTableMarkID, Width: theme.MinHitSize + 5*unit, Fixed: true, Align: s.Center}}
+	for _, i := range vis {
+		col := columns[i]
+		cols = append(cols, ui.TableColumn{ID: col.ID, Title: col.Title, Width: col.Width, MinWidth: col.MinWidth, Align: col.Align, Sortable: col.Sortable})
+	}
+	return cols
 }
 
 // dataTableMark draws the selection column: a check box, or a diamond on the chosen row.
-func dataTableMark[R any, K comparable](c *ui.Context, s *DataTableState[K], opts DataTableOptions[R, K], key K, row int) {
-	k := core.Tokens(c)
-	if !opts.Multiple {
-		if row == s.cursor {
-			ui.Box(c).Size(8, 8).Shrink(0).Draw(func(p *ui.Painter, r ui.Rect) {
-				p.FillPath(internal.Diamond(internal.Snap(p, r.X+r.W/2), internal.Snap(p, r.Y+r.H/2), r.W), k.AccentText)
+func dataTableMark[K comparable](selected *ui.Signal[K], chosen *ui.Set[K], key K, onChoice func()) {
+	k := core.Tokens()
+	if chosen == nil {
+		ui.Show(func() bool { return selected.Get() == key }, func() {
+			ui.Box().Style(iconSize(8)).Draw(func(p *ui.Painter, r ui.Rect) {
+				p.FillPath(internal.Diamond(r.X+r.W/2, r.Y+r.H/2, r.W), k.AccentText)
 			})
-		}
+		})
 		return
 	}
-	on := s.Selection.Has(key)
-	cb := ui.CheckboxBase(c, &on).Label(core.Msg(c, "data_table.selectRow")).Size(theme.MinHitSize, theme.MinHitSize).
-		Justify(ui.Center).AlignItems(ui.Center).Radius(theme.ControlRadius)
-	internal.Ring(cb, k.Focus, theme.ControlRadius)
-	cb.Children(func() { dataTableCheckBox(c, on) })
-	if cb.Changed() {
-		if on {
-			s.Selection.Add(key)
-		} else {
-			s.Selection.Remove(key)
-		}
-		s.toggled = true
-		slog.Debug("mujica: data_table toggle", "on", on)
-	}
+	on := func() bool { return chosen.Has(key) }
+	ui.ButtonBase().Role(ui.RoleCheckBox).Checked(on).Label(core.Msg("data_table.selectRow")).
+		Style(s.Size(s.Length(theme.MinHitSize), s.Length(theme.MinHitSize)), s.NoShrink(true), s.Justify(s.Center), s.Radius(theme.ControlRadius)).
+		OnClick(func() {
+			chosen.Toggle(key)
+			slog.Debug("mujica: data_table toggle", "on", chosen.PeekHas(key))
+			onChoice()
+		}).
+		Children(func() { dataTableCheckBox(on) })
 }
 
 // DataTableRows sorts and filters rows as a local DataTable does; it returns indices.

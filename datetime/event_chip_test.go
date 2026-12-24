@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package datetime
 
 import (
@@ -7,9 +5,9 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
@@ -27,16 +25,14 @@ func calEvent(id string, day, h, m, mins int) CalendarEvent {
 	return CalendarEvent{ID: id, Title: "Event " + id, Start: s, End: s.Add(time.Duration(mins) * time.Minute)}
 }
 
+// calFixed is an event that never changes.
+func calFixed(ev CalendarEvent) func() CalendarEvent { return func() CalendarEvent { return ev } }
+
 func TestEventChipShowsZoneTimeAndClicks(t *testing.T) {
 	ev := calEvent("a", 6, 9, 30, 90)
 	ev.Start, ev.End = ev.Start.UTC(), ev.End.UTC()
 	n := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if EventChip(c, ev, EventChipOptions{Location: calTokyo}).Clicked() {
-			n++
-		}
-	}, 300, 200)
+	tt := calendarOpen(t, 300, 200, func() { EventChip(calFixed(ev), func() { n++ }, EventChipOptions{Location: calTokyo}) })
 	if !tt.HasText("09:30 – 11:00") || !tt.HasText("Event a") {
 		t.Fatalf("chip should show Tokyo wall time: %v", tt.Texts())
 	}
@@ -51,15 +47,14 @@ func TestEventChipShowsZoneTimeAndClicks(t *testing.T) {
 func TestEventChipTruncatesAndAllDay(t *testing.T) {
 	ev := calEvent("b", 6, 0, 0, 24*60)
 	ev.AllDay, ev.Title = true, strings.Repeat("Long title ", 20)
-	var w float32
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Width(120).Children(func() {
-			w = EventChip(c, ev, EventChipOptions{Location: calTokyo, Inline: true}).Bounds().W
+	var chip ui.Element
+	tt := calendarOpen(t, 300, 200, func() {
+		ui.Column().Style(s.Width(120)).Children(func() {
+			chip = EventChip(calFixed(ev), func() {}, EventChipOptions{Location: calTokyo, Inline: true})
 		})
-	}, 300, 200)
-	tt.Frame()
-	if w > 120 || !tt.HasText("All day") {
+	})
+	w := chip.Bounds().W
+	if w == 0 || w > 120 || !tt.HasText("All day") {
 		t.Fatalf("width %v texts %v", w, tt.Texts())
 	}
 }
@@ -67,31 +62,45 @@ func TestEventChipTruncatesAndAllDay(t *testing.T) {
 func TestEventChipDisabledAndInvalid(t *testing.T) {
 	ev := calEvent("c", 6, 9, 0, 30)
 	n := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if EventChip(c, ev, EventChipOptions{Location: calTokyo, Disabled: true}).Clicked() {
-			n++
-		}
-	}, 300, 200)
+	tt := calendarOpen(t, 300, 200, func() {
+		EventChip(calFixed(ev), func() { n++ }, EventChipOptions{Location: calTokyo}).Disabled(true)
+	})
 	_ = tt.Click("Event c, 09:00 – 09:30")
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyEnter)
 	if n != 0 {
 		t.Fatal("disabled chip clicked")
 	}
-	for _, f := range []func(){
-		func() { EventChip(nil, ev, EventChipOptions{}) },
-		func() { ev.Color = 9; EventTone(theme.Light(), ev.Color) },
-	} {
-		func() {
-			defer func() {
-				if recover() == nil {
-					t.Error("expected panic")
-				}
-			}()
-			f()
-		}()
+	calendarPanics(t, "mujica: EventChip needs a Location", func() { EventChip(calFixed(ev), func() {}, EventChipOptions{}) })
+	calendarPanics(t, "EventChip requires non-nil ev", func() { EventChip(nil, func() {}, EventChipOptions{Location: calTokyo}) })
+	calendarPanics(t, "EventChip requires non-nil onClick", func() { EventChip(calFixed(ev), nil, EventChipOptions{Location: calTokyo}) })
+	ev.Color = 9
+	calendarPanics(t, "mujica: EventColor 9 out of range", func() { EventChip(calFixed(ev), func() {}, EventChipOptions{Location: calTokyo}) })
+}
+
+func TestEventChipFollowsEventAndSelected(t *testing.T) {
+	ev, selected := ui.NewSignalFunc(calEvent("a", 6, 9, 0, 60), nil), ui.NewSignal(false)
+	tt := calendarOpen(t, 300, 200, func() {
+		EventChip(ev.Get, func() {}, EventChipOptions{Location: calTokyo, Selected: selected.Get}).Style(s.Width(200))
+	})
+	k := theme.Light()
+	check := func(name string, bar, face s.Color) {
+		t.Helper()
+		tt.Advance(time.Second)
+		if img := tt.Image(); !datetimeNear(img.RGBAAt(1, 20), bar) || !datetimeNear(img.RGBAAt(190, 20), face) {
+			t.Errorf("%s: bar %v face %v", name, img.RGBAAt(1, 20), img.RGBAAt(190, 20))
+		}
 	}
+	check("plain", k.AccentText, k.AccentText.Alpha(0.14).Over(k.Surface))
+	next := calEvent("a", 6, 10, 0, 60)
+	next.Title, next.Color = "Renamed", EventDanger
+	ev.Set(next)
+	check("another color", k.Danger, k.Danger.Alpha(0.14).Over(k.Surface))
+	if !tt.HasText("Renamed, 10:00 – 11:00") {
+		t.Errorf("texts %v", tt.Texts())
+	}
+	selected.Set(true)
+	check("selected", k.Danger, k.Selection)
 }
 
 func TestEventPaletteContrast(t *testing.T) {
@@ -118,11 +127,11 @@ func TestEventColumns(t *testing.T) {
 func TestEventChipSnapshot(t *testing.T) {
 	evs := []CalendarEvent{calEvent("1", 6, 9, 0, 60), calEvent("2", 6, 13, 0, 30), calEvent("3", 6, 15, 0, 45)}
 	evs[1].Color, evs[2].Color = EventSuccess, EventWarning
-	snapshot(t, "event_chip", 420, 150, func(c *ui.Context) {
-		ui.Row(c).Padding(16).Gap(8).Children(func() {
-			EventChip(c, evs[0], EventChipOptions{Location: calTokyo})
-			EventChip(c, evs[1], EventChipOptions{Location: calTokyo, Selected: true})
-			EventChip(c, evs[2], EventChipOptions{Location: calTokyo, Inline: true})
+	snapshot(t, "event_chip", 420, 150, func() {
+		ui.Row().Style(s.Padding(16), s.Gap(8)).Children(func() {
+			EventChip(calFixed(evs[0]), func() {}, EventChipOptions{Location: calTokyo})
+			EventChip(calFixed(evs[1]), func() {}, EventChipOptions{Location: calTokyo, Selected: func() bool { return true }})
+			EventChip(calFixed(evs[2]), func() {}, EventChipOptions{Location: calTokyo, Inline: true})
 		})
 	})
 }

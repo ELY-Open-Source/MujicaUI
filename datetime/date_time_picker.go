@@ -1,12 +1,12 @@
-//go:build mujica_old
-
 package datetime
 
 import (
+	"cmp"
 	"fmt"
 	"log/slog"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -18,156 +18,152 @@ import (
 type DateTimePickerOptions struct {
 	// Location is the time zone the user edits in; required.
 	Location *time.Location
-	// Layout is the Go layout of the date part; empty uses 2006-01-02.
-	Layout string
-	// Min and Max bound the instant; zero leaves a side open.
-	Min, Max   time.Time
+	// Layout follows: the Go layout of the date part; nil or empty uses 2006-01-02.
+	Layout func() string
+	// Min and Max follow and bound the instant; nil or zero leaves a side open.
+	Min, Max   func() time.Time
 	Seconds    bool
 	Hour12     bool
 	MinuteStep int
 	WeekStart  WeekStart
-	// Today is marked in the calendar; zero uses the system clock.
-	Today    core.Date
-	Disabled bool
-	// ReadOnly keeps the field focusable and copyable but blocks the popup.
-	ReadOnly bool
+	// Today is marked in the calendar; zero uses the window's clock.
+	Today core.Date
+	// ReadOnly follows and keeps the field focusable and copyable but blocks the popup.
+	ReadOnly func() bool
 	// Label names the field for assistive technology.
 	Label string
+	// OnCancel runs as the popup closes without Confirm.
+	OnCancel func()
 }
 
-// DateTimePicker edits *value as wall time in opts.Location.
-func DateTimePicker(c *ui.Context, value *time.Time, opts DateTimePickerOptions) DateTimeResult {
-	loc := opts.Location
-	if loc == nil {
+// dateTimeRules is what a DateTimePicker's drafts must meet.
+type dateTimeRules struct {
+	loc    *time.Location
+	layout func() string
+	lo, hi func() time.Time
+	clock  timeConfig
+}
+
+// check panics when Min is after Max.
+func (r dateTimeRules) check() {
+	if lo, hi := r.lo(), r.hi(); !lo.IsZero() && !hi.IsZero() && lo.After(hi) {
+		panic(fmt.Sprintf("mujica: DateTimePicker Min %v is after Max %v", lo, hi))
+	}
+}
+
+// day is the day of an instant in the picker's zone, or none.
+func (r dateTimeRules) day(at time.Time) core.Date {
+	if at.IsZero() {
+		return core.Date{}
+	}
+	return core.DateOf(at.In(r.loc))
+}
+
+// text formats an instant with the picker's date layout and clock style.
+func (r dateTimeRules) text(at time.Time) string {
+	w := at.In(r.loc)
+	return w.Format(r.layout()) + " " + timeText(TimeOfDay{w.Hour(), w.Minute(), w.Second()}, r.clock) + " " + w.Format("MST")
+}
+
+// DateTimePicker edits value as wall time in opts.Location.
+func DateTimePicker(value *ui.Signal[time.Time], opts DateTimePickerOptions) ui.Element {
+	if opts.Location == nil {
 		panic("mujica: DateTimePicker needs a Location")
 	}
-	if !opts.Min.IsZero() && !opts.Max.IsZero() && opts.Min.After(opts.Max) {
-		panic(fmt.Sprintf("mujica: DateTimePicker Min %v is after Max %v", opts.Min, opts.Max))
+	if value == nil {
+		panic(fmt.Sprintf("mujica: %s requires non-nil value signal", pickerTitle("DateTimePicker", opts.Label)))
 	}
-	cfg := timePickerConfig("DateTimePicker", TimePickerOptions{Seconds: opts.Seconds, Hour12: opts.Hour12, MinuteStep: opts.MinuteStep})
-	cfg.label = core.Msg(c, "date_time_picker.time")
-	k := core.Tokens(c)
-	d := core.Density(c)
-	today := core.DatetimeToday(c, opts.Today)
-	var lo, hi core.Date
-	if !opts.Min.IsZero() {
-		lo = core.DateOf(opts.Min.In(loc))
-	}
-	if !opts.Max.IsZero() {
-		hi = core.DateOf(opts.Max.In(loc))
-	}
-	col := ui.Column(c).Width(d.ControlHeight() * 9).Gap(d.Unit()).AlignItems(ui.Stretch).Disabled(opts.Disabled)
-	open := ui.Local(col, "date-time-open", func() bool { return false })
-	wasOpen := ui.Local(col, "date-time-was-open", func() bool { return false })
-	day := ui.Local(col, "date-time-day", func() core.Date { return core.Date{} })
-	clock := ui.Local(col, "date-time-clock", func() TimeOfDay { return TimeOfDay{} })
-	cursor := ui.Local(col, "date-time-cursor", func() core.Date { return core.Date{} })
-	problem := ui.Local(col, "date-time-error", func() string { return "" })
-	typedBad := ui.Local(col, "date-time-typed-bad", func() bool { return false })
-	if opts.Layout == "" {
-		opts.Layout = "2006-01-02"
-	}
-	format := func(t time.Time) string { return dateTimeText(c, t.In(loc), opts.Layout, cfg) }
-	changed, canceled, done := false, false, false
-	label := opts.Label
-	if label == "" {
-		label = core.Msg(c, "date_time_picker.placeholder")
-	}
-	text := ""
-	if !value.IsZero() {
-		text = format(*value)
-	}
-	col.Children(func() {
-		field := core.DatetimeField(c, ui.Row(c), *problem != "", opts.ReadOnly)
-		field.Children(func() {
-			t := core.DatetimeTrigger(c, text, core.Msg(c, "date_time_picker.placeholder"), "calendar").Label(label).Description(text).Error(*problem)
-			if !opts.ReadOnly && (t.Clicked() || !*open && t.Shortcut(0, ui.KeyDown)) {
-				*open = !*open
-				if *open {
-					*day, *clock, *problem = today, TimeOfDay{}, ""
-					if !value.IsZero() {
-						w := value.In(loc)
-						*day, *clock = core.DateOf(w), TimeOfDay{w.Hour(), w.Minute(), w.Second()}
-					}
-					*cursor = *day
-					slog.Debug("mujica: date_time_picker open")
-				}
-			}
-		})
-		core.DatetimePopup(c, field, open, opts.ReadOnly, func() {
-			picked, _ := calendarMonth(c, cursor, calendarConfig{
-				chosen:    func(x core.Date) bool { return x == *day },
-				enabled:   calendarEnabled(lo, hi, nil),
-				today:     today,
-				weekStart: opts.WeekStart,
-				autoFocus: true,
-			})
-			if !picked.IsZero() {
-				*day, *problem = picked, ""
-			}
-			bad := ""
-			ui.Row(c).Gap(d.Unit() * 2).AlignItems(ui.Center).Children(func() {
-				cfg.problem = *problem
-				_, edited, b := timeEditor(c, clock, cfg)
-				switch {
-				case b != "":
-					*problem, *typedBad, bad = b, true, b
-				case edited || *typedBad:
-					*problem, *typedBad = "", false
-				}
-				ui.Text(c, loc.String()).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted)
-			})
-			core.DatetimeError(c, *problem)
-			core.DatetimeFooter(c, func() {
-				if input.Button(c, core.Msg(c, "calendar.cancel"), input.ButtonOptions{Variant: input.Secondary}).Clicked() {
-					*open = false
-				}
-				if input.Button(c, core.Msg(c, "calendar.confirm"), input.ButtonOptions{}).Clicked() {
-					at, p := dateTimeConfirm(c, *day, *clock, loc, opts, cfg)
-					if bad != "" {
-						p = bad
-					}
-					*problem = p
-					if p == "" {
-						if !at.Equal(*value) {
-							slog.Debug("mujica: date_time_picker change", "from", *value, "to", at)
-							*value, changed = at, true
-						}
-						*open, done = false, true
-					}
-				}
-			})
-		})
+	rules := dateTimeRules{loc: opts.Location, layout: dateLayout(opts.Layout), lo: followed(opts.Min), hi: followed(opts.Max),
+		clock: timePickerConfig("DateTimePicker", TimePickerOptions{Seconds: opts.Seconds, Hour12: opts.Hour12, MinuteStep: opts.MinuteStep})}
+	rules.clock.label = core.Msg("date_time_picker.time")
+	text := ui.NewMemo(func() string {
+		rules.check()
+		if v := value.Get(); !v.IsZero() {
+			return rules.text(v)
+		}
+		return ""
 	})
-	if *wasOpen && !*open && !done {
-		slog.Debug("mujica: date_time_picker cancel")
-		canceled = true
+	k, d, today := core.Tokens(), core.Density(), core.DatetimeToday(opts.Today)
+	open, problem, clock := ui.NewSignal(false), ui.NewSignal(""), ui.NewSignal(TimeOfDay{})
+	day, cursor := ui.NewSignal(core.Date{}), ui.NewSignal(core.Date{})
+	root := ui.Column().Style(s.Width(d.ControlHeight()*9), s.Gap(d.Unit()), s.Align(s.Stretch))
+	done := pickerClosed(open, "date_time_picker", problem, opts.OnCancel)
+	confirm := func(bad string) {
+		at, invalid := dateTimeConfirm(day.Peek(), clock.Peek(), rules)
+		if invalid = cmp.Or(bad, invalid); invalid != "" {
+			problem.Set(invalid)
+			return
+		}
+		done()
+		if from := value.Peek(); !at.Equal(from) {
+			slog.Debug("mujica: date_time_picker change", "from", from, "to", at)
+			value.Set(at)
+			root.SetChanged()
+		}
 	}
-	*wasOpen = *open
-	if !*open {
-		*problem = ""
+	panel := func() {
+		editor := newTimeEditor(clock, rules.clock)
+		// An invalid segment outlasts a picked day.
+		look := func() { problem.Set(editor.bad()) }
+		calendarMonth(cursor, calendarConfig{
+			chosen:    func(x core.Date) bool { return x == day.Get() },
+			enabled:   func(x core.Date) bool { return x.Within(rules.day(rules.lo()), rules.day(rules.hi())) },
+			today:     today,
+			weekStart: opts.WeekStart,
+			autoFocus: true,
+			onPick: func(x core.Date) {
+				day.Set(x)
+				look()
+			},
+		})
+		ui.Row().Style(s.Gap(d.Unit()*2), s.Align(s.Center)).Children(func() {
+			editor.show(problem.Get, look)
+			ui.Text(rules.loc.String()).Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(k.TextMuted))
+		})
+		core.DatetimeError(problem)
+		core.DatetimeFooter(func() {
+			input.Button(core.Msg("calendar.cancel"), func() { open.Set(false) }, input.ButtonOptions{Variant: buttonVariant(input.Secondary)})
+			input.Button(core.Msg("calendar.confirm"), func() { confirm(editor.bad()) }, input.ButtonOptions{})
+		})
 	}
-	return DateTimeResult{Element: col, changed: changed, canceled: canceled}
+	return root.Children(func() {
+		placeholder := core.Msg("date_time_picker.placeholder")
+		field := pickerTrigger{text: text.Get, placeholder: placeholder, icon: "calendar", label: cmp.Or(opts.Label, placeholder),
+			problem: problem.Get, readOnly: opts.ReadOnly,
+			opened: func() {
+				day.Set(today())
+				clock.Set(TimeOfDay{})
+				if v := value.Peek(); !v.IsZero() {
+					w := v.In(rules.loc)
+					day.Set(core.DateOf(w))
+					clock.Set(TimeOfDay{w.Hour(), w.Minute(), w.Second()})
+				}
+				cursor.Set(day.Peek())
+				slog.Debug("mujica: date_time_picker open")
+			}}.field(open)
+		core.DatetimePopup(field, open, opts.ReadOnly, panel)
+	})
 }
 
 // dateTimeConfirm turns the draft into an instant, or explains why it cannot.
-func dateTimeConfirm(c *ui.Context, d core.Date, t TimeOfDay, loc *time.Location, opts DateTimePickerOptions, cfg timeConfig) (time.Time, string) {
-	if p := timePickerProblem(c, t, cfg); p != "" {
+func dateTimeConfirm(d core.Date, t TimeOfDay, rules dateTimeRules) (time.Time, string) {
+	if p := timePickerProblem(t, rules.clock); p != "" {
 		return time.Time{}, p
 	}
-	wall := d.Format(opts.Layout) + " " + timeText(c, t, cfg)
-	at, n := dateTimeResolve(d, t, loc)
+	wall, zone := d.Format(rules.layout())+" "+timeText(t, rules.clock), rules.loc.String()
+	at, n := dateTimeResolve(d, t, rules.loc)
+	lo, hi := rules.lo(), rules.hi()
 	switch {
 	case n == 0:
-		slog.Debug("mujica: date_time_picker gap", "wall", wall, "zone", loc.String())
-		return at, fmt.Sprintf(core.Msg(c, "date_time_picker.gap"), wall, loc.String())
+		slog.Debug("mujica: date_time_picker gap", "wall", wall, "zone", zone)
+		return at, fmt.Sprintf(core.Msg("date_time_picker.gap"), wall, zone)
 	case n > 1:
-		slog.Debug("mujica: date_time_picker ambiguous", "wall", wall, "zone", loc.String())
-		return at, fmt.Sprintf(core.Msg(c, "date_time_picker.ambiguous"), wall, loc.String())
-	case !opts.Min.IsZero() && at.Before(opts.Min):
-		return at, fmt.Sprintf(core.Msg(c, "calendar.before_min"), dateTimeText(c, opts.Min.In(loc), opts.Layout, cfg))
-	case !opts.Max.IsZero() && at.After(opts.Max):
-		return at, fmt.Sprintf(core.Msg(c, "calendar.after_max"), dateTimeText(c, opts.Max.In(loc), opts.Layout, cfg))
+		slog.Debug("mujica: date_time_picker ambiguous", "wall", wall, "zone", zone)
+		return at, fmt.Sprintf(core.Msg("date_time_picker.ambiguous"), wall, zone)
+	case !lo.IsZero() && at.Before(lo):
+		return at, fmt.Sprintf(core.Msg("calendar.before_min"), rules.text(lo))
+	case !hi.IsZero() && at.After(hi):
+		return at, fmt.Sprintf(core.Msg("calendar.after_max"), rules.text(hi))
 	}
 	return at, ""
 }
@@ -196,9 +192,4 @@ func dateTimeResolve(d core.Date, t TimeOfDay, loc *time.Location) (time.Time, i
 		return time.Time{}, 0
 	}
 	return hits[0], len(hits)
-}
-
-// dateTimeText formats a wall time with the picker's date layout and clock style.
-func dateTimeText(c *ui.Context, w time.Time, layout string, cfg timeConfig) string {
-	return w.Format(layout) + " " + timeText(c, TimeOfDay{w.Hour(), w.Minute(), w.Second()}, cfg) + " " + w.Format("MST")
 }

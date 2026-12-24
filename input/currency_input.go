@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package input
 
 import (
@@ -9,22 +7,23 @@ import (
 	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
-// CurrencyInputOptions configure a CurrencyInput.
+// CurrencyInputOptions configure a CurrencyInput. All but Error is read once.
 type CurrencyInputOptions struct {
 	// Symbol goes before the amount, as "$" or "¥"; empty shows none.
 	Symbol string
 	// Decimals is the minor unit digits; zero is 2. NoFraction makes it 0, as for JPY.
 	Decimals   int
 	NoFraction bool
-	Label      string
-	Disabled   bool
-	// Error marks the value invalid and shows the message below.
-	Error string
+	// Label names the field for assistive technology.
+	Label string
+	// Error follows, marks the value invalid and shows the message below.
+	Error func() string
 }
 
 // currencyInputDigits resolves the decimals of opts.
@@ -94,57 +93,64 @@ func currencyInputParse(text string, decimals int) (minor int64, reason string) 
 	return v, ""
 }
 
-// CurrencyInput edits *value, an amount in minor units (cents); it groups thousands while not focused.
-func CurrencyInput(c *ui.Context, value *int64, opts CurrencyInputOptions) InputResult {
+// CurrencyInput edits value, an amount in minor units (cents); it groups thousands while not focused. in is the text field inside root.
+func CurrencyInput(value *ui.Signal[int64], opts CurrencyInputOptions) (root, in ui.Element) {
 	if value == nil {
 		panic("mujica: CurrencyInput needs a value")
 	}
-	dec := currencyInputDigits(opts)
-	k := core.Tokens(c)
-	var r InputResult
-	look := &textInputLook{disabled: opts.Disabled, err: opts.Error}
-	r.Element, r.Input = textInputFrame(c, look, func(frame ui.Element) ui.Element {
-		if opts.Symbol != "" {
-			ui.Text(c, opts.Symbol).TextColor(k.TextMuted).SingleLine()
-		}
-		text := ui.Local(frame, "text", func() string { return CurrencyFormat(*value, dec, false) })
-		bad := ui.Local(frame, "bad", func() string { return "" })
-		seen := ui.Local(frame, "seen", func() int64 { return *value })
-		was := ui.Local(frame, "was", func() bool { return false })
-		if *seen != *value {
-			*bad = ""
-		}
-		// Grouped while resting; plain digits once focused, for editing.
-		focused := frame.FocusWithin()
-		switch {
-		case *bad != "":
-		case !focused:
-			*text = CurrencyFormat(*value, dec, true)
-		case !*was || *seen != *value:
-			*text = CurrencyFormat(*value, dec, false)
-		}
-		*was = focused
-		in := TextInputEditor(c, frame, text, look.disabled, ui.TextInputBase).Grow(1).MinWidth(core.Density(c).Unit() * 16).Label(opts.Label)
-		if in.Changed() && !look.disabled {
-			v, why := currencyInputParse(*text, dec)
-			*bad = ""
-			switch {
-			case why == "currency_input.precision":
-				*bad = fmt.Sprintf(core.Msg(c, why), dec)
-			case why != "":
-				*bad = core.Msg(c, why)
-			case v != *value:
-				*value, r.changed = v, true
-			}
-		}
-		*seen = *value
-		if look.err == "" {
-			look.err = *bad
-		}
-		return in
-	}, nil)
-	if r.changed {
-		slog.Debug("mujica: currency_input change", "minor", *value)
+	dec, k := currencyInputDigits(opts), core.Tokens()
+	text, bad := ui.NewSignal(CurrencyFormat(value.Peek(), dec, true)), ui.NewSignal("")
+	focused := false
+	// Grouped while resting; plain digits once focused, for editing.
+	show := func() {
+		text.Set(CurrencyFormat(value.Peek(), dec, !focused))
+		bad.Set("")
 	}
-	return r
+	// typed is the value the text already stands for, so that typing is not reformatted.
+	typed := value.Peek()
+	follow := func(v int64) {
+		if v != typed {
+			typed = v
+			show()
+		}
+	}
+	ui.Watch(value.Get, func(v, _ int64) { follow(v) })
+	caller := optional(opts.Error)
+	problem := func() string {
+		if text := caller(); text != "" {
+			return text
+		}
+		return bad.Get()
+	}
+	return textInputFrame(textInputLook{err: problem}, func(root, _ ui.Element) ui.Element {
+		if opts.Symbol != "" {
+			ui.Text(opts.Symbol).Style(s.TextColor(k.TextMuted), s.SingleLine(true))
+		}
+		in := ui.TextInputBase(text).OnChange(func() {
+			v, why := currencyInputParse(text.Peek(), dec)
+			switch why {
+			case "":
+				bad.Set("")
+			case "currency_input.precision":
+				bad.Set(fmt.Sprintf(core.Msg(why), dec))
+			default:
+				bad.Set(core.Msg(why))
+			}
+			if why != "" || v == value.Peek() {
+				return
+			}
+			typed = v
+			value.Set(v)
+			slog.Debug("mujica: currency_input change", "minor", v)
+			root.SetChanged()
+			// The caller may answer the edit with another value.
+			follow(value.Peek())
+		}).Label(opts.Label).Style(textInputRoom(16))
+		return in.OnFocus(func(on bool) {
+			focused = on
+			if bad.Peek() == "" {
+				show()
+			}
+		})
+	})
 }

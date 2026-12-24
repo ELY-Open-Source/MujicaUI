@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package input
 
 import (
@@ -7,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -20,7 +19,7 @@ type SliderMark struct {
 	Label string
 }
 
-// SliderOptions configure a Slider. Min and Max both zero mean 0 to 100.
+// SliderOptions configure a Slider; all are read once. Min and Max both zero mean 0 to 100.
 type SliderOptions struct {
 	Min, Max float64
 	// Step snaps the value to Min plus multiples of it; zero is continuous.
@@ -29,8 +28,7 @@ type SliderOptions struct {
 	// ShowValue shows the value above the thumb while hovered, dragged or focused.
 	ShowValue bool
 	// Format writes the value; nil prints as many decimals as Min and Step need.
-	Format   func(float64) string
-	Disabled bool
+	Format func(float64) string
 	// Label names the slider for assistive technology.
 	Label string
 }
@@ -63,67 +61,17 @@ func (g SliderGeom) snap(v float64) float64 {
 	return g.grid.StepBy(v, 0)
 }
 
-// move goes n steps from v, 1% of the range each when continuous, staying in range.
-func (g SliderGeom) move(v float64, n int) float64 {
-	if g.step <= 0 {
-		return max(g.lo, min(g.hi, v+float64(n)*(g.hi-g.lo)/100))
-	}
-	return g.grid.StepBy(v, n)
+// SliderControl is MyGo's slider on value, which it keeps on g's grid: an app's value off it moves there, unheard by OnChange.
+func SliderControl(value *ui.Signal[float64], g SliderGeom, o ui.Orientation) ui.Element {
+	ui.Watch(func() bool { return !numberInputSame(g.snap(value.Get()), value.Get()) }, func(off, _ bool) {
+		if off {
+			value.Set(g.snap(value.Peek()))
+		}
+	})
+	return ui.SliderBase(value, g.lo, g.hi, ui.SliderOptions{Orientation: o, Step: g.step}).FocusRing(false)
 }
 
-// sliderKey is the last key released on a slider and how many presses MyGo saw before it.
-type sliderKey struct {
-	up      ui.Key
-	presses int
-}
-
-type sliderKeyID struct{}
-
-// release records a named key's release; a lone modifier's stays the window's.
-func (ks *sliderKey) release(ev ui.InputEvent) bool {
-	if ev.Kind != ui.InputKeyUp || ev.Key == ui.KeyUnknown {
-		return false
-	}
-	ks.up = ev.Key
-	return true
-}
-
-// SliderControl builds a SliderBase on a copy of v and returns where the pointer or a key moves v.
-func SliderControl(c *ui.Context, v float64, g SliderGeom, from, to float64) (s ui.Element, next float64, dragged bool) {
-	raw := v
-	s = ui.SliderBase(c, &raw, g.lo, g.hi)
-	ks := *ui.Local(s, sliderKeyID{}, func() *sliderKey { return &sliderKey{} })
-	// MyGo gives key downs to the base alone (ui/base.go:118); releases still reach this handler.
-	s.HandleInput(ks.release)
-	up := ks.up
-	ks.up = 0
-	if _, _, dragged = s.Dragged(); dragged {
-		ks.presses = 0
-		return s, max(from, min(to, g.snap(raw))), true
-	}
-	if raw != v {
-		// A key press MyGo applied to the copy; its rounded result (ui/widgets.go:375) says nothing of the direction.
-		ks.presses++
-	}
-	if up == 0 {
-		return s, v, false
-	}
-	n := max(1, ks.presses)
-	ks.presses = 0
-	switch up {
-	case ui.KeyLeft, ui.KeyDown:
-		return s, max(from, min(to, g.move(v, -n))), false
-	case ui.KeyRight, ui.KeyUp:
-		return s, max(from, min(to, g.move(v, n))), false
-	case ui.KeyHome:
-		return s, g.snap(from), false
-	case ui.KeyEnd:
-		return s, g.snap(to), false
-	}
-	return s, v, false
-}
-
-func SliderSetup(min, max, step float64, marks []SliderMark, showValue bool, c *ui.Context) (SliderGeom, float32) {
+func SliderSetup(min, max, step float64, marks []SliderMark, showValue bool) (SliderGeom, float32) {
 	if min == 0 && max == 0 {
 		max = 100
 	}
@@ -135,7 +83,7 @@ func SliderSetup(min, max, step float64, marks []SliderMark, showValue bool, c *
 		// NumberInput's grid: exact bounds and integer step indexes at the decimals Min and Step need.
 		g.grid = NumberInputResolve(NumberInputOptions{Min: min, Max: max, Step: step, Precision: SliderDecimals(min, step)})
 	}
-	h := core.Density(c).ControlHeight()
+	h := core.Density().ControlHeight()
 	g.TrackY = h / 2
 	if showValue {
 		g.TrackY += sliderBubble
@@ -172,65 +120,70 @@ func sliderFormat(format func(float64) string, g SliderGeom) func(float64) strin
 	return func(v float64) string { return strconv.FormatFloat(v, 'f', prec, 64) }
 }
 
-// Slider sets *value by dragging anywhere on its box, the arrows (one Step), Home and End.
-func Slider(c *ui.Context, value *float64, opts SliderOptions) core.ChoiceResult {
-	g, h := SliderSetup(opts.Min, opts.Max, opts.Step, opts.Marks, opts.ShowValue, c)
-	format := sliderFormat(opts.Format, g)
-	size := core.FontSize(c, theme.CaptionSize)
-	k := core.Tokens(c)
-	old := g.snap(*value)
-	*value = old
-	var s ui.Element
-	var next float64
-	var held bool
-	// Disabled on a wrapper blocks the base before it takes input.
-	ui.Column(c).Disabled(opts.Disabled).Children(func() {
-		s, next, held = SliderControl(c, old, g, g.lo, g.hi)
-	})
-	s.Height(h).MinWidth(120).PaddingX(SliderThumb / 2).FocusRing(false).Cursor(ui.CursorPointer)
+// Slider sets value by dragging anywhere on its box, the arrows (one Step), Home and End.
+func Slider(value *ui.Signal[float64], opts SliderOptions) ui.Element {
+	if value == nil {
+		panic(titled("Slider", opts.Label) + " requires non-nil value signal")
+	}
+	g, h := SliderSetup(opts.Min, opts.Max, opts.Step, opts.Marks, opts.ShowValue)
+	format, size, k := sliderFormat(opts.Format, g), core.FontSize(theme.CaptionSize), core.Tokens()
+	root := SliderControl(value, g, ui.Horizontal)
+	root.Style(s.Height(h), s.MinWidth(120), s.Padding(0, SliderThumb/2), s.Cursor(s.CursorPointer))
 	if opts.Label != "" {
-		s.Label(opts.Label)
+		root.Label(opts.Label)
 	}
-	if !opts.Disabled {
-		*value = next
-	}
-	changed := *value != old
-	if changed {
-		slog.Debug("mujica: slider changed", "label", opts.Label, "value", *value)
-	}
-	hover := s.Hovered()
-	v := *value
-	s.Draw(func(p *ui.Painter, r ui.Rect) {
-		SliderTrackPaint(p, r, g, k, opts.Marks, size, g.X(r, g.lo), g.X(r, v))
+	root.OnChange(func() { slog.Debug("mujica: slider changed", "label", opts.Label, "value", value.Peek()) })
+	hover, held := sliderHeat(root)
+	root.Draw(func(p *ui.Painter, r ui.Rect) {
+		v, hot := value.Peek(), hover.Peek() || held.Peek()
 		x := g.X(r, v)
-		SliderThumbPaint(p, k, x, r.Y+g.TrackY, hover || held, s.FocusVisible())
-		if opts.ShowValue && (hover || held || s.Focused()) {
+		SliderTrackPaint(p, r, g, k, opts.Marks, size, g.X(r, g.lo), x)
+		SliderThumbPaint(p, k, x, r.Y+g.TrackY, hot, root.FocusVisible())
+		if opts.ShowValue && (hot || root.Focused()) {
 			sliderBubblePaint(p, k, x, r.Y+g.TrackY, format(v), size)
 		}
 	})
-	return core.NewChoiceResult(s, changed)
+	ui.Effect(func() {
+		value.Get()
+		root.Repaint()
+	})
+	return root
+}
+
+// sliderHeat follows the pointer over e and a press held on it, repainting e, whose focus counts too.
+func sliderHeat(e ui.Element) (hover, held *ui.Signal[bool]) {
+	hover, held = ui.NewSignal(false), ui.NewSignal(false)
+	e.OnHover(hover.Set).OnPress(held.Set)
+	ui.Effect(func() {
+		hover.Get()
+		held.Get()
+		e.Focused()
+		e.FocusVisible()
+		e.Repaint()
+	})
+	return hover, held
 }
 
 // SliderTrackPaint draws the rail, the filled part from x0 to x1, and the marks.
 func SliderTrackPaint(p *ui.Painter, r ui.Rect, g SliderGeom, k theme.Tokens, marks []SliderMark, size, x0, x1 float32) {
 	y := r.Y + g.TrackY
 	left, right := g.X(r, g.lo), g.X(r, g.hi)
-	p.Fill(ui.Rect{X: left, Y: y - SliderTrack/2, W: right - left, H: SliderTrack}, k.Border, 0)
-	p.Stroke(ui.Rect{X: left, Y: y - SliderTrack/2, W: right - left, H: SliderTrack}, k.ControlBorder, 0, 1)
+	rail := ui.Rect{X: left, Y: y - SliderTrack/2, W: right - left, H: SliderTrack}
+	p.Fill(rail, k.Border, 0)
+	p.Border(rail, k.ControlBorder, 1, 0)
 	p.Fill(ui.Rect{X: x0, Y: y - SliderTrack/2, W: x1 - x0, H: SliderTrack}, k.AccentText, 0)
 	for _, m := range marks {
 		x := g.X(r, m.Value)
 		p.Fill(ui.Rect{X: x - 0.5, Y: y + SliderTrack/2 + 2, W: 1, H: 5}, k.TextMuted, 0)
 		if m.Label != "" {
-			w, _ := p.MeasureText(1000, ui.Span{Text: m.Label, Size: size})
-			p.Text(x-w/2, y+SliderTrack/2+8, m.Label, size, k.TextMuted)
+			text := p.ShapeText(m.Label, s.FontSize(size), 0)
+			p.Text(text, x-text.Width/2, y+SliderTrack/2+8, k.TextMuted)
 		}
 	}
 }
 
 // SliderThumbPaint draws the diamond thumb at (x, y), with its focus ring.
 func SliderThumbPaint(p *ui.Painter, k theme.Tokens, x, y float32, hot, focus bool) {
-	x, y = internal.Snap(p, x), internal.Snap(p, y)
 	size := SliderThumb
 	if hot {
 		size += 2
@@ -243,10 +196,11 @@ func SliderThumbPaint(p *ui.Painter, k theme.Tokens, x, y float32, hot, focus bo
 }
 
 // sliderBubblePaint draws the value tip above the thumb at (x, y).
-func sliderBubblePaint(p *ui.Painter, k theme.Tokens, x, y float32, s string, size float32) {
-	w, h := p.MeasureText(1000, ui.Span{Text: s, Size: size})
+func sliderBubblePaint(p *ui.Painter, k theme.Tokens, x, y float32, value string, size float32) {
+	text := p.ShapeText(value, s.Of(s.FontSize(size), s.LineHeight(theme.LineHeight)), 0)
+	w, h := text.Width, text.Height
 	b := ui.Rect{X: x - w/2 - 6, Y: y - SliderThumb/2 - h - 10, W: w + 12, H: h + 4}
 	p.Fill(b, k.Surface, theme.ControlRadius)
-	p.Stroke(b, k.ControlBorder, theme.ControlRadius, theme.BorderWidth)
-	p.Text(b.X+6, b.Y+2, s, size, k.Text)
+	p.Border(b, k.ControlBorder, theme.BorderWidth, theme.ControlRadius)
+	p.Text(text, b.X+6, b.Y+2, k.Text)
 }

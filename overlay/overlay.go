@@ -1,14 +1,10 @@
-//go:build mujica_old
-
 package overlay
 
 import (
-	"log/slog"
-
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
-	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
 // OverlayPlace is where an Overlay sits in the window. The zero value is OverlayCenter.
@@ -37,118 +33,64 @@ type OverlayOptions struct {
 	Dim bool
 	// Label names the layer for assistive technology.
 	Label string
+	// OnClose runs as the user closes the layer; setting open again keeps it.
+	OnClose func()
 }
 
-// Overlay shows content in a layer above the window while *open is true; Escape closes it.
-func Overlay(c *ui.Context, open *bool, opts OverlayOptions, content func()) ui.Element {
+// Overlay shows content in a layer above the window while open is true; Escape closes it.
+func Overlay(open *ui.Signal[bool], opts OverlayOptions, content func()) {
 	if opts.Dim && !opts.Modal {
 		panic("mujica: Overlay Dim requires Modal")
 	}
 	if opts.Place < OverlayCenter || opts.Place > OverlayBottomRight {
 		panic("mujica: Overlay Place out of range")
 	}
-	site, focus := core.OverlaySite(c)
-	if !*open {
-		focus.Closed(c, site)
-		return ui.Element{}
-	}
-	k := core.Tokens(c)
+	name := named("Overlay", opts.Label)
+	need(open != nil, name, "open signal")
+	need(content != nil, name, "content")
 	inset := opts.Inset
 	if inset == 0 {
 		inset = 16
 	}
-	fx, fy := overlayFractions(opts.Place)
+	across, down := overlayAligns(opts.Place)
+	place := s.Of(s.Direction(s.Vertical), s.Padding(inset), s.Justify(down), s.Align(across))
+	fill := func(panel ui.Element) {
+		panel.Label(opts.Label).Style(core.OverlayStyle(), within(inset), s.Padding(core.Density().Unit()*4), s.Align(s.Stretch))
+		panel.Children(func() { ui.ScrollView().Style(s.Shrink(1)).Children(content) })
+	}
+	l := newLayer("overlay", open, nil, opts.OnClose)
 	if opts.Modal {
-		core.OverlayLayer(c, open)
-		var backClicked bool
-		shown := true
-		panel := ui.DialogBase(c, &shown, func(back, panel ui.Element) {
-			backClicked = back.Clicked()
-			p := core.OverlayEnter(c, panel)
-			back.Padding(inset).Justify(overlayAlign(fy)).AlignItems(overlayAlign(fx))
+		l.dialog(func(back, panel ui.Element) {
+			back.Style(place)
 			if opts.Dim {
-				back.Background(OverlayScrim(k).Alpha(p))
+				back.Style(s.Background(OverlayScrim))
 			}
-			core.OverlayStyle(c, panel, p)
-			w, h := c.Size()
-			panel.Label(opts.Label).Padding(core.Density(c).Unit() * 4).MaxWidth(w - 2*inset).MaxHeight(h - 2*inset)
-			ui.Scroll(c).Shrink(1).Children(content)
+			fill(panel)
 		})
-		focus.Shown(panel)
-		if !shown {
-			slog.Debug("mujica: overlay close", "backdrop", backClicked)
-			*open = false
-		}
+		return
+	}
+	l.floating(func() (panel ui.Element) {
+		ui.Box().Style(s.Position(s.Absolute), s.Insets(0), place).PassThrough(true).Children(func() {
+			panel = ui.Column()
+			fill(panel)
+		})
 		return panel
-	}
-	var panel ui.Element
-	ui.Overlay(c, func() {
-		w, h := c.Size()
-		panel = ui.Column(c).Absolute().Role(ui.RoleDialog).Label(opts.Label).Padding(core.Density(c).Unit() * 4).
-			MaxWidth(w - 2*inset).MaxHeight(h - 2*inset)
-		b := panel.Bounds()
-		panel.Left(inset + (w-2*inset-b.W)*fx).Top(inset + (h-2*inset-b.H)*fy)
-		p := core.OverlayEnter(c, panel)
-		if b.W == 0 {
-			p = 0 // not measured yet
-			c.AnimationFrame()
-		}
-		core.OverlayStyle(c, panel, p)
-		panel.Children(func() { ui.Scroll(c).Shrink(1).Children(content) })
 	})
-	focus.Shown(panel)
-	if core.OverlayEscape(c, open) {
-		slog.Debug("mujica: overlay close", "escape", true)
-		*open = false
-	}
-	return panel
 }
 
-func overlayFractions(p OverlayPlace) (fx, fy float32) {
+func overlayAligns(p OverlayPlace) (across, down s.Alignment) {
+	across, down = s.Center, s.Center
 	switch p {
-	case OverlayTop:
-		return 0.5, 0
-	case OverlayBottom:
-		return 0.5, 1
-	case OverlayLeft:
-		return 0, 0.5
-	case OverlayRight:
-		return 1, 0.5
-	case OverlayTopLeft:
-		return 0, 0
-	case OverlayTopRight:
-		return 1, 0
-	case OverlayBottomLeft:
-		return 0, 1
-	case OverlayBottomRight:
-		return 1, 1
+	case OverlayLeft, OverlayTopLeft, OverlayBottomLeft:
+		across = s.Start
+	case OverlayRight, OverlayTopRight, OverlayBottomRight:
+		across = s.End
 	}
-	return 0.5, 0.5
-}
-
-func overlayAlign(f float32) ui.Align {
-	switch f {
-	case 0:
-		return ui.Start
-	case 1:
-		return ui.End
+	switch p {
+	case OverlayTop, OverlayTopLeft, OverlayTopRight:
+		down = s.Start
+	case OverlayBottom, OverlayBottomLeft, OverlayBottomRight:
+		down = s.End
 	}
-	return ui.Center
-}
-
-// OverlayScrim is the color dimming the window behind a modal layer.
-func OverlayScrim(k theme.Tokens) ui.Color {
-	if k.Dark {
-		return ui.RGBA(0, 0, 0, 0.6)
-	}
-	return k.Text.Alpha(0.42)
-}
-
-// OverlayAnchored is overlayEnter, held at 0 until the anchor b has been laid out.
-func OverlayAnchored(c *ui.Context, panel ui.Element, b ui.Rect) float32 {
-	if b.W == 0 && b.H == 0 {
-		c.AnimationFrame()
-		return 0
-	}
-	return core.OverlayEnter(c, panel)
+	return across, down
 }

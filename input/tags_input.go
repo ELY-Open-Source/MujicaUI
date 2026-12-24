@@ -1,18 +1,17 @@
-//go:build mujica_old
-
 package input
 
 import (
+	"cmp"
 	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/icons"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
@@ -26,175 +25,163 @@ type TagsInputOptions struct {
 	Validate    func(tag string) string
 	Placeholder string
 	// Label names the input when it is not inside a FormField.
-	Label    string
-	Disabled bool
-	// Invalid draws the border in the danger color.
-	Invalid bool
+	Label string
+	// Invalid follows and draws the border in the danger color.
+	Invalid func() bool
 	// Query optionally holds the current editor text.
-	Query *string
+	Query *ui.Signal[string]
 }
 
-// TagsInputParts are the parts of a TagsInput.
-type TagsInputParts struct {
-	Element ui.Element
-	// Input takes the focus.
-	Input   ui.Element
-	changed bool
+// tagsInput is the state of one TagsInput.
+type tagsInput struct {
+	tags  *ui.Signal[[]string]
+	query *ui.Signal[string]
+	err   *ui.Signal[string]
+	opts  TagsInputOptions
+	// duplicate and full are the messages of a tag refused.
+	duplicate, full string
 }
 
-// Changed reports whether tags were added or removed this frame.
-func (p TagsInputParts) Changed() bool { return p.changed }
-
-// NewTagsInputParts reports a tag field built from parts in another component.
-func NewTagsInputParts(e, input ui.Element, changed bool) TagsInputParts {
-	return TagsInputParts{e, input, changed}
-}
-
-type tagsInputState struct {
-	query     string
-	q         *string
-	err       string
-	backspace bool
-}
-
-// TagsInput edits a list of unique tags shown as chips before a text input.
-func TagsInput(c *ui.Context, tags *[]string, opts TagsInputOptions) TagsInputParts {
+// TagsInput edits a list of unique tags shown as chips before a text input; in is that input, for focus and keys.
+func TagsInput(tags *ui.Signal[[]string], opts TagsInputOptions) (root, in ui.Element) {
+	title := titled("TagsInput", opts.Label)
+	if tags == nil {
+		panic(title + " requires non-nil value signal")
+	}
 	if opts.Max < 0 {
 		panic("mujica: TagsInput Max must not be negative")
 	}
-	k := core.Tokens(c)
-	d := core.Density(c)
-	seps := opts.Separators
-	if seps == "" {
-		seps = ",;，；\n\r\t"
+	k, u, seps := core.Tokens(), core.Density().Unit(), cmp.Or(opts.Separators, ",;，；\n\r\t")
+	t := &tagsInput{tags: tags, query: opts.Query, err: ui.NewSignal(""), opts: opts,
+		duplicate: core.Msg("tags_input.duplicate"), full: core.Msg("tags_input.max")}
+	if t.query == nil {
+		t.query = ui.NewSignal("")
 	}
-	parts := TagsInputParts{}
-	outer := ui.Column(c).Gap(d.Unit())
-	parts.Element = outer
-	st := ui.Local(outer, "tags", func() tagsInputState { return tagsInputState{} })
-	st.q = &st.query
-	if opts.Query != nil {
-		st.q = opts.Query
+	invalid, removeName := optional(opts.Invalid), core.Msg("tags_input.remove")
+	root = ui.Column().Style(s.Gap(u))
+	remove := func(tag string) {
+		t.remove(tag)
+		root.SetChanged()
 	}
-	add := func(s string) bool {
-		s = strings.TrimSpace(s)
-		switch {
-		case s == "":
-			return true
-		case slices.Contains(*tags, s):
-			st.err = fmt.Sprintf(core.Msg(c, "tags_input.duplicate"), s)
-			return false
-		case opts.Max > 0 && len(*tags) >= opts.Max:
-			st.err = fmt.Sprintf(core.Msg(c, "tags_input.max"), opts.Max)
-			return false
-		}
-		if opts.Validate != nil {
-			if e := opts.Validate(s); e != "" {
-				st.err = e
-				return false
-			}
-		}
-		*tags = append(*tags, s)
-		parts.changed = true
-		slog.Debug("mujica: tags input added", "count", len(*tags))
-		return true
-	}
-	remove := func(i int) {
-		*tags = slices.Delete(slices.Clone(*tags), i, i+1)
-		parts.changed, st.err = true, ""
-		slog.Debug("mujica: tags input removed", "count", len(*tags))
-	}
-	disabled := opts.Disabled || outer.IsDisabled()
-	if st.backspace {
-		st.backspace = false
-		if !disabled && len(*tags) > 0 && *st.q == "" {
-			remove(len(*tags) - 1)
-		}
-	}
-	var box ui.Element
-	outer.Children(func() {
-		box = ui.Row(c).Wrap().AlignItems(ui.Center).Gap(d.Unit()*1.5).MinHeight(d.ControlHeight()).
-			Padding(d.Unit(), d.Unit()*2).Radius(theme.ControlRadius).Background(k.Surface).Disabled(opts.Disabled)
+	root.Children(func() {
+		box := ui.Row().Style(s.Wrap(true), s.Gap(u*1.5), s.MinHeight(core.Density().ControlHeight()), s.Padding(u, u*2),
+			s.Radius(theme.ControlRadius), s.Background(k.Surface), s.BorderWidth(theme.BorderWidth))
 		box.Children(func() {
-			for i, tag := range *tags {
-				chip := ui.Row(c.Key(tag)).AlignItems(ui.Center).Padding(0, 0, 0, d.Unit()*2).Radius(theme.ControlRadius).Background(k.Selection).Shrink(0)
-				chip.Children(func() {
-					ui.Text(c, tag).SingleLine()
-					x := ui.ButtonBase(c).Size(theme.MinHitSize, theme.MinHitSize).Radius(theme.ControlRadius).TextColor(k.TextMuted).
-						Label(fmt.Sprintf(core.Msg(c, "tags_input.remove"), tag))
-					internal.Ring(x, k.Focus, theme.ControlRadius)
-					if x.Hovered() {
-						x.Background(k.SurfaceHover).TextColor(k.Text)
-					}
-					x.Children(func() { ui.Icon(c, icons.Must("x")).Size(14, 14) })
-					if x.Clicked() {
-						remove(i)
-					}
-				})
-			}
-			// The input keeps its identity whatever chips come before it.
-			holder := ui.Box(c.Key("input")).Grow(1).MinWidth(d.Unit() * 24)
-			holder.Children(func() {
-				in := inputGroupEditor(c, holder, st.q, disabled).FocusRing(false).FillWidth().Placeholder(opts.Placeholder)
-				parts.Input = in
-				if opts.Label != "" {
-					in.Label(opts.Label)
-				}
-				in.HandleInput(func(ev ui.InputEvent) bool {
-					if !disabled && ev.Kind == ui.InputKeyDown && ev.Mods == 0 && ev.Key == ui.KeyBackspace && *st.q == "" {
-						st.backspace = true
-						return true
-					}
-					return false
+			self := func(tag string) string { return tag }
+			ui.For(func() []string {
+				core.Unique(tags.Get(), self, title)
+				return tags.Get()
+			}, self, func(tag string) {
+				ui.Row().Style(s.Padding(0, 0, 0, u*2), s.Radius(theme.ControlRadius), s.Background(k.Selection), s.NoShrink(true)).Children(func() {
+					ui.Text(tag).Style(s.SingleLine(true))
+					ui.ButtonBase().Label(fmt.Sprintf(removeName, tag)).OnClick(func() { remove(tag) }).
+						Style(s.Size(s.Length(theme.MinHitSize), s.Length(theme.MinHitSize)), s.Radius(theme.ControlRadius), s.TextColor(k.TextMuted),
+							s.Hover(s.Background(k.SurfaceHover), s.TextColor(k.Text))).
+						Children(func() { ui.Icon(icons.Must("x")).Style(s.Size(14, 14)) })
 				})
 			})
+			edited := func(text string) {
+				t.err.Set("")
+				if t.split(text, seps) {
+					root.SetChanged()
+				}
+			}
+			field := ui.TextInputBase(t.query)
+			field.OnPaste(func(text string) bool {
+				// MyGo makes line breaks spaces, and with them one tag of many.
+				if !strings.ContainsAny(text, "\r\n") || !strings.ContainsAny(seps, "\r\n") {
+					return false
+				}
+				was := []rune(t.query.Peek())
+				from, to := field.TextSelection()
+				edited(string(was[:from]) + strings.ReplaceAll(text, "\r\n", "\n") + string(was[to:]))
+				return true
+			})
+			in = field.Placeholder(opts.Placeholder).OnChange(func() { edited(t.query.Peek()) }).OnSubmit(func() {
+				if tag := t.query.Peek(); t.add(tag) {
+					t.query.Set("")
+					if strings.TrimSpace(tag) != "" {
+						root.SetChanged()
+					}
+				}
+			}).FocusRing(false).Style(textInputRoom(24))
+			if opts.Label != "" {
+				in.Label(opts.Label)
+			}
+			in.OnKey(func(ev ui.KeyEvent) bool {
+				if ev.Key != ui.KeyBackspace || ev.Mods != 0 || t.query.Peek() != "" {
+					return false
+				}
+				if all := tags.Peek(); len(all) > 0 {
+					remove(all[len(all)-1])
+				}
+				return true
+			})
 		})
-		if st.err != "" {
-			ui.Text(c, st.err).TextColor(k.Danger).FontSize(core.FontSize(c, theme.CaptionSize)).Role(ui.RoleStatus)
-		}
+		box.OnClick(func() { in.Focus() }).Style(s.Dynamic(func() s.Attr {
+			switch {
+			case invalid() || t.err.Get() != "":
+				return s.BorderColor(k.Danger)
+			case in.Focused():
+				return s.BorderColor(k.Focus)
+			}
+			now := core.Resolved()
+			return s.Of(s.BorderColor(k.ControlBorder), s.Hover(s.BorderColor(now.ControlBorder.Mix(now.Text, 0.25))))
+		}))
+		textInputRing(box, in.Focused)
+		ui.Show(func() bool { return t.err.Get() != "" }, func() {
+			ui.Text(t.err).Style(s.TextColor(k.Danger), s.FontSize(core.FontSize(theme.CaptionSize))).Role(ui.RoleStatus)
+		})
 	})
-	in := parts.Input
-	if !disabled {
-		tagsInputCommit(st, in, seps, add)
-	}
-	if box.Clicked() {
-		in.Focus()
-	}
-	border := k.ControlBorder
-	switch {
-	case opts.Invalid || st.err != "":
-		border = k.Danger
-	case in.Focused():
-		border = k.Focus
-	case box.Hovered() && !opts.Disabled:
-		border = k.ControlBorder.Mix(k.Text, 0.25)
-	}
-	box.Border(theme.BorderWidth, border)
-	box.DrawOver(func(p *ui.Painter, r ui.Rect) {
-		if in.Focused() {
-			internal.FocusRing(p, r, theme.ControlRadius, k.Focus)
-		}
-	})
-	return parts
+	return root, in
 }
 
-// tagsInputCommit adds the text before each separator, and all of it on Enter.
-func tagsInputCommit(st *tagsInputState, in ui.Element, seps string, add func(string) bool) {
-	if in.Changed() {
-		st.err = ""
+// add appends one tag and reports whether its text is done with, as an empty one is.
+func (t *tagsInput) add(tag string) bool {
+	tag = strings.TrimSpace(tag)
+	all := t.tags.Peek()
+	switch {
+	case tag == "":
+		return true
+	case slices.Contains(all, tag):
+		t.err.Set(fmt.Sprintf(t.duplicate, tag))
+		return false
+	case t.opts.Max > 0 && len(all) >= t.opts.Max:
+		t.err.Set(fmt.Sprintf(t.full, t.opts.Max))
+		return false
 	}
-	if strings.ContainsAny(*st.q, seps) {
-		pieces := strings.FieldsFunc(*st.q+"\x00", func(r rune) bool { return strings.ContainsRune(seps, r) })
-		last := strings.TrimSuffix(pieces[len(pieces)-1], "\x00")
-		var kept []string
-		for _, p := range pieces[:len(pieces)-1] {
-			if !add(p) {
-				kept = append(kept, strings.TrimSpace(p))
-			}
+	if t.opts.Validate != nil {
+		if e := t.opts.Validate(tag); e != "" {
+			t.err.Set(e)
+			return false
 		}
-		*st.q = strings.Join(append(kept, last), string([]rune(seps)[0]))
 	}
-	if in.Submitted() && add(*st.q) {
-		*st.q = ""
+	t.tags.Set(append(slices.Clone(all), tag))
+	slog.Debug("mujica: tags input added", "count", len(all)+1)
+	return true
+}
+
+func (t *tagsInput) remove(tag string) {
+	left := slices.DeleteFunc(slices.Clone(t.tags.Peek()), func(v string) bool { return v == tag })
+	t.tags.Set(left)
+	t.err.Set("")
+	slog.Debug("mujica: tags input removed", "count", len(left))
+}
+
+// split adds the text before each separator, keeps what is refused in the field, and reports whether tags came in.
+func (t *tagsInput) split(text, seps string) bool {
+	if !strings.ContainsAny(text, seps) {
+		return false
 	}
+	pieces := strings.FieldsFunc(text+"\x00", func(r rune) bool { return strings.ContainsRune(seps, r) })
+	last := strings.TrimSuffix(pieces[len(pieces)-1], "\x00")
+	before := len(t.tags.Peek())
+	var kept []string
+	for _, p := range pieces[:len(pieces)-1] {
+		if !t.add(p) {
+			kept = append(kept, strings.TrimSpace(p))
+		}
+	}
+	t.query.Set(strings.Join(append(kept, last), string([]rune(seps)[0])))
+	return len(t.tags.Peek()) > before
 }

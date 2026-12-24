@@ -1,33 +1,26 @@
-//go:build mujica_old
-
 package data
 
 import (
 	"testing"
+	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/input"
 )
 
 func TestCollapsibleToggleAndFocus(t *testing.T) {
-	open, changes, clicks := false, 0, 0
-	disabled := false
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Padding(10).Children(func() {
-			if Collapsible(c, &open, CollapsibleOptions{Title: "Details", Disabled: disabled}, func() {
-				if input.Button(c, "Inner", input.ButtonOptions{}).Clicked() {
-					clicks++
-				}
-			}).Changed() {
-				changes++
-			}
-			input.Button(c, "After", input.ButtonOptions{})
+	open, disabled, changes := ui.NewSignal(false), ui.NewSignal(false), 0
+	tt := show(t, 300, 300, func() {
+		ui.Column().Style(s.Padding(10)).Children(func() {
+			Collapsible(open, CollapsibleOptions{Title: always("Details"), Disabled: disabled.Get}, func() {
+				input.Button("Inner", func() {}, input.ButtonOptions{})
+			}).OnChange(func() { changes++ })
+			input.Button("After", func() {}, input.ButtonOptions{})
 		})
-	}, 300, 300)
-	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
+	})
+	still(tt)
 	if tt.HasText("Inner") {
 		t.Fatal("closed content built")
 	}
@@ -36,11 +29,9 @@ func TestCollapsibleToggleAndFocus(t *testing.T) {
 	if !tt.Focused("After") {
 		t.Fatal("Tab entered hidden content")
 	}
-	if err := tt.Click("Details"); err != nil {
-		t.Fatal(err)
-	}
-	if !open || changes != 1 || !tt.HasText("Inner") {
-		t.Fatalf("open %v changes %d", open, changes)
+	must(t, tt.Click("Details"))
+	if !open.Peek() || changes != 1 || !tt.HasText("Inner") {
+		t.Fatalf("open %v changes %d", open.Peek(), changes)
 	}
 	tt.Key(0, ui.KeyTab)
 	if !tt.Focused("Inner") {
@@ -48,65 +39,61 @@ func TestCollapsibleToggleAndFocus(t *testing.T) {
 	}
 	tt.Key(ui.Shift, ui.KeyTab)
 	tt.Key(0, ui.KeySpace)
-	if open || changes != 2 {
-		t.Fatalf("Space did not close: open %v changes %d", open, changes)
+	if open.Peek() || changes != 2 {
+		t.Fatalf("Space did not close: open %v changes %d", open.Peek(), changes)
 	}
-	open = true // controlled from outside
+	open.Set(true) // controlled from outside
 	tt.Frame()
-	if !tt.HasText("Inner") {
-		t.Fatal("external open ignored")
+	if !tt.HasText("Inner") || changes != 2 {
+		t.Fatalf("external open ignored, or reported: changes %d", changes)
 	}
-	disabled = true
+	disabled.Set(true)
 	tt.Frame()
 	_ = tt.Click("Details")
-	if !open || changes != 2 {
+	if !open.Peek() || changes != 2 {
 		t.Fatal("disabled trigger toggled")
 	}
 }
 
 func TestCollapsibleNeedsTitle(t *testing.T) {
-	defer func() {
-		if recover() == nil {
-			t.Fatal("no panic")
-		}
-	}()
-	open := false
-	ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		Collapsible(c, &open, CollapsibleOptions{}, func() {})
-	}, 100, 100)
+	panics(t, "mujica: Collapsible needs Title or Trigger", func() {
+		show(t, 100, 100, func() { Collapsible(ui.NewSignal(false), CollapsibleOptions{}, func() {}) })
+	})
 }
 
 func TestCollapsibleSnapshot(t *testing.T) {
-	snapshot(t, "collapsible", 400, 200, func(c *ui.Context) {
-		a := ui.Local(c.Root(), "a", func() *bool { b := true; return &b })
-		b := ui.Local(c.Root(), "b", func() *bool { b := false; return &b })
-		ui.Column(c).Padding(16).Gap(8).Children(func() {
-			Collapsible(c, *a, CollapsibleOptions{Title: "Rites of the evening"}, func() {
-				ui.Text(c, "Candles are lit at the seventh bell.")
+	snapshot(t, "collapsible", 400, 200, func() {
+		ui.Column().Style(s.Padding(16), s.Gap(8)).Children(func() {
+			Collapsible(ui.NewSignal(true), CollapsibleOptions{Title: always("Rites of the evening")}, func() {
+				ui.Text("Candles are lit at the seventh bell.")
 			})
-			Collapsible(c, *b, CollapsibleOptions{Title: "Sealed records", Disabled: true}, func() {})
+			Collapsible(ui.NewSignal(false), CollapsibleOptions{Title: always("Sealed records"), Disabled: always(true)}, func() {})
 		})
 	})
 }
 
 func TestCollapsibleClosingContentLeavesTabOrder(t *testing.T) {
-	open := true
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Padding(10).Children(func() {
-			Collapsible(c, &open, CollapsibleOptions{Title: "Details"}, func() {
-				input.Button(c, "Inner", input.ButtonOptions{})
+	open := ui.NewSignal(true)
+	tt := show(t, 300, 300, func() {
+		ui.Column().Style(s.Padding(10)).Children(func() {
+			Collapsible(open, CollapsibleOptions{Title: always("Details")}, func() {
+				input.Button("Inner", func() {}, input.ButtonOptions{})
 			})
-			input.Button(c, "After", input.ButtonOptions{})
+			input.Button("After", func() {}, input.ButtonOptions{})
 		})
-	}, 300, 300)
+	})
 	tt.Key(0, ui.KeyTab)
+	was, _ := tt.Find("After")
 	tt.Key(0, ui.KeySpace) // closes; the content shrinks for 120 ms
-	if open || !tt.HasText("Inner") {
-		t.Fatalf("expected a closing animation: open %v", open)
-	}
+	tt.Advance(20 * time.Millisecond)
+	mid, _ := tt.Find("After")
 	tt.Key(0, ui.KeyTab)
+	defer func() {
+		tt.Advance(200 * time.Millisecond)
+		if end, _ := tt.Find("After"); open.Peek() || !(was.Y > mid.Y && mid.Y > end.Y) {
+			t.Errorf("expected a closing animation: open %v, After at %v, %v, %v", open.Peek(), was.Y, mid.Y, end.Y)
+		}
+	}()
 	if !tt.Focused("After") {
 		t.Fatal("Tab entered closing content")
 	}

@@ -1,11 +1,11 @@
-//go:build mujica_old
-
 package datetime
 
 import (
+	"cmp"
 	"fmt"
 	"log/slog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -14,86 +14,80 @@ import (
 
 // WeekPickerOptions configure a WeekPicker.
 type WeekPickerOptions struct {
-	WeekStart WeekStart
-	// Min and Max bound the chosen week's days.
-	Min, Max core.Date
-	// Today is marked; zero uses the system clock.
+	// WeekStart follows; nil takes the locale's.
+	WeekStart func() WeekStart
+	// Min and Max follow and bound the chosen week's days.
+	Min, Max func() core.Date
+	// Today is marked; zero uses the window's clock.
 	Today     core.Date
 	Clearable bool
-	Disabled  bool
 	Label     string
 }
 
-// WeekPicker chooses a week; *value is its first day.
-func WeekPicker(c *ui.Context, value *core.Date, opts WeekPickerOptions) core.ChoiceResult {
-	core.DatetimeCheckDate("WeekPicker value", *value)
-	core.DatetimeCheckBounds("WeekPicker", opts.Min, opts.Max)
-	first := CalendarFirstWeekday(c, opts.WeekStart)
-	weekOf := func(d core.Date) core.Date { return d.AddDays(-((int(d.Weekday()) - int(first) + 7) % 7)) }
-	if !value.IsZero() && weekOf(*value) != *value {
-		panic(fmt.Sprintf("mujica: WeekPicker value %v does not start a week", *value))
+// WeekPicker chooses a week; value is its first day.
+func WeekPicker(value *ui.Signal[core.Date], opts WeekPickerOptions) ui.Element {
+	if value == nil {
+		panic(fmt.Sprintf("mujica: %s requires non-nil value signal", pickerTitle("WeekPicker", opts.Label)))
 	}
-	d := core.Density(c)
-	today := core.DatetimeToday(c, opts.Today)
-	label := opts.Label
-	if label == "" {
-		label = core.Msg(c, "week_picker.label")
+	bounds, weekStart, today := dateBounds("WeekPicker", opts.Min, opts.Max), followed(opts.WeekStart), core.DatetimeToday(opts.Today)
+	weekOf := func(x core.Date) core.Date {
+		return x.AddDays(-((int(x.Weekday()) - int(CalendarFirstWeekday(weekStart())) + 7) % 7))
 	}
+	text := ui.NewMemo(func() string {
+		v := value.Get()
+		core.DatetimeCheckDate("WeekPicker value", v)
+		bounds()
+		if v.IsZero() {
+			return ""
+		}
+		if weekOf(v) != v {
+			panic(fmt.Sprintf("mujica: WeekPicker value %v does not start a week", v))
+		}
+		return WeekViewTitle(v, v.AddDays(6))
+	})
 	enabled := func(x core.Date) bool {
+		lo, hi := bounds()
 		w := weekOf(x)
-		return w.AddDays(6).Within(opts.Min, core.Date{}) && w.Within(core.Date{}, opts.Max)
+		return w.AddDays(6).Within(lo, core.Date{}) && w.Within(core.Date{}, hi)
 	}
-	col := ui.Column(c).Width(d.ControlHeight() * 8).Gap(d.Unit()).AlignItems(ui.Stretch).Disabled(opts.Disabled)
-	open := ui.Local(col, "week-picker-open", func() bool { return false })
-	cursor := ui.Local(col, "week-picker-cursor", func() core.Date { return core.Date{} })
-	hover := ui.Local(col, "week-picker-hover", func() core.Date { return core.Date{} })
-	old := *value
-	text := ""
-	if !value.IsZero() {
-		text = WeekViewTitle(c, *value, value.AddDays(6))
+	d, open := core.Density(), ui.NewSignal(false)
+	cursor, hover := ui.NewSignal(core.Date{}), ui.NewSignal(core.Date{})
+	root := ui.Column().Style(s.Width(d.ControlHeight()*8), s.Gap(d.Unit()), s.Align(s.Stretch))
+	choose := func(to core.Date) {
+		if from := value.Peek(); to != from {
+			slog.Debug("mujica: week_picker change", "from", from, "to", to)
+			value.Set(to)
+			root.SetChanged()
+		}
 	}
-	col.Children(func() {
-		field := core.DatetimeField(c, ui.Row(c), false, false)
-		field.Children(func() {
-			t := core.DatetimeTrigger(c, text, core.Msg(c, "week_picker.placeholder"), "calendar").Label(label).Description(text)
-			if !t.IsDisabled() && (t.Clicked() || !*open && t.Shortcut(0, ui.KeyDown)) {
-				*open, *hover = !*open, core.Date{}
-				*cursor = *value
-				if cursor.IsZero() {
-					*cursor = today
-				}
-			}
-			if opts.Clearable && !value.IsZero() {
-				if b := core.IconAction(c, icons.Must("x"), core.Msg(c, "calendar.clear")); b.Clicked() && !b.IsDisabled() {
-					*value = core.Date{}
-				}
-			}
-		})
-		core.DatetimePopup(c, field, open, false, func() {
-			band := *hover
-			if band.IsZero() {
-				band = *cursor
-			}
-			picked, hovered := calendarMonth(c, cursor, calendarConfig{
-				chosen:    func(x core.Date) bool { return !value.IsZero() && weekOf(x) == *value },
-				inRange:   func(x core.Date) bool { return weekOf(x) == weekOf(band) },
-				enabled:   enabled,
-				today:     today,
-				weekStart: opts.WeekStart,
-				autoFocus: true,
+	return root.Children(func() {
+		field := pickerTrigger{text: text.Get, placeholder: core.Msg("week_picker.placeholder"), icon: "calendar",
+			label: cmp.Or(opts.Label, core.Msg("week_picker.label")),
+			opened: func() {
+				hover.Set(core.Date{})
+				cursor.Set(cmp.Or(value.Peek(), today()))
+			},
+			more: func() {
+				ui.Show(func() bool { return opts.Clearable && !value.Get().IsZero() }, func() {
+					core.IconAction(icons.Must("x"), core.Msg("calendar.clear"), func() { choose(core.Date{}) })
+				})
+			}}.field(open)
+		core.DatetimePopup(field, open, nil, func() {
+			ui.DynamicOn(weekStart, func(start WeekStart) {
+				calendarMonth(cursor, calendarConfig{
+					chosen:    func(x core.Date) bool { return !value.Get().IsZero() && weekOf(x) == value.Get() },
+					inRange:   func(x core.Date) bool { return weekOf(x) == weekOf(cmp.Or(hover.Get(), cursor.Get())) },
+					enabled:   enabled,
+					today:     today,
+					weekStart: start,
+					autoFocus: true,
+					onHover:   hover.Set,
+					onPick: func(x core.Date) {
+						open.Set(false)
+						choose(weekOf(x))
+					},
+				})
 			})
-			if hovered != *hover {
-				*hover = hovered
-				c.Invalidate()
-			}
-			if !picked.IsZero() {
-				*value, *open = weekOf(picked), false
-			}
 		})
 	})
-	changed := *value != old
-	if changed {
-		slog.Debug("mujica: week_picker change", "from", old, "to", *value)
-	}
-	return core.NewChoiceResult(col, changed)
 }

@@ -1,8 +1,7 @@
-//go:build mujica_old
-
 package data
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -24,6 +23,8 @@ const (
 
 // TimelineItem is one event of a Timeline.
 type TimelineItem struct {
+	// ID identifies the event; required, unique.
+	ID      string
 	Time    string
 	Title   string
 	Content string
@@ -31,42 +32,48 @@ type TimelineItem struct {
 }
 
 // Timeline lists events top to bottom with markers joined by a line; long text wraps.
-func Timeline(c *ui.Context, items []TimelineItem) ui.Element {
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	return ui.Column(c).Role(ui.RoleList).Children(func() {
-		for i, it := range items {
-			last := i == len(items)-1
-			ui.Row(c).Gap(u * 3).AlignItems(ui.Stretch).Role(ui.RoleListItem).Children(func() {
-				ui.Column(c).Width(20).Shrink(0).AlignItems(ui.Center).Children(func() {
-					timelineMarker(c, it.Status)
-					if !last {
-						ui.Box(c).Width(1).Grow(1).MinHeight(u * 3).Background(k.Border)
-					}
-				})
-				ui.Column(c).Grow(1).MinWidth(0).Gap(u).Padding(0, 0, u*5, 0).Children(func() {
-					ui.Row(c).Gap(u * 2).AlignItems(ui.Center).Wrap().Children(func() {
-						if it.Time != "" {
-							ui.Text(c, it.Time).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted)
-						}
-						if w := timelineWord(c, it.Status); w != "" {
-							ui.Text(c, w).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(timelineColor(k, it.Status)).FontWeight(600)
-						}
-					})
-					if it.Title != "" {
-						ui.Text(c, it.Title).FontWeight(600)
-					}
-					if it.Content != "" {
-						ui.Text(c, it.Content).TextColor(k.TextMuted)
-					}
-				})
+func Timeline[V ui.ListValue[TimelineItem]](items V) ui.Element {
+	id := func(it TimelineItem) string { return it.ID }
+	all := itemsOf[TimelineItem](items, id, "Timeline")
+	return ui.Column().Role(ui.RoleList).Children(func() {
+		ui.For(all, id, func(it TimelineItem) {
+			timelineRow(it, func() bool {
+				now := all.Get()
+				return len(now) == 0 || now[len(now)-1].ID == it.ID
 			})
-		}
+		})
 	})
 }
 
-func timelineColor(k theme.Tokens, s TimelineStatus) ui.Color {
-	switch s {
+func timelineRow(it TimelineItem, last func() bool) {
+	k, u := core.Tokens(), core.Density().Unit()
+	caption := s.FontSize(core.FontSize(theme.CaptionSize))
+	ui.Row().Style(s.Gap(u*3), s.Align(s.Stretch)).Role(ui.RoleListItem).Children(func() {
+		ui.Column().Style(s.Width(20), s.NoShrink(true), s.Align(s.Center)).Children(func() {
+			timelineMarker(k, it.Status)
+			ui.Box().Style(s.Width(1), s.Grow(1), s.MinHeight(u*3), s.Background(k.Border)).Hidden(last)
+		})
+		ui.Column().Style(s.Grow(1), s.Width(0), s.MinWidth(0), s.Gap(u), s.Padding(0, 0, u*5, 0)).Children(func() {
+			ui.Row().Style(s.Gap(u*2), s.Wrap(true)).Children(func() {
+				if it.Time != "" {
+					ui.Text(it.Time).Style(caption, s.TextColor(k.TextMuted))
+				}
+				if w := timelineWord(it.Status); w != "" {
+					ui.Text(w).Style(caption, s.TextColor(timelineColor(k, it.Status)), s.FontWeight(600))
+				}
+			})
+			if it.Title != "" {
+				ui.Text(it.Title).Style(s.FontWeight(600))
+			}
+			if it.Content != "" {
+				ui.Text(it.Content).Style(s.TextColor(k.TextMuted))
+			}
+		})
+	})
+}
+
+func timelineColor(k theme.Tokens, st TimelineStatus) s.Color {
+	switch st {
 	case TimelineDone:
 		return k.Success
 	case TimelineActive:
@@ -79,40 +86,35 @@ func timelineColor(k theme.Tokens, s TimelineStatus) ui.Color {
 	return k.TextMuted
 }
 
-func timelineWord(c *ui.Context, s TimelineStatus) string {
-	switch s {
+func timelineWord(st TimelineStatus) string {
+	switch st {
 	case TimelineDone:
-		return core.Msg(c, "timeline.done")
+		return core.Msg("timeline.done")
 	case TimelineActive:
-		return core.Msg(c, "timeline.active")
+		return core.Msg("timeline.active")
 	case TimelineWarning:
-		return core.Msg(c, "timeline.warning")
+		return core.Msg("timeline.warning")
 	case TimelineError:
-		return core.Msg(c, "timeline.error")
+		return core.Msg("timeline.error")
 	}
 	return ""
 }
 
 // timelineMarker draws a hollow diamond, or a status icon.
-func timelineMarker(c *ui.Context, s TimelineStatus) {
-	k := core.Tokens(c)
-	col := timelineColor(k, s)
-	box := ui.Box(c).Size(20, 20).Shrink(0).Center().TextColor(col)
-	switch s {
-	case TimelineDone:
-		box.Children(func() { ui.Icon(c, icons.Must("circle-check")).Size(18, 18) })
-	case TimelineWarning:
-		box.Children(func() { ui.Icon(c, icons.Must("triangle-alert")).Size(18, 18) })
-	case TimelineError:
-		box.Children(func() { ui.Icon(c, icons.Must("circle-x")).Size(18, 18) })
-	default:
-		box.Draw(func(p *ui.Painter, r ui.Rect) {
-			cx, cy := internal.Snap(p, r.X+r.W/2), internal.Snap(p, r.Y+r.H/2)
-			if s == TimelineActive {
-				p.FillPath(internal.Diamond(cx, cy, 12), col)
-			} else {
-				p.StrokePath(internal.Diamond(cx, cy, 11), 1.5, col)
-			}
-		})
+func timelineMarker(k theme.Tokens, st TimelineStatus) {
+	col := timelineColor(k, st)
+	box := ui.Box().Style(s.Size(20, 20), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.TextColor(col))
+	icon := map[TimelineStatus]string{TimelineDone: "circle-check", TimelineWarning: "triangle-alert", TimelineError: "circle-x"}[st]
+	if icon != "" {
+		box.Children(func() { ui.Icon(icons.Must(icon)).Style(iconSize(18)) })
+		return
 	}
+	box.Draw(func(p *ui.Painter, r ui.Rect) {
+		cx, cy := r.X+r.W/2, r.Y+r.H/2
+		if st == TimelineActive {
+			p.FillPath(internal.Diamond(cx, cy, 12), col)
+		} else {
+			p.StrokePath(internal.Diamond(cx, cy, 11), 1.5, col)
+		}
+	})
 }

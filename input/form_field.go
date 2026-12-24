@@ -1,8 +1,9 @@
-//go:build mujica_old
-
 package input
 
 import (
+	"fmt"
+
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -12,90 +13,79 @@ import (
 // FormFieldOptions configure a FormField.
 type FormFieldOptions struct {
 	// Required marks the label; the check itself belongs to the caller or Form.
-	Required    bool
-	Description string
-	// Error shows below the control and marks it invalid for assistive technology.
-	Error string
+	Required bool
+	// Description follows and shows below the control.
+	Description func() string
+	// Error follows, shows below the control and marks it invalid for assistive technology.
+	Error func() string
 	// Horizontal puts the label beside the control instead of above it.
 	Horizontal bool
 }
 
 // FormField labels the element control returns and shows help and error text for it.
-func FormField(c *ui.Context, label string, opts FormFieldOptions, control func() ui.Element) ui.Element {
+func FormField(label string, opts FormFieldOptions, control func() ui.Element) ui.Element {
 	if !opts.Horizontal {
-		return formFieldBuild(c, "", label, opts, false, control)
+		field, _ := formFieldBuild(label, opts, false, control)
+		return field
 	}
-	var f ui.Element
-	formFieldGrid(c, func() { f = formFieldBuild(c, "", label, opts, true, control) })
-	return f
+	return formFieldGrid(func() { formFieldBuild(label, opts, true, control) })
 }
 
 // formFieldGrid holds fields whose labels sit in a column beside their controls.
-func formFieldGrid(c *ui.Context, fields func()) ui.Element {
-	d := core.Density(c)
-	return ui.Grid(c).ColumnTracks(ui.FitContent(), ui.Fr(1)).GapX(d.Unit() * 3).GapY(d.Unit() * 4).
-		AlignItems(ui.Start).Children(fields)
+func formFieldGrid(fields func()) ui.Element {
+	u := core.Density().Unit()
+	return ui.Box().Style(s.Columns(s.Tracks(s.FitContent(), s.Fr(1))), s.GapX(u*3), s.GapY(u*4), s.Align(s.Start)).Children(fields)
 }
 
-// formFieldBuild builds the label and the control column, two grid cells with beside; key, when set, keys the cells, so focus follows a reordered field.
-func formFieldBuild(c *ui.Context, key, label string, opts FormFieldOptions, beside bool, control func() ui.Element) ui.Element {
+// formFieldBuild builds the label and the control column, two grid cells with beside; it returns the field, or its control column, and the control.
+func formFieldBuild(label string, opts FormFieldOptions, beside bool, control func() ui.Element) (field, ctrl ui.Element) {
 	if label == "" {
 		panic("mujica: FormField needs a label")
 	}
-	k := core.Tokens(c)
-	d := core.Density(c)
-	var head, content, ctrl ui.Element
+	if control == nil {
+		panic(fmt.Sprintf("mujica: FormField %q requires non-nil control", label))
+	}
+	k, d := core.Tokens(), core.Density()
+	muted := ui.NewSignal(false)
+	note := func(text func() string, color s.Color) {
+		ui.Show(func() bool { return text() != "" }, func() {
+			ui.Text(text).Role(ui.RoleNone).Style(s.TextColor(color), s.FontSize(core.FontSize(theme.CaptionSize)))
+		})
+	}
 	body := func() {
-		head = ui.Row(c)
-		if key != "" && beside {
-			head.Key(key + "/label")
-		}
-		head.Gap(d.Unit()).AlignItems(ui.Center)
+		head := ui.Row().Style(s.Gap(d.Unit()))
 		if beside {
-			head.MinHeight(d.ControlHeight()).Justify(ui.End)
+			head.Style(s.MinHeight(d.ControlHeight()), s.Justify(s.End))
 		}
-		var text ui.Element
 		head.Children(func() {
-			text = ui.Text(c, label).FontWeight(500).SingleLine()
+			ui.Text(label).Style(s.FontWeight(500), s.SingleLine(true), s.When(muted, s.TextColor(k.TextMuted)))
 			if opts.Required {
-				ui.Text(c, "*").TextColor(k.Danger).Role(ui.RoleNone)
+				ui.Text("*").Role(ui.RoleNone).Style(s.TextColor(k.Danger))
 			}
 		})
-		clicked := head.Clicked()
-		content = ui.Column(c)
-		if key != "" && beside {
-			content.Key(key + "/control")
-		}
-		content.Gap(d.Unit() * 1.5).MinWidth(0)
-		content.Children(func() {
+		help, problem := optional(opts.Description), optional(opts.Error)
+		content := ui.Column().Style(s.Gap(d.Unit()*1.5), s.MinWidth(0)).Children(func() {
 			ctrl = control()
 			if !ctrl.Valid() {
 				panic("mujica: FormField " + label + ": control returned nil")
 			}
-			if opts.Description != "" {
-				ui.Text(c, opts.Description).TextColor(k.TextMuted).FontSize(core.FontSize(c, theme.CaptionSize)).Role(ui.RoleNone)
-			}
-			if opts.Error != "" {
-				ui.Text(c, opts.Error).TextColor(k.Danger).FontSize(core.FontSize(c, theme.CaptionSize)).Role(ui.RoleNone)
-			}
+			note(help, k.TextMuted)
+			note(problem, k.Danger)
 		})
-		ctrl.Label(label).Description(opts.Description).Error(opts.Error)
+		ctrl.Label(label).Description(help).Error(problem)
 		if opts.Required {
-			ctrl.Description(core.Msg(c, "form.required"))
+			ctrl.Description(core.Msg("form.required"))
 		}
-		if ctrl.IsDisabled() {
-			text.TextColor(k.TextMuted)
-		} else if clicked {
-			ctrl.Focus()
-		}
+		off := core.Disabled(ctrl)
+		// No signal tells that the control turned off.
+		ui.AfterFrame(func() { muted.Set(off()) })
+		head.OnClick(func() { ctrl.Focus() })
+		field = content
 	}
 	if beside {
 		body()
-		return content
+		return field, ctrl
 	}
-	root := ui.Column(c)
-	if key != "" {
-		root.Key(key)
-	}
-	return root.Gap(d.Unit() * 1.5).Children(body)
+	root := ui.Column().Style(s.Gap(d.Unit() * 1.5)).Children(body)
+	return root, ctrl
 }

@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package input_test
 
 import (
@@ -13,92 +11,81 @@ import (
 )
 
 func ExampleSlider() {
-	volume := 40.0
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		input.Slider(c, &volume, input.SliderOptions{Step: 5, ShowValue: true, Label: "Volume"})
+	volume := ui.NewSignal(40.0)
+	view := func() {
+		input.Slider(volume, input.SliderOptions{Step: 5, ShowValue: true, Label: "Volume"})
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }
 
 func ExampleInputGroup() {
-	site := ""
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		g := input.InputGroup(c, &site, input.InputGroupOptions{
+	site := ui.NewSignal("")
+	view := func() {
+		c := ui.Current()
+		input.InputGroup(site, input.InputGroupOptions{
 			Prefix: "https://", Label: "Site",
-			Buttons: []input.InputGroupButton{{Label: "Open"}},
+			Buttons:  []input.InputGroupButton{{ID: "open", Label: "Open"}},
+			OnAction: func(string) { c.OpenURL("https://" + site.Peek()) },
 		})
-		if g.Clicked == 0 {
-			c.OpenURL("https://" + site)
-		}
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }
 
 func ExampleButton() {
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if input.Button(c, "Save", input.ButtonOptions{Icon: icons.Must("check")}).Clicked() {
-			fmt.Println("saved")
-		}
+	view := func() {
+		save := func() { fmt.Println("saved") }
+		input.Button("Save", save, input.ButtonOptions{Icon: func() *ui.SVG { return icons.Must("check") }})
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }
 
 func ExampleButtonGroup() {
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		items := []input.ButtonGroupItem{{Label: "Day"}, {Label: "Week"}, {Label: "Month"}}
-		if i := input.ButtonGroup(c, items, input.ButtonGroupOptions{Label: "Range"}).ClickedItem(); i >= 0 {
-			fmt.Println("chose", items[i].Label)
-		}
+	view := func() {
+		items := []input.ButtonGroupItem{{ID: "day", Label: "Day"}, {ID: "week", Label: "Week"}, {ID: "month", Label: "Month"}}
+		input.ButtonGroup(items, func(id string) { fmt.Println("chose", id) }, input.ButtonGroupOptions{Label: "Range"})
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }
 
 func ExampleTextInput() {
-	var name string
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		r := input.TextInput(c, &name, input.TextInputOptions{Label: "Name", Placeholder: "Your name", Clearable: true})
-		if r.Submitted() {
-			fmt.Println("hello", name)
-		}
+	name := ui.NewSignal("")
+	view := func() {
+		input.TextInput(name, input.TextInputOptions{Label: "Name", Placeholder: "Your name", Clearable: true,
+			OnSubmit: func() { fmt.Println("hello", name.Peek()) }})
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }
 
 func ExampleTextArea() {
-	var notes string
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		r := input.TextArea(c, &notes, input.TextAreaOptions{Label: "Notes", MaxHeight: 160, MaxLength: 200})
-		if r.Submitted() {
-			fmt.Println("send", notes)
-		}
+	notes := ui.NewSignal("")
+	view := func() {
+		input.TextArea(notes, input.TextAreaOptions{Label: "Notes", MaxHeight: 160, MaxLength: func() int { return 200 },
+			OnSubmit: func() { fmt.Println("send", notes.Peek()) }})
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }
 
 func ExampleNumberInput() {
-	copies := 1.0
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if input.NumberInput(c, &copies, input.NumberInputOptions{Min: 1, Max: 99, Label: "Copies"}).Changed() {
-			fmt.Println("copies", copies)
-		}
+	copies := ui.NewSignal(1.0)
+	view := func() {
+		field, _ := input.NumberInput(copies, input.NumberInputOptions{Min: 1, Max: 99, Label: "Copies"})
+		field.OnChange(func() { fmt.Println("copies", copies.Peek()) })
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }
 
 func ExamplePasswordInput() {
-	var password string
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if input.PasswordInput(c, &password, input.PasswordInputOptions{Label: "Password"}).Submitted() {
-			fmt.Println("signing in")
-		}
+	password := ui.NewSignal("")
+	view := func() {
+		input.PasswordInput(password, input.PasswordInputOptions{Label: "Password", OnSubmit: func() { fmt.Println("signing in") }})
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }

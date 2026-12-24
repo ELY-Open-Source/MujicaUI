@@ -1,32 +1,26 @@
-//go:build mujica_old
-
 package data
 
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 var descItems = []DescriptionItem{
-	{Label: "Archivist", Value: "Sister Agnès", Copyable: true},
-	{Label: "Shelf", Value: "North vault, row 7"},
-	{Label: "Seal", Value: "Wine-red wax, cracked", Span: -1},
+	{ID: "archivist", Label: "Archivist", Value: "Sister Agnès", Copyable: true},
+	{ID: "shelf", Label: "Shelf", Value: "North vault, row 7"},
+	{ID: "seal", Label: "Seal", Value: "Wine-red wax, cracked", Span: -1},
 }
 
 func TestDescriptionListColumnsAndCopy(t *testing.T) {
-	width := float32(560)
-	copied := -1
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Width(width).Children(func() {
-			if i, ok := DescriptionList(c, descItems, DescriptionListOptions{}).Copied(); ok {
-				copied = i
-			}
+	width := ui.NewSignal(s.Length(560))
+	copied := ""
+	tt := show(t, 700, 400, func() {
+		ui.Column().Style(s.Width(width)).Children(func() {
+			DescriptionList(descItems, DescriptionListOptions{OnCopy: func(id string) { copied += id }})
 		})
-	}, 700, 400)
+	})
 	a, _ := tt.Find("Archivist")
 	b, _ := tt.Find("Shelf")
 	seal, _ := tt.Find("Seal")
@@ -36,14 +30,15 @@ func TestDescriptionListColumnsAndCopy(t *testing.T) {
 	if err := tt.Click("Copy Archivist"); err != nil {
 		t.Fatal(err)
 	}
-	if tt.Clipboard() != "Sister Agnès" || copied != 0 {
-		t.Fatalf("clipboard %q copied %d", tt.Clipboard(), copied)
+	if tt.Clipboard() != "Sister Agnès" || copied != "archivist" {
+		t.Fatalf("clipboard %q copied %q", tt.Clipboard(), copied)
 	}
 	if _, ok := tt.Find("Copied"); !ok {
 		t.Fatal("copied mark missing")
 	}
-	width = 300
+	width.Set(300)
 	tt.Frame()
+	tt.Frame() // the columns follow the width of the frame before
 	a, _ = tt.Find("Archivist")
 	b, _ = tt.Find("Shelf")
 	if b.Y <= a.Y || b.X != a.X {
@@ -52,12 +47,11 @@ func TestDescriptionListColumnsAndCopy(t *testing.T) {
 }
 
 func TestDescriptionListSpan(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Width(900).Children(func() {
-			DescriptionList(c, []DescriptionItem{{Label: "A", Value: "a", Span: 2}, {Label: "B", Value: "b"}, {Label: "C", Value: "c"}}, DescriptionListOptions{Columns: 3})
+	tt := show(t, 950, 300, func() {
+		ui.Column().Style(s.Width(900)).Children(func() {
+			DescriptionList([]DescriptionItem{{ID: "A", Label: "A", Value: "a", Span: 2}, {ID: "B", Label: "B", Value: "b"}, {ID: "C", Label: "C", Value: "c"}}, DescriptionListOptions{Columns: 3})
 		})
-	}, 950, 300)
+	})
 	a, _ := tt.Find("a")
 	b, _ := tt.Find("b")
 	cc, _ := tt.Find("c")
@@ -67,19 +61,23 @@ func TestDescriptionListSpan(t *testing.T) {
 }
 
 func TestDescriptionListBadOptions(t *testing.T) {
-	defer func() {
-		if recover() == nil {
-			t.Fatal("no panic")
-		}
-	}()
-	ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		DescriptionList(c, nil, DescriptionListOptions{Columns: -1})
-	}, 100, 100)
+	panics(t, "mujica: DescriptionList with negative Columns or MinColumnWidth", func() {
+		show(t, 100, 100, func() { DescriptionList([]DescriptionItem(nil), DescriptionListOptions{Columns: -1}) })
+	})
+}
+
+func TestDescriptionListFollows(t *testing.T) {
+	items := ui.NewSignalFunc(descItems, nil)
+	tt := show(t, 700, 400, func() { DescriptionList(items, DescriptionListOptions{}) })
+	items.Set([]DescriptionItem{{ID: "shelf", Label: "Shelf", Value: "South vault"}})
+	tt.Frame()
+	if tt.HasText("Archivist") || !tt.HasText("South vault") {
+		t.Fatalf("not followed: %q", tt.Texts())
+	}
 }
 
 func TestDescriptionListSnapshot(t *testing.T) {
-	snapshot(t, "description_list", 560, 200, func(c *ui.Context) {
-		ui.Column(c).Padding(20).Children(func() { DescriptionList(c, descItems, DescriptionListOptions{}) })
+	snapshot(t, "description_list", 560, 200, func() {
+		ui.Column().Style(s.Padding(20)).Children(func() { DescriptionList(descItems, DescriptionListOptions{}) })
 	})
 }

@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package data
 
 import (
@@ -7,74 +5,92 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 type carouselHarness struct {
-	index   int
+	index   *ui.Signal[int]
+	slides  *ui.Signal[[]int]
 	opts    CarouselOptions
 	changes int
 }
 
-func (h *carouselHarness) view(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	ui.Column(c).Padding(10).Size(400, 260).Children(func() {
-		v := Carousel(c, &h.index, 4, h.opts, func(i int) {
-			ui.Text(c, fmt.Sprintf("Window %d", i+1)).Padding(20)
-		})
-		v.Element.Grow(1)
-		if v.Changed() {
-			h.changes++
-		}
+func newCarousel(opts CarouselOptions) *carouselHarness {
+	return &carouselHarness{index: ui.NewSignal(0), slides: ui.NewSignalFunc([]int{1, 2, 3, 4}, nil), opts: opts}
+}
+
+func (h *carouselHarness) view() {
+	ui.Column().Style(s.Padding(10), s.Size(400, 260)).Children(func() {
+		Carousel(h.index, h.slides, func(n int) int { return n }, h.opts, func(n int) {
+			ui.Text(fmt.Sprintf("Window %d", n)).Style(s.Padding(20))
+		}).Style(s.Grow(1)).OnChange(func() { h.changes++ })
 	})
 }
 
 func TestCarouselButtonsAndDots(t *testing.T) {
-	h := &carouselHarness{}
-	tt := ui.NewTester(h.view, 420, 280)
+	h := newCarousel(CarouselOptions{})
+	tt := show(t, 420, 280, h.view)
 	_ = tt.Click("Previous slide")
-	if h.index != 0 || h.changes != 0 {
+	if h.index.Peek() != 0 || h.changes != 0 {
 		t.Fatal("previous moved past the first slide")
 	}
 	_ = tt.Click("Next slide")
-	if h.index != 1 || !tt.HasText("Window 2") || h.changes != 1 {
-		t.Fatalf("next: %d changes %d %q", h.index, h.changes, tt.Texts())
+	if h.index.Peek() != 1 || !tt.HasText("Window 2") || h.changes != 1 {
+		t.Fatalf("next: %d changes %d %q", h.index.Peek(), h.changes, tt.Texts())
 	}
 	_ = tt.Click("Slide 4 of 4")
-	if h.index != 3 {
-		t.Fatalf("dot: %d", h.index)
+	if h.index.Peek() != 3 || h.changes != 2 {
+		t.Fatalf("dot: %d changes %d", h.index.Peek(), h.changes)
 	}
 	_ = tt.Click("Next slide")
-	if h.index != 3 {
+	if h.index.Peek() != 3 {
 		t.Fatal("next moved past the last slide without Loop")
 	}
-	h.opts.Loop = true
-	tt.Frame()
+	loop := newCarousel(CarouselOptions{Loop: true})
+	loop.index.Set(3)
+	tt = show(t, 420, 280, loop.view)
 	_ = tt.Click("Next slide")
-	if h.index != 0 {
-		t.Fatalf("loop: %d", h.index)
+	if loop.index.Peek() != 0 {
+		t.Fatalf("loop: %d", loop.index.Peek())
+	}
+}
+
+func TestCarouselFollows(t *testing.T) {
+	h := newCarousel(CarouselOptions{})
+	tt := show(t, 420, 280, h.view)
+	h.index.Set(2)
+	tt.Frame()
+	if !tt.HasText("Window 3") || h.changes != 0 {
+		t.Fatalf("outside index: %q changes %d", tt.Texts(), h.changes)
+	}
+	h.slides.Set([]int{1, 2})
+	tt.Frame()
+	if h.index.Peek() != 1 || !tt.HasText("Window 2") || h.changes != 0 {
+		t.Fatalf("index %d not clamped: %q changes %d", h.index.Peek(), tt.Texts(), h.changes)
 	}
 }
 
 func TestCarouselKeyboard(t *testing.T) {
-	h := &carouselHarness{}
-	tt := ui.NewTester(h.view, 420, 280)
+	h := newCarousel(CarouselOptions{})
+	tt := show(t, 420, 280, h.view)
 	tt.Key(0, ui.KeyTab) // previous is disabled: focus lands on next
 	tt.Key(0, ui.KeyRight)
 	tt.Key(0, ui.KeyRight)
-	if h.index != 2 {
-		t.Fatalf("Right×2: %d", h.index)
+	if h.index.Peek() != 2 {
+		t.Fatalf("Right×2: %d", h.index.Peek())
 	}
+	tt.Key(0, ui.KeyLeft)
 	tt.Key(0, ui.KeyEnd)
-	if h.index != 3 {
-		t.Fatalf("End: %d", h.index)
+	if h.index.Peek() != 3 {
+		t.Fatalf("End: %d", h.index.Peek())
 	}
 	tt.Key(0, ui.KeyHome)
 	tt.Key(0, ui.KeyLeft)
-	if h.index != 0 {
-		t.Fatalf("Home, Left: %d", h.index)
+	if h.index.Peek() != 0 {
+		t.Fatalf("Home, Left: %d", h.index.Peek())
 	}
 	if got := tt.Announcements(); len(got) == 0 || got[len(got)-1] != "Slide 1 of 4" {
 		t.Fatalf("announcements %q", got)
@@ -82,93 +98,82 @@ func TestCarouselKeyboard(t *testing.T) {
 }
 
 func TestCarouselNoAutoplayByDefault(t *testing.T) {
-	h := &carouselHarness{opts: CarouselOptions{Interval: 10 * time.Millisecond}}
-	tt := ui.NewTester(h.view, 420, 280)
+	h := newCarousel(CarouselOptions{Interval: 10 * time.Millisecond})
+	tt := show(t, 420, 280, h.view)
 	tt.Advance(30 * time.Millisecond)
-	if h.index != 0 || tt.HasText("Pause autoplay") {
-		t.Fatalf("advanced without Autoplay: %d", h.index)
+	if h.index.Peek() != 0 || tt.HasText("Pause autoplay") {
+		t.Fatalf("advanced without Autoplay: %d", h.index.Peek())
 	}
 }
 
 func TestCarouselAutoplayPause(t *testing.T) {
-	h := &carouselHarness{opts: CarouselOptions{Autoplay: true, Interval: 20 * time.Millisecond}}
-	tt := ui.NewTester(h.view, 420, 280)
-	tt.Advance(30 * time.Millisecond)
-	if h.index != 1 {
-		t.Fatalf("autoplay did not advance: %d", h.index)
+	h := newCarousel(CarouselOptions{Autoplay: true, Interval: 100 * time.Millisecond})
+	tt := show(t, 420, 280, h.view)
+	tt.Advance(100 * time.Millisecond)
+	if h.index.Peek() != 1 || h.changes != 1 {
+		t.Fatalf("autoplay did not advance: %d changes %d", h.index.Peek(), h.changes)
 	}
 	_ = tt.Click("Pause autoplay")
-	tt.Move(1, 1) // away from the carousel
+	tt.MoveTo(ui.Point{X: 1, Y: 1}) // away from the carousel
 	tt.SetFocused(false)
 	tt.SetFocused(true)
-	at := h.index
-	tt.Advance(50 * time.Millisecond)
-	if h.index != at || !tt.HasText("") {
-		t.Fatalf("paused carousel advanced: %d -> %d", at, h.index)
+	at := h.index.Peek()
+	tt.Advance(250 * time.Millisecond)
+	if h.index.Peek() != at || !tt.HasText("") {
+		t.Fatalf("paused carousel advanced: %d -> %d", at, h.index.Peek())
 	}
 	if _, ok := tt.Find("Resume autoplay"); !ok {
 		t.Fatal("no resume button")
 	}
 	r, _ := tt.Find("Window " + fmt.Sprint(at+1))
 	_ = tt.Click("Resume autoplay")
-	tt.Move(r.X+2, r.Y+2) // hover pauses too
-	tt.Advance(50 * time.Millisecond)
-	if h.index != at {
-		t.Fatalf("hovered carousel advanced: %d -> %d", at, h.index)
+	tt.MoveTo(ui.Point{X: r.X + 2, Y: r.Y + 2}) // hover pauses too
+	tt.Advance(250 * time.Millisecond)
+	if h.index.Peek() != at {
+		t.Fatalf("hovered carousel advanced: %d -> %d", at, h.index.Peek())
 	}
 }
 
 func TestCarouselSnapshot(t *testing.T) {
-	snapshot(t, "carousel", 440, 240, func(c *ui.Context) {
-		i := ui.Local(c.Root(), "i", func() *int { v := 1; return &v })
-		ui.Column(c).Padding(16).Size(440, 240).Children(func() {
-			Carousel(c, *i, 4, CarouselOptions{Autoplay: true, Label: "Windows"}, func(n int) {
-				ui.Column(c).Grow(1).Center().Children(func() {
-					ui.Text(c, fmt.Sprintf("Rose window %d", n+1)).FontSize(core.FontSize(c, 18))
+	snapshot(t, "carousel", 440, 240, func() {
+		ui.Column().Style(s.Padding(16), s.Size(440, 240)).Children(func() {
+			Carousel(ui.NewSignal(1), []int{1, 2, 3, 4}, func(n int) int { return n }, CarouselOptions{Autoplay: true, Label: "Windows"}, func(n int) {
+				ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+					ui.Text(fmt.Sprintf("Rose window %d", n)).Style(s.FontSize(core.FontSize(18)))
 				})
-			}).Element.Grow(1)
+			}).Style(s.Grow(1))
 		})
 	})
 }
 
 func TestCarouselEmptyAutoplayKeys(t *testing.T) {
-	index := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		Carousel(c, &index, 0, CarouselOptions{Autoplay: true}, func(int) {}).Element.Size(300, 200)
-	}, 320, 240)
+	h := newCarousel(CarouselOptions{Autoplay: true})
+	h.slides.Set(nil)
+	tt := show(t, 320, 240, h.view)
 	for range 4 {
 		tt.Key(0, ui.KeyTab)
 		tt.Key(0, ui.KeyRight)
 		tt.Key(0, ui.KeyLeft)
 	}
-	if index != 0 {
-		t.Fatalf("index %d", index)
+	if h.index.Peek() != 0 {
+		t.Fatalf("index %d", h.index.Peek())
 	}
 }
 
 func TestCarouselDotsFollowArrows(t *testing.T) {
-	h := &carouselHarness{}
-	tt := ui.NewTester(h.view, 420, 280)
-	for range 10 {
-		if tt.Focused("Slide 1 of 4") {
-			break
-		}
-		tt.Key(0, ui.KeyTab)
-	}
-	if !tt.Focused("Slide 1 of 4") {
-		t.Fatal("Tab never reached the first dot")
-	}
+	h := newCarousel(CarouselOptions{})
+	tt := show(t, 420, 280, h.view)
+	tabTo(t, tt, "Slide 1 of 4")
 	tt.Key(0, ui.KeyRight)
-	if h.index != 1 || !tt.Focused("Slide 2 of 4") {
-		t.Fatalf("Right: index %d, focus on dot 2 %v", h.index, tt.Focused("Slide 2 of 4"))
+	if h.index.Peek() != 1 || !tt.Focused("Slide 2 of 4") {
+		t.Fatalf("Right: index %d, focus on dot 2 %v", h.index.Peek(), tt.Focused("Slide 2 of 4"))
 	}
 	tt.Key(0, ui.KeyEnter)
-	if h.index != 1 {
-		t.Fatalf("Enter on the focused dot moved to %d", h.index)
+	if h.index.Peek() != 1 {
+		t.Fatalf("Enter on the focused dot moved to %d", h.index.Peek())
 	}
 	tt.Key(0, ui.KeyEnd)
-	if h.index != 3 || !tt.Focused("Slide 4 of 4") {
-		t.Fatalf("End: index %d", h.index)
+	if h.index.Peek() != 3 || !tt.Focused("Slide 4 of 4") {
+		t.Fatalf("End: index %d", h.index.Peek())
 	}
 }

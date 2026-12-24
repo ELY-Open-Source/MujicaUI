@@ -1,11 +1,10 @@
-//go:build mujica_old
-
 package input
 
 import (
 	"fmt"
 	"unicode/utf8"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -21,86 +20,81 @@ type TextAreaOptions struct {
 	MinHeight float32
 	// MaxHeight caps the height in DIPs, then the text scrolls; zero grows freely.
 	MaxHeight float32
-	// MaxLength shows a character count against it; zero hides the count.
-	MaxLength int
+	// MaxLength follows and shows a character count against it; nil or zero hides the count.
+	MaxLength func() int
 	// SubmitKey with SubmitMods submits; a zero key means Cmd+Enter.
 	SubmitKey  ui.Key
 	SubmitMods ui.Modifiers
-	Disabled   bool
-	ReadOnly   bool
-	// Error marks the value invalid and shows the message below.
-	Error string
-	// Keys sees keys before the editor, for PromptComposer's menus.
-	Keys func(ui.InputEvent) bool
+	// ReadOnly follows and keeps the text selectable and copyable but not editable.
+	ReadOnly func() bool
+	// Error follows, marks the value invalid and shows the message below.
+	Error func() string
+	// Keys sees keys that type no text before the editor, for PromptComposer's menus.
+	Keys func(ui.TextKey) bool
+	// OnSubmit runs on the submit shortcut.
+	OnSubmit func()
 }
 
-// TextArea is a multi-line field editing *value.
-func TextArea(c *ui.Context, value *string, opts TextAreaOptions) InputResult {
+// TextArea is a multi-line field editing value; in is the text field inside root, for focus.
+func TextArea(value *ui.Signal[string], opts TextAreaOptions) (root, in ui.Element) {
 	if value == nil {
 		panic("mujica: TextArea needs a value")
 	}
 	if opts.MinHeight < 0 || opts.MaxHeight < 0 || opts.MaxHeight > 0 && opts.MaxHeight < opts.MinHeight {
 		panic("mujica: TextArea needs 0 <= MinHeight <= MaxHeight")
 	}
-	if opts.MaxLength < 0 {
-		panic("mujica: TextArea MaxLength is negative")
-	}
 	key, mods := opts.SubmitKey, opts.SubmitMods
 	if key == 0 {
 		key, mods = ui.KeyEnter, ui.Cmd
 	}
-	d := core.Density(c)
-	n := utf8.RuneCountInString(*value)
-	over := opts.MaxLength > 0 && n > opts.MaxLength
-	errMsg := opts.Error
-	if errMsg == "" && over {
-		errMsg = fmt.Sprintf(core.Msg(c, "text_area.over"), n-opts.MaxLength)
-	}
-	count := textAreaCount(c, n, opts.MaxLength)
-	var r InputResult
-	look := &textInputLook{disabled: opts.Disabled, readOnly: opts.ReadOnly, err: errMsg, area: true}
-	r.Element, r.Input = textInputFrame(c, look, func(frame ui.Element) ui.Element {
-		in := TextInputEditor(c, frame, value, opts.ReadOnly || look.disabled, ui.TextAreaBase).Grow(1).Padding(d.Unit()*2, d.Unit()*3).
-			Placeholder(opts.Placeholder).Label(opts.Label)
+	limit := ui.NewMemo(func() int {
+		n := optional(opts.MaxLength)()
+		if n < 0 {
+			panic("mujica: TextArea MaxLength is negative")
+		}
+		return n
+	})
+	size := ui.NewMemo(func() int { return utf8.RuneCountInString(value.Get()) })
+	problem, tooLong := optional(opts.Error), core.Msg("text_area.over")
+	look := textInputLook{area: true, readOnly: opts.ReadOnly, footed: func() bool { return limit.Get() > 0 },
+		footer: func() { textAreaCount(size.Get, limit.Get) },
+		err: func() string {
+			if text := problem(); text != "" || limit.Get() == 0 || size.Get() <= limit.Get() {
+				return text
+			}
+			return fmt.Sprintf(tooLong, size.Get()-limit.Get())
+		}}
+	return textInputFrame(look, func(root, _ ui.Element) ui.Element {
+		d := core.Density()
+		ed := ui.TextAreaBase(value).Placeholder(opts.Placeholder).ReadOnly(optional(opts.ReadOnly)).OnChange(func() { root.SetChanged() })
+		ed.Label(opts.Label).Style(textInputRoom(0), s.Padding(d.Unit()*2, d.Unit()*3))
 		if opts.MinHeight > 0 {
-			in.MinHeight(opts.MinHeight)
+			ed.Style(s.MinHeight(opts.MinHeight))
 		}
 		if opts.MaxHeight > 0 {
-			in.MaxHeight(opts.MaxHeight)
+			ed.Style(s.MaxHeight(opts.MaxHeight))
 		}
-		r.changed = in.Changed() && !opts.ReadOnly && !look.disabled
-		// Taken before the editor, which would make a plain Enter a newline.
-		submit := ui.Local(frame, "submit", func() bool { return false })
-		in.HandleInput(func(ev ui.InputEvent) bool {
+		ed.OnTextKey(func(ev ui.TextKey) bool {
 			if opts.Keys != nil && opts.Keys(ev) {
 				return true
 			}
-			if ev.Kind == ui.InputKeyDown && ev.Key == key && ev.Mods == mods {
-				*submit = true
-				return true
+			if ev.Key != key || ev.Mods != mods {
+				return false
 			}
-			return false
+			if opts.OnSubmit != nil {
+				opts.OnSubmit()
+			}
+			return true
 		})
-		r.submitted = *submit && !look.disabled
-		*submit = false
-		return in
-	}, count)
-	return r
+		return ed.Element
+	})
 }
 
-// textAreaCount builds the character count against max, or nil without one.
-func textAreaCount(c *ui.Context, n, max int) func() {
-	if max == 0 {
-		return nil
-	}
-	return func() {
-		k := core.Tokens(c)
-		color := k.TextMuted
-		over := n > max
-		if over {
-			color = k.Danger
-		}
-		ui.Text(c, fmt.Sprintf("%d / %d", n, max)).TextColor(color).FontSize(core.FontSize(c, theme.CaptionSize)).
-			FontFeatures("tnum").Shrink(0).Label(fmt.Sprintf(core.Msg(c, "text_area.count"), n, max))
-	}
+// textAreaCount shows the character count n against limit.
+func textAreaCount(n, limit func() int) {
+	k, spoken := core.Tokens(), core.Msg("text_area.count")
+	ui.Text(func() string { return fmt.Sprintf("%d / %d", n(), limit()) }).
+		Label(func() string { return fmt.Sprintf(spoken, n(), limit()) }).
+		Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.FontFeatures("tnum"), s.NoShrink(true), s.TextColor(k.TextMuted),
+			s.When(func() bool { return n() > limit() }, s.TextColor(k.Danger)))
 }

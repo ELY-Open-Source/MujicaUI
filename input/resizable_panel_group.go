@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package input
 
 import (
@@ -7,62 +5,104 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
 // ResizablePanel is one panel of a ResizablePanelGroup.
 type ResizablePanel struct {
+	// ID is unique in the group and stays as the label changes.
+	ID string
 	// Label names the panel; dividers read it out.
 	Label string
 	// Min is the smallest size in DIPs; zero is 10 spacing units.
 	Min         float32
 	Collapsible bool
-	Build       func()
+	// Build makes the content, anew each time the panel comes back from collapsed.
+	Build func()
 }
 
 // ResizablePanelGroupOptions configure a ResizablePanelGroup.
 type ResizablePanelGroupOptions struct {
-	// Vertical stacks the panels top to bottom.
+	// Vertical stacks the panels top to bottom; it is read once.
 	Vertical bool
-	Disabled bool
+	// OnCommit runs when a change is done, to save: on a release, a key or a collapse. OnChange hears each move of a drag too.
+	OnCommit func()
 }
 
-// ResizablePanelGroupResult reports a group's changes: Resized while moving, Committed when a change is done, to save.
-type ResizablePanelGroupResult struct {
-	Element   ui.Element
-	Resized   bool
-	Committed bool
+// resizablePanels is one group: its panels, sizes and the divider dragged.
+type resizablePanels struct {
+	opts   ResizablePanelGroupOptions
+	c      *ui.Context
+	unit   float32
+	root   ui.Element
+	sizes  *ui.Signal[[]float32]
+	panels *ui.Memo[[]ResizablePanel]
+	// shares are the sizes checked against the panels, equal while there are none.
+	shares *ui.Memo[[]float32]
+	// restored holds the sizes collapsed panels return to, by ID.
+	restored map[string]float32
+	// held is the ID of the panel after the divider dragged, "" for none.
+	held *ui.Signal[string]
 }
 
-// resizablePanelState keeps drags and the sizes collapsed panels return to.
-type resizablePanelState struct {
-	held     int // divider being dragged, -1 for none
-	restored map[int]float32
-}
-
-// ResizablePanelGroup lays panels in a row with dividers; *sizes holds their fractions, summing to 1, for the caller to save.
-func ResizablePanelGroup(c *ui.Context, sizes *[]float32, panels []ResizablePanel, opts ResizablePanelGroupOptions) ResizablePanelGroupResult {
-	if sizes == nil || len(panels) < 2 {
+// ResizablePanelGroup lays panels in a row with dividers; sizes holds their fractions of 1, set in the same handler as panels, nil for equal ones.
+func ResizablePanelGroup[V ui.ListValue[ResizablePanel]](sizes *ui.Signal[[]float32], panels V, opts ResizablePanelGroupOptions) ui.Element {
+	list := core.List[ResizablePanel](panels)
+	if sizes == nil || list == nil {
 		panic("mujica: ResizablePanelGroup needs sizes and two panels or more")
 	}
-	n := len(panels)
-	if len(*sizes) == 0 {
-		*sizes = make([]float32, n)
-		for i := range *sizes {
-			(*sizes)[i] = 1 / float32(n)
+	g := &resizablePanels{opts: opts, c: ui.Current(), unit: core.Density().Unit(), sizes: sizes, restored: map[string]float32{}, held: ui.NewSignal("")}
+	g.panels = ui.NewMemoFunc(func() []ResizablePanel {
+		all := list()
+		if len(all) < 2 {
+			panic("mujica: ResizablePanelGroup needs sizes and two panels or more")
 		}
+		core.Unique(all, func(p ResizablePanel) string { return p.ID }, "mujica: ResizablePanelGroup")
+		return all
+	}, nil)
+	g.shares = ui.NewMemoFunc(func() []float32 { return resizablePanelShares(sizes.Get(), g.panels.Get()) }, slices.Equal)
+	ui.WatchFunc(func() []float32 { return sizes.Get() }, func(now, _ []float32) {
+		if len(now) == 0 {
+			sizes.Set(slices.Clone(g.shares.Peek()))
+		}
+	}, nil)
+	box := ui.Row
+	if opts.Vertical {
+		box = ui.Column
 	}
-	if len(*sizes) != n {
-		panic(fmt.Sprintf("mujica: ResizablePanelGroup has %d sizes for %d panels", len(*sizes), n))
+	g.root = box().Style(s.Align(s.Stretch))
+	return g.root.Children(func() {
+		ui.For(func() []string {
+			var ids []string
+			for _, p := range g.panels.Get() {
+				ids = append(ids, p.ID)
+			}
+			return ids
+		}, func(id string) string { return id }, func(id string) {
+			ui.Show(func() bool { return g.at(id) > 0 }, func() { g.divider(id) })
+			ui.Show(func() bool { return g.share(id) > 0 }, func() { g.pane(id) })
+		})
+	})
+}
+
+// resizablePanelShares checks sizes against panels; none yet are equal shares.
+func resizablePanelShares(sizes []float32, panels []ResizablePanel) []float32 {
+	n := len(panels)
+	if len(sizes) == 0 {
+		sizes = slices.Repeat([]float32{1 / float32(n)}, n)
+	}
+	if len(sizes) != n {
+		panic(fmt.Sprintf("mujica: ResizablePanelGroup has %d sizes for %d panels", len(sizes), n))
 	}
 	var sum float32
-	for i, f := range *sizes {
-		if !(f >= 0) || f == 0 && !panels[i].Collapsible || panels[i].Label == "" || panels[i].Build == nil || panels[i].Min < 0 {
+	for i, f := range sizes {
+		if p := panels[i]; !(f >= 0) || f == 0 && !p.Collapsible || p.Label == "" || p.Build == nil || p.Min < 0 {
 			panic(fmt.Sprintf("mujica: ResizablePanelGroup panel %d is invalid", i))
 		}
 		sum += f
@@ -70,190 +110,230 @@ func ResizablePanelGroup(c *ui.Context, sizes *[]float32, panels []ResizablePane
 	if math.Abs(float64(sum-1)) > 1e-3 {
 		panic(fmt.Sprintf("mujica: ResizablePanelGroup sizes sum to %v, not 1", sum))
 	}
-	u := core.Density(c).Unit()
-	k := core.Tokens(c)
-	var res ResizablePanelGroupResult
-	box := ui.Row(c).AlignItems(ui.Stretch).Disabled(opts.Disabled)
-	if opts.Vertical {
-		box.Column()
+	return sizes
+}
+
+// at is the place of panel id, -1 once it is gone.
+func (g *resizablePanels) at(id string) int {
+	return slices.IndexFunc(g.panels.Get(), func(p ResizablePanel) bool { return p.ID == id })
+}
+
+func (g *resizablePanels) share(id string) float32 {
+	if i := g.at(id); i >= 0 {
+		return g.shares.Get()[i]
 	}
-	disabled := box.IsDisabled()
-	st := *ui.Local(box, "resizable_panel_group", func() *resizablePanelState { return &resizablePanelState{held: -1, restored: map[int]float32{}} })
-	was := box.Bounds()
-	internal.Remeasure(c, box, was.W, was.H)
-	total := was.W
-	if opts.Vertical {
-		total = was.H
+	return 0
+}
+
+func (g *resizablePanels) label(i int) string {
+	if i < 0 {
+		return ""
 	}
-	avail := max(0, total-float32(n-1)*theme.BorderWidth)
-	mins := make([]float32, n)
-	for i, p := range panels {
-		mins[i] = cmp.Or(p.Min, 10*u)
+	return g.panels.Get()[i].Label
+}
+
+// pane shows panel id at its share of the room.
+func (g *resizablePanels) pane(id string) {
+	// Shares that sum to a little under 1 still fill the room.
+	grow := func() float32 { return 1000 * g.share(id) }
+	ui.Box().Style(s.Basis(0), s.Grow(grow), s.MinWidth(0), s.MinHeight(0), s.Overflow(s.Clip)).
+		Role(ui.RoleGroup).Label(func() string { return g.label(g.at(id)) }).
+		Children(ui.Untrack(func() func() { return g.panels.Get()[g.at(id)].Build }))
+}
+
+// divider is the line before panel id, stepped with arrows, Enter collapsing, with a wider grip over it.
+func (g *resizablePanels) divider(id string) {
+	k := core.Tokens()
+	name := func() string {
+		i := g.at(id)
+		return fmt.Sprintf(core.Msg("resizable_panel_group.divider"), g.label(i-1), g.label(i))
 	}
-	along := func(e ui.Element, v float32) ui.Element {
-		if opts.Vertical {
-			return e.Height(v).FillWidth()
+	// part is how much of the two panels beside it the first takes, in percent.
+	part := func() float64 {
+		i := g.at(id)
+		if i < 1 {
+			return 0
 		}
-		return e.Width(v).FillHeight()
+		a, b := g.shares.Get()[i-1], g.shares.Get()[i]
+		return float64(100 * a / max(a+b, math.SmallestNonzeroFloat32))
 	}
-	box.Children(func() {
-		var grips []func()
-		defer func() {
-			// Grips go last, above the panels they overlap.
-			for _, g := range grips {
-				g()
-			}
-		}()
-		for i, p := range panels {
-			if i > 0 {
-				grips = append(grips, resizablePanelDivider(c, k, u, st, sizes, panels, mins, avail, i-1, opts.Vertical, disabled, &res))
-			}
-			if (*sizes)[i] == 0 {
-				continue
-			}
-			pane := ui.Box(c.Key(i)).Shrink(0).Clip().Role(ui.RoleGroup).Label(p.Label)
-			if avail > 0 {
-				along(pane, (*sizes)[i]*avail)
-			} else {
-				pane.Grow((*sizes)[i])
-			}
-			pane.Children(p.Build)
+	div := ui.Box().Focusable().FocusRing(false).Role(ui.RoleSplitter).Label(name).Range(0, 100, part).Description(func() string {
+		if v := part(); v > 0 && v < 100 {
+			return fmt.Sprintf("%.0f%%", v)
 		}
+		return core.Msg("split_pane.collapsed")
 	})
-	if res.Resized || res.Committed {
-		c.Invalidate()
-	}
-	res.Element = box
-	return res
-}
-
-// resizablePanelDivider builds the divider after panel i, stepped with arrows, Enter collapsing; it returns the grip's builder.
-func resizablePanelDivider(c *ui.Context, k theme.Tokens, u float32, st *resizablePanelState, sizes *[]float32, panels []ResizablePanel, mins []float32, avail float32, i int, vertical, disabled bool, res *ResizablePanelGroupResult) func() {
-	s := *sizes
-	div := ui.Box(c.Key(fmt.Sprint("div", i))).Shrink(0).Focusable().FocusRing(false).Role(ui.RoleSplitter).
-		Label(fmt.Sprintf(core.Msg(c, "resizable_panel_group.divider"), panels[i].Label, panels[i+1].Label))
-	if vertical {
-		div.Height(theme.BorderWidth).FillWidth()
+	// Above the panels, which its grip overlaps.
+	div.Style(s.NoShrink(true), s.ZIndex(1))
+	grip := s.Of(s.Position(s.Absolute), s.Top(0), s.Bottom(0), s.Left(-1.5*g.unit), s.Width(3*g.unit), s.Cursor(s.CursorResizeEW))
+	if g.opts.Vertical {
+		div.Orientation(ui.Horizontal).Style(s.Height(theme.BorderWidth))
+		grip = s.Of(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(-1.5*g.unit), s.Height(3*g.unit), s.Cursor(s.CursorResizeNS))
 	} else {
-		div.Width(theme.BorderWidth).FillHeight()
+		div.Orientation(ui.Vertical).Style(s.Width(theme.BorderWidth))
 	}
-	// Moving the boundary by d DIPs trades size between panels i and i+1 within their minimums.
-	move := func(d float32) bool {
-		if avail <= 0 {
-			return false
-		}
-		a, b := s[i]*avail, s[i+1]*avail
-		pair := a + b
-		na := max(0, min(pair, a+d))
-		collapse := func(size, min float32, ok bool) bool { return ok && size < min/2 }
-		switch {
-		case collapse(na, mins[i], panels[i].Collapsible):
-			na = 0
-		case collapse(pair-na, mins[i+1], panels[i+1].Collapsible):
-			na = pair
-		default:
-			na = max(min(mins[i], pair-mins[i+1]), min(na, pair-mins[i+1]))
-		}
-		if math.Abs(float64(na-a)) < 0.01 {
-			return false
-		}
-		s[i], s[i+1] = na/avail, (pair-na)/avail
-		return true
-	}
-	toggle := func() {
-		j := i + 1
-		if !panels[j].Collapsible {
-			j = i
-		}
-		if !panels[j].Collapsible {
-			return
-		}
-		other := i + i + 1 - j
-		if s[j] > 0 {
-			st.restored[j] = s[j]
-			s[other] += s[j]
-			s[j] = 0
-		} else {
-			back := min(cmp.Or(st.restored[j], mins[j]/max(avail, 1)), s[other]-mins[other]/max(avail, 1))
-			s[j], s[other] = back, s[other]-back
-		}
-		res.Committed = true
-		slog.Debug("mujica: resizable_panel_group toggled", "panel", panels[j].Label, "size", s[j])
-	}
-	if !disabled {
-		back, forth := ui.KeyLeft, ui.KeyRight
-		if vertical {
-			back, forth = ui.KeyUp, ui.KeyDown
-		}
-		switch {
-		case div.Shortcut(0, back):
-			res.Committed = move(-4 * u)
-		case div.Shortcut(0, forth):
-			res.Committed = move(4 * u)
-		case div.Shortcut(0, ui.KeyHome):
-			res.Committed = move(-s[i] * avail)
-		case div.Shortcut(0, ui.KeyEnd):
-			res.Committed = move(s[i+1] * avail)
-		case div.Shortcut(0, ui.KeyEnter):
-			toggle()
-		}
-	}
-	if s[i] > 0 && s[i+1] > 0 {
-		div.Description(fmt.Sprintf("%.0f%%", 100*s[i]/(s[i]+s[i+1])))
-	} else {
-		div.Description(core.Msg(c, "split_pane.collapsed"))
-	}
-	return func() {
-		grip := ui.Box(c.Key(fmt.Sprint("grip", i))).Absolute().Cursor(ui.CursorResizeEW)
-		if vertical {
-			grip.Cursor(ui.CursorResizeNS)
-		}
-		dx, dy, held := grip.Dragged()
-		held = held && !disabled
-		switch {
-		case held:
-			if st.held != i {
-				st.held = i
-				div.Focus()
-			}
-			d := dx
-			if vertical {
-				d = dy
-			}
-			if d != 0 && move(d) {
-				res.Resized = true
-			}
-		case st.held == i:
-			st.held = -1
-			res.Committed = true
-			slog.Debug("mujica: resizable_panel_group resized", "divider", i, "sizes", s)
-		}
-		resizablePanelGrip(c, k, u, s, avail, i, vertical, grip, div, st.held == i)
-	}
-}
-
-// resizablePanelGrip places the grip over divider i and draws the divider.
-func resizablePanelGrip(c *ui.Context, k theme.Tokens, u float32, s []float32, avail float32, i int, vertical bool, grip, div ui.Element, held bool) {
-	// The grip is wider than the 1 DIP line, centered on the boundary.
-	var at float32
-	for _, f := range s[:i+1] {
-		at += f * avail
-	}
-	at += float32(i) * theme.BorderWidth
-	if vertical {
-		grip.Left(0).Right(0).Top(at - 1.5*u).Height(3 * u)
-	} else {
-		grip.Top(0).Bottom(0).Left(at - 1.5*u).Width(3 * u)
-	}
-	active := held || grip.Hovered()
+	hover := ui.NewSignal(false)
+	active := ui.NewMemo(func() bool { return hover.Get() || g.held.Get() == id })
+	div.OnKey(func(ev ui.KeyEvent) bool { return ev.Mods == 0 && g.key(g.at(id)-1, ev.Key) }).Children(func() {
+		ui.Box().Style(grip).OnHover(hover.Set).OnPointer(g.drag(id))
+	})
 	div.Draw(func(p *ui.Painter, r ui.Rect) {
 		line := k.ControlBorder
-		if active {
+		if active.Peek() {
 			line = k.AccentText
 		}
 		p.Fill(r, line, 0)
 		if div.FocusVisible() {
-			internal.FocusRing(p, r, 0, k.Focus)
+			p.FocusRing(r, 0)
 		}
 	})
+	ui.Effect(func() {
+		active.Get()
+		div.Repaint()
+	})
+}
+
+// room is what the panels share along the group, in DIPs.
+func (g *resizablePanels) room() float32 {
+	r := g.root.LayoutBounds()
+	total := r.W
+	if g.opts.Vertical {
+		total = r.H
+	}
+	return max(0, total-float32(len(g.panels.Peek())-1)*theme.BorderWidth)
+}
+
+// forth is 1, or -1 where the panels run right to left.
+func (g *resizablePanels) forth() float32 {
+	if !g.opts.Vertical && g.c.Direction() == ui.RightToLeft {
+		return -1
+	}
+	return 1
+}
+
+func (g *resizablePanels) least(i int) float32 { return cmp.Or(g.panels.Peek()[i].Min, 10*g.unit) }
+
+// drag moves the divider before panel id with the pointer, counted from the press.
+func (g *resizablePanels) drag(id string) func(ui.PointerEvent) {
+	var from, start float32
+	return func(ev ui.PointerEvent) {
+		i, at := g.at(id)-1, ev.Window.X*g.forth()
+		if g.opts.Vertical {
+			at = ev.Window.Y
+		}
+		switch {
+		case ev.Button != 0 || i < 0:
+		case ev.Kind == ui.PointerPress:
+			from, start = at, g.shares.Peek()[i]*g.room()
+			g.held.Set(id)
+		case g.held.Peek() != id:
+		case ev.Kind == ui.PointerMove:
+			g.move(i, start+at-from)
+		default:
+			g.held.Set("")
+			slog.Debug("mujica: resizable_panel_group resized", "divider", i, "sizes", g.sizes.Peek())
+			g.commit()
+		}
+	}
+}
+
+// key answers a key on the divider after panel i.
+func (g *resizablePanels) key(i int, k ui.Key) bool {
+	if i < 0 {
+		return false
+	}
+	back, forth := ui.KeyLeft, ui.KeyRight
+	if g.opts.Vertical {
+		back, forth = ui.KeyUp, ui.KeyDown
+	}
+	size, moved := g.shares.Peek()[i]*g.room(), false
+	switch k {
+	case back:
+		moved = g.move(i, size-4*g.unit*g.forth())
+	case forth:
+		moved = g.move(i, size+4*g.unit*g.forth())
+	case ui.KeyHome:
+		moved = g.move(i, 0)
+	case ui.KeyEnd:
+		moved = g.move(i, g.room())
+	case ui.KeyEnter:
+		moved = g.toggle(i)
+	default:
+		return false
+	}
+	if moved {
+		g.commit()
+	}
+	return true
+}
+
+func (g *resizablePanels) commit() {
+	if g.opts.OnCommit != nil {
+		g.opts.OnCommit()
+	}
+}
+
+// set gives panels i and i+1 new sizes in a new slice: the caller may hold the old one.
+func (g *resizablePanels) set(i int, a, b float32) {
+	sizes := slices.Clone(g.shares.Peek())
+	sizes[i], sizes[i+1] = a, b
+	g.sizes.Set(sizes)
+	g.root.SetChanged()
+}
+
+// move makes panel i want DIPs long, trading with panel i+1 within their minimums, and tells whether that changed it.
+func (g *resizablePanels) move(i int, want float32) bool {
+	room, sizes, panels := g.room(), g.shares.Peek(), g.panels.Peek()
+	if room <= 0 {
+		return false
+	}
+	a, pair := sizes[i]*room, (sizes[i]+sizes[i+1])*room
+	first, second := g.least(i), g.least(i+1)
+	na := max(0, min(pair, want))
+	switch {
+	case panels[i].Collapsible && na < first/2:
+		na = 0
+	case panels[i+1].Collapsible && pair-na < second/2:
+		na = pair
+	case pair <= second:
+		// Too little room for a minimum: nothing to trade.
+		return false
+	default:
+		na = max(min(first, pair-second), min(na, pair-second))
+	}
+	if math.Abs(float64(na-a)) < 0.01 {
+		return false
+	}
+	g.set(i, na/room, (pair-na)/room)
+	return true
+}
+
+// toggle collapses the collapsible panel beside the divider after panel i, the later one first, or brings it back.
+func (g *resizablePanels) toggle(i int) bool {
+	sizes, panels, room := g.shares.Peek(), g.panels.Peek(), max(g.room(), 1)
+	j, other := i+1, i
+	if !panels[j].Collapsible {
+		j, other = i, i+1
+	}
+	if !panels[j].Collapsible {
+		return false
+	}
+	size, rest, id := sizes[j], sizes[other], panels[j].ID
+	if size > 0 {
+		g.restored[id] = size
+		size, rest = 0, rest+size
+	} else {
+		size = min(cmp.Or(g.restored[id], g.least(j)/room), rest-g.least(other)/room)
+		if size <= 0 {
+			return false
+		}
+		rest -= size
+	}
+	slog.Debug("mujica: resizable_panel_group toggled", "panel", panels[j].Label, "size", size)
+	if j == i {
+		g.set(i, size, rest)
+	} else {
+		g.set(i, rest, size)
+	}
+	return true
 }

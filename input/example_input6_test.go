@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package input_test
 
 import (
@@ -15,19 +13,18 @@ import (
 )
 
 func ExampleCopyButton() {
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		input.CopyButton(c, "https://example.com/invite/42", input.CopyButtonOptions{Label: "Copy link"})
+	view := func() {
+		input.CopyButton("https://example.com/invite/42", input.CopyButtonOptions{Label: "Copy link"})
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }
 
 func ExampleMentionInput() {
-	text, mentions := "", []input.Mention(nil)
+	text, mentions := ui.NewSignal(""), ui.NewSignalFunc[[]input.Mention](nil, nil)
 	people := []input.MentionCandidate{{ID: "u1", Name: "Alice"}, {ID: "u2", Name: "Bob"}}
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		input.MentionInput(c, &text, &mentions, input.MentionInputOptions{
+	view := func() {
+		input.MentionInput(text, mentions, input.MentionInputOptions{
 			Label: "Comment",
 			Candidates: func(q string) []input.MentionCandidate {
 				var out []input.MentionCandidate
@@ -40,74 +37,73 @@ func ExampleMentionInput() {
 			},
 		})
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }
 
 func ExampleKnob() {
-	gain := 35.0
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		input.Knob(c, &gain, input.KnobOptions{Label: "Gain", Ticks: 11})
+	gain := ui.NewSignal(35.0)
+	view := func() {
+		input.Knob(gain, input.KnobOptions{Label: "Gain", Ticks: 11})
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }
 
 func ExampleRating() {
-	stars := 3.5
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		input.Rating(c, &stars, input.RatingOptions{Step: 0.5, ShowValue: true})
+	stars := ui.NewSignal(3.5)
+	view := func() {
+		input.Rating(stars, input.RatingOptions{Step: 0.5, ShowValue: true})
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }
 
 func ExampleFilePicker() {
-	var paths []string
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		input.FilePicker(c, &paths, input.FilePickerOptions{
+	paths := ui.NewSignalFunc[[]string](nil, nil)
+	view := func() {
+		input.FilePicker(paths, input.FilePickerOptions{
 			Multiple: true,
 			Filters:  []mygo.FileFilter{{Name: "Scores", Extensions: []string{"pdf", "mid"}}},
 		})
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }
 
 func ExampleFileDropZone() {
-	var files []input.DroppedFile
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		input.FileDropZone(c, &files, input.FileDropZoneOptions{
+	files := ui.NewSignalFunc[[]input.DroppedFile](nil, nil)
+	view := func() {
+		input.FileDropZone(files, input.FileDropZoneOptions{
 			Extensions: []string{"png", "jpg"}, MaxFiles: 3, MaxSize: 5 << 20,
 		})
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }
 
 func ExampleIconButton() {
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if input.IconButton(c, icons.Must("settings"), "Settings", input.IconButtonOptions{Variant: input.Ghost}).Clicked() {
-			fmt.Println("open settings")
-		}
+	view := func() {
+		open := func() { fmt.Println("open settings") }
+		input.IconButton(icons.Must("settings"), "Settings", open, input.IconButtonOptions{Variant: func() input.ButtonVariant { return input.Ghost }})
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }
 
 func ExampleSearchInput() {
-	var query string
-	current := 0
+	query, current := ui.NewSignal(""), ui.NewSignal(0)
 	text := "rose lys rose crown rose"
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		matches := 0
-		if query != "" {
-			matches = strings.Count(text, query)
+	matches := func() int {
+		if query.Get() == "" {
+			return 0
 		}
-		r := input.SearchInput(c, &query, input.SearchInputOptions{Find: true, Matches: matches, Current: &current})
-		if r.Moved() {
-			fmt.Println("show match", current)
-		}
+		return strings.Count(text, query.Get())
 	}
-	ui.Render(view, 400, 300, 1)
+	view := func() {
+		input.SearchInput(query, input.SearchInputOptions{Find: true, Matches: matches, Current: current,
+			OnMove: func() { fmt.Println("show match", current.Peek()) }})
+	}
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }

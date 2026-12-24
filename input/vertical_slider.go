@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package input
 
 import (
@@ -7,13 +5,14 @@ import (
 	"log/slog"
 	"math"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
-// VerticalSliderOptions configure a VerticalSlider. Min and Max both zero mean 0 to 100.
+// VerticalSliderOptions configure a VerticalSlider; all are read once. Min and Max both zero mean 0 to 100.
 type VerticalSliderOptions struct {
 	Min, Max float64
 	// Step snaps the value; zero is continuous.
@@ -24,78 +23,60 @@ type VerticalSliderOptions struct {
 	// ShowValue shows the value beside the thumb while hovered, dragged or focused.
 	ShowValue bool
 	Format    func(float64) string
-	Disabled  bool
 	Label     string
 }
 
 // VerticalSlider is a Slider standing up: max at the top, Up and Right raise it.
-func VerticalSlider(c *ui.Context, value *float64, opts VerticalSliderOptions) core.ChoiceResult {
+func VerticalSlider(value *ui.Signal[float64], opts VerticalSliderOptions) ui.Element {
 	if value == nil {
 		panic("mujica: VerticalSlider needs a value")
 	}
 	if !(opts.Height >= 0) || math.IsInf(float64(opts.Height), 1) {
 		panic("mujica: VerticalSlider Height must be finite and >= 0")
 	}
-	g, _ := SliderSetup(opts.Min, opts.Max, opts.Step, opts.Marks, false, c)
-	format := sliderFormat(opts.Format, g)
-	k := core.Tokens(c)
-	size := core.FontSize(c, theme.CaptionSize)
-	h := cmp.Or(opts.Height, 160)
-	old := g.snap(*value)
-	*value = old
-	var s ui.Element
-	var next float64
-	var held bool
-	wrap := ui.Column(c).Disabled(opts.Disabled)
-	wrap.Children(func() { s, next, held = SliderControl(c, old, g, g.lo, g.hi) })
-	// The base maps the pointer across; here the height decides.
-	y := func(r ui.Rect, v float64) float32 {
-		return r.Y + r.H - SliderThumb/2 - (r.H-SliderThumb)*float32((v-g.lo)/(g.hi-g.lo))
-	}
-	if held {
-		if _, py, _ := s.PointerPosition(); s.Bounds().H > SliderThumb {
-			f := 1 - float64((py-SliderThumb/2)/(s.Bounds().H-SliderThumb))
-			next = g.snap(g.lo + max(0, min(1, f))*(g.hi-g.lo))
-		}
-	}
-	w := core.Density(c).ControlHeight()
+	g, _ := SliderSetup(opts.Min, opts.Max, opts.Step, opts.Marks, false)
+	format, size, k := sliderFormat(opts.Format, g), core.FontSize(theme.CaptionSize), core.Tokens()
+	track := core.Density().ControlHeight()
+	w := track
 	for _, m := range opts.Marks {
 		if m.Label != "" {
 			w += 40
 			break
 		}
 	}
-	s.Size(w, h).PaddingY(SliderThumb / 2).FocusRing(false).Cursor(ui.CursorPointer)
+	root := SliderControl(value, g, ui.Vertical)
+	root.Style(s.Width(w), s.Height(cmp.Or(opts.Height, 160)), s.Padding(SliderThumb/2, 0), s.Cursor(s.CursorPointer))
 	if opts.Label != "" {
-		s.Label(opts.Label)
+		root.Label(opts.Label)
 	}
-	if !wrap.IsDisabled() {
-		*value = next
-	}
-	changed := *value != old
-	if changed {
-		slog.Debug("mujica: vertical_slider changed", "label", opts.Label, "value", *value)
-	}
-	hot := s.Hovered() || held
-	v := *value
-	s.Draw(func(p *ui.Painter, r ui.Rect) {
-		x := r.X + core.Density(c).ControlHeight()/2
-		top, bot := y(r, g.hi), y(r, g.lo)
-		p.Fill(ui.Rect{X: x - SliderTrack/2, Y: top, W: SliderTrack, H: bot - top}, k.Border, 0)
-		p.Stroke(ui.Rect{X: x - SliderTrack/2, Y: top, W: SliderTrack, H: bot - top}, k.ControlBorder, 0, 1)
-		p.Fill(ui.Rect{X: x - SliderTrack/2, Y: y(r, v), W: SliderTrack, H: bot - y(r, v)}, k.AccentText, 0)
+	root.OnChange(func() { slog.Debug("mujica: vertical_slider changed", "label", opts.Label, "value", value.Peek()) })
+	hover, held := sliderHeat(root)
+	root.Draw(func(p *ui.Painter, r ui.Rect) {
+		y := func(v float64) float32 {
+			return r.Y + r.H - SliderThumb/2 - (r.H-SliderThumb)*float32((v-g.lo)/(g.hi-g.lo))
+		}
+		x, at, hot := r.X+track/2, y(value.Peek()), hover.Peek() || held.Peek()
+		top, bot := y(g.hi), y(g.lo)
+		rail := ui.Rect{X: x - SliderTrack/2, Y: top, W: SliderTrack, H: bot - top}
+		p.Fill(rail, k.Border, 0)
+		p.Border(rail, k.ControlBorder, 1, 0)
+		p.Fill(ui.Rect{X: rail.X, Y: at, W: SliderTrack, H: bot - at}, k.AccentText, 0)
 		for _, m := range opts.Marks {
-			my := y(r, m.Value)
+			my := y(m.Value)
 			p.Fill(ui.Rect{X: x + SliderTrack/2 + 2, Y: my - 0.5, W: 5, H: 1}, k.TextMuted, 0)
 			if m.Label != "" {
-				_, th := p.MeasureText(1000, ui.Span{Text: m.Label, Size: size})
-				p.Text(x+SliderTrack/2+10, my-th/2, m.Label, size, k.TextMuted)
+				text := p.ShapeText(m.Label, s.FontSize(size), 0)
+				p.Text(text, x+SliderTrack/2+10, my-text.Height/2, k.TextMuted)
 			}
 		}
-		SliderThumbPaint(p, k, x, y(r, v), hot, s.FocusVisible())
-		if opts.ShowValue && (hot || s.Focused()) {
-			sliderBubblePaint(p, k, x, y(r, v), format(v), size)
+		SliderThumbPaint(p, k, x, at, hot, root.FocusVisible())
+		if opts.ShowValue && (hot || root.Focused()) {
+			sliderBubblePaint(p, k, x, at, format(value.Peek()), size)
 		}
 	})
-	return core.NewChoiceResult(wrap, changed)
+	ui.Effect(func() {
+		value.Get()
+		root.Repaint()
+	})
+	return root
 }

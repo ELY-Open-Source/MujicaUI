@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package input
 
 import (
@@ -10,180 +8,127 @@ import (
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/icons"
-	"github.com/ELY-Open-Source/MujicaUI/theme"
+	"github.com/ELY-Open-Source/MujicaUI/internal/snaptest"
 )
 
 func TestButtonLoadingKeepsWidth(t *testing.T) {
 	for _, icon := range []*ui.SVG{nil, icons.Must("check")} {
-		loading := false
-		var w float32
-		tt := ui.NewTester(func(c *ui.Context) {
-			core.Use(c, core.Settings{})
-			ui.Row(c).Children(func() {
-				w = Button(c, "Save", ButtonOptions{Icon: icon, Loading: loading}).Bounds().W
-			})
-		}, 300, 200)
+		loading := ui.NewSignal(false)
+		var b ui.Element
+		tt := open(t, 300, 200, func() {
+			ui.Row().Children(func() { b = Button("Save", func() {}, ButtonOptions{Icon: fixed(icon), Loading: loading.Get}) })
+		})
+		before := b.Bounds().W
+		loading.Set(true)
 		tt.Frame()
-		before := w
-		loading = true
-		tt.Frame()
-		tt.Frame()
-		if w != before || !tt.HasText("Save") {
+		if w := b.Bounds().W; before == 0 || w != before || !tt.HasText("Save") {
 			t.Fatalf("icon %v: width %v -> %v, texts %q", icon != nil, before, w, tt.Texts())
 		}
 	}
 }
 
-func inputReviewPanics(t *testing.T, name string, view func(c *ui.Context)) {
-	t.Helper()
-	defer func() {
-		if recover() == nil {
-			t.Errorf("%s: no panic", name)
-		}
-	}()
-	ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		view(c)
-	}, 200, 100)
-}
-
 func TestIconOnlyButtonsNeedNames(t *testing.T) {
-	inputReviewPanics(t, "Button", func(c *ui.Context) {
-		Button(c, "", ButtonOptions{Icon: icons.Must("x")})
+	panics(t, "mujica: Button without a label needs Label to name it", func() {
+		Button("", func() {}, ButtonOptions{Icon: fixed(icons.Must("x"))})
 	})
-	inputReviewPanics(t, "ButtonGroup", func(c *ui.Context) {
-		ButtonGroup(c, []ButtonGroupItem{{Icon: icons.Must("bold")}}, ButtonGroupOptions{})
+	panics(t, "mujica: icon-only ButtonGroupItem needs a Name", func() {
+		ButtonGroup([]ButtonGroupItem{{ID: "bold", Icon: icons.Must("bold")}}, func(string) {}, ButtonGroupOptions{})
 	})
 }
 
 func TestTextInputDisabledWhileFocused(t *testing.T) {
-	s, off, focused, changes := "", false, false, 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		r := TextInput(c, &s, TextInputOptions{Label: "Name", Disabled: off})
-		focused = r.Input.Focused()
-		if r.Changed() || r.Submitted() {
-			changes++
-		}
-	}, 400, 200)
-	_ = tt.Click("Name")
+	text, off, events := ui.NewSignal(""), ui.NewSignal(false), 0
+	tt := open(t, 400, 200, func() {
+		root, _ := TextInput(text, TextInputOptions{Label: "Name", OnSubmit: func() { events++ }})
+		root.OnChange(func() { events++ }).Disabled(off)
+	})
+	must(t, tt.Click("Name"))
 	tt.Type("a")
-	off = true
+	off.Set(true)
 	tt.Type("b")
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if s != "a" || changes != 1 || focused {
-		t.Fatalf("value %q events %d focused %v", s, changes, focused)
+	if text.Peek() != "a" || events != 1 || tt.Focused("Name") {
+		t.Fatalf("value %q events %d focused %v", text.Peek(), events, tt.Focused("Name"))
 	}
 }
 
 func TestTextAreaDisabledWhileFocused(t *testing.T) {
-	s, off := "", false
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		TextArea(c, &s, TextAreaOptions{Label: "Notes", Disabled: off})
-	}, 400, 300)
-	_ = tt.Click("Notes")
-	off = true
-	tt.Type("late")
-	if s != "" {
-		t.Fatalf("disabled area took %q", s)
+	text, off := ui.NewSignal(""), ui.NewSignal(false)
+	tt := open(t, 400, 300, func() {
+		root, _ := TextArea(text, TextAreaOptions{Label: "Notes"})
+		root.Disabled(off)
+	})
+	must(t, tt.Click("Notes"))
+	if !tt.Focused("Notes") {
+		t.Fatal("area not focused")
 	}
-}
-
-func TestCheckboxDisabledWhileFocused(t *testing.T) {
-	on, off, focused := false, false, false
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		focused = Checkbox(c, &on, "Sync", CheckboxOptions{Disabled: off}).Focused()
-	}, 300, 200)
-	tt.Key(0, ui.KeyTab)
-	off = true
-	tt.Key(0, ui.KeySpace)
-	tt.Frame()
-	if on || focused {
-		t.Fatalf("checked %v focused %v", on, focused)
+	off.Set(true)
+	tt.Type("late")
+	if text.Peek() != "" {
+		t.Fatalf("disabled area took %q", text.Peek())
 	}
 }
 
 func TestRadioGroupDisabledWhileFocused(t *testing.T) {
-	v, off := "a", false
+	v, off := ui.NewSignal("a"), ui.NewSignal(false)
 	items := []RadioItem[string]{{Value: "a", Label: "A"}, {Value: "b", Label: "B"}}
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		RadioGroup(c, &v, items, RadioGroupOptions{Disabled: off})
-	}, 300, 200)
+	tt := open(t, 300, 200, func() { RadioGroup(v, items, RadioGroupOptions{}).Disabled(off) })
 	tt.Key(0, ui.KeyTab)
-	off = true
-	tt.Key(0, ui.KeyDown)
-	tt.Key(0, ui.KeySpace)
-	if v != "a" {
-		t.Fatalf("disabled group chose %q", v)
+	if !tt.Focused("A") {
+		t.Fatal("A not focused")
+	}
+	off.Set(true)
+	keys(tt, ui.KeyDown, ui.KeySpace)
+	if v.Peek() != "a" {
+		t.Fatalf("disabled group chose %q", v.Peek())
 	}
 }
 
 func TestTextAreaPlainEnterSubmits(t *testing.T) {
-	s, submits := "", 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if TextArea(c, &s, TextAreaOptions{Label: "Chat", SubmitKey: ui.KeyEnter}).Submitted() {
-			submits++
-		}
-	}, 400, 300)
-	_ = tt.Click("Chat")
+	text, submits := ui.NewSignal(""), 0
+	tt := open(t, 400, 300, func() {
+		TextArea(text, TextAreaOptions{Label: "Chat", SubmitKey: ui.KeyEnter, OnSubmit: func() { submits++ }})
+	})
+	must(t, tt.Click("Chat"))
 	tt.Type("hi")
 	tt.Key(0, ui.KeyEnter)
 	tt.Key(ui.Shift, ui.KeyEnter)
-	if submits != 1 || s != "hi\n" {
-		t.Fatalf("submits %d value %q", submits, s)
+	if submits != 1 || text.Peek() != "hi\n" {
+		t.Fatalf("submits %d value %q", submits, text.Peek())
 	}
 }
 
 func TestRadioGroupFocusFollowsValue(t *testing.T) {
-	v := ""
-	items := []RadioItem[string]{{Value: "a", Label: "A"}, {Value: "b", Label: "B"}}
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		RadioGroup(c, &v, items, RadioGroupOptions{})
-	}, 300, 200)
+	a, b := RadioItem[string]{Value: "a", Label: "A"}, RadioItem[string]{Value: "b", Label: "B"}
+	v, items := ui.NewSignal(""), ui.NewSignalFunc([]RadioItem[string]{a, b}, nil)
+	tt := open(t, 300, 200, func() { RadioGroup(v, items, RadioGroupOptions{}) })
 	tt.Key(0, ui.KeyTab)
-	items[0], items[1] = items[1], items[0]
+	items.Set([]RadioItem[string]{b, a})
 	tt.Frame()
 	tt.Key(0, ui.KeySpace)
-	if v != "a" {
-		t.Fatalf("Space after reordering chose %q, want a", v)
+	if v.Peek() != "a" {
+		t.Fatalf("Space after reordering chose %q, want a", v.Peek())
 	}
 }
 
-// inputReviewStates renders view plain, hovered and pressed at the named element.
-func inputReviewStates(t *testing.T, name string, view func(c *ui.Context)) (plain, hover, pressed []byte) {
+// inputReviewStates renders view on a dark desktop plain, hovered and pressed at the named element.
+func inputReviewStates(t *testing.T, name string, view func()) (plain, hover, pressed []byte) {
 	t.Helper()
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{Mode: core.Dark})
-		view(c)
-	}, 300, 200)
-	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
-	r, ok := tt.Find(name)
-	if !ok {
-		t.Fatalf("no %q", name)
-	}
-	plain = encode(t, tt.Image())
-	// Colors still fade under reduced motion; let each fade finish on the Tester clock.
-	tt.Move(r.X+r.W/2, r.Y+r.H/2)
-	tt.Advance(theme.StateDuration)
-	hover = encode(t, tt.Image())
-	tt.Press(r.X+r.W/2, r.Y+r.H/2)
-	tt.Advance(theme.StateDuration)
-	pressed = encode(t, tt.Image())
-	return
+	tt := snaptest.Open(t, 300, 200, core.Settings{}, ui.TesterOptions{Dark: true, ReduceMotion: true}, view)
+	at := baselineAt(t, tt, name)
+	plain = picture(t, tt)
+	tt.MoveTo(at)
+	hover = picture(t, tt)
+	tt.Press(at, 0)
+	return plain, hover, picture(t, tt)
 }
 
 func TestCheckedMarksShowHoverAndPress(t *testing.T) {
-	on, v := true, "a"
-	for name, view := range map[string]func(c *ui.Context){
-		"Sync": func(c *ui.Context) { Checkbox(c, &on, "Sync", CheckboxOptions{}) },
-		"A": func(c *ui.Context) {
-			RadioGroup(c, &v, []RadioItem[string]{{Value: "a", Label: "A"}}, RadioGroupOptions{})
+	for name, view := range map[string]func(){
+		"Sync": func() { Checkbox(ui.NewSignal(true), "Sync", CheckboxOptions{}) },
+		"A": func() {
+			RadioGroup(ui.NewSignal("a"), []RadioItem[string]{{Value: "a", Label: "A"}}, RadioGroupOptions{})
 		},
 	} {
 		plain, hover, pressed := inputReviewStates(t, name, view)

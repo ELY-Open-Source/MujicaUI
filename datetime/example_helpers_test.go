@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package datetime_test
 
 import (

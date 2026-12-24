@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package datetime
 
 import (
@@ -7,18 +5,20 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
+	"github.com/ELY-Open-Source/MujicaUI/internal/snaptest"
 )
 
 func cronRuns(t *testing.T, expr string, from time.Time, loc *time.Location, n int) []CronRun {
 	t.Helper()
-	s, err := ParseCron(expr)
+	plan, err := ParseCron(expr)
 	if err != nil {
 		t.Fatalf("%s: %v", expr, err)
 	}
-	return s.Next(from, loc, n)
+	return plan.Next(from, loc, n)
 }
 
 func TestParseCronErrors(t *testing.T) {
@@ -70,24 +70,24 @@ func TestCronNextRunsAcrossDST(t *testing.T) {
 	}
 }
 
-func cronTester(expr *string, opts CronEditorOptions, n *int) *ui.Tester {
-	opts.Location, opts.Now = calTokyo, time.Date(2026, time.October, 5, 8, 50, 0, 0, calTokyo)
-	return ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Padding(16).Children(func() {
-			if CronEditor(c, expr, opts).Changed() {
-				*n++
-			}
+func cronNow() time.Time { return time.Date(2026, time.October, 5, 8, 50, 0, 0, calTokyo) }
+
+func cronTester(t *testing.T, value *ui.Signal[string], opts CronEditorOptions, n *int, off ...*ui.Signal[bool]) *ui.Tester {
+	t.Helper()
+	opts.Location, opts.Now = calTokyo, cronNow
+	return pickerOpen(t, 760, 520, func() {
+		ui.Column().Style(s.Padding(16), s.Gap(8)).Children(func() {
+			pickerProbe(CronEditor(value, opts), n, off)
 		})
-	}, 760, 520)
+	})
 }
 
 func TestCronEditorEditAndPreview(t *testing.T) {
-	expr, n := "0 9 * * MON-FRI", 0
-	tt := cronTester(&expr, CronEditorOptions{Runs: 3}, &n)
-	for _, s := range []string{"Mo 2026-10-05 09:00 JST", "Tu 2026-10-06 09:00 JST", "MON–FRI", "Every value"} {
-		if !tt.HasText(s) {
-			t.Fatalf("missing %q in %v", s, tt.Texts())
+	expr, n := ui.NewSignal("0 9 * * MON-FRI"), 0
+	tt := cronTester(t, expr, CronEditorOptions{Runs: 3}, &n)
+	for _, text := range []string{"Mo 2026-10-05 09:00 JST", "Tu 2026-10-06 09:00 JST", "MON–FRI", "Every value"} {
+		if !tt.HasText(text) {
+			t.Fatalf("missing %q in %v", text, tt.Texts())
 		}
 	}
 	_ = tt.Click("Expression")
@@ -104,18 +104,17 @@ func TestCronEditorEditAndPreview(t *testing.T) {
 }
 
 func TestCronEditorDisabledAndLocale(t *testing.T) {
-	expr, n := "0 9 * * *", 0
-	tt := cronTester(&expr, CronEditorOptions{Disabled: true}, &n)
+	expr, n := ui.NewSignal("0 9 * * *"), 0
+	tt := cronTester(t, expr, CronEditorOptions{}, &n, ui.NewSignal(true))
 	_ = tt.Click("Expression")
 	tt.Type("x")
-	if expr != "0 9 * * *" || n != 0 {
+	if expr.Peek() != "0 9 * * *" || n != 0 {
 		t.Fatal("disabled editor changed")
 	}
-	bad := "* *"
-	tt = ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{Locale: core.ZhCN})
-		CronEditor(c, &bad, CronEditorOptions{Location: calTokyo})
-	}, 760, 400)
+	bad := ui.NewSignal("* *")
+	tt = snaptest.Open(t, 760, 400, core.Settings{Locale: core.ZhCN}, ui.TesterOptions{}, func() {
+		CronEditor(bad, CronEditorOptions{Location: calTokyo})
+	})
 	if !tt.HasText("需要 5 个字段，而不是 2 个。") {
 		t.Fatalf("zh error: %v", tt.Texts())
 	}
@@ -124,17 +123,14 @@ func TestCronEditorDisabledAndLocale(t *testing.T) {
 			t.Fatal("expected panic without Location")
 		}
 	}()
-	ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		CronEditor(c, &expr, CronEditorOptions{})
-	}, 10, 10)
+	pickerOpen(t, 10, 10, func() { CronEditor(expr, CronEditorOptions{}) })
 }
 
 func TestCronEditorSnapshot(t *testing.T) {
-	expr := "*/15 9-17 * * MON-FRI"
-	snapshot(t, "cron_editor", 720, 400, func(c *ui.Context) {
-		ui.Column(c).Padding(16).Children(func() {
-			CronEditor(c, &expr, CronEditorOptions{Location: calTokyo, Now: time.Date(2026, time.October, 5, 8, 50, 0, 0, calTokyo)})
+	expr := ui.NewSignal("*/15 9-17 * * MON-FRI")
+	snapshot(t, "cron_editor", 720, 400, func() {
+		ui.Column().Style(s.Padding(16)).Children(func() {
+			CronEditor(expr, CronEditorOptions{Location: calTokyo, Now: cronNow})
 		})
 	})
 }

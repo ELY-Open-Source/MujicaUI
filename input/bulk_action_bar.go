@@ -1,11 +1,10 @@
-//go:build mujica_old
-
 package input
 
 import (
 	"fmt"
 	"log/slog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -13,44 +12,50 @@ import (
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
-// BulkActionBarOptions configure a BulkActionBar.
-type BulkActionBarOptions struct {
-	Disabled bool
-}
-
-// BulkActionBar shows while selected > 0 with the count, actions and a clear button; Changed reports a clear.
-func BulkActionBar(c *ui.Context, selected int, opts BulkActionBarOptions, actions func()) core.ChoiceResult {
-	if selected < 0 {
-		panic(fmt.Sprintf("mujica: BulkActionBar selected %d is negative", selected))
+// BulkActionBar shows while selected > 0 with the count, actions and a clear button; OnChange hears a clear, which the caller carries out.
+func BulkActionBar(selected func() int, actions func()) ui.Element {
+	if selected == nil {
+		panic("mujica: BulkActionBar requires non-nil selected")
 	}
-	if selected == 0 {
-		return core.ChoiceResult{}
-	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	count := fmt.Sprintf(core.Msg(c, "bulk_action_bar.selected"), selected)
-	bar := ui.Row(c).AlignItems(ui.Center).Gap(u*3).Padding(u*2, u*2, u*2, u*4).MinHeight(core.Density(c).ControlHeight() + 4*u).
-		Role(ui.RoleToolbar).Label(count).Disabled(opts.Disabled)
-	core.OverlayStyle(c, bar, core.OverlayEnter(c, bar))
-	said := ui.Local(bar, "bulk_action_bar.said", func() int { return 0 })
-	if *said != selected {
-		*said = selected
-		c.Announce(count)
-	}
-	var clear bool
-	bar.Children(func() {
-		ui.Text(c, count).Bold().TextColor(k.Text).SingleLine()
-		ui.Box(c).Size(theme.BorderWidth, u*5).Background(k.Border).Role(ui.RoleNone)
-		ui.Row(c).Gap(u * 2).AlignItems(ui.Center).Grow(1).Children(func() {
-			if actions != nil {
-				actions()
-			}
-		})
-		b := Button(c, core.Msg(c, "bulk_action_bar.clear"), ButtonOptions{Variant: Ghost, Icon: icons.Must("x")})
-		clear = b.Clicked() || bar.Shortcut(0, ui.KeyEscape) && !bar.IsDisabled()
+	n := ui.NewMemo(func() int {
+		n := selected()
+		if n < 0 {
+			panic(fmt.Sprintf("mujica: BulkActionBar selected %d is negative", n))
+		}
+		return n
 	})
-	if clear {
-		slog.Debug("mujica: bulk_action_bar clear", "selected", selected)
+	k, d, c := core.Tokens(), core.Density(), ui.Current()
+	u := d.Unit()
+	count := func() string { return fmt.Sprintf(core.Msg("bulk_action_bar.selected"), n.Get()) }
+	shown := ui.NewMemo(func() bool { return n.Get() > 0 })
+	ui.Watch(n.Get, func(now, _ int) {
+		if now > 0 {
+			c.Announce(count())
+		}
+	})
+	// Hidden, so that it takes no gap while nothing is selected.
+	root := ui.Column().Hidden(func() bool { return !shown.Get() })
+	clear := func() {
+		slog.Debug("mujica: bulk_action_bar clear", "selected", n.Peek())
+		root.SetChanged()
 	}
-	return core.NewChoiceResult(bar, clear)
+	return root.Children(func() {
+		ui.Show(shown, func() {
+			bar := ui.Row().Style(core.OverlayStyle(), s.Gap(u*3), s.Padding(u*2, u*2, u*2, u*4), s.MinHeight(d.ControlHeight()+4*u)).
+				Role(ui.RoleToolbar).Label(count).OnShortcut(0, ui.KeyEscape, clear)
+			bar.Children(func() {
+				ui.Text(count).Style(s.FontWeight(s.Bold), s.TextColor(k.Text), s.SingleLine(true))
+				ui.Box().Style(s.Width(theme.BorderWidth), s.Height(u*5), s.Background(k.Border)).Role(ui.RoleNone)
+				ui.Row().Style(s.Gap(u*2), s.Grow(1)).Children(func() {
+					if actions != nil {
+						actions()
+					}
+				})
+				Button(core.Msg("bulk_action_bar.clear"), clear, ButtonOptions{
+					Variant: func() ButtonVariant { return Ghost },
+					Icon:    func() *ui.SVG { return icons.Must("x") },
+				})
+			})
+		})
+	})
 }

@@ -1,18 +1,17 @@
-//go:build mujica_old
-
 package input
 
 import (
+	"cmp"
 	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/icons"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
@@ -28,200 +27,222 @@ type TransferOptions struct {
 	// SourceTitle and TargetTitle replace the built-in "Available" and "Chosen".
 	SourceTitle, TargetTitle string
 	// Height of each list in DIPs; 240 when zero.
-	Height   float32
-	Disabled bool
+	Height float32
 }
 
-type transferState struct {
-	checked map[string]bool
-	query   [2]string
+// transfer is the state both sides of a Transfer share.
+type transfer struct {
+	byID *ui.Memo[map[string]TransferItem]
+	// checked are the items to move.
+	checked *ui.Set[string]
 }
 
-// Transfer moves items between a source list and *target, the chosen IDs in order.
-func Transfer(c *ui.Context, target *[]string, items []TransferItem, opts TransferOptions) core.ChoiceResult {
-	byID := make(map[string]TransferItem, len(items))
-	for _, it := range items {
-		if _, dup := byID[it.ID]; dup || it.ID == "" {
-			panic(fmt.Sprintf("mujica: Transfer item ID %q is empty or repeated", it.ID))
+// Transfer moves items between a source list and target, the chosen IDs in order; OnChange hears each move.
+func Transfer[V ui.ListValue[TransferItem]](target *ui.Signal[[]string], items V, opts TransferOptions) ui.Element {
+	if target == nil {
+		panic("mujica: Transfer requires non-nil value signal")
+	}
+	list := core.List[TransferItem](items)
+	if list == nil {
+		panic("mujica: Transfer requires non-nil items")
+	}
+	t := &transfer{checked: ui.NewSet[string](), byID: ui.NewMemoFunc(func() map[string]TransferItem { return transferByID(list()) }, nil)}
+	// A check goes for good as its item goes or turns off.
+	ui.WatchFunc(t.byID.Get, func(of, _ map[string]TransferItem) {
+		for _, id := range t.checked.PeekKeys() {
+			if it, ok := of[id]; !ok || it.Disabled {
+				t.checked.Delete(id)
+			}
 		}
-		byID[it.ID] = it
-	}
-	for _, id := range *target {
-		if _, ok := byID[id]; !ok {
-			panic(fmt.Sprintf("mujica: Transfer target ID %q is not an item", id))
+	}, nil)
+	source := ui.NewMemoFunc(func() []TransferItem {
+		return slices.DeleteFunc(slices.Clone(list()), func(it TransferItem) bool { return slices.Contains(target.Get(), it.ID) })
+	}, nil)
+	chosen := ui.NewMemoFunc(func() []TransferItem {
+		of, ids := t.byID.Get(), target.Get()
+		all := make([]TransferItem, len(ids))
+		for i, id := range ids {
+			it, ok := of[id]
+			if !ok {
+				panic(fmt.Sprintf("mujica: Transfer target ID %q is not an item", id))
+			}
+			all[i] = it
 		}
-	}
-	d := core.Density(c)
-	parts := core.ChoiceResult{}
-	row := ui.Row(c).Gap(d.Unit() * 3).AlignItems(ui.Center).Disabled(opts.Disabled)
-	parts.Element = row
-	st := ui.Local(row, "transfer", func() transferState { return transferState{checked: map[string]bool{}} })
-	for id := range st.checked {
-		if it, ok := byID[id]; !ok || it.Disabled {
-			delete(st.checked, id)
-		}
-	}
-	var source, chosen []TransferItem
-	for _, it := range items {
-		if !slices.Contains(*target, it.ID) {
-			source = append(source, it)
-		}
-	}
-	for _, id := range *target {
-		chosen = append(chosen, byID[id])
-	}
+		return all
+	}, nil)
+	d := core.Density()
+	root := ui.Row().Style(s.Gap(d.Unit() * 3))
 	move := func(from []TransferItem, right bool) {
 		var ids []string
 		for _, it := range from {
-			if st.checked[it.ID] && !it.Disabled {
+			if t.checked.PeekHas(it.ID) && !it.Disabled {
 				ids = append(ids, it.ID)
-				delete(st.checked, it.ID)
+				t.checked.Delete(it.ID)
 			}
 		}
 		if len(ids) == 0 {
 			return
 		}
 		if right {
-			*target = append(slices.Clone(*target), ids...)
+			target.Set(append(slices.Clone(target.Peek()), ids...))
 		} else {
-			*target = slices.DeleteFunc(slices.Clone(*target), func(id string) bool { return slices.Contains(ids, id) })
+			target.Set(slices.DeleteFunc(slices.Clone(target.Peek()), func(id string) bool { return slices.Contains(ids, id) }))
 		}
-		parts = core.NewChoiceResult(parts.Element, true)
 		slog.Debug("mujica: transfer moved", "count", len(ids), "right", right)
+		root.SetChanged()
 	}
-	height := opts.Height
-	if height == 0 {
-		height = 240
+	button := func(icon, to string, from *ui.Memo[[]TransferItem], right bool) {
+		svg := icons.Must(icon)
+		Button("", func() { move(from.Peek(), right) }, ButtonOptions{
+			Variant: func() ButtonVariant { return Secondary }, Icon: func() *ui.SVG { return svg },
+			Label: fmt.Sprintf(core.Msg("transfer.to"), to),
+		}).Disabled(func() bool { return t.count(from.Get()) == 0 })
 	}
-	srcTitle, dstTitle := opts.SourceTitle, opts.TargetTitle
-	if srcTitle == "" {
-		srcTitle = core.Msg(c, "transfer.source")
-	}
-	if dstTitle == "" {
-		dstTitle = core.Msg(c, "transfer.target")
-	}
-	row.Children(func() {
-		transferPanel(c, st, 0, srcTitle, source, height)
-		ui.Column(c).Gap(d.Unit() * 2).Children(func() {
-			right := transferCount(st, source) > 0
-			left := transferCount(st, chosen) > 0
-			if Button(c, "", ButtonOptions{Variant: Secondary, Icon: icons.Must("chevron-right"), Label: fmt.Sprintf(core.Msg(c, "transfer.to"), dstTitle), Disabled: !right}).Clicked() {
-				move(source, true)
-			}
-			if Button(c, "", ButtonOptions{Variant: Secondary, Icon: icons.Must("chevron-left"), Label: fmt.Sprintf(core.Msg(c, "transfer.to"), srcTitle), Disabled: !left}).Clicked() {
-				move(chosen, false)
-			}
+	height := cmp.Or(opts.Height, 240)
+	from, to := cmp.Or(opts.SourceTitle, core.Msg("transfer.source")), cmp.Or(opts.TargetTitle, core.Msg("transfer.target"))
+	return root.Children(func() {
+		t.panel(from, source, height)
+		ui.Column().Style(s.Gap(d.Unit() * 2)).Children(func() {
+			button("chevron-right", to, source, true)
+			button("chevron-left", from, chosen, false)
 		})
-		transferPanel(c, st, 1, dstTitle, chosen, height)
+		t.panel(to, chosen, height)
 	})
-	return parts
 }
 
-// transferCount counts the checked items that can move.
-func transferCount(st *transferState, items []TransferItem) int {
+// transferByID finds the items and checks their IDs.
+func transferByID(items []TransferItem) map[string]TransferItem {
+	of := make(map[string]TransferItem, len(items))
+	for _, it := range items {
+		if _, dup := of[it.ID]; dup || it.ID == "" {
+			panic(fmt.Sprintf("mujica: Transfer item ID %q is empty or repeated", it.ID))
+		}
+		of[it.ID] = it
+	}
+	return of
+}
+
+// count counts the checked items that can move.
+func (t *transfer) count(items []TransferItem) int {
 	n := 0
 	for _, it := range items {
-		if st.checked[it.ID] && !it.Disabled {
+		if t.checked.Has(it.ID) && !it.Disabled {
 			n++
 		}
 	}
 	return n
 }
 
-// transferPanel is one side: header with select-all, search, and the list.
-func transferPanel(c *ui.Context, st *transferState, side int, title string, items []TransferItem, height float32) {
-	k := core.Tokens(c)
-	d := core.Density(c)
-	q := strings.ToLower(strings.TrimSpace(st.query[side]))
-	var shown []TransferItem
-	enabled := 0
-	for _, it := range items {
-		if q == "" || strings.Contains(strings.ToLower(it.Label), q) {
-			shown = append(shown, it)
-			if !it.Disabled {
-				enabled++
-			}
-		}
-	}
-	checked := transferCount(st, shown)
-	ui.Column(c).Width(240).Radius(theme.CardRadius).Background(k.Surface).Border(theme.BorderWidth, k.Border).Children(func() {
-		head := ui.Row(c).Gap(d.Unit()*2).AlignItems(ui.Center).MinHeight(d.ControlHeight()).Padding(0, d.Unit()*3, 0, d.Unit()*3-(theme.MinHitSize-16)/2).
-			BorderWidth(0, 0, theme.BorderWidth, 0).BorderColor(k.Border)
-		head.Children(func() {
-			all := checked > 0 && checked == enabled
-			box := ui.CheckboxBase(c, &all).Size(theme.MinHitSize, theme.MinHitSize).Justify(ui.Center).Label(fmt.Sprintf(core.Msg(c, "transfer.all"), title)).Disabled(enabled == 0)
-			transferMark(c, box, all, checked > 0 && !all)
-			box.Description(transferPartial(c, checked, enabled))
-			if box.Changed() {
-				for _, it := range shown {
-					if !it.Disabled {
-						st.checked[it.ID] = all
-					}
-				}
-			}
-			ui.Text(c, title).Font(theme.SerifFont).FontWeight(600).TextColor(k.Text).Grow(1)
-			ui.Text(c, fmt.Sprintf("%d / %d", checked, len(items))).TextColor(k.TextMuted).FontSize(core.FontSize(c, theme.CaptionSize)).FontFeatures("tnum")
+// panel is one side: header with select-all, search, and the list.
+func (t *transfer) panel(title string, items *ui.Memo[[]TransferItem], height float32) {
+	k, d := core.Tokens(), core.Density()
+	query := ui.NewSignal("")
+	needle := func() string { return strings.ToLower(strings.TrimSpace(query.Get())) }
+	shown := ui.NewMemoFunc(func() []TransferItem {
+		q := needle()
+		return slices.DeleteFunc(slices.Clone(items.Get()), func(it TransferItem) bool { return !strings.Contains(strings.ToLower(it.Label), q) })
+	}, nil)
+	ui.Column().Style(s.Width(240), s.Radius(theme.CardRadius), s.Background(k.Surface), s.BorderWidth(theme.BorderWidth), s.BorderColor(k.Border)).Children(func() {
+		ui.Row().Style(s.Gap(d.Unit()*2), s.MinHeight(d.ControlHeight()), s.Padding(0, d.Unit()*3, 0, d.Unit()*3-(theme.MinHitSize-16)/2),
+			s.BorderWidth(0, 0, theme.BorderWidth, 0), s.BorderColor(k.Border)).Children(func() {
+			t.all(title, shown)
+			ui.Text(title).Style(s.Font(theme.SerifFont), s.FontWeight(600), s.TextColor(k.Text), s.Grow(1))
+			ui.Text(func() string { return fmt.Sprintf("%d / %d", t.count(shown.Get()), len(items.Get())) }).
+				Style(s.TextColor(k.TextMuted), s.FontSize(core.FontSize(theme.CaptionSize)), s.FontFeatures("tnum"))
 		})
-		ui.Box(c).Padding(d.Unit() * 2).Children(func() {
-			InputGroup(c, &st.query[side], InputGroupOptions{Placeholder: core.Msg(c, "transfer.search"), Label: fmt.Sprintf(core.Msg(c, "transfer.search_in"), title)})
+		ui.Box().Style(s.Padding(d.Unit() * 2)).Children(func() {
+			InputGroup(query, InputGroupOptions{Placeholder: core.Msg("transfer.search"), Label: fmt.Sprintf(core.Msg("transfer.search_in"), title)})
 		})
-		list := ui.Scroll(c).Height(height).Padding(0, d.Unit(), d.Unit(), d.Unit()).FocusGroup(ui.Vertical).Role(ui.RoleList).Label(title)
-		list.Children(func() {
-			if len(shown) == 0 {
-				empty := core.Msg(c, "transfer.empty")
-				if q != "" {
-					empty = core.Msg(c, "transfer.no_match")
+		ui.ScrollView().Style(s.Height(height), s.Padding(0, d.Unit(), d.Unit(), d.Unit())).FocusGroup(ui.Vertical).Role(ui.RoleList).Label(title).Children(func() {
+			ui.Show(func() bool { return len(shown.Get()) == 0 }, func() {
+				ui.Text(func() string {
+					if needle() != "" {
+						return core.Msg("transfer.no_match")
+					}
+					return core.Msg("transfer.empty")
+				}).Style(s.TextColor(k.TextMuted), s.Padding(d.Unit()*3), s.TextAlign(s.Center), s.Width(s.Fill))
+			})
+			// By ID, so that a changed label keeps the focus.
+			ui.For(func() []string {
+				ids := make([]string, len(shown.Get()))
+				for i, it := range shown.Get() {
+					ids[i] = it.ID
 				}
-				ui.Text(c, empty).TextColor(k.TextMuted).Padding(d.Unit() * 3).TextAlign(ui.Center).FillWidth()
-				return
-			}
-			for _, it := range shown {
-				on := st.checked[it.ID]
-				ui.Box(c.Key(it.ID)).Children(func() {
-					cb := ui.CheckboxBase(c, &on).Gap(d.Unit()*2).MinHeight(max(d.ControlHeight()-d.Unit(), theme.MinHitSize)).Padding(0, d.Unit()*2).
-						Radius(theme.ControlRadius).FillWidth().Disabled(it.Disabled)
-					if cb.Changed() {
-						st.checked[it.ID] = on
-					}
-					if on {
-						cb.Background(k.Selection)
-					} else if cb.Hovered() {
-						cb.Background(k.SurfaceHover)
-					}
-					transferMark(c, cb, on, false)
-					cb.Children(func() { ui.Text(c, it.Label).SingleLine().Ellipsis("…").MinWidth(0) })
-				})
-			}
+				return ids
+			}, func(id string) string { return id }, t.row)
 		})
 	})
 }
 
+// all is the box that checks and clears every enabled item shown.
+func (t *transfer) all(title string, shown *ui.Memo[[]TransferItem]) {
+	checked := func() int { return t.count(shown.Get()) }
+	enabled := func() int {
+		n := 0
+		for _, it := range shown.Get() {
+			if !it.Disabled {
+				n++
+			}
+		}
+		return n
+	}
+	full := func() bool { return checked() > 0 && checked() == enabled() }
+	mixed := func() bool { return checked() > 0 && !full() }
+	transferCheck(full, mixed, func() {
+		on := !full()
+		for _, it := range shown.Peek() {
+			if !it.Disabled {
+				t.checked.Set(it.ID, on)
+			}
+		}
+	}).Style(s.Size(s.Length(theme.MinHitSize), s.Length(theme.MinHitSize)), s.Justify(s.Center)).
+		Label(fmt.Sprintf(core.Msg("transfer.all"), title)).
+		Description(func() string { return transferPartial(checked(), enabled()) }).
+		Disabled(func() bool { return enabled() == 0 })
+}
+
+// row is one item with its check box.
+func (t *transfer) row(id string) {
+	d := core.Density()
+	it := func() TransferItem { return t.byID.Get()[id] }
+	on := func() bool { return t.checked.Has(id) }
+	transferCheck(on, nil, func() { t.checked.Toggle(id) }).
+		Style(s.Gap(d.Unit()*2), s.MinHeight(max(d.ControlHeight()-d.Unit(), theme.MinHitSize)), s.Padding(0, d.Unit()*2),
+			s.Width(s.Fill), s.Justify(s.Start), s.Hover(s.Background(s.Palette.SurfaceHover)),
+			s.When(on, s.Background(s.Palette.Selection), s.Hover(s.Background(s.Palette.Selection)))).
+		Disabled(func() bool { return it().Disabled }).
+		Children(func() {
+			ui.Text(func() string { return it().Label }).Style(s.SingleLine(true), s.MinWidth(0))
+		})
+}
+
 // transferPartial describes a select-all box that is neither clear nor full.
-func transferPartial(c *ui.Context, checked, enabled int) string {
+func transferPartial(checked, enabled int) string {
 	if checked == 0 || checked == enabled {
 		return ""
 	}
-	return fmt.Sprintf(core.Msg(c, "transfer.partial"), checked, enabled)
+	return fmt.Sprintf(core.Msg("transfer.partial"), checked, enabled)
 }
 
-// transferMark draws a check box's square inside box, which takes the focus ring.
-func transferMark(c *ui.Context, box ui.Element, on, mixed bool) {
-	k := core.Tokens(c)
-	internal.Ring(box, k.Focus, theme.ControlRadius)
-	box.Children(func() {
-		sq := ui.Box(c).Size(16, 16).Shrink(0).Center().Radius(theme.ControlRadius).Role(ui.RoleNone)
-		if on || mixed {
-			sq.Background(k.Accent).TextColor(k.OnAccent)
-		} else {
-			sq.Background(k.Surface).Border(theme.BorderWidth, k.ControlBorder)
-		}
-		sq.Children(func() {
-			switch {
-			case on:
-				ui.Icon(c, icons.Must("check")).Size(12, 12)
-			case mixed:
-				ui.Icon(c, icons.Must("minus")).Size(12, 12)
-			}
+// transferCheck is a check box for a state kept elsewhere, with its square inside; a nil mixed is never.
+func transferCheck(on, mixed func() bool, onClick func()) ui.Element {
+	k, partly := core.Tokens(), optional(mixed)
+	check, minus := icons.Must("check"), icons.Must("minus")
+	marked := func() bool { return on() || partly() }
+	box := ui.ButtonBase().Role(ui.RoleCheckBox).Checked(on).AccessMixed(partly).OnClick(onClick).Style(s.Radius(theme.ControlRadius))
+	return box.Children(func() {
+		ui.Box().Role(ui.RoleNone).Style(s.Size(16, 16), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Radius(theme.ControlRadius),
+			s.Background(k.Surface), s.BorderWidth(theme.BorderWidth), s.BorderColor(k.ControlBorder),
+			s.When(marked, s.Background(k.Accent), s.TextColor(k.OnAccent), s.BorderWidth(0))).Children(func() {
+			iconOf(func() *ui.SVG {
+				switch {
+				case on():
+					return check
+				case partly():
+					return minus
+				}
+				return nil
+			}, 12)
 		})
 	})
 }

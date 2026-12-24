@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package datetime
 
 import (
@@ -13,14 +11,11 @@ import (
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
-func yearViewTester(year *int, events []CalendarEvent, opts YearViewOptions, days *[]core.Date) *ui.Tester {
-	opts.Location, opts.Today = calTokyo, calendarToday
-	return ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{Mode: core.Light})
-		if d, ok := YearView(c, year, events, opts).DayChosen(); ok {
-			*days = append(*days, d)
-		}
-	}, 900, 1200)
+func yearViewTester[V ui.ListValue[CalendarEvent]](t *testing.T, year *ui.Signal[int], events V, disabled bool, days *[]core.Date) *ui.Tester {
+	t.Helper()
+	return calendarOpen(t, 900, 1200, func() {
+		YearView(year, events, YearViewOptions{Location: calTokyo, Today: calendarToday, OnDay: func(d core.Date) { *days = append(*days, d) }}).Disabled(disabled)
+	})
 }
 
 func TestYearViewDensityMarks(t *testing.T) {
@@ -29,10 +24,9 @@ func TestYearViewDensityMarks(t *testing.T) {
 		evs = append(evs, calEvent(fmt.Sprint(i), 14, 9+i, 0, 30))
 	}
 	evs = append(evs, calEvent("x", 20, 9, 0, 30))
-	year := 2026
+	year := ui.NewSignal(2026)
 	var days []core.Date
-	tt := yearViewTester(&year, evs, YearViewOptions{}, &days)
-	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
+	tt := yearViewTester(t, year, evs, false, &days)
 	if !tt.HasText("Wednesday, October 14, 2026, 4 events") || !tt.HasText("Tuesday, October 20, 2026, 1 event") {
 		t.Fatalf("labels lack counts: %v", tt.Texts()[:5])
 	}
@@ -58,9 +52,9 @@ func TestYearViewDensityMarks(t *testing.T) {
 }
 
 func TestYearViewClickKeysAndYearChange(t *testing.T) {
-	year := 2026
+	year := ui.NewSignal(2026)
 	var days []core.Date
-	tt := yearViewTester(&year, nil, YearViewOptions{}, &days)
+	tt := yearViewTester(t, year, []CalendarEvent(nil), false, &days)
 	_ = tt.Click(datetimeTestLabel(core.Date{Year: 2026, Month: time.March, Day: 3}))
 	tt.Key(0, ui.KeyRight)
 	tt.Key(0, ui.KeyDown)
@@ -70,31 +64,41 @@ func TestYearViewClickKeysAndYearChange(t *testing.T) {
 	}
 	_ = tt.Click(datetimeTestLabel(core.Date{Year: 2026, Month: time.December, Day: 31}))
 	tt.Key(0, ui.KeyRight)
-	if year != 2027 || !tt.Focused(datetimeTestLabel(core.Date{Year: 2027, Month: time.January, Day: 1})) {
-		t.Fatalf("crossing the year: %d", year)
+	if year.Peek() != 2027 || !tt.Focused(datetimeTestLabel(core.Date{Year: 2027, Month: time.January, Day: 1})) {
+		t.Fatalf("crossing the year: %d", year.Peek())
 	}
 	_ = tt.Click("Previous year")
-	if year != 2026 {
-		t.Fatalf("year %d", year)
+	if year.Peek() != 2026 {
+		t.Fatalf("year %d", year.Peek())
 	}
 }
 
 func TestYearViewDisabledAndInvalid(t *testing.T) {
-	year := 2026
+	year := ui.NewSignal(2026)
 	var days []core.Date
-	tt := yearViewTester(&year, nil, YearViewOptions{Disabled: true}, &days)
+	tt := yearViewTester(t, year, []CalendarEvent(nil), true, &days)
 	_ = tt.Click(datetimeTestLabel(oct(3)))
 	_ = tt.Click("Next year")
-	if len(days) != 0 || year != 2026 {
+	if len(days) != 0 || year.Peek() != 2026 {
 		t.Fatal("disabled year view reacted")
 	}
-	defer func() {
-		if recover() == nil {
-			t.Fatal("expected panic for year 0")
-		}
-	}()
-	zero := 0
-	yearViewTester(&zero, nil, YearViewOptions{}, &days)
+	calendarPanics(t, "mujica: YearView year 0 is not valid", func() {
+		YearView(ui.NewSignal(0), []CalendarEvent(nil), YearViewOptions{Location: calTokyo})
+	})
+}
+
+func TestYearViewFollowsEventsAndYear(t *testing.T) {
+	year, events := ui.NewSignal(2026), ui.NewSignalFunc([]CalendarEvent(nil), nil)
+	var days []core.Date
+	tt := yearViewTester(t, year, events, false, &days)
+	events.Set([]CalendarEvent{calEvent("a", 14, 9, 0, 30)})
+	if tt.Frame(); !tt.HasText("Wednesday, October 14, 2026, 1 event") {
+		t.Fatal("a new event should be counted")
+	}
+	year.Set(2028)
+	if tt.Frame(); !tt.HasText(datetimeTestLabel(core.Date{Year: 2028, Month: time.February, Day: 29})) || tt.HasText("October 14, 2026") {
+		t.Fatal("a year set from outside should show")
+	}
 }
 
 func TestYearViewSnapshot(t *testing.T) {
@@ -102,10 +106,8 @@ func TestYearViewSnapshot(t *testing.T) {
 	for i := range 40 {
 		evs = append(evs, calEvent(fmt.Sprint(i), 1+i%28, 9+i%5, 0, 30))
 	}
-	year := 2026
-	snapshot(t, "year_view", 680, 960, func(c *ui.Context) {
-		ui.Column(c).Padding(16).Children(func() {
-			YearView(c, &year, evs, YearViewOptions{Location: calTokyo, Today: calendarToday})
-		})
-	})
+	year := ui.NewSignal(2026)
+	snapshot(t, "year_view", 680, 960, calendarPage(func() {
+		YearView(year, evs, YearViewOptions{Location: calTokyo, Today: calendarToday})
+	}))
 }
