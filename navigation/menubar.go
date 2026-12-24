@@ -1,14 +1,13 @@
-//go:build mujica_old
-
 package navigation
 
 import (
 	"log/slog"
+	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
@@ -34,19 +33,20 @@ type MenubarShortcut struct {
 
 // MenubarItem is an item of a menu, or with Items a submenu.
 type MenubarItem struct {
-	// ID is reported by Chosen; required for actions, checks and radios.
+	// ID is handed to onChoose and unique in its menu; only separators need none.
 	ID       string
 	Label    string
 	Kind     MenubarItemKind
 	Checked  bool
 	Disabled bool
-	// Shortcut is only shown; handle the key with c.Shortcut.
+	// Shortcut is only shown; handle the key with ui.Shortcut.
 	Shortcut MenubarShortcut
 	Items    []MenubarItem
 }
 
-// MenubarMenu is a title of the bar and the menu it opens.
+// MenubarMenu is a title of the bar and the menu it opens; ID is unique in the bar.
 type MenubarMenu struct {
+	ID    string
 	Label string
 	Items []MenubarItem
 }
@@ -57,78 +57,55 @@ type MenubarOptions struct {
 	Label string
 }
 
-// MenubarResult is the built Menubar.
-type MenubarResult struct {
-	Element ui.Element
-	chosen  string
+// menubar is what the titles of a Menubar share.
+type menubar struct {
+	c      *ui.Context
+	ids    func() []string
+	titles map[string]ui.Element
+	opens  map[string]*ui.Signal[bool]
+	choose func(id string)
+	// first makes the next menu open on its first item.
+	first bool
 }
 
-// Chosen returns the ID of the item the user chose in this frame.
-func (r MenubarResult) Chosen() (string, bool) { return r.chosen, r.chosen != "" }
-
-type menubarState struct {
-	open    int
-	hl      []int
-	focusTo int
-	ptr     [2]float32
-	// reveal scrolls the highlighted item into view once.
-	reveal bool
-}
-
-// Menubar is an in-window menu bar drawn by MujicaUI, with submenus and full keyboard control.
-func Menubar(c *ui.Context, menus []MenubarMenu, opts MenubarOptions) MenubarResult {
-	if len(menus) == 0 {
-		panic("mujica: Menubar needs menus")
+// Menubar is an in-window menu bar drawn by MujicaUI, with submenus and full keyboard control; onChoose gets the ID of the chosen item.
+func Menubar[V ui.ListValue[MenubarMenu]](menus V, onChoose func(id string), opts MenubarOptions) ui.Element {
+	name := titled("Menubar", opts.Label)
+	list := followed[MenubarMenu](menus, name, "menus", "mujica: Menubar needs menus")
+	if onChoose == nil {
+		panic(name + " requires non-nil onChoose")
 	}
-	for _, m := range menus {
+	id := func(m MenubarMenu) string { return m.ID }
+	of := byID(list, id, name, func(m MenubarMenu) {
 		if m.Label == "" {
 			panic("mujica: MenubarMenu needs a Label")
 		}
-		menubarCheck(m.Items)
-	}
-	k := core.Tokens(c)
-	d := core.Density(c)
-	u := d.Unit()
+		menubarCheck(m.Items, name)
+	})
 	label := opts.Label
 	if label == "" {
-		label = core.Msg(c, "menubar.label")
+		label = core.Msg("menubar.label")
 	}
-	bar := ui.Row(c).AlignItems(ui.Center).Gap(u * 0.5).Padding(u).FocusGroup(ui.Horizontal).
-		Role(ui.RoleToolbar).Label(label).Background(k.Surface)
-	bar.Draw(func(p *ui.Painter, r ui.Rect) {
-		p.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - 1, W: r.W, H: 1}, k.Border, 0)
-	})
-	st := ui.Local(bar, "state", func() *menubarState { return &menubarState{open: -1, focusTo: -1} })
-	m := &menubarRun{c: c, menus: menus, st: *st}
-	res := MenubarResult{Element: bar}
-	titles := make([]ui.Rect, len(menus))
-	bar.Children(func() {
-		for i, menu := range menus {
-			t := m.title(i, menu.Label)
-			titles[i] = t.Bounds()
-		}
-	})
-	if m.st.open >= 0 && bar.Shortcut(0, ui.KeyEscape) {
-		m.close()
-	}
-	if m.st.open >= 0 {
-		m.overlay(titles)
-	}
-	// Presses in the menu refocus the title, so lost focus means Tab left the menubar.
-	if m.st.open >= 0 && m.st.focusTo < 0 && !bar.FocusWithin() {
-		slog.Debug("mujica: menubar close on focus out")
-		m.st.open, m.st.hl = -1, nil
-	}
-	// Focus stays on the title, so the highlighted item is read out.
-	if name := m.current(); m.moved && name != "" {
-		c.Announce(name)
-	}
-	res.chosen = m.chosen
-	return res
+	k, u := core.Tokens(), core.Density().Unit()
+	m := &menubar{c: ui.Current(), ids: idsOf(list, id), titles: map[string]ui.Element{}, opens: map[string]*ui.Signal[bool]{}, choose: func(id string) {
+		slog.Debug("mujica: menubar choose", "id", id)
+		onChoose(id)
+	}}
+	return ui.Row().Style(s.Gap(u*0.5), s.Padding(u), s.Background(k.Surface)).FocusGroup(ui.Horizontal).Role(ui.RoleToolbar).Label(label).
+		Draw(func(p *ui.Painter, r ui.Rect) {
+			p.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - 1, W: r.W, H: 1}, k.Border, 0)
+		}).
+		Children(func() {
+			ui.For(func() []string {
+				of.Get()
+				return m.ids()
+			}, self, func(id string) { m.title(id, func() MenubarMenu { return of.Get()[id] }) })
+		})
 }
 
 // menubarCheck panics on items that cannot work.
-func menubarCheck(items []MenubarItem) {
+func menubarCheck(items []MenubarItem, name string) {
+	var chosen []MenubarItem
 	for _, it := range items {
 		if it.Kind == MenubarSeparator {
 			continue
@@ -136,182 +113,81 @@ func menubarCheck(items []MenubarItem) {
 		if it.Label == "" {
 			panic("mujica: MenubarItem needs a Label")
 		}
-		if it.Items != nil {
-			if it.Kind != MenubarAction {
-				panic("mujica: a submenu item must be of kind MenubarAction")
-			}
-			menubarCheck(it.Items)
-		} else if it.ID == "" {
+		if it.Items != nil && it.Kind != MenubarAction {
+			panic("mujica: a submenu item must be of kind MenubarAction")
+		}
+		if it.ID == "" {
 			panic("mujica: MenubarItem " + it.Label + " needs an ID")
 		}
+		menubarCheck(it.Items, name)
+		chosen = append(chosen, it)
 	}
+	core.Unique(chosen, func(it MenubarItem) string { return it.ID }, name)
 }
 
-// menubarRun is one frame of a Menubar.
-type menubarRun struct {
-	c      *ui.Context
-	menus  []MenubarMenu
-	st     *menubarState
-	chosen string
-	moved  bool
+func (m *menubar) title(id string, menu func() MenubarMenu) {
+	k, d, open := core.Tokens(), core.Density(), ui.NewSignal(false)
+	label := func() string { return menu().Label }
+	parts := ui.MenuBase(open)
+	t := parts.Trigger.Label(label).Style(s.MinHeight(d.ControlHeight()-4), s.Padding(0, d.Unit()*3), s.Radius(theme.ControlRadius),
+		s.TextColor(k.Text), s.Hover(s.Background(k.SurfaceHover)), s.When(open, steady(s.Background(k.Selection))), core.Ease())
+	m.titles[id], m.opens[id] = t, open
+	ui.OnCleanup(func() {
+		delete(m.titles, id)
+		delete(m.opens, id)
+	})
+	t.OnHover(func(in bool) {
+		if at := m.shown(); in && at != "" && at != id {
+			m.open(id, false)
+		}
+	}).OnKey(func(e ui.KeyEvent) bool {
+		// MyGo's Up opens on the last item.
+		if e.Mods != 0 || e.Key != ui.KeyUp || open.Peek() {
+			return false
+		}
+		m.open(id, true)
+		return true
+	}).Children(func() { ui.Text(label).Style(s.SingleLine(true)) })
+	ui.Watch(open.Get, func(on, was bool) {
+		if on != was {
+			slog.Debug("mujica: menubar menu", "menu", ui.Untrack(label), "open", on)
+		}
+	})
+	core.CloseBlocked(t, open, nil, func() {
+		parts.Popup(func(panel ui.Element) {
+			first := m.first
+			m.first = false
+			if into := m.panel(parts, panel, id, true, func() []MenubarItem { return menu().Items }); first {
+				into().AutoFocus()
+			}
+		}, ui.Placement{Offset: 2})
+	})
 }
 
-// current names the highlighted item of the open menu, "" for none.
-func (m *menubarRun) current() string {
-	st := m.st
-	if st.open < 0 || len(st.hl) == 0 {
-		return ""
-	}
-	l := len(st.hl) - 1
-	if h := st.hl[l]; h >= 0 {
-		return menubarName(m.c, m.items(l)[h])
+// shown returns the ID of the open menu, "" for none.
+func (m *menubar) shown() string {
+	for id, open := range m.opens {
+		if open.Peek() {
+			return id
+		}
 	}
 	return ""
 }
 
-func (m *menubarRun) title(i int, label string) ui.Element {
-	c, st := m.c, m.st
-	k := core.Tokens(c)
-	d := core.Density(c)
-	open := st.open == i
-	t := ui.ButtonBase(c).MinHeight(d.ControlHeight()-4).Padding(0, d.Unit()*3).Radius(theme.ControlRadius).
-		Role(ui.RoleMenuButton).Label(label).TextColor(k.Text)
-	internal.Ring(t, k.Focus, theme.ControlRadius)
-	switch {
-	case open:
-		t.Background(k.Selection)
-	case t.Hovered():
-		t.Background(k.SurfaceHover)
+// open shows the menu id in place of the one shown, on its first item when first.
+func (m *menubar) open(id string, first bool) {
+	if at := m.shown(); at != "" {
+		m.opens[at].Set(false)
+		// The menu gives its focus back before the other title takes it.
+		ui.Flush()
 	}
-	internal.Ease(t, core.Motion(c, theme.StateDuration), k.Text)
-	if st.focusTo == i {
-		t.Focus()
-		st.focusTo = -1
-	}
-	if st.open < 0 {
-		switch {
-		case t.Shortcut(0, ui.KeyRight):
-			m.focus((i + 1) % len(m.menus))
-		case t.Shortcut(0, ui.KeyLeft):
-			m.focus((i - 1 + len(m.menus)) % len(m.menus))
-		case t.Shortcut(0, ui.KeyDown), t.Shortcut(0, ui.KeyUp):
-			m.openMenu(i, true)
-		}
-	} else if open {
-		m.keys(t)
-		t.Description(m.current())
-	}
-	if t.Clicked() {
-		if open {
-			m.close()
-		} else {
-			m.openMenu(i, t.FocusVisible())
-		}
-	}
-	t.Children(func() { ui.Text(c, label).SingleLine() })
-	return t
+	m.titles[id].Focus()
+	m.first = first
+	m.opens[id].Set(true)
 }
 
-// keys drives an open menu from the focused title.
-func (m *menubarRun) keys(t ui.Element) {
-	st := m.st
-	l := len(st.hl) - 1
-	items := m.items(l)
-	h := st.hl[l]
-	m.moved, st.reveal = true, true
-	switch {
-	case t.Shortcut(0, ui.KeyDown):
-		st.hl[l] = menubarStep(items, h, 1)
-	case t.Shortcut(0, ui.KeyUp):
-		st.hl[l] = menubarStep(items, h, -1)
-	case t.Shortcut(0, ui.KeyHome):
-		st.hl[l] = menubarStep(items, -1, 1)
-	case t.Shortcut(0, ui.KeyEnd):
-		st.hl[l] = menubarStep(items, len(items), -1)
-	case t.Shortcut(0, ui.KeyRight):
-		if h >= 0 && items[h].Items != nil {
-			st.hl = append(st.hl, menubarStep(items[h].Items, -1, 1))
-		} else {
-			m.openMenu((st.open+1)%len(m.menus), true)
-		}
-	case t.Shortcut(0, ui.KeyLeft):
-		if l > 0 {
-			st.hl = st.hl[:l]
-		} else {
-			m.openMenu((st.open-1+len(m.menus))%len(m.menus), true)
-		}
-	case t.Shortcut(0, ui.KeyEnter), t.Shortcut(0, ui.KeySpace):
-		if h >= 0 {
-			m.activate(l, h)
-		}
-	case t.Shortcut(0, ui.KeyEscape):
-		if l > 0 {
-			st.hl = st.hl[:l]
-		} else {
-			m.close()
-		}
-	default:
-		m.moved, st.reveal = false, false
-	}
-}
-
-// items returns the items shown at level l of the open menu.
-func (m *menubarRun) items(l int) []MenubarItem {
-	items := m.menus[m.st.open].Items
-	for i := 0; i < l; i++ {
-		items = items[m.st.hl[i]].Items
-	}
-	return items
-}
-
-func (m *menubarRun) focus(i int) {
-	m.st.focusTo = i
-	m.c.Invalidate()
-}
-
-func (m *menubarRun) openMenu(i int, highlight bool) {
-	first := -1
-	if highlight {
-		first = menubarStep(m.menus[i].Items, -1, 1)
-	}
-	m.st.open, m.st.hl = i, []int{first}
-	m.moved = highlight
-	m.focus(i)
-	slog.Debug("mujica: menubar open", "menu", m.menus[i].Label)
-}
-
-func (m *menubarRun) close() {
-	if m.st.open >= 0 {
-		m.focus(m.st.open)
-	}
-	m.st.open, m.st.hl = -1, nil
-	slog.Debug("mujica: menubar close")
-}
-
-// activate chooses item h of level l, or opens it when it is a submenu.
-func (m *menubarRun) activate(l, h int) {
-	it := m.items(l)[h]
-	if it.Disabled || it.Kind == MenubarSeparator {
-		return
-	}
-	if it.Items != nil {
-		m.st.hl = append(m.st.hl[:l+1], menubarStep(it.Items, -1, 1))
-		m.focus(m.st.open)
-		return
-	}
-	m.chosen = it.ID
-	slog.Debug("mujica: menubar choose", "id", it.ID)
-	m.close()
-}
-
-// menubarStep returns the next enabled item from h in direction dir, wrapping.
-func menubarStep(items []MenubarItem, h, dir int) int {
-	n := len(items)
-	for k := 1; k <= n; k++ {
-		j := ((h+dir*k)%n + n) % n
-		if it := items[j]; it.Kind != MenubarSeparator && !it.Disabled {
-			return j
-		}
-	}
-	return -1
+// step opens the menu by places after id, round, on its first item.
+func (m *menubar) step(id string, by int) {
+	ids := ui.Untrack(m.ids)
+	m.open(ids[(slices.Index(ids, id)+by+len(ids))%len(ids)], true)
 }

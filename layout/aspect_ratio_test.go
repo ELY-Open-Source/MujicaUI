@@ -1,28 +1,30 @@
-//go:build mujica_old
-
 package layout
 
 import (
+	"math"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
+// cover fills the frame around it.
+func cover() ui.Element {
+	return ui.Box().Style(s.Position(s.Absolute), s.Insets(0))
+}
+
 // aspectRatioBounds returns the frame (via a filling child) and a fixed 40x20 child.
-func aspectRatioBounds(t *testing.T, ratio float32, w, h int) (box, child ui.Rect) {
+func aspectRatioBounds(t *testing.T, ratio, w, h float32) (box, child ui.Rect) {
 	t.Helper()
-	ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Size(float32(w), float32(h)).Children(func() {
-			AspectRatio(c, AspectRatioOptions{Ratio: ratio}, func() {
-				box = ui.Box(c).Fill().Absolute().Bounds()
-				child = ui.Box(c).Size(40, 20).Bounds()
-			})
+	var be, ce ui.Element
+	open(t, 600, 600, func() {
+		ui.Column().Style(s.Size(s.Length(w), s.Length(h))).Children(func() {
+			AspectRatio(AspectRatioOptions{Ratio: ratio}, func() { be, ce = cover(), block(40, 20) })
 		})
-	}, 600, 600).Frame()
-	return box, child
+	})
+	return be.Bounds(), ce.Bounds()
 }
 
 func TestAspectRatioWidthBound(t *testing.T) {
@@ -30,12 +32,18 @@ func TestAspectRatioWidthBound(t *testing.T) {
 	if box.W != 320 || box.H != 180 {
 		t.Fatalf("box %vx%v, want 320x180", box.W, box.H)
 	}
+	if box.Y != 110 {
+		t.Fatalf("box at y %v, want the middle, 110", box.Y)
+	}
 }
 
 func TestAspectRatioHeightBound(t *testing.T) {
 	box, _ := aspectRatioBounds(t, 2, 400, 100)
 	if box.W != 200 || box.H != 100 {
 		t.Fatalf("box %vx%v, want 200x100", box.W, box.H)
+	}
+	if box.X != 100 {
+		t.Fatalf("box at x %v, want the middle, 100", box.X)
 	}
 }
 
@@ -52,50 +60,55 @@ func TestAspectRatioDefaultSquareAndUnstretchedChild(t *testing.T) {
 	}
 }
 
-func TestAspectRatioFollowsWindowResize(t *testing.T) {
-	var box ui.Rect
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Fill().Children(func() {
-			AspectRatio(c, AspectRatioOptions{Ratio: 2}, func() {
-				box = ui.Box(c).Fill().Absolute().Bounds()
-			})
+// TestAspectRatioInAGrowingColumn has no height to bound the frame: only the width does.
+func TestAspectRatioInAGrowingColumn(t *testing.T) {
+	var box, next ui.Element
+	open(t, 400, 600, func() {
+		ui.Column().Style(s.Width(300)).Children(func() {
+			AspectRatio(AspectRatioOptions{Ratio: 2}, func() { box = cover() })
+			next = block(10, 10)
 		})
-	}, 400, 100)
-	if box.W != 200 || box.H != 100 {
-		t.Fatalf("short window: %vx%v, want 200x100", box.W, box.H)
+	})
+	if r := box.Bounds(); r.W != 300 || r.H != 150 {
+		t.Fatalf("box %vx%v, want 300x150", r.W, r.H)
 	}
-	tt.SetSize(400, 400)
-	if box.W != 400 || box.H != 200 {
-		t.Fatalf("tall window: %vx%v, want 400x200", box.W, box.H)
-	}
-	tt.SetSize(300, 400)
-	if box.W != 300 || box.H != 150 {
-		t.Fatalf("narrow window: %vx%v, want 300x150", box.W, box.H)
+	if y := next.Bounds().Y; y != 150 {
+		t.Fatalf("what follows is at %v, want 150", y)
 	}
 }
 
-func TestAspectRatioRejectsNegative(t *testing.T) {
-	defer func() {
-		if recover() == nil {
-			t.Fatal("negative ratio did not panic")
+func TestAspectRatioFollowsWindowResize(t *testing.T) {
+	var e ui.Element
+	tt := open(t, 400, 100, func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			AspectRatio(AspectRatioOptions{Ratio: 2}, func() { e = cover() })
+		})
+	})
+	for _, c := range [][4]float32{{400, 100, 200, 100}, {400, 400, 400, 200}, {300, 400, 300, 150}} {
+		tt.Resize(c[0], c[1])
+		if box := e.Bounds(); box.W != c[2] || box.H != c[3] {
+			t.Fatalf("window %vx%v: %vx%v, want %vx%v", c[0], c[1], box.W, box.H, c[2], c[3])
 		}
-	}()
-	ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		AspectRatio(c, AspectRatioOptions{Ratio: -1}, func() {})
-	}, 100, 100)
+	}
+}
+
+func TestAspectRatioRejects(t *testing.T) {
+	for _, bad := range []float32{-1, float32(math.NaN())} {
+		refuses(t, "mujica: AspectRatio Ratio must be positive", func() { AspectRatio(AspectRatioOptions{Ratio: bad}, func() {}) })
+	}
+	refuses(t, "mujica: AspectRatio needs a child", func() { AspectRatio(AspectRatioOptions{}, nil) })
 }
 
 func TestAspectRatioSnapshot(t *testing.T) {
-	snapshot(t, "aspect_ratio", 420, 160, func(c *ui.Context) {
-		k := core.Tokens(c)
-		ui.Row(c).Padding(16).Gap(16).Height(160).AlignItems(ui.Stretch).Children(func() {
+	snapshot(t, "aspect_ratio", 420, 160, func() {
+		k := core.Tokens()
+		ui.Row().Style(s.Padding(16), s.Gap(16), s.Height(160), s.Align(s.Stretch)).Children(func() {
 			for _, r := range []float32{1, 16.0 / 9, 3.0 / 4} {
-				ui.Box(c).Width(120).Children(func() {
-					AspectRatio(c, AspectRatioOptions{Ratio: r}, func() {
-						ui.Box(c).Fill().Center().Background(k.Surface).Border(1, k.Border).Radius(4).Children(func() {
-							ui.Text(c, aspectRatioLabel(r)).TextColor(k.TextMuted)
+				ui.Box().Style(s.Width(120)).Children(func() {
+					AspectRatio(AspectRatioOptions{Ratio: r}, func() {
+						ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center),
+							s.Background(k.Surface), s.BorderWidth(1), s.BorderColor(k.Border), s.Radius(4)).Children(func() {
+							ui.Text(aspectRatioLabel(r)).Style(s.TextColor(k.TextMuted))
 						})
 					})
 				})

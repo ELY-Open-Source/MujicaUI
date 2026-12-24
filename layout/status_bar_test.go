@@ -1,11 +1,11 @@
-//go:build mujica_old
-
 package layout
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -13,71 +13,65 @@ import (
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
+// items is a group that never changes.
+func items(list ...StatusItem) func() []StatusItem { return func() []StatusItem { return list } }
+
 func statusBarSample() StatusBarOptions {
 	return StatusBarOptions{
-		Left: []StatusItem{
-			{ID: "branch", Text: "main", Icon: icons.Must("folder")},
-			{ID: "sync", Text: "Syncing", ShowProgress: true, Progress: 0.4},
-			{ID: "lint", Text: "2 warnings", Tone: StatusItemWarning, Secondary: true},
-		},
-		Right: []StatusItem{
-			{ID: "enc", Text: "UTF-8", Secondary: true},
-			{ID: "pos", Text: "Ln 12, Col 4", Secondary: true},
-			{ID: "bell", Label: "Notifications", Icon: icons.Must("bell"), Action: true},
-		},
+		Left: items(
+			StatusItem{ID: "branch", Text: "main", Icon: icons.Must("folder")},
+			StatusItem{ID: "sync", Text: "Syncing", ShowProgress: true, Progress: 0.4},
+			StatusItem{ID: "lint", Text: "2 warnings", Tone: StatusItemWarning, Secondary: true},
+		),
+		Right: items(
+			StatusItem{ID: "enc", Text: "UTF-8", Secondary: true},
+			StatusItem{ID: "pos", Text: "Ln 12, Col 4", Secondary: true},
+			StatusItem{ID: "bell", Label: "Notifications", Icon: icons.Must("bell"), Action: true},
+		),
 	}
 }
 
+// statusBarTester shows o in a bar and returns the IDs it reports.
+func statusBarTester(t *testing.T, o StatusBarOptions, w, h float32) (*ui.Tester, *[]string) {
+	t.Helper()
+	clicked := &[]string{}
+	o.OnAction = func(id string) { *clicked = append(*clicked, id) }
+	return open(t, w, h, func() { StatusBar(o) }), clicked
+}
+
 func TestStatusBarActionClick(t *testing.T) {
-	var clicked []string
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if r := StatusBar(c, statusBarSample()); r.Clicked != "" {
-			clicked = append(clicked, r.Clicked)
-		}
-	}, 800, 100)
-	if err := tt.Click("Notifications"); err != nil {
-		t.Fatal(err)
-	}
+	tt, clicked := statusBarTester(t, statusBarSample(), 800, 100)
+	must(t, tt.Click("Notifications"))
 	_ = tt.Click("main")
-	if len(clicked) != 1 || clicked[0] != "bell" {
-		t.Fatalf("clicked %v, want [bell]", clicked)
+	if !slices.Equal(*clicked, []string{"bell"}) {
+		t.Fatalf("clicked %v, want [bell]", *clicked)
 	}
 }
 
 func TestStatusBarActionKeyboard(t *testing.T) {
-	n := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if StatusBar(c, statusBarSample()).Clicked == "bell" {
-			n++
-		}
-	}, 800, 100)
+	tt, clicked := statusBarTester(t, statusBarSample(), 800, 100)
 	tt.Key(0, ui.KeyTab)
 	if !tt.Focused("Notifications") {
 		t.Fatal("Tab did not reach the action")
 	}
 	tt.Key(0, ui.KeyEnter)
 	tt.Key(0, ui.KeySpace)
-	if n != 2 {
-		t.Fatalf("keyboard activations %d, want 2", n)
+	if !slices.Equal(*clicked, []string{"bell", "bell"}) {
+		t.Fatalf("keyboard activations %v, want 2 of bell", *clicked)
 	}
 }
 
 func TestStatusBarCollapsesSecondary(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		StatusBar(c, statusBarSample())
-	}, 800, 100)
-	for _, s := range []string{"main", "Syncing", "2 warnings", "UTF-8", "Ln 12, Col 4"} {
-		if !tt.HasText(s) {
-			t.Fatalf("wide bar lost %q", s)
+	tt, _ := statusBarTester(t, statusBarSample(), 800, 100)
+	for _, text := range []string{"main", "Syncing", "2 warnings", "UTF-8", "Ln 12, Col 4"} {
+		if !tt.HasText(text) {
+			t.Fatalf("wide bar lost %q", text)
 		}
 	}
-	tt.SetSize(330, 100)
-	for _, s := range []string{"Ln 12, Col 4", "UTF-8", "2 warnings"} {
-		if tt.HasText(s) {
-			t.Fatalf("narrow bar still shows secondary %q; texts %q", s, tt.Texts())
+	tt.Resize(330, 100)
+	for _, text := range []string{"Ln 12, Col 4", "UTF-8", "2 warnings"} {
+		if tt.HasText(text) {
+			t.Fatalf("narrow bar still shows secondary %q; texts %q", text, tt.Texts())
 		}
 	}
 	if !tt.HasText("main") || !tt.HasText("Syncing") {
@@ -87,34 +81,31 @@ func TestStatusBarCollapsesSecondary(t *testing.T) {
 		t.Fatalf("no hidden count named: %q", tt.Texts())
 	}
 	// Medium width drops only the last secondary items.
-	tt.SetSize(400, 100)
+	tt.Resize(400, 100)
 	if !tt.HasText("2 warnings") || tt.HasText("Ln 12, Col 4") {
 		t.Fatalf("medium bar hid the wrong items: %q", tt.Texts())
 	}
 	// At every width the visible items stay inside the bar.
-	for w := 320; w <= 800; w += 10 {
-		tt.SetSize(w, 100)
+	for w := float32(320); w <= 800; w += 10 {
+		tt.Resize(w, 100)
 		bell, ok := tt.Find("Notifications")
-		if !ok || bell.X+bell.W > float32(w)-8+0.5 || bell.W < 28 {
-			t.Fatalf("width %d: action at %+v", w, bell)
+		if !ok || bell.X+bell.W > w-8+0.5 || bell.W < 28 {
+			t.Fatalf("width %v: action at %+v", w, bell)
 		}
 	}
-	tt.SetSize(800, 100)
+	tt.Resize(800, 100)
 	if !tt.HasText("UTF-8") {
 		t.Fatal("secondary items did not come back when wide")
 	}
 }
 
 func TestStatusBarManyActionsKeepMinimumWidth(t *testing.T) {
-	var o StatusBarOptions
+	var list []StatusItem
 	for i := range 16 {
-		o.Right = append(o.Right, StatusItem{ID: fmt.Sprint(i), Label: fmt.Sprintf("Action %d", i),
+		list = append(list, StatusItem{ID: fmt.Sprint(i), Label: fmt.Sprintf("Action %d", i),
 			Icon: icons.Must("bell"), Action: true, Secondary: i >= 8})
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		StatusBar(c, o)
-	}, 560, 100)
+	tt, _ := statusBarTester(t, StatusBarOptions{Right: items(list...)}, 560, 100)
 	shown := 0
 	for i := range 16 {
 		r, ok := tt.Find(fmt.Sprintf("Action %d", i))
@@ -135,16 +126,11 @@ func TestStatusBarManyActionsKeepMinimumWidth(t *testing.T) {
 }
 
 func TestStatusBarHiddenActionsByKeyboard(t *testing.T) {
-	var clicked []string
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if id := StatusBar(c, StatusBarOptions{
-			Left:  []StatusItem{{ID: "main", Text: "A long primary status text that fills the bar"}},
-			Right: []StatusItem{{ID: "fmt", Text: "Format", Action: true, Secondary: true}},
-		}).Clicked; id != "" {
-			clicked = append(clicked, id)
-		}
+	tt, clicked := statusBarTester(t, StatusBarOptions{
+		Left:  items(StatusItem{ID: "main", Text: "A long primary status text that fills the bar"}),
+		Right: items(StatusItem{ID: "fmt", Text: "Format", Action: true, Secondary: true}),
 	}, 300, 300)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
 	if tt.HasText("Format") {
 		t.Fatal("secondary action not folded")
 	}
@@ -158,8 +144,8 @@ func TestStatusBarHiddenActionsByKeyboard(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyEnter)
-	if len(clicked) != 1 || clicked[0] != "fmt" {
-		t.Fatalf("clicked %v, want [fmt]", clicked)
+	if !slices.Equal(*clicked, []string{"fmt"}) {
+		t.Fatalf("clicked %v, want [fmt]", *clicked)
 	}
 	if tt.HasText("Format") {
 		t.Fatal("running a hidden action did not close the list")
@@ -168,6 +154,9 @@ func TestStatusBarHiddenActionsByKeyboard(t *testing.T) {
 		t.Fatal("focus did not return to the hidden-items button")
 	}
 	tt.Key(0, ui.KeyEnter)
+	if !tt.HasText("Format") {
+		t.Fatal("Enter did not open the hidden items again")
+	}
 	tt.Key(0, ui.KeyEscape)
 	if tt.HasText("Format") || !tt.Focused("1 more items") {
 		t.Fatal("Escape did not close the list back to its button")
@@ -175,10 +164,7 @@ func TestStatusBarHiddenActionsByKeyboard(t *testing.T) {
 }
 
 func TestStatusBarIconSize(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		StatusBar(c, StatusBarOptions{Left: []StatusItem{{ID: "i", Label: "Online", Icon: icons.Must("wifi-off")}}})
-	}, 400, 100)
+	tt, _ := statusBarTester(t, StatusBarOptions{Left: items(StatusItem{ID: "i", Label: "Online", Icon: icons.Must("wifi-off")})}, 400, 100)
 	// Padding of one unit each side around a 16 DIP icon.
 	if r, _ := tt.Find("Online"); r.W != 24 {
 		t.Fatalf("icon item width %v, want 24", r.W)
@@ -186,10 +172,7 @@ func TestStatusBarIconSize(t *testing.T) {
 }
 
 func TestStatusBarTextScale(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		StatusBar(c, StatusBarOptions{Left: []StatusItem{{ID: "r", Text: "Ready"}}})
-	}, 400, 200)
+	tt, _ := statusBarTester(t, StatusBarOptions{Left: ready}, 400, 200)
 	plain, _ := tt.Find("Ready")
 	tt.SetPreferences(ui.Preferences{TextScale: 2})
 	tt.Frame()
@@ -204,45 +187,60 @@ func TestStatusBarTextScale(t *testing.T) {
 }
 
 func TestStatusBarRejectsBadItems(t *testing.T) {
-	for _, o := range []StatusBarOptions{
-		{Left: []StatusItem{{Text: "no id"}}},
-		{Left: []StatusItem{{ID: "a", Text: "a"}}, Right: []StatusItem{{ID: "a", Text: "b"}}},
-		{Left: []StatusItem{{ID: "p", Text: "p", ShowProgress: true, Progress: 1.5}}},
-		{Left: []StatusItem{{ID: "n", Icon: icons.Must("bell")}}},
+	for want, o := range map[string]StatusBarOptions{
+		"mujica: StatusItem needs an ID": {Left: items(StatusItem{Text: "no id"})},
+		"mujica: duplicate StatusItem ID a": {
+			Left: items(StatusItem{ID: "a", Text: "a"}), Right: items(StatusItem{ID: "a", Text: "b"})},
+		"mujica: StatusItem Progress must be within 0 and 1": {
+			Left: items(StatusItem{ID: "p", Text: "p", ShowProgress: true, Progress: 1.5})},
+		"mujica: StatusItem n needs Text or Label": {Left: items(StatusItem{ID: "n", Icon: icons.Must("bell")})},
+		"mujica: invalid StatusItemTone":           {Left: items(StatusItem{ID: "t", Text: "t", Tone: 9})},
 	} {
-		func() {
-			defer func() {
-				if recover() == nil {
-					t.Errorf("%+v did not panic", o)
-				}
-			}()
-			ui.NewTester(func(c *ui.Context) {
-				core.Use(c, core.Settings{})
-				StatusBar(c, o)
-			}, 400, 100)
-		}()
+		refuses(t, want, func() { StatusBar(o) })
+	}
+}
+
+// TestStatusBarFollowsItems shows the app's changes of the items: values, order, adding and removing.
+func TestStatusBarFollowsItems(t *testing.T) {
+	list := ui.NewSignalFunc([]StatusItem{{ID: "a", Text: "Saving", ShowProgress: true, Progress: 0.25}, {ID: "b", Text: "Idle"}}, nil)
+	tt, clicked := statusBarTester(t, StatusBarOptions{Left: list.Get}, 500, 100)
+	if n, ok := tt.AccessByRole(ui.RoleProgress, "Saving"); !ok || n.Value != "25%" {
+		t.Fatalf("progress %+v, want 25%%", n)
+	}
+	list.Set([]StatusItem{{ID: "c", Text: "Run", Action: true}, {ID: "a", Text: "Saved", ShowProgress: true, Progress: 1}})
+	tt.Frame()
+	if n, ok := tt.AccessByRole(ui.RoleProgress, "Saved"); !ok || n.Value != "100%" {
+		t.Fatalf("progress %+v, want 100%%", n)
+	}
+	run, _ := tt.Find("Run")
+	if saved, _ := tt.Find("Saved"); run.X >= saved.X || tt.HasText("Idle") || tt.HasText("Saving") {
+		t.Fatalf("items did not follow: %q", tt.Texts())
+	}
+	// An item turned into an action is one at once.
+	list.Set([]StatusItem{{ID: "a", Text: "Saved", Action: true}})
+	tt.Frame()
+	must(t, tt.Click("Saved"))
+	if !slices.Equal(*clicked, []string{"a"}) {
+		t.Fatalf("clicked %v, want [a]", *clicked)
 	}
 }
 
 func TestStatusBarSnapshot(t *testing.T) {
-	snapshot(t, "status_bar", 560, 60, func(c *ui.Context) {
-		ui.Column(c).Fill().Justify(ui.End).Children(func() {
+	snapshot(t, "status_bar", 560, 60, func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Justify(s.End)).Children(func() {
 			o := statusBarSample()
-			o.Left = append(o.Left, StatusItem{ID: "ok", Text: "Saved", Tone: StatusItemSuccess, Icon: icons.Must("check")})
-			StatusBar(c, o)
+			o.Left = items(append(o.Left(), StatusItem{ID: "ok", Text: "Saved", Tone: StatusItemSuccess, Icon: icons.Must("check")})...)
+			StatusBar(o)
 		})
 	})
 }
 
 func TestStatusBarFoldsOnResizeAlone(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		StatusBar(c, statusBarSample())
-	}, 400, 100)
-	tt.SetSize(160, 100)
-	for _, s := range []string{"2 warnings", "UTF-8", "Ln 12, Col 4"} {
-		if tt.HasText(s) {
-			t.Fatalf("160 DIP bar still shows %q", s)
+	tt, _ := statusBarTester(t, statusBarSample(), 400, 100)
+	tt.Resize(160, 100)
+	for _, text := range []string{"2 warnings", "UTF-8", "Ln 12, Col 4"} {
+		if tt.HasText(text) {
+			t.Fatalf("160 DIP bar still shows %q", text)
 		}
 	}
 	if !tt.HasText("3 more items") {
@@ -250,19 +248,23 @@ func TestStatusBarFoldsOnResizeAlone(t *testing.T) {
 	}
 }
 
+// densityBar shows o in a window whose density the test sets.
+func densityBar(t *testing.T, o StatusBarOptions, w, h float32) (*ui.Tester, *ui.Signal[theme.Density], *[]string) {
+	t.Helper()
+	density, clicked := ui.NewSignal(theme.Default), &[]string{}
+	o.OnAction = func(id string) { *clicked = append(*clicked, id) }
+	tt := ui.NewTester(func() {
+		core.Use(func() core.Settings { return core.Settings{Density: density.Get()} }, func() { StatusBar(o) })
+	}, w, h)
+	t.Cleanup(tt.Close)
+	return tt, density, clicked
+}
+
 func TestStatusBarKeepsFocusAcrossDensity(t *testing.T) {
-	density := theme.Default
-	n := 0
 	// At 155 DIP the secondary item fits at Default and folds into "+1" at Comfortable.
-	o := StatusBarOptions{
-		Left:  []StatusItem{{ID: "main", Text: "main"}, {ID: "enc", Text: "UTF-8", Secondary: true}},
-		Right: []StatusItem{{ID: "bell", Label: "Notifications", Icon: icons.Must("bell"), Action: true}},
-	}
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{Density: density})
-		if StatusBar(c, o).Clicked == "bell" {
-			n++
-		}
+	tt, density, clicked := densityBar(t, StatusBarOptions{
+		Left:  items(StatusItem{ID: "main", Text: "main"}, StatusItem{ID: "enc", Text: "UTF-8", Secondary: true}),
+		Right: items(StatusItem{ID: "bell", Label: "Notifications", Icon: icons.Must("bell"), Action: true}),
 	}, 155, 100)
 	if !tt.HasText("UTF-8") {
 		t.Fatal("secondary item folded at Default density")
@@ -276,7 +278,7 @@ func TestStatusBarKeepsFocusAcrossDensity(t *testing.T) {
 	if !tt.Focused("Notifications") {
 		t.Fatal("Tab never reached Notifications")
 	}
-	density = theme.Comfortable
+	density.Set(theme.Comfortable)
 	tt.Frame()
 	if tt.HasText("UTF-8") || !tt.HasText("1 more items") {
 		t.Fatalf("Comfortable did not fold the secondary item: %q", tt.Texts())
@@ -285,33 +287,27 @@ func TestStatusBarKeepsFocusAcrossDensity(t *testing.T) {
 		t.Fatal("density switch lost the focus")
 	}
 	tt.Key(0, ui.KeyEnter)
-	if n != 1 {
-		t.Fatalf("Enter after the switch activated %d times, want 1", n)
+	if !slices.Equal(*clicked, []string{"bell"}) {
+		t.Fatalf("Enter after the switch activated %v, want [bell]", *clicked)
 	}
 }
 
 func TestStatusBarFocusMovesToMoreWhenFocusedItemFolds(t *testing.T) {
-	density := theme.Default
-	var clicked []string
-	o := StatusBarOptions{
-		Left:  []StatusItem{{ID: "main", Text: "main"}, {ID: "fmt", Text: "Format", Action: true, Secondary: true}},
-		Right: []StatusItem{{ID: "bell", Label: "Notifications", Icon: icons.Must("bell"), Action: true}},
-	}
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{Density: density})
-		if id := StatusBar(c, o).Clicked; id != "" {
-			clicked = append(clicked, id)
-		}
+	tt, density, clicked := densityBar(t, StatusBarOptions{
+		Left:  items(StatusItem{ID: "main", Text: "main"}, StatusItem{ID: "fmt", Text: "Format", Action: true, Secondary: true}),
+		Right: items(StatusItem{ID: "bell", Label: "Notifications", Icon: icons.Must("bell"), Action: true}),
 	}, 152, 300)
 	tt.Key(0, ui.KeyTab)
 	if !tt.Focused("Format") {
 		t.Fatal("Tab did not focus Format at Default density")
 	}
-	density = theme.Comfortable
+	density.Set(theme.Comfortable)
 	tt.Frame()
 	if tt.HasText("Format") {
 		t.Fatal("Format did not fold at Comfortable density")
 	}
+	// The remade view has the focus back only after its first frame.
+	tt.Frame()
 	if !tt.Focused("1 more items") {
 		t.Fatal("focus did not move to the +N button that holds Format")
 	}
@@ -321,7 +317,20 @@ func TestStatusBarFocusMovesToMoreWhenFocusedItemFolds(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyEnter)
-	if len(clicked) != 1 || clicked[0] != "fmt" {
-		t.Fatalf("clicked %v, want [fmt]", clicked)
+	if !slices.Equal(*clicked, []string{"fmt"}) {
+		t.Fatalf("clicked %v, want [fmt]", *clicked)
+	}
+}
+
+// TestStatusBarFocusMovesToMoreOnResize folds the focused item without a new view.
+func TestStatusBarFocusMovesToMoreOnResize(t *testing.T) {
+	tt, _ := statusBarTester(t, StatusBarOptions{
+		Left: items(StatusItem{ID: "main", Text: "main"}, StatusItem{ID: "fmt", Text: "Format", Action: true, Secondary: true}),
+	}, 300, 300)
+	must(t, tt.Focus("Format"))
+	tt.Resize(90, 300)
+	tt.Frame()
+	if tt.HasText("Format") || !tt.Focused("1 more items") {
+		t.Fatalf("focus did not move to the +N button: %q", tt.Texts())
 	}
 }

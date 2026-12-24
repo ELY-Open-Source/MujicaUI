@@ -1,57 +1,43 @@
-//go:build mujica_old
-
 package navigation
 
 import (
 	"slices"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/icons"
 )
 
 type toolbarLog struct{ clicks []string }
 
-func (l *toolbarLog) view(width float32) func(c *ui.Context) {
-	return func(c *ui.Context) {
-		ui.Column(c).Width(width).Children(func() {
-			Toolbar(c, ToolbarOptions{Label: "Format"}, func() {
-				ToolbarGroup(c, func() {
-					for _, n := range []string{"Bold", "Italic", "Underline"} {
-						if ToolbarButton(c, n, ToolbarButtonOptions{Icon: icons.Must(map[string]string{"Bold": "bold", "Italic": "italic", "Underline": "underline"}[n])}).Clicked() {
-							l.clicks = append(l.clicks, n)
-						}
-					}
-				})
-				ToolbarSeparator(c)
-				if ToolbarButton(c, "Copy", ToolbarButtonOptions{Icon: icons.Must("copy"), ShowLabel: true}).Clicked() {
-					l.clicks = append(l.clicks, "Copy")
-				}
-				if ToolbarButton(c, "Delete", ToolbarButtonOptions{Icon: icons.Must("trash-2"), Disabled: true}).Clicked() {
-					l.clicks = append(l.clicks, "Delete")
-				}
-				if ToolbarButton(c, "Share", ToolbarButtonOptions{}).Clicked() {
-					l.clicks = append(l.clicks, "Share")
-				}
+func (l *toolbarLog) click(name string) func() {
+	return func() { l.clicks = append(l.clicks, name) }
+}
+
+func (l *toolbarLog) view(width float32) {
+	ui.Column().Style(s.Width(width)).Children(func() {
+		Toolbar(ToolbarOptions{Label: "Format"}, func() {
+			ToolbarGroup(func() {
+				ToolbarButton("Bold", l.click("Bold"), ToolbarButtonOptions{Icon: icons.Must("bold")})
+				ToolbarButton("Italic", l.click("Italic"), ToolbarButtonOptions{Icon: icons.Must("italic")})
+				ToolbarButton("Underline", l.click("Underline"), ToolbarButtonOptions{Icon: icons.Must("underline")})
 			})
+			ToolbarSeparator()
+			ToolbarButton("Copy", l.click("Copy"), ToolbarButtonOptions{Icon: icons.Must("copy"), ShowLabel: true})
+			ToolbarButton("Delete", l.click("Delete"), ToolbarButtonOptions{Icon: icons.Must("trash-2")}).Disabled(true)
+			ToolbarButton("Share", l.click("Share"), ToolbarButtonOptions{})
 		})
-	}
+	})
 }
 
 func TestToolbarClickAndArrows(t *testing.T) {
 	l := &toolbarLog{}
-	tt := ui.NewTester(func(c *ui.Context) { core.Use(c, core.Settings{}); l.view(600)(c) }, 700, 100)
-	if err := tt.Click("Italic"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Key(0, ui.KeyRight) // from Italic to Underline
-	tt.Key(0, ui.KeyRight) // Copy
-	tt.Key(0, ui.KeyRight) // Share, skipping disabled Delete
-	tt.Key(0, ui.KeyEnter)
-	tt.Key(0, ui.KeyHome)
-	tt.Key(0, ui.KeySpace)
+	tt := open(t, 700, 100, func() { l.view(600) })
+	must(t, tt.Click("Italic"))
+	// Underline, Copy, then Share, skipping disabled Delete.
+	keys(tt, ui.KeyRight, ui.KeyRight, ui.KeyRight, ui.KeyEnter, ui.KeyHome, ui.KeySpace)
 	_ = tt.Click("Delete")
 	if want := []string{"Italic", "Share", "Bold"}; !slices.Equal(l.clicks, want) {
 		t.Fatalf("clicks %q, want %q", l.clicks, want)
@@ -60,49 +46,50 @@ func TestToolbarClickAndArrows(t *testing.T) {
 
 func TestToolbarOverflow(t *testing.T) {
 	l := &toolbarLog{}
-	// The snapshot's layout: MyGo caches the overflow chevrons by position.
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).Padding(16).Gap(16).Children(func() { l.view(180)(c) })
-	}, 520, 300)
+	tt := open(t, 520, 300, func() { l.view(180) })
 	tt.Frame()
 	if r, ok := tt.Find("Share"); ok && r.W > 0 {
 		t.Fatalf("Share should overflow, at %+v", r)
 	}
-	if err := tt.Click("More"); err != nil {
-		t.Fatal(err)
-	}
+	must(t, tt.Click("More"))
 	menu := tt.Menu()
 	if !slices.Contains(menu, "Share") || !slices.Contains(menu, "Copy") {
 		t.Fatalf("overflow menu %q", menu)
 	}
-	if err := tt.ChooseMenuItem("Share"); err != nil {
-		t.Fatal(err)
-	}
+	must(t, tt.ChooseMenuItem("Share"))
 	tt.Frame()
 	if !slices.Equal(l.clicks, []string{"Share"}) {
 		t.Fatalf("overflow choice clicked %q", l.clicks)
 	}
 }
 
-func TestToolbarButtonNeedsLabel(t *testing.T) {
-	defer func() {
-		if recover() == nil {
-			t.Fatal("no panic")
-		}
-	}()
-	ui.Render(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ToolbarButton(c, "", ToolbarButtonOptions{Icon: icons.Must("copy")})
-	}, 200, 100, 1)
+func TestToolbarButtonLabelFollows(t *testing.T) {
+	name := ui.NewSignal("Mute")
+	tt := open(t, 300, 100, func() {
+		Toolbar(ToolbarOptions{}, func() { ToolbarButton(name, func() {}, ToolbarButtonOptions{}) })
+	})
+	name.Set("Unmute")
+	tt.Frame()
+	if !tt.HasExactText("Unmute") || tt.HasExactText("Mute") {
+		t.Fatalf("texts %q", tt.Texts())
+	}
+}
+
+func TestToolbarInvalid(t *testing.T) {
+	const unnamed = "mujica: ToolbarButton needs a label"
+	viewPanics(t, unnamed, func() { ToolbarButton("", func() {}, ToolbarButtonOptions{Icon: icons.Must("copy")}) })
+	viewPanics(t, unnamed, func() { ToolbarButton((*ui.Signal[string])(nil), func() {}, ToolbarButtonOptions{}) })
+	viewPanics(t, `mujica: ToolbarButton "Copy" requires non-nil onClick`, func() { ToolbarButton("Copy", nil, ToolbarButtonOptions{}) })
+	viewPanics(t, `mujica: Toolbar "Format" requires non-nil fn`, func() { Toolbar(ToolbarOptions{Label: "Format"}, nil) })
+	viewPanics(t, "mujica: ToolbarGroup requires non-nil fn", func() { ToolbarGroup(nil) })
 }
 
 func TestToolbarSnapshot(t *testing.T) {
 	l := &toolbarLog{}
-	snapshot(t, "toolbar", 520, 140, func(c *ui.Context) {
-		ui.Column(c).Padding(16).Gap(16).Children(func() {
-			l.view(180)(c)
-			l.view(420)(c)
+	snapshot(t, "toolbar", 520, 140, func() {
+		ui.Column().Style(s.Padding(16), s.Gap(16)).Children(func() {
+			l.view(180)
+			l.view(420)
 		})
 	})
 }

@@ -7,10 +7,14 @@
 ## 最小示例
 
 ```go
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	display.Heading(c, "The Grand Hall", display.HeadingOptions{Subtitle: "Winter ceremonies", Divider: true})
-	display.Heading(c, "Guest Ledger", display.HeadingOptions{Level: 2})
+view := func() {
+	core.Use(nil, func() {
+		subtitle := func() string { return "Winter ceremonies" }
+		ui.Column().Children(func() {
+			display.Heading("The Grand Hall", display.HeadingOptions{Subtitle: subtitle, Divider: true})
+			display.Heading("Guest Ledger", display.HeadingOptions{Level: 2})
+		})
+	})
 }
 ```
 

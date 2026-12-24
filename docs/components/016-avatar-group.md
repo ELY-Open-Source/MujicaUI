@@ -8,12 +8,13 @@
 
 ```go
 people := []display.AvatarItem{
-	{Name: "Sakiko Togawa"}, {Name: "Uika Misumi"}, {Name: "Mutsumi Wakaba"},
-	{Name: "Umiri Yahata"}, {Name: "Nyamu Yutenji"},
+	{ID: "sakiko", Name: "Sakiko Togawa"}, {ID: "uika", Name: "Uika Misumi"}, {ID: "mutsumi", Name: "Mutsumi Wakaba"},
+	{ID: "umiri", Name: "Umiri Yahata"}, {ID: "nyamu", Name: "Nyamu Yutenji"},
 }
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	display.AvatarGroup(c, people, display.AvatarGroupOptions{Max: 3})
+view := func() {
+	core.Use(nil, func() {
+		display.AvatarGroup(people, display.AvatarGroupOptions{Max: 3})
+	})
 }
 ```
 

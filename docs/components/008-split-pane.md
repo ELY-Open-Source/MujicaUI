@@ -7,11 +7,15 @@
 ## 最小示例
 
 ```go
-split := layout.SplitPaneState{Size: 160}
-layout.SplitPane(c, &split, layout.SplitPaneOptions{MinFirst: 120, Collapsible: layout.SplitPaneFirst},
-	func() { ui.Text(c, "Files") },
-	func() { ui.Text(c, "Editor") },
-).Element.Fill()
+split := ui.NewSignal(layout.SplitPaneState{Size: 160})
+view := func() {
+	core.Use(nil, func() {
+		layout.SplitPane(split, layout.SplitPaneOptions{MinFirst: 120, Collapsible: layout.SplitPaneFirst},
+			func() { ui.Text("Files") },
+			func() { ui.Text("Editor") },
+		).Style(s.Width(s.Fill), s.Height(s.Fill))
+	})
+}
 ```
 
 签名：`func SplitPane(c *ui.Context, state *SplitPaneState, opts SplitPaneOptions, first, second func()) SplitPaneResult`

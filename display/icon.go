@@ -1,11 +1,10 @@
-//go:build mujica_old
-
 package display
 
 import (
 	"fmt"
 	"log/slog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -35,10 +34,8 @@ type IconOptions struct {
 	Label string
 }
 
-type iconMissingKey struct{}
-
 // Icon shows a named icon; missing ones show a fallback.
-func Icon(c *ui.Context, name string, opts IconOptions) ui.Element {
+func Icon(name string, opts IconOptions) ui.Element {
 	if name == "" {
 		panic("mujica: Icon needs a name")
 	}
@@ -49,14 +46,14 @@ func Icon(c *ui.Context, name string, opts IconOptions) ui.Element {
 	if size == 0 {
 		size = 16
 	}
-	k := core.Tokens(c)
 	svg, ok := icons.Get(name)
 	if !ok {
-		return iconMissing(c, name, size, k)
+		return iconMissing(name, size)
 	}
-	e := ui.Icon(c, svg).Size(size, size).Shrink(0)
-	if col, set := iconColor(k, opts.Tone); set {
-		e.TextColor(col)
+	// This base replaces MyGo's, which centers the icon whatever its parent says.
+	e := ui.Icon(svg).BaseStyle(s.NoShrink(true)).Style(s.Size(size))
+	if col, set := iconColor(core.Tokens(), opts.Tone); set {
+		e.Style(s.TextColor(col))
 	}
 	if opts.Label != "" {
 		e.Label(opts.Label)
@@ -64,25 +61,21 @@ func Icon(c *ui.Context, name string, opts IconOptions) ui.Element {
 	return e
 }
 
-func iconMissing(c *ui.Context, name string, size float32, k theme.Tokens) ui.Element {
-	text := fmt.Sprintf(core.Msg(c, "icon.missing"), name)
-	e := ui.Box(c).Size(size, size).Shrink(0).Role(ui.RoleImage).Label(text).Tooltip(text)
-	logged := ui.Local(e, iconMissingKey{}, func() string { return "" })
-	if *logged != name {
-		*logged = name
-		slog.Warn("mujica: icon missing", "name", name)
-	}
+func iconMissing(name string, size float32) ui.Element {
+	slog.Warn("mujica: icon missing", "name", name)
+	text := fmt.Sprintf(core.Msg("icon.missing"), name)
+	e := ui.Box().Style(s.Size(size), s.NoShrink(true)).Role(ui.RoleImage).Label(text).Tooltip(text)
 	return e.Draw(func(p *ui.Painter, r ui.Rect) {
 		in := ui.Rect{X: r.X + 1, Y: r.Y + 1, W: r.W - 2, H: r.H - 2}
-		p.StrokeDashed(in, k.Danger, theme.ControlRadius, 1)
-		p.Line(in.X+3, in.Y+3, in.X+in.W-3, in.Y+in.H-3, 1, k.Danger)
+		p.StrokeDashed(in, s.Palette.Danger, theme.ControlRadius, 1)
+		p.Line(in.X+3, in.Y+3, in.X+in.W-3, in.Y+in.H-3, 1, s.Palette.Danger)
 	})
 }
 
-func iconColor(k theme.Tokens, t IconTone) (ui.Color, bool) {
+func iconColor(k theme.Tokens, t IconTone) (s.Color, bool) {
 	switch t {
 	case IconInherit:
-		return ui.Color{}, false
+		return s.Color{}, false
 	case IconMuted:
 		return k.TextMuted, true
 	case IconAccent:

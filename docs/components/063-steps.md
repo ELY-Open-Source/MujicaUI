@@ -7,11 +7,14 @@
 ## 最小示例
 
 ```go
-navigation.Steps(c, &current, []navigation.Step{
-	{Title: "Account", Clickable: true},
-	{Title: "Profile", Description: "Name and seal"},
-	{Title: "Confirm"},
-}, navigation.StepsOptions{Label: "Sign-up"})
+current := ui.NewSignal(1)
+view := func() {
+	navigation.Steps(current, []navigation.Step{
+		{ID: "account", Title: "Account", Clickable: true},
+		{ID: "profile", Title: "Profile", Description: "Name and seal"},
+		{ID: "confirm", Title: "Confirm"},
+	}, navigation.StepsOptions{Label: "Sign-up"})
+}
 ```
 
 签名：`func Steps(c *ui.Context, current *int, steps []Step, opts StepsOptions) ChoiceResult`

@@ -7,9 +7,9 @@
 ## 最小示例
 
 ```go
-ui.Box(c).Size(320, 240).Children(func() {
-	layout.AspectRatio(c, layout.AspectRatioOptions{Ratio: 16.0 / 9}, func() {
-		ui.Text(c, "16 : 9")
+ui.Box().Style(s.Size(320, 240)).Children(func() {
+	layout.AspectRatio(layout.AspectRatioOptions{Ratio: 16.0 / 9}, func() {
+		ui.Text("16 : 9")
 	})
 })
 ```

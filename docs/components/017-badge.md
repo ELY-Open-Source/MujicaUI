@@ -7,12 +7,15 @@
 ## 最小示例
 
 ```go
-unread := 120
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	display.Badge(c, display.BadgeOptions{Text: "New", Tone: display.BadgeNeutral}, nil)
-	display.Badge(c, display.BadgeOptions{Count: unread, Label: "Unread", Position: display.BadgeTopRight}, func() {
-		display.Avatar(c, "Sakiko Togawa", display.AvatarOptions{})
+view := func() {
+	core.Use(nil, func() {
+		unread, text := ui.NewSignal(120), func() string { return "New" }
+		ui.Column().Children(func() {
+			display.Badge(display.BadgeOptions{Text: text, Tone: display.BadgeNeutral}, nil)
+			display.Badge(display.BadgeOptions{Count: unread.Get, Label: "Unread", Position: display.BadgeTopRight}, func() {
+				display.Avatar("Sakiko Togawa", display.AvatarOptions{})
+			})
+		})
 	})
 }
 ```

@@ -14,6 +14,7 @@ func TestNilInputsPanic(t *testing.T) {
 		"mujica: UseTrend requires non-nil trend":                     func() { UseTrend(nil, none) },
 		"mujica: UseTrend requires non-nil view":                      func() { UseTrend(func() Trend { return GreenUp }, nil) },
 		"mujica: OverlaySite requires non-nil open signal":            func() { OverlaySite(nil) },
+		"mujica: Disabled requires live el element":                   func() { Disabled(ui.Element{}) },
 		"mujica: CloseBlocked requires non-empty anchor element":      func() { CloseBlocked(ui.Element{}, open, nil, none) },
 		"mujica: CloseBlocked requires non-nil open signal":           func() { CloseBlocked(ui.Box(), nil, nil, none) },
 		"mujica: CloseBlocked requires non-nil layer":                 func() { CloseBlocked(ui.Box(), open, nil, nil) },

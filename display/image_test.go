@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package display
 
 import (
@@ -8,10 +6,12 @@ import (
 	"image/color"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
+
+// noImage is a src with no picture.
+var noImage *ui.Bitmap
 
 func imageTestBitmap() *ui.Bitmap {
 	img := image.NewRGBA(image.Rect(0, 0, 80, 40))
@@ -25,20 +25,19 @@ func imageTestBitmap() *ui.Bitmap {
 
 func TestImageLoadedSizes(t *testing.T) {
 	bmp := imageTestBitmap()
-	var natural, sized ui.Rect
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).AlignItems(ui.Start).Children(func() {
-			natural = Image(c, bmp, ImageOptions{Alt: "Gallery"}).Element.Bounds()
-			sized = Image(c, bmp, ImageOptions{Width: 50, Height: 50, Crop: true}).Element.Bounds()
+	var natural, sized ui.Element
+	tt := open(t, 300, 300, func() {
+		ui.Column().Style(s.Align(s.Start)).Children(func() {
+			natural = Image(bmp, ImageOptions{Alt: "Gallery"})
+			sized = Image(bmp, ImageOptions{Width: 50, Height: 50, Crop: true})
 		})
-	}, 300, 300)
+	})
 	tt.Frame()
-	if natural.W != 80 || natural.H != 40 {
-		t.Fatalf("natural %v", natural)
+	if r := natural.LayoutBounds(); r.W != 80 || r.H != 40 {
+		t.Fatalf("natural %v", r)
 	}
-	if sized.W != 50 || sized.H != 50 {
-		t.Fatalf("sized %v", sized)
+	if r := sized.LayoutBounds(); r.W != 50 || r.H != 50 {
+		t.Fatalf("sized %v", r)
 	}
 	if _, ok := tt.Find("Gallery"); !ok {
 		t.Fatal("alt text not exposed")
@@ -48,26 +47,23 @@ func TestImageLoadedSizes(t *testing.T) {
 func TestImageStates(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
-		src   ui.ImageSource
 		opts  ImageOptions
+		role  ui.AccessRole
 		label string
 	}{
-		{"placeholder", nil, ImageOptions{}, "No image"},
-		{"loading", nil, ImageOptions{Loading: true}, "Loading image"},
-		{"error", nil, ImageOptions{Loading: true, Err: errors.New("404")}, "Image failed to load"},
+		{"placeholder", ImageOptions{}, ui.RoleImage, "No image"},
+		{"loading", ImageOptions{Loading: fixed(true)}, ui.RoleImage, "Loading image"},
+		{"error", ImageOptions{Loading: fixed(true), Err: fixed(errors.New("404"))}, ui.RoleGroup, "Image failed to load"},
 	} {
-		var r ui.Rect
-		tt := ui.NewTester(func(c *ui.Context) {
-			core.Use(c, core.Settings{})
-			ui.Column(c).AlignItems(ui.Start).Children(func() {
-				r = Image(c, tc.src, tc.opts).Element.Bounds()
-			})
-		}, 300, 300)
+		var e ui.Element
+		tt := open(t, 300, 300, func() {
+			ui.Column().Style(s.Align(s.Start)).Children(func() { e = Image(noImage, tc.opts) })
+		})
 		tt.Frame()
-		if r.W != 160 || r.H != 120 {
+		if r := e.LayoutBounds(); r.W != 160 || r.H != 120 {
 			t.Errorf("%s: size %v", tc.name, r)
 		}
-		if _, ok := tt.Find(tc.label); !ok {
+		if _, ok := tt.AccessByRole(tc.role, tc.label); !ok {
 			t.Errorf("%s: no %q", tc.name, tc.label)
 		}
 	}
@@ -75,50 +71,36 @@ func TestImageStates(t *testing.T) {
 
 func TestImageRetry(t *testing.T) {
 	retries := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if Image(c, nil, ImageOptions{Width: 200, Height: 140, Err: errors.New("timeout")}).Retry {
-			retries++
-		}
-	}, 300, 300)
+	tt := open(t, 300, 300, func() {
+		Image(noImage, ImageOptions{Width: 200, Height: 140, Err: fixed(errors.New("timeout")), OnRetry: func() { retries++ }})
+	})
 	tt.Key(0, ui.KeyTab)
 	if !tt.Focused("Retry") {
 		t.Fatal("retry not focused by Tab")
 	}
 	tt.Key(0, ui.KeyEnter)
-	if err := tt.Click("Retry"); err != nil {
-		t.Fatal(err)
-	}
+	must(t, tt.Click("Retry"))
 	if retries != 2 {
 		t.Fatalf("retries %d, want 2", retries)
 	}
 }
 
-func TestImageNegativeSizePanics(t *testing.T) {
-	defer func() {
-		if recover() == nil {
-			t.Fatal("no panic")
-		}
-	}()
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		Image(c, nil, ImageOptions{Width: -1})
-	}, 100, 100)
-	tt.Frame()
+func TestImagePanics(t *testing.T) {
+	panics(t, "mujica: Image Width and Height must not be negative", func() { Image(noImage, ImageOptions{Width: -1}) })
+	panics(t, "mujica: Image requires non-nil src", func() { Image((func() ui.ImageSource)(nil), ImageOptions{}) })
+	panics(t, "mujica: Image requires non-nil src", func() { Image((*ui.Signal[ui.ImageSource])(nil), ImageOptions{}) })
 }
 
 func TestImageSnapshot(t *testing.T) {
-	bmp := imageTestBitmap()
-	snapshot(t, "image", 820, 170, func(c *ui.Context) {
-		ui.Row(c).Padding(20).Gap(12).AlignItems(ui.Start).Children(func() {
-			Image(c, bmp, ImageOptions{Width: 120, Height: 120, Crop: true, Alt: "Cropped"})
-			Image(c, nil, ImageOptions{Width: 120, Height: 120})
-			Image(c, nil, ImageOptions{Width: 120, Height: 120, Loading: true})
-			Image(c, nil, ImageOptions{Width: 200, Height: 120, Err: errors.New("404")})
-			Image(c, bmp, ImageOptions{Err: errors.New("404")})
-			ui.Row(c).Width(40).AlignItems(ui.Start).Margin(20, 0, 0, 0).Children(func() {
-				Image(c, bmp, ImageOptions{Err: errors.New("404")})
-			})
+	bmp, missing := imageTestBitmap(), fixed(errors.New("404"))
+	snapshot(t, "image", 820, 170, func() {
+		ui.Row().Style(s.Padding(20), s.Gap(12), s.Align(s.Start)).Children(func() {
+			Image(bmp, ImageOptions{Width: 120, Height: 120, Crop: true, Alt: "Cropped"})
+			Image(noImage, ImageOptions{Width: 120, Height: 120})
+			Image(noImage, ImageOptions{Width: 120, Height: 120, Loading: fixed(true)})
+			Image(noImage, ImageOptions{Width: 200, Height: 120, Err: missing})
+			Image(bmp, ImageOptions{Err: missing})
+			ui.Row().Style(s.Width(40), s.Align(s.Start), s.MarginTop(20)).Children(func() { Image(bmp, ImageOptions{Err: missing}) })
 		})
 	})
 }
@@ -126,60 +108,34 @@ func TestImageSnapshot(t *testing.T) {
 func TestImageKeepsSizeWhileLoading(t *testing.T) {
 	bmp := imageTestBitmap()
 	for _, tc := range []struct {
+		name string
 		opts ImageOptions
 		w, h float32
 	}{
-		{ImageOptions{Loading: true}, 80, 40},
-		{ImageOptions{Width: 160, Loading: true}, 160, 80},
-		{ImageOptions{Err: errors.New("x")}, 80, 40},
+		{"loading", ImageOptions{Loading: fixed(true)}, 80, 40},
+		{"loading, wide", ImageOptions{Width: 160, Loading: fixed(true)}, 160, 80},
+		{"error", ImageOptions{Err: fixed(errors.New("x"))}, 80, 40},
 	} {
-		var r ui.Rect
-		tt := ui.NewTester(func(c *ui.Context) {
-			core.Use(c, core.Settings{})
-			ui.Column(c).AlignItems(ui.Start).Children(func() {
-				r = Image(c, bmp, tc.opts).Element.Bounds()
-			})
-		}, 400, 400)
+		var e ui.Element
+		tt := open(t, 400, 400, func() {
+			ui.Column().Style(s.Align(s.Start)).Children(func() { e = Image(bmp, tc.opts) })
+		})
 		tt.Frame()
-		if r.W != tc.w || r.H != tc.h {
-			t.Errorf("%+v: %v, want %vx%v", tc.opts, r, tc.w, tc.h)
+		if r := e.LayoutBounds(); r.W != tc.w || r.H != tc.h {
+			t.Errorf("%s: %v, want %vx%v", tc.name, r, tc.w, tc.h)
 		}
-	}
-}
-
-func TestImageStatesShareBoxWhenShrunk(t *testing.T) {
-	bmp := imageTestBitmap()
-	var got []ui.Rect
-	for _, opts := range []ImageOptions{{}, {Loading: true}, {Err: errors.New("x")}} {
-		var r ui.Rect
-		tt := ui.NewTester(func(c *ui.Context) {
-			core.Use(c, core.Settings{})
-			ui.Row(c).Width(40).AlignItems(ui.Start).Children(func() {
-				r = Image(c, bmp, opts).Element.Bounds()
-			})
-		}, 300, 300)
-		tt.Frame()
-		got = append(got, r)
-	}
-	if got[0].W != 40 || got[0].H != 20 || got[1] != got[0] || got[2] != got[0] {
-		t.Fatalf("loaded, loading, error boxes %v", got)
 	}
 }
 
 func TestImageRetryInSmallBox(t *testing.T) {
 	retries := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Row(c).Width(40).AlignItems(ui.Start).Children(func() {
-			if Image(c, imageTestBitmap(), ImageOptions{Err: errors.New("timeout")}).Retry {
-				retries++
-			}
+	tt := open(t, 300, 300, func() {
+		ui.Row().Style(s.Width(40), s.Align(s.Start)).Children(func() {
+			Image(imageTestBitmap(), ImageOptions{Err: fixed(errors.New("timeout")), OnRetry: func() { retries++ }})
 		})
-	}, 300, 300)
+	})
 	tt.Frame()
-	if err := tt.Click("Retry"); err != nil {
-		t.Fatal(err)
-	}
+	must(t, tt.Click("Retry"))
 	if retries != 1 {
 		t.Fatalf("retries %d, want 1", retries)
 	}

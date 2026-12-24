@@ -1,45 +1,49 @@
-//go:build mujica_old
-
 package display
 
 import (
 	"fmt"
 	"log/slog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
 // AvatarItem is one person of an AvatarGroup.
 type AvatarItem struct {
+	// ID is unique and stays as the name changes.
+	ID    string
 	Name  string
 	Image *ui.Bitmap
 }
 
-// AvatarGroupOptions configure an AvatarGroup.
-type AvatarGroupOptions struct {
-	// Max avatars show before the "+N" button; zero means 4.
-	Max int
-	// Size is each avatar's diameter; zero means 32.
-	Size float32
+func (it AvatarItem) avatar(size float32) {
+	Avatar(it.Name, AvatarOptions{Image: func() *ui.Bitmap { return it.Image }, Size: size})
 }
 
-type avatarGroupKey struct{}
+// AvatarGroupOptions configure an AvatarGroup.
+type AvatarGroupOptions struct {
+	// Max avatars show before the "+N" button; zero means 4. It is read once.
+	Max int
+	// Size is each avatar's diameter; zero means 32. It is read once.
+	Size float32
+	// OnToggle hears the full list open and close.
+	OnToggle func(open bool)
+}
 
-// AvatarGroupView is a shown AvatarGroup and its full list's state.
-type AvatarGroupView struct {
-	Element ui.Element
-	// Open reports whether the full list shows.
-	Open bool
-	// Toggled reports the full list opened or closed this frame.
-	Toggled bool
+// avatarRing is the gap of background around each avatar.
+const avatarRing float32 = 2
+
+// avatarCell is a shown person; the first overlaps nobody.
+type avatarCell struct {
+	AvatarItem
+	first bool
 }
 
 // AvatarGroup overlaps avatars; "+N" opens the full list.
-func AvatarGroup(c *ui.Context, items []AvatarItem, opts AvatarGroupOptions) AvatarGroupView {
+func AvatarGroup[V ui.ListValue[AvatarItem]](items V, opts AvatarGroupOptions) ui.Element {
 	limit := opts.Max
 	if limit < 0 {
 		panic("mujica: AvatarGroup Max must not be negative")
@@ -54,80 +58,79 @@ func AvatarGroup(c *ui.Context, items []AvatarItem, opts AvatarGroupOptions) Ava
 	if size == 0 {
 		size = 32
 	}
-	k := core.Tokens(c)
-	shown := min(limit, len(items))
-	ring := float32(2)
-	row := ui.Row(c).AlignItems(ui.Center).Role(ui.RoleGroup)
-	open := ui.Local(row, avatarGroupKey{}, func() bool { return false })
-	was := *open
-	row.Children(func() {
-		for i, it := range items[:shown] {
-			cell := ui.Box(c.Key(i)).Padding(ring).Radius(size/2 + ring).Background(k.Background).Shrink(0)
-			if i > 0 {
-				cell.Margin(0, 0, 0, -size/4)
-			}
-			cell.Children(func() { Avatar(c, it.Name, AvatarOptions{Image: it.Image, Size: size}) })
-		}
-		rest := len(items) - shown
-		if rest == 0 {
-			*open = false
-			return
-		}
-		more := avatarGroupMore(c, k, open, size, ring, rest, len(items))
-		ui.PopoverBase(c, more, open, func(panel ui.Element) {
-			avatarGroupList(c, k, panel, items)
-		})
-	})
-	v := AvatarGroupView{Element: row, Open: *open, Toggled: *open != was}
-	if v.Toggled {
-		slog.Debug("mujica: avatargroup toggle", "open", v.Open)
+	read := core.List[AvatarItem](items)
+	if read == nil {
+		panic("mujica: AvatarGroup requires non-nil items")
 	}
-	return v
-}
-
-// avatarGroupMore is the "+N" disclosure toggling *open.
-func avatarGroupMore(c *ui.Context, k theme.Tokens, open *bool, size, ring float32, rest, total int) ui.Element {
-	hit := max(size+2*ring, theme.MinHitSize)
-	var b ui.Element
-	ui.Box(c.Key("more")).Margin(0, 0, 0, -size/4).Shrink(0).Children(func() {
-		b = ui.CollapsibleBase(c, open).Trigger.Size(hit, hit).Center().Radius(hit / 2).
-			Label(fmt.Sprintf(core.Msg(c, "avatar_group.more"), total))
-		internal.Ring(b, k.Focus, hit/2)
-		bg := k.Surface
-		if b.Pressed() {
-			bg = k.Selection
-		} else if b.Hovered() {
-			bg = k.SurfaceHover
+	all := ui.NewMemoFunc(func() []AvatarItem {
+		people := read()
+		core.Unique(people, func(it AvatarItem) string { return it.ID }, "mujica: AvatarGroup")
+		return people
+	}, nil)
+	rest := func() int { return max(0, len(all.Get())-limit) }
+	open := ui.NewSignal(false)
+	ui.Watch(open.Get, func(on, was bool) {
+		if on == was {
+			return // the first run
 		}
-		b.Children(func() {
-			ui.Box(c).Padding(ring).Radius(size/2 + ring).Background(k.Background).Children(func() {
-				disc := ui.Box(c).Size(size, size).Center().Radius(size/2).Background(bg).
-					Border(theme.BorderWidth, k.ControlBorder).TextColor(k.Text)
-				disc.Transition(core.ColorFade)
-				disc.Children(func() {
-					ui.Text(c, fmt.Sprintf("+%d", rest)).FontSize(size * 0.36).FontWeight(600).SingleLine()
-				})
+		slog.Debug("mujica: avatargroup toggle", "open", on)
+		if opts.OnToggle != nil {
+			opts.OnToggle(on)
+		}
+	})
+	return ui.Row().Role(ui.RoleGroup).Children(func() {
+		ui.For(func() []avatarCell {
+			var cells []avatarCell
+			for i, it := range all.Get()[:len(all.Get())-rest()] {
+				cells = append(cells, avatarCell{it, i == 0})
+			}
+			return cells
+		}, func(it avatarCell) string { return it.ID }, func(it avatarCell) {
+			cell := ui.Box().Style(s.Padding(avatarRing), s.Radius(size/2+avatarRing), s.Background(s.Palette.Background), s.NoShrink(true))
+			if !it.first {
+				cell.Style(s.MarginLeft(-size / 4))
+			}
+			cell.Children(func() { it.avatar(size) })
+		})
+		name, text := core.Msg("avatar_group.more"), func() string { return fmt.Sprintf("+%d", rest()) }
+		label := func() string { return fmt.Sprintf(name, len(all.Get())) }
+		none := func() bool { return rest() == 0 }
+		ui.Box().Style(s.MarginLeft(-size/4), s.NoShrink(true)).Hidden(none).Children(func() {
+			more := avatarGroupMore(open, size, label, text)
+			core.CloseBlocked(more, open, none, func() {
+				ui.PopoverBase(more, open, func(panel ui.Element) { avatarGroupList(panel, all, label) }, ui.Placement{Offset: core.Density().Unit()})
 			})
 		})
 	})
-	return b
 }
 
-func avatarGroupList(c *ui.Context, k theme.Tokens, panel ui.Element, items []AvatarItem) {
-	u := core.Density(c).Unit()
-	panel.Margin(u, 0, 0, 0).Padding(u*2).Radius(theme.PopupRadius).Background(k.Surface).
-		Border(theme.BorderWidth, k.Border).MinWidth(200)
-	if d := core.Motion(c, theme.PopupDuration); d > 0 {
-		panel.Transition(ui.ElementTransition{Duration: d, Enter: &ui.Motion{Y: -4}})
-	}
-	ui.Scroll(c).MaxHeight(240).Children(func() {
-		ui.Column(c).Gap(u * 2).Role(ui.RoleList).Children(func() {
-			for i, it := range items {
-				ui.Row(c.Key(i)).Gap(u * 2).AlignItems(ui.Center).Role(ui.RoleListItem).Children(func() {
-					Avatar(c, it.Name, AvatarOptions{Image: it.Image, Size: 24})
-					ui.Text(c, it.Name).SingleLine()
+// avatarGroupMore is the "+N" disclosure toggling open.
+func avatarGroupMore(open *ui.Signal[bool], size float32, label, text func() string) ui.Element {
+	hit := max(size+2*avatarRing, theme.MinHitSize)
+	more := ui.CollapsibleBase(open).Trigger.Label(label).Group()
+	return more.Style(s.Size(hit), s.Justify(s.Center), s.Radius(hit/2)).Children(func() {
+		ui.Box().Style(s.Padding(avatarRing), s.Radius(size/2+avatarRing), s.Background(s.Palette.Background)).Children(func() {
+			ui.Box().Style(s.Size(size), s.Align(s.Center), s.Justify(s.Center), s.Radius(size/2), s.TextColor(s.Palette.Text),
+				s.BorderWidth(theme.BorderWidth), s.BorderColor(s.Palette.Border), s.Background(s.Palette.Surface),
+				s.GroupHover(s.Background(s.Palette.SurfaceHover)), s.GroupPressed(s.Background(s.Palette.Selection)), core.ColorFade).
+				Children(func() { ui.Text(text).Style(s.FontSize(size*0.36), s.FontWeight(600), s.SingleLine(true)) })
+		})
+	})
+}
+
+func avatarGroupList(panel ui.Element, all *ui.Memo[[]AvatarItem], label func() string) {
+	u := core.Density().Unit()
+	panel.Style(s.Padding(u*2), s.Radius(theme.PopupRadius), s.Background(s.Palette.Surface), s.TextColor(s.Palette.Text),
+		s.LineHeight(theme.LineHeight), s.BorderWidth(theme.BorderWidth), s.BorderColor(core.Tokens().Border), s.MinWidth(200),
+		s.Enter(s.Y(-4), s.Opacity(0)), core.Motion(&ui.Transition{Animation: ui.Animation{Duration: theme.PopupDuration}}))
+	ui.ScrollView().Style(s.MaxHeight(240)).Focusable().Label(label).Children(func() {
+		ui.Column().Style(s.Gap(u * 2)).Role(ui.RoleList).Children(func() {
+			ui.For(all, func(it AvatarItem) string { return it.ID }, func(it AvatarItem) {
+				ui.Row().Style(s.Gap(u * 2)).Role(ui.RoleListItem).Children(func() {
+					it.avatar(24)
+					ui.Text(it.Name).Style(s.SingleLine(true))
 				})
-			}
+			})
 		})
 	})
 }

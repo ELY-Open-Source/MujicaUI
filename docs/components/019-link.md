@@ -7,13 +7,14 @@
 ## 最小示例
 
 ```go
-details := false
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	display.Link(c, "Read the charter", display.LinkOptions{URL: "https://example.com/charter"})
-	if display.Link(c, "Show details", display.LinkOptions{}).Clicked() {
-		details = !details
-	}
+view := func() {
+	core.Use(nil, func() {
+		details, charter := ui.NewSignal(false), func() string { return "https://example.com/charter" }
+		ui.Column().Children(func() {
+			display.Link("Read the charter", display.LinkOptions{URL: charter})
+			display.Link("Show details", display.LinkOptions{OnClick: func() { details.Set(!details.Peek()) }})
+		})
+	})
 }
 ```
 

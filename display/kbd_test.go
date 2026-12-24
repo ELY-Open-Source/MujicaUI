@@ -1,14 +1,12 @@
-//go:build mujica_old
-
 package display
 
 import (
 	"runtime"
+	"slices"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 func TestKbdKeyPlatforms(t *testing.T) {
@@ -34,10 +32,7 @@ func TestKbdKeyPlatforms(t *testing.T) {
 }
 
 func TestKbdShowsPlatformCombo(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		Kbd(c, "Mod", "Shift", "p")
-	}, 300, 100)
+	tt := open(t, 300, 100, func() { Kbd([]string{"Mod", "Shift", "p"}) })
 	tt.Frame()
 	spoken, mod := "Ctrl+Shift+P", "Ctrl"
 	if runtime.GOOS == "darwin" {
@@ -55,47 +50,48 @@ func TestKbdShowsPlatformCombo(t *testing.T) {
 	}
 }
 
+func TestKbdFollowsKeys(t *testing.T) {
+	keys := ui.NewSignalFunc([]string{"Shift", "A"}, slices.Equal)
+	tt := open(t, 300, 100, func() { Kbd(keys) })
+	keys.Set([]string{"Shift", "Shift", "B"})
+	tt.Frame()
+	if _, ok := tt.Find("Shift+Shift+B"); !ok || !tt.HasExactText("B") || tt.HasExactText("A") {
+		t.Fatalf("texts %v", tt.Texts())
+	}
+}
+
 func TestKbdEmptyPanics(t *testing.T) {
-	for _, keys := range [][]string{nil, {"Mod", ""}} {
-		func() {
-			defer func() {
-				if recover() == nil {
-					t.Fatalf("%q: no panic", keys)
-				}
-			}()
-			tt := ui.NewTester(func(c *ui.Context) {
-				core.Use(c, core.Settings{})
-				Kbd(c, keys...)
-			}, 100, 100)
-			tt.Frame()
-		}()
+	panics(t, "mujica: Kbd needs at least one key", func() { Kbd([]string(nil)) })
+	panics(t, "mujica: Kbd needs at least one key", func() { Kbd((*ui.Signal[[]string])(nil)) })
+	panics(t, "mujica: Kbd key must not be empty", func() { Kbd([]string{"Mod", ""}) })
+}
+
+func TestKbdLaterBadKeysPanic(t *testing.T) {
+	keys := ui.NewSignalFunc([]string{"A"}, slices.Equal)
+	tt := open(t, 300, 100, func() { Kbd(keys) })
+	panicsLater(t, tt, "mujica: Kbd needs at least one key", func() { keys.Set([]string{}) })
+	panicsLater(t, tt, "mujica: Kbd key must not be empty", func() { keys.Set([]string{"Shift", ""}) })
+	keys.Set([]string{"B"})
+	tt.Frame()
+	if !tt.HasExactText("B") {
+		t.Fatalf("good keys after the bad ones: %v", tt.Texts())
 	}
 }
 
 func TestKbdSnapshot(t *testing.T) {
-	snapshot(t, "kbd", 360, 80, func(c *ui.Context) {
-		ui.Row(c).Padding(24).Gap(16).AlignItems(ui.Center).Children(func() {
-			Kbd(c, "Mod", "K")
-			Kbd(c, "Mod", "Shift", "P")
-			Kbd(c, "Esc")
-			Kbd(c, "Alt", "Up")
+	snapshot(t, "kbd", 360, 80, func() {
+		ui.Row().Style(s.Padding(24), s.Gap(16), s.Align(s.Center)).Children(func() {
+			Kbd([]string{"Mod", "K"})
+			Kbd([]string{"Mod", "Shift", "P"})
+			Kbd([]string{"Esc"})
+			Kbd([]string{"Alt", "Up"})
 		})
 	})
 }
 
 func TestKbdTextScale(t *testing.T) {
-	var h [2]float32
-	for i, s := range []float32{1, 2} {
-		tt := ui.NewTester(func(c *ui.Context) {
-			core.Use(c, core.Settings{})
-			ui.Row(c).AlignItems(ui.Start).Children(func() {
-				h[i] = Kbd(c, "Mod", "K").Bounds().H
-			})
-		}, 400, 200)
-		tt.SetPreferences(ui.Preferences{TextScale: s})
-		tt.Frame()
-	}
-	if h[1] < h[0]*1.5 {
-		t.Fatalf("height %v at 2x, %v at 1x", h[1], h[0])
+	one, two := scaled(t, func() ui.Element { return Kbd([]string{"Mod", "K"}) })
+	if one.H <= 0 || two.H < one.H*1.5 {
+		t.Fatalf("height %v at 2x, %v at 1x", two.H, one.H)
 	}
 }

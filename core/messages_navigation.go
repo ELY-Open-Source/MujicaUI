@@ -25,7 +25,6 @@ func init() {
 		"navigation_menu.back":       {"Back", "后退"},
 		"navigation_menu.forward":    {"Forward", "前进"},
 		"menubar.label":              {"Menu bar", "菜单栏"},
-		"menubar.checked":            {"checked", "已勾选"},
 		"command_palette.label":      {"Command palette", "命令面板"},
 		"command_palette.search":     {"Search commands", "搜索命令"},
 		"command_palette.empty":      {"No matching commands", "没有匹配的命令"},

@@ -1,82 +1,85 @@
-//go:build mujica_old
-
 package display
 
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
-func headingHeights(t *testing.T, p ui.Preferences) (h1, h2, h3 float32) {
-	t.Helper()
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).AlignItems(ui.Start).Children(func() {
-			h1 = Heading(c, "Court", HeadingOptions{}).Bounds().H
-			h2 = Heading(c, "Court", HeadingOptions{Level: 2}).Bounds().H
-			h3 = Heading(c, "Court", HeadingOptions{Level: 3}).Bounds().H
-		})
-	}, 400, 400)
-	tt.SetPreferences(p)
-	tt.Frame()
-	return
-}
-
 func TestHeadingLevels(t *testing.T) {
-	h1, h2, h3 := headingHeights(t, ui.Preferences{TextScale: 1})
+	var h [3]ui.Element
+	tt := open(t, 400, 400, func() {
+		ui.Column().Style(s.Align(s.Start)).Children(func() {
+			for i := range h {
+				h[i] = Heading("Court", HeadingOptions{Level: i + 1})
+			}
+		})
+	})
+	tt.Frame()
+	h1, h2, h3 := h[0].LayoutBounds().H, h[1].LayoutBounds().H, h[2].LayoutBounds().H
 	if !(h1 > h2 && h2 > h3 && h3 > 0) {
 		t.Fatalf("heights %v %v %v not decreasing", h1, h2, h3)
 	}
 }
 
 func TestHeadingTextScale(t *testing.T) {
-	h1, _, _ := headingHeights(t, ui.Preferences{TextScale: 1})
-	big, _, _ := headingHeights(t, ui.Preferences{TextScale: 2})
-	if big < h1*1.8 {
-		t.Fatalf("scaled height %v, base %v", big, h1)
+	h1, big := scaled(t, func() ui.Element { return Heading("Court", HeadingOptions{}) })
+	if h1.H <= 0 || big.H < h1.H*1.8 {
+		t.Fatalf("scaled height %v, base %v", big.H, h1.H)
 	}
 }
 
 func TestHeadingSubtitleAndDivider(t *testing.T) {
-	var plain, full float32
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).AlignItems(ui.Start).Children(func() {
-			plain = Heading(c, "Archive", HeadingOptions{Level: 2}).Bounds().H
-			full = Heading(c, "Ledger", HeadingOptions{Level: 2, Subtitle: "Entries since 1802", Divider: true}).Bounds().H
+	var plain, full ui.Element
+	tt := open(t, 400, 300, func() {
+		ui.Column().Style(s.Align(s.Start)).Children(func() {
+			plain = Heading("Archive", HeadingOptions{Level: 2})
+			full = Heading("Ledger", HeadingOptions{Level: 2, Subtitle: fixed("Entries since 1802"), Divider: true})
 		})
-	}, 400, 300)
+	})
 	tt.Frame()
 	if !tt.HasText("Entries since 1802") {
 		t.Fatal("subtitle missing")
 	}
-	if full < plain+20 {
-		t.Fatalf("subtitle and divider add %v DIPs", full-plain)
+	if p, f := plain.LayoutBounds().H, full.LayoutBounds().H; f < p+20 {
+		t.Fatalf("subtitle and divider add %v DIPs", f-p)
+	}
+}
+
+func TestHeadingFollowsSignals(t *testing.T) {
+	title, sub := ui.NewSignal("Archive"), ui.NewSignal("")
+	var e ui.Element
+	tt := open(t, 400, 300, func() { e = Heading(title, HeadingOptions{Level: 2, Subtitle: sub.Get}) })
+	tt.Frame()
+	bare := e.LayoutBounds().H
+	title.Set("Ledger")
+	sub.Set("Entries since 1802")
+	tt.Frame()
+	if !tt.HasText("Ledger") || !tt.HasText("Entries since 1802") || tt.HasText("Archive") {
+		t.Fatalf("texts %v", tt.Texts())
+	}
+	sub.Set("")
+	tt.Frame()
+	if h := e.LayoutBounds().H; h != bare {
+		t.Fatalf("an empty subtitle keeps room: %v, want %v", h, bare)
 	}
 }
 
 func TestHeadingBadLevelPanics(t *testing.T) {
-	defer func() {
-		if recover() == nil {
-			t.Fatal("no panic")
-		}
-	}()
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		Heading(c, "x", HeadingOptions{Level: 4})
-	}, 100, 100)
-	tt.Frame()
+	panics(t, "mujica: Heading Level must be 1, 2 or 3", func() { Heading("x", HeadingOptions{Level: 4}) })
+}
+
+func TestHeadingNilTitlePanics(t *testing.T) {
+	panics(t, "mujica: Heading requires non-nil title", func() { Heading((*ui.Signal[string])(nil), HeadingOptions{}) })
 }
 
 func TestHeadingSnapshot(t *testing.T) {
-	snapshot(t, "heading", 420, 260, func(c *ui.Context) {
-		ui.Column(c).Padding(20).Gap(16).Width(380).Children(func() {
-			Heading(c, "The Grand Hall", HeadingOptions{Subtitle: "Ceremonies of the winter season", Divider: true})
-			Heading(c, "Guest Ledger", HeadingOptions{Level: 2})
-			Heading(c, "宫廷礼仪", HeadingOptions{Level: 3, Subtitle: "第三章"})
+	snapshot(t, "heading", 420, 260, func() {
+		ui.Column().Style(s.Padding(20), s.Gap(16), s.Width(380)).Children(func() {
+			Heading("The Grand Hall", HeadingOptions{Subtitle: fixed("Ceremonies of the winter season"), Divider: true})
+			Heading("Guest Ledger", HeadingOptions{Level: 2})
+			Heading("宫廷礼仪", HeadingOptions{Level: 3, Subtitle: fixed("第三章")})
 		})
 	})
 }

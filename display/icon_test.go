@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package display
 
 import (
@@ -8,23 +6,21 @@ import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 func TestIconSizeAndLabel(t *testing.T) {
-	var def, big ui.Rect
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Row(c).AlignItems(ui.Start).Children(func() {
-			def = Icon(c, "star", IconOptions{}).Bounds()
-			big = Icon(c, "bell", IconOptions{Size: 24, Tone: IconAccent, Label: "Alerts"}).Bounds()
+	var def, big ui.Element
+	tt := open(t, 200, 100, func() {
+		ui.Row().Style(s.Align(s.Start)).Children(func() {
+			def = Icon("star", IconOptions{})
+			big = Icon("bell", IconOptions{Size: 24, Tone: IconAccent, Label: "Alerts"})
 		})
-	}, 200, 100)
+	})
 	tt.Frame()
-	if def.W != 16 || def.H != 16 || big.W != 24 || big.H != 24 {
-		t.Fatalf("sizes %v %v", def, big)
+	if d, b := def.LayoutBounds(), big.LayoutBounds(); d.W != 16 || d.H != 16 || b.W != 24 || b.H != 24 {
+		t.Fatalf("sizes %v %v", d, b)
 	}
 	if _, ok := tt.Find("Alerts"); !ok {
 		t.Fatal("label not exposed")
@@ -36,16 +32,13 @@ func TestIconMissingFallbackIsVisibleAndLogged(t *testing.T) {
 	old := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
 	defer slog.SetDefault(old)
-	var r ui.Rect
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Row(c).AlignItems(ui.Start).Children(func() {
-			r = Icon(c, "no-such-icon", IconOptions{Size: 20}).Bounds()
-		})
-	}, 200, 100)
+	var e ui.Element
+	tt := open(t, 200, 100, func() {
+		ui.Row().Style(s.Align(s.Start)).Children(func() { e = Icon("no-such-icon", IconOptions{Size: 20}) })
+	})
 	tt.Frame()
 	tt.Frame()
-	if r.W != 20 || r.H != 20 {
+	if r := e.LayoutBounds(); r.W != 20 || r.H != 20 {
 		t.Fatalf("fallback size %v", r)
 	}
 	if _, ok := tt.Find("Missing icon: no-such-icon"); !ok {
@@ -60,33 +53,22 @@ func TestIconMissingFallbackIsVisibleAndLogged(t *testing.T) {
 }
 
 func TestIconBadOptionsPanic(t *testing.T) {
-	for name, opts := range map[string]IconOptions{"": {}, "star": {Size: -1}, "x": {Tone: IconTone(99)}} {
-		func() {
-			defer func() {
-				if recover() == nil {
-					t.Fatalf("%q %+v: no panic", name, opts)
-				}
-			}()
-			tt := ui.NewTester(func(c *ui.Context) {
-				core.Use(c, core.Settings{})
-				Icon(c, name, opts)
-			}, 100, 100)
-			tt.Frame()
-		}()
-	}
+	panics(t, "mujica: Icon needs a name", func() { Icon("", IconOptions{}) })
+	panics(t, "mujica: Icon Size must not be negative", func() { Icon("star", IconOptions{Size: -1}) })
+	panics(t, "mujica: unknown IconTone 99", func() { Icon("x", IconOptions{Tone: IconTone(99)}) })
 }
 
 func TestIconSnapshot(t *testing.T) {
-	snapshot(t, "icon", 360, 80, func(c *ui.Context) {
-		ui.Row(c).Padding(24).Gap(14).AlignItems(ui.Center).Children(func() {
-			Icon(c, "star", IconOptions{})
-			Icon(c, "star", IconOptions{Size: 20, Tone: IconMuted})
-			Icon(c, "star", IconOptions{Size: 24, Tone: IconAccent})
-			Icon(c, "circle-check", IconOptions{Size: 20, Tone: IconSuccess})
-			Icon(c, "triangle-alert", IconOptions{Size: 20, Tone: IconWarning})
-			Icon(c, "circle-x", IconOptions{Size: 20, Tone: IconDanger})
-			Icon(c, "info", IconOptions{Size: 20, Tone: IconInfo})
-			Icon(c, "no-such-icon", IconOptions{Size: 20})
+	snapshot(t, "icon", 360, 80, func() {
+		ui.Row().Style(s.Padding(24), s.Gap(14), s.Align(s.Center)).Children(func() {
+			Icon("star", IconOptions{})
+			Icon("star", IconOptions{Size: 20, Tone: IconMuted})
+			Icon("star", IconOptions{Size: 24, Tone: IconAccent})
+			Icon("circle-check", IconOptions{Size: 20, Tone: IconSuccess})
+			Icon("triangle-alert", IconOptions{Size: 20, Tone: IconWarning})
+			Icon("circle-x", IconOptions{Size: 20, Tone: IconDanger})
+			Icon("info", IconOptions{Size: 20, Tone: IconInfo})
+			Icon("no-such-icon", IconOptions{Size: 20})
 		})
 	})
 }

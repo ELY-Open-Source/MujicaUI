@@ -7,15 +7,17 @@
 ## 最小示例
 
 ```go
-name := "Coronation.md"
-saveErr := ""
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	display.Text(c, "Order ID: 4821-AX", display.TextOptions{Selectable: true})
-	display.Text(c, "A long note that stops after two lines.", display.TextOptions{MaxLines: 2})
-	if display.EditableText(c, &name, display.EditableTextOptions{Error: saveErr}).Changed() {
-		saveErr = "" // save name here; set saveErr on failure
-	}
+view := func() {
+	core.Use(nil, func() {
+		name, saveErr := ui.NewSignal("Coronation.md"), ui.NewSignal("")
+		ui.Column().Children(func() {
+			display.Text("Order ID: 4821-AX", display.TextOptions{Selectable: true})
+			display.Text("A long note that stops after two lines.", display.TextOptions{MaxLines: 2})
+			display.EditableText(name, display.EditableTextOptions{Error: saveErr.Get}).OnChange(func() {
+				saveErr.Set("") // save name here; set saveErr on failure
+			})
+		})
+	})
 }
 ```
 

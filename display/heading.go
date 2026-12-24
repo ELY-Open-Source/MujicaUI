@@ -1,8 +1,7 @@
-//go:build mujica_old
-
 package display
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -12,33 +11,33 @@ import (
 
 // HeadingOptions configure a Heading; zero is level 1.
 type HeadingOptions struct {
-	// Level is 1, 2 or 3; zero means 1.
+	// Level is 1, 2 or 3; zero means 1. It is read once.
 	Level int
-	// Subtitle shows below the title in muted text.
-	Subtitle string
-	// Divider draws an ornament rule with a center diamond below.
+	// Subtitle follows and shows below the title in muted text; nil or empty shows none.
+	Subtitle func() string
+	// Divider draws an ornament rule with a center diamond below. It is read once.
 	Divider bool
 }
 
 // Heading shows a serif title scaled with desktop text.
-func Heading(c *ui.Context, title string, opts HeadingOptions) ui.Element {
-	k := core.Tokens(c)
-	size := headingSize(opts.Level)
-	u := core.Density(c).Unit()
-	col := ui.Column(c).Gap(u).Shrink(0)
-	col.Children(func() {
-		ui.Text(c, title).Font(theme.SerifFont).FontSize(core.FontSize(c, size)).FontWeight(600).
-			LineHeight(1.25).TextColor(k.Text)
-		if opts.Subtitle != "" {
-			ui.Text(c, opts.Subtitle).FontSize(core.FontSize(c, theme.BodySize)).LineHeight(theme.LineHeight).TextColor(k.TextMuted)
+func Heading[T ui.StringValue](title T, opts HeadingOptions) ui.Element {
+	if core.IsNil(title) {
+		panic("mujica: Heading requires non-nil title")
+	}
+	size, u, ornament := headingSize(opts.Level), core.Density().Unit(), core.Tokens().Ornament
+	return ui.Column().Style(s.Gap(u), s.NoShrink(true)).Children(func() {
+		ui.Text(title).Style(s.Font(theme.SerifFont), s.FontSize(core.FontSize(size)), s.FontWeight(600),
+			s.LineHeight(1.25), s.TextColor(s.Palette.Text))
+		if sub := opts.Subtitle; sub != nil {
+			ui.Text(sub).Hidden(func() bool { return sub() == "" }).
+				Style(s.FontSize(core.FontSize(theme.BodySize)), s.LineHeight(theme.LineHeight), s.TextColor(s.Palette.TextMuted))
 		}
 		if opts.Divider {
-			ui.Box(c).FillWidth().Height(9).Margin(u, 0, 0, 0).Draw(func(p *ui.Painter, r ui.Rect) {
-				internal.RuleDiamond(p, r, 6, 7, k.Ornament)
+			ui.Box().Style(s.Width(s.Fill), s.Height(9), s.MarginTop(u)).Draw(func(p *ui.Painter, r ui.Rect) {
+				internal.RuleDiamond(p, r, 6, 7, ornament)
 			})
 		}
 	})
-	return col
 }
 
 func headingSize(level int) float32 {

@@ -1,12 +1,12 @@
-//go:build mujica_old
-
 package navigation
 
 import (
+	"reflect"
+
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
@@ -17,10 +17,13 @@ type ToolbarOptions struct {
 }
 
 // Toolbar is one Tab stop of actions; those that do not fit go to an overflow menu.
-func Toolbar(c *ui.Context, opts ToolbarOptions, fn func()) ui.Element {
-	k := core.Tokens(c)
-	tb := ui.Toolbar(c, fn).Background(k.Surface).Border(theme.BorderWidth, k.Border).Radius(theme.CardRadius).
-		MinHeight(core.Density(c).ControlHeight() + 8)
+func Toolbar(opts ToolbarOptions, fn func()) ui.Element {
+	if fn == nil {
+		panic(titled("Toolbar", opts.Label) + " requires non-nil fn")
+	}
+	k := core.Tokens()
+	tb := ui.Toolbar(fn).Style(s.Background(k.Surface), s.BorderWidth(theme.BorderWidth), s.BorderColor(k.Border),
+		s.Radius(theme.CardRadius), s.MinHeight(core.Density().ControlHeight()+8))
 	if opts.Label != "" {
 		tb.Label(opts.Label)
 	}
@@ -32,52 +35,49 @@ type ToolbarButtonOptions struct {
 	Icon *ui.SVG
 	// ShowLabel shows the label beside the icon; without an icon it always shows.
 	ShowLabel bool
-	Disabled  bool
 }
 
-// ToolbarButton is an action of a Toolbar; label names it and its overflow menu item.
-func ToolbarButton(c *ui.Context, label string, opts ToolbarButtonOptions) ui.Element {
-	if label == "" {
-		panic("mujica: ToolbarButton needs a label")
+// ToolbarButton is an action of a Toolbar, which a click runs; label names it and its overflow menu item.
+func ToolbarButton[L ui.StringValue](label L, onClick func(), opts ToolbarButtonOptions) ui.Element {
+	const unnamed = "mujica: ToolbarButton needs a label"
+	if core.IsNil(label) || reflect.TypeOf(label).Kind() == reflect.String && core.Str(label)() == "" {
+		panic(unnamed)
 	}
-	k := core.Tokens(c)
-	d := core.Density(c)
+	if onClick == nil {
+		panic(titled("ToolbarButton", ui.Untrack(core.Str(label))) + " requires non-nil onClick")
+	}
+	k, d := core.Tokens(), core.Density()
 	u := d.Unit()
 	text := opts.ShowLabel || opts.Icon == nil
-	b := ui.ButtonBase(c).MinHeight(d.ControlHeight()).MinWidth(d.ControlHeight()).Gap(u * 2).
-		Radius(theme.ControlRadius).Label(label).Disabled(opts.Disabled).TextColor(k.Text)
+	b := ui.ButtonBase().Label(label).OnClick(onClick).Style(
+		s.MinHeight(d.ControlHeight()), s.MinWidth(d.ControlHeight()), s.Gap(u*2), s.Radius(theme.ControlRadius), s.TextColor(k.Text),
+		s.Hover(s.Background(k.SurfaceHover)), s.Pressed(s.Background(k.Selection)), core.Ease())
 	if text {
-		b.Padding(0, u*3)
-	}
-	if !text {
+		b.Style(s.Padding(0, u*3))
+	} else {
 		b.Tooltip(label)
 	}
-	internal.Ring(b, k.Focus, theme.ControlRadius)
-	switch {
-	case b.Pressed():
-		b.Background(k.Selection)
-	case b.Hovered():
-		b.Background(k.SurfaceHover)
-	}
-	internal.Ease(b, core.Motion(c, theme.StateDuration), k.Text)
-	b.Children(func() {
+	return b.Children(func() {
 		if opts.Icon != nil {
-			ui.Icon(c, opts.Icon).Size(16, 16)
+			ui.Icon(opts.Icon).Style(s.Size(16, 16))
 		}
 		if text {
-			ui.Text(c, label).SingleLine()
+			ui.Text(label).Style(s.SingleLine(true))
 		}
 	})
-	return b
 }
 
 // ToolbarGroup keeps related actions together; the overflow menu sets groups apart.
-func ToolbarGroup(c *ui.Context, fn func()) ui.Element {
-	return ui.Row(c).AlignItems(ui.Center).Gap(core.Density(c).Unit() * 0.5).Shrink(0).Role(ui.RoleGroup).Children(fn)
+func ToolbarGroup(fn func()) ui.Element {
+	if fn == nil {
+		panic("mujica: ToolbarGroup requires non-nil fn")
+	}
+	return ui.Row().Style(s.Gap(core.Density().Unit()*0.5), s.NoShrink(true)).Role(ui.RoleGroup).Children(fn)
 }
 
 // ToolbarSeparator draws a thin rule between actions.
-func ToolbarSeparator(c *ui.Context) {
-	ui.Box(c).Size(1, core.Density(c).ControlHeight()-12).Margin(0, core.Density(c).Unit()).Shrink(0).
-		Background(core.Tokens(c).Ornament).Role(ui.RoleNone)
+func ToolbarSeparator() {
+	d := core.Density()
+	ui.Box().Style(s.Size(1, s.Length(d.ControlHeight()-12)), s.Margin(0, d.Unit()), s.NoShrink(true), s.Background(core.Tokens().Ornament)).
+		Role(ui.RoleNone)
 }

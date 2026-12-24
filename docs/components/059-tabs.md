@@ -7,12 +7,13 @@
 ## 最小示例
 
 ```go
-if navigation.Tabs(c, &tab, []navigation.Tab{
-	{Label: "General", Panel: func() { ui.Text(c, "General settings") }},
-	{Label: "Fonts", Icon: icons.Must("italic"), Panel: func() { ui.Text(c, "Fonts") }},
-	{Label: "Archive", Disabled: true},
-}, navigation.TabsOptions{Label: "Settings"}).Changed() {
-	fmt.Println("tab", tab)
+tab := ui.NewSignal("general")
+view := func() {
+	navigation.Tabs(tab, []navigation.Tab{
+		{ID: "general", Label: "General", Panel: func() { ui.Text("General settings") }},
+		{ID: "fonts", Label: "Fonts", Icon: icons.Must("italic"), Panel: func() { ui.Text("Fonts") }},
+		{ID: "archive", Label: "Archive", Disabled: true},
+	}, navigation.TabsOptions{Label: "Settings"}).OnChange(func() { fmt.Println("tab", tab.Peek()) })
 }
 ```
 

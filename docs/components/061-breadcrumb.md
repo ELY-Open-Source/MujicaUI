@@ -7,8 +7,14 @@
 ## 最小示例
 
 ```go
-if i, ok := navigation.Breadcrumb(c, path, navigation.BreadcrumbOptions{}).Chosen(); ok {
-	path = path[:i+1]
+path := ui.NewSignalFunc([]navigation.BreadcrumbItem{
+	{ID: "home", Label: "Home", Icon: icons.Must("house")}, {ID: "library", Label: "Library"}, {ID: "poems", Label: "Poems"},
+}, nil)
+view := func() {
+	navigation.Breadcrumb(path, func(id string) {
+		all := path.Peek()
+		path.Set(all[:slices.IndexFunc(all, func(it navigation.BreadcrumbItem) bool { return it.ID == id })+1])
+	}, navigation.BreadcrumbOptions{})
 }
 ```
 

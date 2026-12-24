@@ -7,8 +7,8 @@
 ## 最小示例
 
 ```go
-layout.TitleBar(c, "Court Records", layout.TitleBarOptions{
-	Trailing: func() { input.Button(c, "Share", input.ButtonOptions{Variant: input.Ghost}) },
+layout.TitleBar("Court Records", layout.TitleBarOptions{
+	Trailing: func() { ui.Button("Share") },
 })
 ```
 

@@ -7,11 +7,12 @@
 ## 最小示例
 
 ```go
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	ui.Row(c).Gap(8).Children(func() {
-		display.Avatar(c, "Sakiko Togawa", display.AvatarOptions{Size: 40})
-		display.Avatar(c, "", display.AvatarOptions{})
+view := func() {
+	core.Use(nil, func() {
+		ui.Row().Style(s.Gap(8)).Children(func() {
+			display.Avatar("Sakiko Togawa", display.AvatarOptions{Size: 40})
+			display.Avatar("", display.AvatarOptions{})
+		})
 	})
 }
 ```

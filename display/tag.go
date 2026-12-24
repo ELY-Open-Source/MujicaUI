@@ -1,15 +1,13 @@
-//go:build mujica_old
-
 package display
 
 import (
 	"fmt"
 	"log/slog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
@@ -17,95 +15,52 @@ import (
 type TagOptions struct {
 	// Icon names an icon shown before the label.
 	Icon string
-	// Clickable makes the label a button reported by TagView.Clicked.
-	Clickable bool
-	// Closable adds a remove button reported by TagView.Closed.
-	Closable bool
-	Disabled bool
+	// OnClick, when set, makes the label a button that runs it.
+	OnClick func()
+	// OnClose, when set, adds a remove button; Delete and Backspace on a clickable label run it too.
+	OnClose func()
 }
 
-// TagView is a shown Tag and this frame's events.
-type TagView struct {
-	Element ui.Element
-	// Clicked reports the label was activated, not the remove button.
-	Clicked bool
-	// Closed reports the remove button, Delete or Backspace.
-	Closed bool
-}
+var tagCloseLook = s.Of(
+	s.Size(s.Length(theme.MinHitSize), s.Length(theme.MinHitSize)), s.Radius(theme.ControlRadius), s.TextColor(s.Palette.TextMuted),
+	s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
+	s.Pressed(s.Background(s.Palette.Selection), s.TextColor(s.Palette.Text)))
 
 // Tag shows a label; click and remove are separate stops.
-func Tag(c *ui.Context, label string, opts TagOptions) TagView {
-	if label == "" {
-		panic("mujica: Tag needs a label")
+func Tag[L ui.StringValue](label L, opts TagOptions) ui.Element {
+	needsLabel(label, "mujica: Tag needs a label")
+	name, u := core.Str(label), core.Density().Unit()
+	remove := func() {
+		slog.Debug("mujica: tag close", "label", ui.Untrack(name))
+		opts.OnClose()
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	var v TagView
-	box := ui.Row(c).AlignItems(ui.Center).MinHeight(theme.MinHitSize).Radius(theme.ControlRadius).
-		Background(k.Surface).Border(theme.BorderWidth, k.Border).Shrink(0).Disabled(opts.Disabled)
-	v.Element = box
-	box.Children(func() {
-		var main ui.Element
-		if opts.Clickable {
-			main = ui.ButtonBase(c).Label(label)
-			internal.Ring(main, k.Focus, theme.ControlRadius)
-		} else {
-			main = ui.Row(c).AlignItems(ui.Center)
+	return ui.Row().Style(s.MinHeight(theme.MinHitSize), s.Radius(theme.ControlRadius), s.Background(s.Palette.Surface),
+		s.BorderWidth(theme.BorderWidth), s.BorderColor(core.Tokens().Border), s.NoShrink(true)).Children(func() {
+		main := ui.Row()
+		if opts.OnClick != nil {
+			main = ui.ButtonBase().Label(label).OnClick(func() {
+				slog.Debug("mujica: tag click", "label", ui.Untrack(name))
+				opts.OnClick()
+			}).Style(s.Hover(s.Background(s.Palette.SurfaceHover)), s.Pressed(s.Background(s.Palette.Selection)), core.ColorFade)
 		}
-		main.Gap(u*1.5).Padding(0, u*2).FillHeight().Radius(theme.ControlRadius).TextColor(k.Text)
-		if opts.Clickable && !opts.Disabled {
-			if main.Pressed() {
-				main.Background(k.Selection)
-			} else if main.Hovered() {
-				main.Background(k.SurfaceHover)
-			}
-			main.Transition(core.ColorFade)
-		}
-		if opts.Closable {
-			main.Padding(0, u, 0, u*2)
+		main.Style(s.Gap(u*1.5), s.Padding(0, u*2), s.Height(s.Fill), s.Radius(theme.ControlRadius), s.TextColor(s.Palette.Text))
+		if opts.OnClose != nil {
+			main.Style(s.Padding(0, u, 0, u*2))
 		}
 		main.Children(func() {
 			if opts.Icon != "" {
-				Icon(c, opts.Icon, IconOptions{Size: 14})
+				Icon(opts.Icon, IconOptions{Size: 14})
 			}
-			ui.Text(c, label).FontSize(core.FontSize(c, theme.BodySize-1)).SingleLine()
+			ui.Text(label).Style(s.FontSize(core.FontSize(theme.BodySize-1)), s.SingleLine(true))
 		})
-		if opts.Clickable && main.Clicked() {
-			v.Clicked = true
+		if opts.OnClose == nil {
+			return
 		}
-		if opts.Closable {
-			if opts.Clickable && !main.IsDisabled() && (main.Shortcut(0, ui.KeyDelete) || main.Shortcut(0, ui.KeyBackspace)) {
-				v.Closed = true
-			}
-			if tagClose(c, k, label).Clicked() {
-				v.Closed = true
-			}
+		if opts.OnClick != nil {
+			main.OnShortcut(0, ui.KeyDelete, remove).OnShortcut(0, ui.KeyBackspace, remove)
 		}
+		text := core.Msg("tag.remove")
+		ui.ButtonBase().Style(tagCloseLook, core.ColorFade).Label(func() string { return fmt.Sprintf(text, name()) }).
+			OnClick(remove).Children(func() { Icon("x", IconOptions{Size: 12}) })
 	})
-	if v.Clicked {
-		slog.Debug("mujica: tag click", "label", label)
-	}
-	if v.Closed {
-		slog.Debug("mujica: tag close", "label", label)
-	}
-	return v
-}
-
-func tagClose(c *ui.Context, k theme.Tokens, label string) ui.Element {
-	b := ui.ButtonBase(c).Size(theme.MinHitSize, theme.MinHitSize).
-		Radius(theme.ControlRadius).Label(fmt.Sprintf(core.Msg(c, "tag.remove"), label))
-	fg := k.TextMuted
-	if b.Pressed() {
-		b.Background(k.Selection)
-		fg = k.Text
-	} else if b.Hovered() {
-		b.Background(k.SurfaceHover)
-		fg = k.Text
-	}
-	internal.Ring(b, k.Focus, theme.ControlRadius)
-	b.Transition(core.ColorFade)
-	b.TextColor(fg).Children(func() {
-		Icon(c, "x", IconOptions{Size: 12})
-	})
-	return b
 }

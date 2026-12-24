@@ -1,8 +1,7 @@
-//go:build mujica_old
-
 package layout
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -10,10 +9,10 @@ import (
 
 // GridOptions configure a Grid.
 type GridOptions struct {
-	// Columns size each column with ui.Fixed, ui.Fr or ui.FitContent; nil is one Fr(1) column.
-	Columns []ui.Track
+	// Columns size each column with s.Fixed, s.Fr or s.FitContent; nil is one Fr(1) column.
+	Columns []s.Track
 	// Rows size the first rows; rows added after fit their content.
-	Rows []ui.Track
+	Rows []s.Track
 	// Gap defaults to SpaceM.
 	Gap Space
 	// RowGap defaults to Gap.
@@ -21,11 +20,11 @@ type GridOptions struct {
 }
 
 // Grid lays children out in columns and rows; GridCell places and spans them.
-func Grid(c *ui.Context, opts GridOptions, children func()) ui.Element {
+func Grid(opts GridOptions, children func()) ui.Element {
 	if children == nil {
 		panic("mujica: Grid needs children")
 	}
-	d := core.Density(c)
+	d := core.Density()
 	gap := containerSpace(d, opts.Gap, SpaceM)
 	rowGap := gap
 	if opts.RowGap != SpaceDefault {
@@ -33,11 +32,11 @@ func Grid(c *ui.Context, opts GridOptions, children func()) ui.Element {
 	}
 	cols := opts.Columns
 	if len(cols) == 0 {
-		cols = []ui.Track{ui.Fr(1)}
+		cols = []s.Track{s.Fr(1)}
 	}
-	e := ui.Grid(c).ColumnTracks(cols...).GapX(gap).GapY(rowGap)
+	e := ui.Box().Style(s.Columns(s.Tracks(cols...)), s.GapX(gap), s.GapY(rowGap))
 	if len(opts.Rows) > 0 {
-		e.RowTracks(opts.Rows...)
+		e.Style(s.Rows(s.Tracks(opts.Rows...)))
 	}
 	return e.Children(children)
 }
@@ -50,7 +49,7 @@ type GridCellOptions struct {
 }
 
 // GridCell is one child of a Grid, placed and spanned by opts; build makes one element, stretched over the cell.
-func GridCell(c *ui.Context, opts GridCellOptions, build func()) ui.Element {
+func GridCell(opts GridCellOptions, build func()) ui.Element {
 	if build == nil {
 		panic("mujica: GridCell needs build")
 	}
@@ -61,18 +60,18 @@ func GridCell(c *ui.Context, opts GridCellOptions, build func()) ui.Element {
 		panic("mujica: GridCell spans must be positive, or -1 for the rest")
 	}
 	// A one-track grid stretches its child over the whole cell, as the grid does its own children.
-	e := ui.Grid(c).Columns(1).GridRows(1)
+	e := ui.Box().Style(s.Columns(s.Tracks(s.Fr(1))), s.Rows(s.Tracks(s.Fr(1))))
 	if opts.Column > 0 {
-		e.ColumnStart(opts.Column)
+		e.Style(s.ColumnStart(opts.Column))
 	}
 	if opts.Row > 0 {
-		e.RowStart(opts.Row)
+		e.Style(s.RowStart(opts.Row))
 	}
 	if opts.ColumnSpan != 0 {
-		e.ColumnSpan(opts.ColumnSpan)
+		e.Style(s.ColumnSpan(opts.ColumnSpan))
 	}
 	if opts.RowSpan != 0 {
-		e.RowSpan(opts.RowSpan)
+		e.Style(s.RowSpan(opts.RowSpan))
 	}
 	return e.Children(build)
 }

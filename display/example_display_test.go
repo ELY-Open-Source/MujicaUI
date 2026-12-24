@@ -1,10 +1,10 @@
-//go:build mujica_old
-
 package display_test
 
 import (
 	"errors"
+	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -12,34 +12,41 @@ import (
 )
 
 func ExampleText() {
-	name := "Coronation.md"
-	saveErr := ""
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		display.Text(c, "Order ID: 4821-AX", display.TextOptions{Selectable: true})
-		display.Text(c, "A long note that stops after two lines.", display.TextOptions{MaxLines: 2})
-		if display.EditableText(c, &name, display.EditableTextOptions{Error: saveErr}).Changed() {
-			saveErr = "" // save name here; set saveErr on failure
-		}
+	view := func() {
+		core.Use(nil, func() {
+			name, saveErr := ui.NewSignal("Coronation.md"), ui.NewSignal("")
+			ui.Column().Children(func() {
+				display.Text("Order ID: 4821-AX", display.TextOptions{Selectable: true})
+				display.Text("A long note that stops after two lines.", display.TextOptions{MaxLines: 2})
+				display.EditableText(name, display.EditableTextOptions{Error: saveErr.Get}).OnChange(func() {
+					saveErr.Set("") // save name here; set saveErr on failure
+				})
+			})
+		})
 	}
 	ui.Render(view, 400, 300, 1)
 }
 
 func ExampleHeading() {
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		display.Heading(c, "The Grand Hall", display.HeadingOptions{Subtitle: "Winter ceremonies", Divider: true})
-		display.Heading(c, "Guest Ledger", display.HeadingOptions{Level: 2})
+	view := func() {
+		core.Use(nil, func() {
+			subtitle := func() string { return "Winter ceremonies" }
+			ui.Column().Children(func() {
+				display.Heading("The Grand Hall", display.HeadingOptions{Subtitle: subtitle, Divider: true})
+				display.Heading("Guest Ledger", display.HeadingOptions{Level: 2})
+			})
+		})
 	}
 	ui.Render(view, 400, 300, 1)
 }
 
 func ExampleIcon() {
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Row(c).Gap(8).Children(func() {
-			display.Icon(c, "star", display.IconOptions{})
-			display.Icon(c, "circle-check", display.IconOptions{Size: 20, Tone: display.IconSuccess, Label: "Done"})
+	view := func() {
+		core.Use(nil, func() {
+			ui.Row().Style(s.Gap(8)).Children(func() {
+				display.Icon("star", display.IconOptions{})
+				display.Icon("circle-check", display.IconOptions{Size: 20, Tone: display.IconSuccess, Label: "Done"})
+			})
 		})
 	}
 	ui.Render(view, 400, 300, 1)
@@ -47,26 +54,29 @@ func ExampleIcon() {
 
 func ExampleImage() {
 	var photo *ui.Bitmap // decode once with ui.DecodeBitmap, outside the view
-	loading, loadErr := false, errors.New("timeout")
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		img := display.Image(c, photo, display.ImageOptions{
-			Width: 160, Height: 120, Crop: true, Alt: "Hall of mirrors",
-			Loading: loading, Err: loadErr,
+	view := func() {
+		core.Use(nil, func() {
+			loading, loadErr := ui.NewSignal(false), ui.NewSignal(errors.New("timeout"))
+			display.Image(photo, display.ImageOptions{
+				Width: 160, Height: 120, Crop: true, Alt: "Hall of mirrors",
+				Loading: loading.Get, Err: loadErr.Get,
+				OnRetry: func() {
+					loading.Set(true) // start loading again here
+					loadErr.Set(nil)
+				},
+			})
 		})
-		if img.Retry {
-			loading, loadErr = true, nil // start loading again here
-		}
 	}
 	ui.Render(view, 400, 300, 1)
 }
 
 func ExampleAvatar() {
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Row(c).Gap(8).Children(func() {
-			display.Avatar(c, "Sakiko Togawa", display.AvatarOptions{Size: 40})
-			display.Avatar(c, "", display.AvatarOptions{})
+	view := func() {
+		core.Use(nil, func() {
+			ui.Row().Style(s.Gap(8)).Children(func() {
+				display.Avatar("Sakiko Togawa", display.AvatarOptions{Size: 40})
+				display.Avatar("", display.AvatarOptions{})
+			})
 		})
 	}
 	ui.Render(view, 400, 300, 1)
@@ -74,65 +84,68 @@ func ExampleAvatar() {
 
 func ExampleAvatarGroup() {
 	people := []display.AvatarItem{
-		{Name: "Sakiko Togawa"}, {Name: "Uika Misumi"}, {Name: "Mutsumi Wakaba"},
-		{Name: "Umiri Yahata"}, {Name: "Nyamu Yutenji"},
+		{ID: "sakiko", Name: "Sakiko Togawa"}, {ID: "uika", Name: "Uika Misumi"}, {ID: "mutsumi", Name: "Mutsumi Wakaba"},
+		{ID: "umiri", Name: "Umiri Yahata"}, {ID: "nyamu", Name: "Nyamu Yutenji"},
 	}
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		display.AvatarGroup(c, people, display.AvatarGroupOptions{Max: 3})
+	view := func() {
+		core.Use(nil, func() {
+			display.AvatarGroup(people, display.AvatarGroupOptions{Max: 3})
+		})
 	}
 	ui.Render(view, 400, 300, 1)
 }
 
 func ExampleBadge() {
-	unread := 120
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		display.Badge(c, display.BadgeOptions{Text: "New", Tone: display.BadgeNeutral}, nil)
-		display.Badge(c, display.BadgeOptions{Count: unread, Label: "Unread", Position: display.BadgeTopRight}, func() {
-			display.Avatar(c, "Sakiko Togawa", display.AvatarOptions{})
+	view := func() {
+		core.Use(nil, func() {
+			unread, text := ui.NewSignal(120), func() string { return "New" }
+			ui.Column().Children(func() {
+				display.Badge(display.BadgeOptions{Text: text, Tone: display.BadgeNeutral}, nil)
+				display.Badge(display.BadgeOptions{Count: unread.Get, Label: "Unread", Position: display.BadgeTopRight}, func() {
+					display.Avatar("Sakiko Togawa", display.AvatarOptions{})
+				})
+			})
 		})
 	}
 	ui.Render(view, 400, 300, 1)
 }
 
 func ExampleTag() {
-	tags := []string{"Baroque", "Gothic"}
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Row(c).Gap(8).Children(func() {
-			for i, t := range tags {
-				var v display.TagView
-				ui.Box(c.Key(t)).Children(func() {
-					v = display.Tag(c, t, display.TagOptions{Icon: "star", Clickable: true, Closable: true})
+	view := func() {
+		core.Use(nil, func() {
+			tags := ui.NewSignalFunc([]string{"Baroque", "Gothic"}, slices.Equal)
+			ui.Row().Style(s.Gap(8)).Children(func() {
+				ui.For(tags, func(tag string) string { return tag }, func(tag string) {
+					display.Tag(tag, display.TagOptions{Icon: "star", OnClick: func() {}, OnClose: func() {
+						tags.Set(slices.DeleteFunc(slices.Clone(tags.Peek()), func(t string) bool { return t == tag }))
+					}})
 				})
-				if v.Closed {
-					tags = append(tags[:i:i], tags[i+1:]...)
-				}
-			}
+			})
 		})
 	}
 	ui.Render(view, 400, 300, 1)
 }
 
 func ExampleLink() {
-	details := false
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		display.Link(c, "Read the charter", display.LinkOptions{URL: "https://example.com/charter"})
-		if display.Link(c, "Show details", display.LinkOptions{}).Clicked() {
-			details = !details
-		}
+	view := func() {
+		core.Use(nil, func() {
+			details, charter := ui.NewSignal(false), func() string { return "https://example.com/charter" }
+			ui.Column().Children(func() {
+				display.Link("Read the charter", display.LinkOptions{URL: charter})
+				display.Link("Show details", display.LinkOptions{OnClick: func() { details.Set(!details.Peek()) }})
+			})
+		})
 	}
 	ui.Render(view, 400, 300, 1)
 }
 
 func ExampleKbd() {
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Row(c).Gap(6).Children(func() {
-			display.Text(c, "Command palette", display.TextOptions{})
-			display.Kbd(c, "Mod", "Shift", "P")
+	view := func() {
+		core.Use(nil, func() {
+			ui.Row().Style(s.Gap(6)).Children(func() {
+				display.Text("Command palette", display.TextOptions{})
+				display.Kbd([]string{"Mod", "Shift", "P"})
+			})
 		})
 	}
 	ui.Render(view, 400, 300, 1)

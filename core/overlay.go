@@ -39,7 +39,23 @@ func OverlaySite(open *ui.Signal[bool]) {
 	})
 }
 
-// CloseBlocked runs layer, which makes the popup that open shows for anchor, and closes it while blocked, which may be nil, reports true or anchor is disabled, itself or by an element around it. Its probe goes in anchor after what is there, so anchor cannot be a Text or RichText.
+// Disabled puts a probe of no size in el, after what is there, and returns whether el is disabled now, itself or by an element around it. No signal tells this, and el cannot be a Text or RichText.
+func Disabled(el ui.Element) func() bool {
+	if !el.Valid() {
+		panic("mujica: Disabled requires live el element")
+	}
+	var probe ui.Element
+	el.Children(func() {
+		probe = ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Size(0, 0), s.Disabled(s.Width(1))).PassThrough(true)
+	})
+	ui.OnCleanup(probe.Remove)
+	return func() bool {
+		w, _ := probe.MeasureWithin(1, 1)
+		return w > 0
+	}
+}
+
+// CloseBlocked runs layer, which makes the popup that open shows for anchor, and closes it while blocked, which may be nil, reports true or anchor is disabled, itself or by an element around it. As with Disabled, anchor cannot be a Text or RichText.
 func CloseBlocked(anchor ui.Element, open *ui.Signal[bool], blocked func() bool, layer func()) {
 	if !anchor.Valid() {
 		panic("mujica: CloseBlocked requires non-empty anchor element")
@@ -54,15 +70,7 @@ func CloseBlocked(anchor ui.Element, open *ui.Signal[bool], blocked func() bool,
 		slog.Debug("mujica: popup closed by state", "by", by)
 		open.Set(false)
 	}
-	var probe ui.Element
-	anchor.Children(func() {
-		probe = ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Size(0, 0), s.Disabled(s.Width(1))).PassThrough(true)
-	})
-	ui.OnCleanup(probe.Remove)
-	disabled := func() bool {
-		w, _ := probe.MeasureWithin(1, 1)
-		return w > 0
-	}
+	disabled := Disabled(anchor)
 	// MyGo updates outer owners first, so this Show waits for what is set beside the call, not deeper.
 	ui.Show(func() bool { return true }, func() {
 		ui.Watch(func() string {

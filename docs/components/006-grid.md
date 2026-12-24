@@ -7,10 +7,10 @@
 ## 最小示例
 
 ```go
-layout.Grid(c, layout.GridOptions{Columns: []ui.Track{ui.Fixed(96), ui.Fr(1)}}, func() {
-	layout.GridCell(c, layout.GridCellOptions{ColumnSpan: -1}, func() { ui.Text(c, "Header") })
-	ui.Text(c, "Name")
-	ui.Text(c, "Ada")
+layout.Grid(layout.GridOptions{Columns: []s.Track{s.Fixed(96), s.Fr(1)}}, func() {
+	layout.GridCell(layout.GridCellOptions{ColumnSpan: -1}, func() { ui.Text("Header") })
+	ui.Text("Name")
+	ui.Text("Ada")
 })
 ```
 

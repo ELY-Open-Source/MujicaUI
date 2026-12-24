@@ -1,24 +1,23 @@
-//go:build mujica_old
-
 package navigation
 
 import (
 	"log/slog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
-// Tab is one tab of Tabs.
+// Tab is one tab of Tabs; ID is unique in them.
 type Tab struct {
+	ID string
 	// Label is required; it names the tab and its panel.
 	Label    string
 	Icon     *ui.SVG
 	Disabled bool
-	// Panel builds the tab's content while it is chosen; nil shows none.
+	// Panel builds the tab's content as it is chosen, and is read then; nil shows none.
 	Panel func()
 }
 
@@ -30,130 +29,116 @@ type TabsOptions struct {
 	Label string
 }
 
-// Tabs shows tabs choosing *selected and the chosen tab's panel. Disabled tabs are skipped by the arrows.
-func Tabs(c *ui.Context, selected *int, tabs []Tab, opts TabsOptions) core.ChoiceResult {
-	if len(tabs) == 0 {
-		panic("mujica: Tabs needs at least one tab")
+// Tabs shows tabs choosing an ID into selected and the chosen tab's panel. Disabled tabs are skipped by the arrows.
+func Tabs[V ui.ListValue[Tab]](selected *ui.Signal[string], tabs V, opts TabsOptions) ui.Element {
+	name := titled("Tabs", opts.Label)
+	if selected == nil {
+		panic(name + " requires non-nil selected signal")
 	}
-	if *selected < 0 || *selected >= len(tabs) {
-		panic("mujica: Tabs selected index out of range")
-	}
-	if tabs[*selected].Disabled {
-		panic("mujica: Tabs selected tab is disabled")
-	}
-	k := core.Tokens(c)
-	d := core.Density(c)
-	u := d.Unit()
-	pad := theme.FocusGap + theme.FocusWidth
-	// TabsBase only sees enabled tabs, so the arrows skip disabled ones.
-	var enabled []int
-	at := 0
-	for i, t := range tabs {
-		if !t.Disabled {
-			if i == *selected {
-				at = len(enabled)
-			}
-			enabled = append(enabled, i)
+	list := followed[Tab](tabs, name, "tabs", "mujica: Tabs needs at least one tab")
+	id := func(t Tab) string { return t.ID }
+	of := byID(list, id, name, func(t Tab) {
+		if t.Label == "" {
+			panic(tabUnnamed)
 		}
-	}
-	root := ui.Column(c).AlignItems(ui.Stretch)
-	if root.IsDisabled() {
-		for _, key := range []ui.Key{ui.KeyRight, ui.KeyDown, ui.KeyLeft, ui.KeyUp, ui.KeyHome, ui.KeyEnd} {
-			root.Shortcut(0, key)
+	})
+	ids := idsOf(list, id)
+	at := choicePlace(selected, ids, "mujica: Tabs selected index out of range")
+	ui.Effect(func() {
+		if of.Get()[selected.Get()].Disabled {
+			panic("mujica: Tabs selected tab is disabled")
 		}
-	}
+	})
+	k, u := core.Tokens(), core.Density().Unit()
+	const pad = theme.FocusGap + theme.FocusWidth
+	way, strip, line := s.Vertical, s.Of(s.Overflow(s.ScrollX), s.MinWidth(0), s.Padding(pad, pad, 0, pad)), s.Direction(s.Horizontal)
 	if opts.Vertical {
-		root.Row()
+		way, strip, line = s.Horizontal, s.Of(s.Overflow(s.Scroll), s.Padding(pad)), s.Of(s.Direction(s.Vertical), s.Align(s.Stretch))
 	}
-	res := core.ChoiceResult{Element: root}
-	root.Children(func() {
-		var strip ui.Element
-		if opts.Vertical {
-			strip = ui.Scroll(c).Shrink(0).Padding(pad)
-		} else {
-			strip = ui.ScrollHorizontal(c).Shrink(0).MinWidth(0).Padding(pad, pad, 0, pad)
-		}
-		strip.Draw(func(p *ui.Painter, r ui.Rect) {
+	root := ui.Box().Style(s.Direction(way), s.Align(s.Stretch))
+	return root.Children(func() {
+		ui.Box().Role(ui.RoleScroll).Style(strip, s.NoShrink(true)).Draw(func(p *ui.Painter, r ui.Rect) {
 			if opts.Vertical {
 				p.Fill(ui.Rect{X: r.X + r.W - 1, Y: r.Y, W: 1, H: r.H}, k.Border, 0)
 			} else {
 				p.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - 1, W: r.W, H: 1}, k.Border, 0)
 			}
-		})
-		strip.Children(func() {
-			base := ui.TabsBase(c, &at, len(enabled))
-			list := base.List.Gap(u)
-			if opts.Vertical {
-				list.Column().AlignItems(ui.Stretch)
-			}
+		}).Children(func() {
+			base := ui.TabsBase(at)
+			row := base.List.Style(line, s.Gap(u))
 			if opts.Label != "" {
-				list.Label(opts.Label)
+				row.Label(opts.Label)
 			}
-			built := make([]ui.Element, len(tabs))
-			list.Children(func() {
-				n := 0
-				for i, t := range tabs {
-					var tab ui.Element
-					if t.Disabled {
-						tab = ui.Row(c).Shrink(0).Role(ui.RoleTab).Disabled(true)
-					} else {
-						tab = base.Tab(n)
-						n++
-					}
-					TabsStyle(c, tab, t, i == enabled[at], opts.Vertical)
-					built[i] = tab
+			built := map[string]ui.Element{}
+			row.OnChange(func() {
+				prev, to := selected.Peek(), ui.Untrack(ids)[at.Peek()]
+				selected.Set(to)
+				built[to].ScrollIntoView(ui.ScrollIntoViewOptions{})
+				slog.Debug("mujica: tabs change", "from", prev, "to", to)
+				root.SetChanged()
+			})
+			row.Children(func() {
+				ui.For(func() []string {
+					of.Get()
+					return ids()
+				}, self, func(id string) {
+					tab := base.Tab().Disabled(func() bool { return of.Get()[id].Disabled })
+					TabsStyle(tab, func() Tab { return of.Get()[id] }, func() bool { return selected.Get() == id }, opts.Vertical)
+					built[id] = tab
+				})
+			})
+		})
+		panel := ui.Column().Style(s.MinWidth(0), s.Padding(u*4)).Role(ui.RoleGroup).Label(func() string { return of.Get()[selected.Get()].Label })
+		if opts.Vertical {
+			panel.Style(s.Grow(1))
+		}
+		panel.Children(func() {
+			ui.DynamicOn(func() tabsPanel {
+				id := selected.Get()
+				return tabsPanel{id, of.Get()[id].Panel != nil}
+			}, func(p tabsPanel) {
+				if p.shown {
+					of.Peek()[p.id].Panel()
 				}
 			})
-			if !list.IsDisabled() && list.Changed() {
-				prev := *selected
-				*selected = enabled[at]
-				res = core.NewChoiceResult(res.Element, true)
-				built[*selected].ScrollIntoView()
-				slog.Debug("mujica: tabs change", "from", prev, "to", *selected)
-			}
 		})
-		panel := ui.Column(c).MinWidth(0).Padding(u * 4).Role(ui.RoleGroup).Label(tabs[*selected].Label)
-		if opts.Vertical {
-			panel.Grow(1)
-		}
-		if p := tabs[*selected].Panel; p != nil {
-			panel.Children(p)
-		}
 	})
-	return res
 }
 
-func TabsStyle(c *ui.Context, tab ui.Element, t Tab, on, vertical bool) {
-	k := core.Tokens(c)
-	d := core.Density(c)
-	u := d.Unit()
-	tab.MinHeight(d.ControlHeight()).Padding(0, u*4).Gap(u * 2).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+// tabsPanel is what makes the panel anew when it changes; shown is off for a tab without one, or gone.
+type tabsPanel struct {
+	id    string
+	shown bool
+}
+
+const tabUnnamed = "mujica: Tab needs a Label"
+
+// TabsStyle fills tab, an element without a look, with t and gives it the look of a tab, chosen while on.
+func TabsStyle(tab ui.Element, t func() Tab, on func() bool, vertical bool) {
+	if !tab.Valid() {
+		panic("mujica: TabsStyle requires non-empty tab element")
+	}
+	if t == nil {
+		panic("mujica: TabsStyle requires non-nil t")
+	}
+	if on == nil {
+		panic("mujica: TabsStyle requires non-nil on")
+	}
+	if ui.Untrack(t).Label == "" {
+		panic(tabUnnamed)
+	}
+	k, d := core.Tokens(), core.Density()
+	u, chosen := d.Unit(), ui.NewMemo(on)
+	corners := s.Radius(theme.ControlRadius, theme.ControlRadius, 0, 0)
 	if vertical {
-		tab.Radius(theme.ControlRadius, 0, 0, theme.ControlRadius)
-	} else {
-		tab.Radius(theme.ControlRadius, theme.ControlRadius, 0, 0)
+		corners = s.Radius(theme.ControlRadius, 0, 0, theme.ControlRadius)
 	}
-	if t.Disabled {
-		tab.Cursor(ui.CursorNotAllowed)
-	}
-	if t.Label == "" {
-		panic("mujica: Tab needs a Label")
-	}
-	fg := k.TextMuted
-	switch {
-	case on:
-		tab.Background(k.Selection).FontWeight(600)
-		fg = k.Text
-	case !t.Disabled && tab.Pressed():
-		tab.Background(k.Selection)
-		fg = k.Text
-	case !t.Disabled && tab.Hovered():
-		tab.Background(k.SurfaceHover)
-		fg = k.Text
-	}
-	internal.Ease(tab, core.Motion(c, theme.StateDuration), fg)
+	tab.Style(s.MinHeight(d.ControlHeight()), s.Padding(0, u*4), s.Gap(u*2), s.Align(s.Center), corners,
+		s.Cursor(s.CursorPointer), s.Disabled(s.Cursor(s.CursorNotAllowed)), s.TextColor(k.TextMuted),
+		s.Hover(s.Background(k.SurfaceHover), s.TextColor(k.Text)), s.Pressed(s.Background(k.Selection), s.TextColor(k.Text)),
+		s.When(chosen, steady(s.Background(k.Selection), s.FontWeight(s.Semibold), s.TextColor(k.Text))), core.Ease())
 	tab.FocusRing(false).DrawOver(func(p *ui.Painter, r ui.Rect) {
-		if on {
+		if chosen.Peek() {
 			if vertical {
 				p.Fill(ui.Rect{X: r.X + r.W - 2, Y: r.Y, W: 2, H: r.H}, k.AccentText, 0)
 			} else {
@@ -161,13 +146,15 @@ func TabsStyle(c *ui.Context, tab ui.Element, t Tab, on, vertical bool) {
 			}
 		}
 		if tab.FocusVisible() {
-			internal.FocusRing(p, r, theme.ControlRadius, k.Focus)
+			p.FocusRing(r, theme.ControlRadius)
 		}
 	})
-	tab.Children(func() {
-		if t.Icon != nil {
-			ui.Icon(c, t.Icon).Size(16, 16)
-		}
-		ui.Text(c, t.Label).SingleLine()
+	ui.Effect(func() {
+		chosen.Get()
+		tab.Repaint()
+	})
+	tab.Label(func() string { return t().Label }).Children(func() {
+		iconOf(func() *ui.SVG { return t().Icon }, s.Size(16, 16))
+		ui.Text(func() string { return t().Label }).Style(s.SingleLine(true))
 	})
 }

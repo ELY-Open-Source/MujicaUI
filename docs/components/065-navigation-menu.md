@@ -7,13 +7,16 @@
 ## 最小示例
 
 ```go
-navigation.NavigationMenu(c, router, []navigation.NavigationLink{
-	{Label: "Home", Path: "/"},
-	{Label: "Library", Items: []navigation.NavigationLink{
-		{Label: "Poems", Path: "/library/poems", Description: "Verse of the court"},
-	}},
-}, navigation.NavigationMenuOptions{History: true})
-router.View(c, func(r *ui.Route) { ui.Text(c, r.Path()) })
+router := ui.NewRouter("/")
+view := func() {
+	navigation.NavigationMenu(router, []navigation.NavigationLink{
+		{ID: "home", Label: "Home", Path: "/"},
+		{ID: "library", Label: "Library", Items: []navigation.NavigationLink{
+			{ID: "poems", Label: "Poems", Path: "/library/poems", Description: "Verse of the court"},
+		}},
+	}, navigation.NavigationMenuOptions{History: true})
+	router.View(func(r *ui.Route) { ui.Text(r.Path) })
+}
 ```
 
 签名：`func NavigationMenu(c *ui.Context, router *ui.Router, links []NavigationLink, opts NavigationMenuOptions) ui.Element`

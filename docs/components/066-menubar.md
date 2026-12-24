@@ -7,17 +7,24 @@
 ## 最小示例
 
 ```go
-res := navigation.Menubar(c, []navigation.MenubarMenu{
-	{Label: "File", Items: []navigation.MenubarItem{
-		{ID: "new", Label: "New", Shortcut: navigation.MenubarShortcut{Mods: ui.Cmd, Key: ui.KeyN}},
-		{Label: "Export", Items: []navigation.MenubarItem{{ID: "pdf", Label: "PDF"}}},
-	}},
-	{Label: "View", Items: []navigation.MenubarItem{
-		{ID: "wrap", Label: "Word wrap", Kind: navigation.MenubarCheck, Checked: wrap},
-	}},
-}, navigation.MenubarOptions{})
-if id, ok := res.Chosen(); ok && id == "wrap" {
-	wrap = !wrap
+wrap := ui.NewSignal(false)
+menus := func() []navigation.MenubarMenu {
+	return []navigation.MenubarMenu{
+		{ID: "file", Label: "File", Items: []navigation.MenubarItem{
+			{ID: "new", Label: "New", Shortcut: navigation.MenubarShortcut{Mods: ui.Cmd, Key: ui.KeyN}},
+			{ID: "export", Label: "Export", Items: []navigation.MenubarItem{{ID: "pdf", Label: "PDF"}}},
+		}},
+		{ID: "view", Label: "View", Items: []navigation.MenubarItem{
+			{ID: "wrap", Label: "Word wrap", Kind: navigation.MenubarCheck, Checked: wrap.Get()},
+		}},
+	}
+}
+view := func() {
+	navigation.Menubar(menus, func(id string) {
+		if id == "wrap" {
+			wrap.Set(!wrap.Peek())
+		}
+	}, navigation.MenubarOptions{})
 }
 ```
 

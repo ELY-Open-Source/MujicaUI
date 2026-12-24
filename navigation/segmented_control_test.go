@@ -1,115 +1,146 @@
-//go:build mujica_old
-
 package navigation
 
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/icons"
 )
 
+// segments makes text segments whose IDs are their labels.
+func segments(labels ...string) []Segment {
+	var out []Segment
+	for _, l := range labels {
+		out = append(out, Segment{ID: l, Label: l})
+	}
+	return out
+}
+
+func viewSegments() []Segment {
+	return []Segment{
+		{ID: "list", Label: "List", Icon: icons.Must("list"), HideLabel: true},
+		{ID: "grid", Label: "Grid", Icon: icons.Must("layout-grid"), HideLabel: true},
+	}
+}
+
 func TestSegmentedControlClickAndKeys(t *testing.T) {
-	sel, changes := 0, 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if SegmentedControl(c, &sel, []Segment{{Label: "Day"}, {Label: "Week"}, {Label: "Month"}}, SegmentedControlOptions{Label: "Range"}).Changed() {
-			changes++
+	sel, changes := ui.NewSignal("Day"), 0
+	tt := open(t, 400, 100, func() {
+		SegmentedControl(sel, segments("Day", "Week", "Month"), SegmentedControlOptions{Label: "Range"}).OnChange(func() { changes++ })
+	})
+	must(t, tt.Click("Month"))
+	if sel.Peek() != "Month" || changes != 1 {
+		t.Fatalf("click: %q changes %d", sel.Peek(), changes)
+	}
+	keys(tt, ui.KeyRight)
+	if sel.Peek() != "Day" || changes != 2 {
+		t.Fatalf("Right wraps to %q, changes %d", sel.Peek(), changes)
+	}
+	keys(tt, ui.KeyLeft)
+	if sel.Peek() != "Month" {
+		t.Fatalf("Left wraps to %q", sel.Peek())
+	}
+	keys(tt, ui.KeyHome)
+	if sel.Peek() != "Day" || !tt.Focused("Day") {
+		t.Fatalf("Home chose %q", sel.Peek())
+	}
+	must(t, tt.Click("Day"))
+	if changes != 4 {
+		t.Fatalf("the chosen segment clicked again: changes %d, want 4", changes)
+	}
+}
+
+func TestSegmentedControlFollows(t *testing.T) {
+	sel, list, changes := ui.NewSignal("Day"), ui.NewSignalFunc(segments("Day", "Week"), nil), 0
+	tt := open(t, 400, 100, func() {
+		SegmentedControl(sel, list, SegmentedControlOptions{}).OnChange(func() { changes++ })
+	})
+	chosen := func(label string) bool {
+		t.Helper()
+		info, ok := tt.AccessNamed(label)
+		if !ok {
+			t.Fatalf("no segment %q in %q", label, tt.Texts())
 		}
-	}, 400, 100)
-	if err := tt.Click("Month"); err != nil {
-		t.Fatal(err)
+		return info.Selected || info.Checked
 	}
-	if sel != 2 || changes != 1 {
-		t.Fatalf("click: sel %d changes %d", sel, changes)
+	sel.Set("Week")
+	tt.Frame()
+	if !chosen("Week") || chosen("Day") || changes != 0 {
+		t.Fatalf("set from outside: Week %v, Day %v, changes %d", chosen("Week"), chosen("Day"), changes)
 	}
-	tt.Key(0, ui.KeyRight)
-	if sel != 0 || changes != 2 {
-		t.Fatalf("Right wraps to %d, changes %d", sel, changes)
+	// The choice stays with its ID as its place changes.
+	list.Set(segments("Year", "Week", "Day"))
+	tt.Frame()
+	if !chosen("Week") || sel.Peek() != "Week" {
+		t.Fatalf("after another order: %q", sel.Peek())
 	}
-	tt.Key(0, ui.KeyLeft)
-	if sel != 2 {
-		t.Fatalf("Left wraps to %d", sel)
-	}
-	tt.Key(0, ui.KeyHome)
-	if sel != 0 || !tt.Focused("Day") {
-		t.Fatalf("Home chose %d", sel)
+	list.Set(segments("Week", "Year", "Day"))
+	tt.Frame()
+	if !chosen("Week") || chosen("Year") || sel.Peek() != "Week" || changes != 0 {
+		t.Fatalf("after a move: %q changes %d", sel.Peek(), changes)
 	}
 }
 
 func TestSegmentedControlIconsAndDisabled(t *testing.T) {
-	sel := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		SegmentedControl(c, &sel, []Segment{
-			{Label: "List", Icon: icons.Must("list"), HideLabel: true},
-			{Label: "Grid", Icon: icons.Must("layout-grid"), HideLabel: true},
-		}, SegmentedControlOptions{Disabled: true})
-	}, 400, 100)
+	sel := ui.NewSignal("list")
+	tt := open(t, 400, 100, func() { SegmentedControl(sel, viewSegments(), SegmentedControlOptions{}).Disabled(true) })
 	if _, ok := tt.Find("Grid"); !ok {
 		t.Fatal("icon segment has no name")
 	}
 	_ = tt.Click("Grid")
-	tt.Key(0, ui.KeyTab)
-	tt.Key(0, ui.KeyRight)
-	if sel != 0 {
-		t.Fatalf("disabled control changed to %d", sel)
+	keys(tt, ui.KeyTab, ui.KeyRight)
+	if sel.Peek() != "list" {
+		t.Fatalf("disabled control changed to %q", sel.Peek())
 	}
 }
 
 func TestSegmentedControlEqualWidths(t *testing.T) {
-	sel := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		ui.Column(c).AlignItems(ui.Start).Children(func() {
-			SegmentedControl(c, &sel, []Segment{{Label: "A"}, {Label: "Much longer"}}, SegmentedControlOptions{Equal: true})
+	tt := open(t, 400, 100, func() {
+		ui.Column().Style(s.Align(s.Start)).Children(func() {
+			SegmentedControl(ui.NewSignal("A"), segments("A", "Much longer"), SegmentedControlOptions{Equal: true})
 		})
-	}, 400, 100)
-	a, _ := tt.Find("A")
-	b, _ := tt.Find("Much longer")
-	// Equal segments center their text: A's center sits a segment width before the other's.
-	da := (b.X + b.W/2) - (a.X + a.W/2)
-	if da < b.W {
-		t.Fatalf("segments not equal: A %+v, long %+v", a, b)
+	})
+	a, _ := tt.AccessNamed("A")
+	b, _ := tt.AccessNamed("Much longer")
+	if a.Bounds.W != b.Bounds.W || a.Bounds.W == 0 {
+		t.Fatalf("segments not equal: A %+v, long %+v", a.Bounds, b.Bounds)
 	}
 }
 
 func TestSegmentedControlInvalid(t *testing.T) {
-	for name, segs := range map[string][]Segment{
-		"empty":  nil,
-		"label":  {{Icon: icons.Must("list")}},
-		"noicon": {{Label: "X", HideLabel: true}},
+	const lost = "mujica: SegmentedControl selected index out of range"
+	for want, segs := range map[string][]Segment{
+		"mujica: SegmentedControl needs at least one segment": nil,
+		"mujica: Segment needs a Label":                       {{ID: "a", Icon: icons.Must("list")}},
+		"mujica: Segment with HideLabel needs an Icon":        {{ID: "a", Label: "X", HideLabel: true}},
+		lost: segments("X"),
+		"mujica: SegmentedControl duplicate key a (keys must be unique)": segments("a", "a"),
 	} {
-		t.Run(name, func(t *testing.T) {
-			defer func() {
-				if recover() == nil {
-					t.Fatal("no panic")
-				}
-			}()
-			sel := 0
-			ui.Render(func(c *ui.Context) {
-				core.Use(c, core.Settings{})
-				SegmentedControl(c, &sel, segs, SegmentedControlOptions{})
-			}, 300, 100, 1)
-		})
+		viewPanics(t, want, func() { SegmentedControl(ui.NewSignal("a"), segs, SegmentedControlOptions{}) })
 	}
+	viewPanics(t, `mujica: SegmentedControl "Range" requires non-nil selected signal`, func() {
+		SegmentedControl(nil, segments("a"), SegmentedControlOptions{Label: "Range"})
+	})
+	viewPanics(t, "mujica: SegmentedControl requires non-nil segments", func() {
+		SegmentedControl(ui.NewSignal("a"), (func() []Segment)(nil), SegmentedControlOptions{})
+	})
+	sel := ui.NewSignal("a")
+	laterPanics(t, lost, sel, "b", func() { SegmentedControl(sel, segments("a"), SegmentedControlOptions{}) })
 }
 
 func TestSegmentedControlSnapshot(t *testing.T) {
-	snapshot(t, "segmented_control", 480, 180, func(c *ui.Context) {
-		a, b, e := 1, 0, 2
-		ui.Column(c).Padding(16).Gap(16).AlignItems(ui.Start).Children(func() {
-			SegmentedControl(c, &a, []Segment{{Label: "Day"}, {Label: "Week"}, {Label: "Month"}}, SegmentedControlOptions{})
-			ui.Row(c).Gap(16).Children(func() {
-				SegmentedControl(c, &b, []Segment{
-					{Label: "List", Icon: icons.Must("list"), HideLabel: true},
-					{Label: "Grid", Icon: icons.Must("layout-grid"), HideLabel: true},
-				}, SegmentedControlOptions{})
-				SegmentedControl(c, &b, []Segment{{Label: "Light", Icon: icons.Must("sun")}, {Label: "Dark", Icon: icons.Must("moon")}}, SegmentedControlOptions{Disabled: true})
+	snapshot(t, "segmented_control", 480, 180, func() {
+		ui.Column().Style(s.Padding(16), s.Gap(16), s.Align(s.Start)).Children(func() {
+			SegmentedControl(ui.NewSignal("Week"), segments("Day", "Week", "Month"), SegmentedControlOptions{})
+			ui.Row().Style(s.Gap(16)).Children(func() {
+				SegmentedControl(ui.NewSignal("list"), viewSegments(), SegmentedControlOptions{})
+				SegmentedControl(ui.NewSignal("light"), []Segment{
+					{ID: "light", Label: "Light", Icon: icons.Must("sun")}, {ID: "dark", Label: "Dark", Icon: icons.Must("moon")},
+				}, SegmentedControlOptions{}).Disabled(true)
 			})
-			SegmentedControl(c, &e, []Segment{{Label: "S"}, {Label: "Medium"}, {Label: "XL"}}, SegmentedControlOptions{Equal: true})
+			SegmentedControl(ui.NewSignal("XL"), segments("S", "Medium", "XL"), SegmentedControlOptions{Equal: true})
 		})
 	})
 }

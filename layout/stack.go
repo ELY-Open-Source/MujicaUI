@@ -1,8 +1,7 @@
-//go:build mujica_old
-
 package layout
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -26,40 +25,40 @@ type StackOptions struct {
 	// Gap defaults to SpaceS.
 	Gap   Space
 	Align StackAlign
-	// Justify places children along the direction; zero is ui.Start.
-	Justify ui.Align
+	// Justify places children along the direction; zero is s.Start.
+	Justify s.Alignment
 	// Wrap moves children of a horizontal stack onto more lines.
 	Wrap bool
 }
 
 // Stack arranges children in a row or column. A child not built takes no room and no gap.
-func Stack(c *ui.Context, opts StackOptions, children func()) ui.Element {
+func Stack(opts StackOptions, children func()) ui.Element {
 	if children == nil {
 		panic("mujica: Stack needs children")
 	}
 	if opts.Wrap && !opts.Horizontal {
 		panic("mujica: Stack Wrap needs Horizontal")
 	}
-	e := ui.Column(c)
+	box := ui.Column
 	if opts.Horizontal {
-		e.Row()
+		box = ui.Row
 	}
-	e.Gap(containerSpace(core.Density(c), opts.Gap, SpaceS)).Justify(opts.Justify)
+	e := box().Style(s.Gap(containerSpace(core.Density(), opts.Gap, SpaceS)), s.Justify(opts.Justify))
 	switch opts.Align {
 	case StackAlignAuto:
 	case StackAlignStart:
-		e.AlignItems(ui.Start)
+		e.Style(s.Align(s.Start))
 	case StackAlignCenter:
-		e.AlignItems(ui.Center)
+		e.Style(s.Align(s.Center))
 	case StackAlignEnd:
-		e.AlignItems(ui.End)
+		e.Style(s.Align(s.End))
 	case StackAlignStretch:
-		e.AlignItems(ui.Stretch)
+		e.Style(s.Align(s.Stretch))
 	default:
 		panic("mujica: invalid StackAlign")
 	}
 	if opts.Wrap {
-		e.Wrap()
+		e.Style(s.Wrap(true))
 	}
 	return e.Children(children)
 }

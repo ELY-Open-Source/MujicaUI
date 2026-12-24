@@ -7,8 +7,11 @@
 ## 最小示例
 
 ```go
-if navigation.Pagination(c, &page, &size, navigation.PaginationOptions{Total: 420, PageSizes: []int{10, 20, 50}, Jump: true}).Changed() {
-	fmt.Println("load page", page, "of size", size)
+page, size := ui.NewSignal(1), ui.NewSignal(20)
+view := func() {
+	navigation.Pagination(page, size, navigation.PaginationOptions{
+		Total: func() int { return 420 }, PageSizes: []int{10, 20, 50}, Jump: true,
+	}).OnChange(func() { fmt.Println("load page", page.Peek(), "of size", size.Peek()) })
 }
 ```
 

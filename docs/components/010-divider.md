@@ -7,9 +7,9 @@
 ## 最小示例
 
 ```go
-ui.Column(c).Padding(16).Gap(12).Children(func() {
-	layout.Divider(c, layout.DividerOptions{Ornament: true})
-	layout.Divider(c, layout.DividerOptions{Label: "Chapter II"})
+ui.Column().Style(s.Padding(16), s.Gap(12)).Children(func() {
+	layout.Divider(layout.DividerOptions{Ornament: true})
+	layout.Divider(layout.DividerOptions{Label: "Chapter II"})
 })
 ```
 

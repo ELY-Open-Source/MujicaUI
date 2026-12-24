@@ -1,20 +1,20 @@
-//go:build mujica_old
-
 package navigation
 
 import (
 	"log/slog"
+	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/icons"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
-// BreadcrumbItem is one level of a Breadcrumb path.
+// BreadcrumbItem is one level of a Breadcrumb path; ID is unique in it.
 type BreadcrumbItem struct {
+	ID    string
 	Label string
 	Icon  *ui.SVG
 }
@@ -29,19 +29,26 @@ type BreadcrumbOptions struct {
 	Label string
 }
 
-// BreadcrumbResult is the built Breadcrumb.
-type BreadcrumbResult struct {
-	Element ui.Element
-	chosen  int
+type breadcrumbKind int
+
+const (
+	breadcrumbLink breadcrumbKind = iota
+	breadcrumbCurrent
+	breadcrumbFold
+)
+
+// breadcrumbPart is what one place of the row shows.
+type breadcrumbPart struct {
+	id   string
+	kind breadcrumbKind
 }
 
-// Chosen returns the index of the item the user activated in this frame.
-func (r BreadcrumbResult) Chosen() (int, bool) { return r.chosen, r.chosen >= 0 }
-
-// Breadcrumb shows a path whose last item is the current one; earlier items are links.
-func Breadcrumb(c *ui.Context, items []BreadcrumbItem, opts BreadcrumbOptions) BreadcrumbResult {
-	if len(items) == 0 {
-		panic("mujica: Breadcrumb needs at least one item")
+// Breadcrumb shows a path whose last item is the current one; earlier items are links handing their ID to onChoose.
+func Breadcrumb[V ui.ListValue[BreadcrumbItem]](items V, onChoose func(id string), opts BreadcrumbOptions) ui.Element {
+	name := titled("Breadcrumb", opts.Label)
+	list := followed[BreadcrumbItem](items, name, "items", "mujica: Breadcrumb needs at least one item")
+	if onChoose == nil {
+		panic(name + " requires non-nil onChoose")
 	}
 	limit := opts.MaxItems
 	if limit == 0 {
@@ -56,111 +63,121 @@ func Breadcrumb(c *ui.Context, items []BreadcrumbItem, opts BreadcrumbOptions) B
 	}
 	label := opts.Label
 	if label == "" {
-		label = core.Msg(c, "breadcrumb.label")
+		label = core.Msg("breadcrumb.label")
 	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	row := ui.Row(c).AlignItems(ui.Center).Gap(u).MinWidth(0).Role(ui.RoleGroup).Label(label)
-	res := BreadcrumbResult{Element: row, chosen: -1}
-	choose := func(i int) {
-		res.chosen = i
-		slog.Debug("mujica: breadcrumb choose", "index", i, "label", items[i].Label)
-	}
-	// Folded items are those between the first and the last limit-2.
-	fold := len(items) > limit
-	hideFrom, hideTo := 1, len(items)-(limit-2)
-	row.Children(func() {
-		for i, it := range items {
-			if it.Label == "" {
-				panic("mujica: BreadcrumbItem needs a Label")
-			}
-			if fold && i >= hideFrom && i < hideTo {
-				if i == hideFrom {
-					breadcrumbSeparator(c)
-					breadcrumbMore(c, items[hideFrom:hideTo], func(j int) { choose(hideFrom + j) })
-				}
-				continue
-			}
-			if i > 0 {
-				breadcrumbSeparator(c)
-			}
-			if i == len(items)-1 {
-				cur := ui.Row(c).AlignItems(ui.Center).Gap(u).Padding(u, u*1.5).MinWidth(0).
-					FontWeight(600).TextColor(k.Text).Tooltip(it.Label).Label(it.Label + ", " + core.Msg(c, "breadcrumb.current"))
-				cur.Children(func() { breadcrumbContent(c, it, width) })
-				continue
-			}
-			link := ui.ButtonBase(c).Role(ui.RoleLink).Gap(u).Padding(u, u*1.5).Radius(theme.ControlRadius).
-				Shrink(1).MinWidth(0).Cursor(ui.CursorPointer).Tooltip(it.Label).Label(it.Label)
-			internal.Ring(link, k.Focus, theme.ControlRadius)
-			fg := k.TextMuted
-			if link.Hovered() {
-				link.Background(k.SurfaceHover)
-				fg = k.Text
-			}
-			internal.Ease(link, core.Motion(c, theme.StateDuration), fg)
-			link.Children(func() { breadcrumbContent(c, it, width) })
-			if link.Clicked() {
-				choose(i)
-			}
+	id := func(it BreadcrumbItem) string { return it.ID }
+	of := byID(list, id, name, func(it BreadcrumbItem) {
+		if it.Label == "" {
+			panic("mujica: BreadcrumbItem needs a Label")
 		}
 	})
-	return res
-}
-
-func breadcrumbContent(c *ui.Context, it BreadcrumbItem, width float32) {
-	if it.Icon != nil {
-		ui.Icon(c, it.Icon).Size(14, 14).Shrink(0)
+	ids := idsOf(list, id)
+	choose := func(id string) {
+		slog.Debug("mujica: breadcrumb choose", "id", id, "label", of.Peek()[id].Label)
+		onChoose(id)
 	}
-	ui.Text(c, it.Label).SingleLine().MaxWidth(width).MinWidth(0)
+	u := core.Density().Unit()
+	return ui.Row().Style(s.Gap(u), s.MinWidth(0)).Role(ui.RoleGroup).Label(label).Children(func() {
+		ui.For(func() []breadcrumbPart {
+			of.Get()
+			return breadcrumbParts(ids(), limit)
+		}, func(p breadcrumbPart) breadcrumbPart { return p }, func(p breadcrumbPart) {
+			ui.Show(func() bool { return p.kind == breadcrumbFold || slices.Index(ids(), p.id) > 0 }, breadcrumbSeparator)
+			it := func() BreadcrumbItem { return of.Get()[p.id] }
+			switch p.kind {
+			case breadcrumbFold:
+				breadcrumbMore(func() []string {
+					all := ids()
+					from, to := breadcrumbHidden(len(all), limit)
+					return all[from:to]
+				}, of, choose)
+			case breadcrumbCurrent:
+				ui.Row().Style(s.Gap(u), s.Padding(u, u*1.5), s.MinWidth(0), s.FontWeight(s.Semibold), s.TextColor(core.Tokens().Text)).
+					Tooltip(func() string { return it().Label }).
+					Label(func() string { return it().Label + ", " + core.Msg("breadcrumb.current") }).
+					Children(func() { breadcrumbContent(it, width) })
+			default:
+				breadcrumbButton().Style(s.Shrink(1), s.MinWidth(0)).Role(ui.RoleLink).
+					Tooltip(func() string { return it().Label }).Label(func() string { return it().Label }).
+					OnClick(func() { choose(p.id) }).
+					Children(func() { breadcrumbContent(it, width) })
+			}
+		})
+	})
 }
 
-func breadcrumbSeparator(c *ui.Context) {
-	ui.Icon(c, icons.Must("chevron-right")).Size(12, 12).Shrink(0).TextColor(core.Tokens(c).Ornament).Role(ui.RoleNone)
+// breadcrumbHidden returns the folded places: those between the first and the last limit-2.
+func breadcrumbHidden(n, limit int) (from, to int) {
+	if n <= limit {
+		return 0, 0
+	}
+	return 1, n - (limit - 2)
+}
+
+func breadcrumbParts(ids []string, limit int) []breadcrumbPart {
+	var parts []breadcrumbPart
+	from, to := breadcrumbHidden(len(ids), limit)
+	for i, id := range ids {
+		switch {
+		case i == from && from < to:
+			parts = append(parts, breadcrumbPart{kind: breadcrumbFold})
+		case i > from && i < to:
+		case i == len(ids)-1:
+			parts = append(parts, breadcrumbPart{id, breadcrumbCurrent})
+		default:
+			parts = append(parts, breadcrumbPart{id, breadcrumbLink})
+		}
+	}
+	return parts
+}
+
+// breadcrumbButton is a muted button of the path, still without content.
+func breadcrumbButton() ui.Element {
+	k, u := core.Tokens(), core.Density().Unit()
+	return ui.ButtonBase().Style(s.Gap(u), s.Padding(u, u*1.5), s.Radius(theme.ControlRadius), s.Cursor(s.CursorPointer),
+		s.TextColor(k.TextMuted), s.Hover(s.Background(k.SurfaceHover), s.TextColor(k.Text)), core.Ease())
+}
+
+func breadcrumbContent(it func() BreadcrumbItem, width float32) {
+	iconOf(func() *ui.SVG { return it().Icon }, s.Size(14, 14), s.NoShrink(true))
+	ui.Text(func() string { return it().Label }).Style(s.SingleLine(true), s.MaxWidth(width), s.MinWidth(0))
+}
+
+func breadcrumbSeparator() {
+	ui.Icon(icons.Must("chevron-right")).Style(s.Size(12, 12), s.NoShrink(true), s.TextColor(core.Tokens().Ornament)).Role(ui.RoleNone)
 }
 
 // breadcrumbMore is the ellipsis button listing the folded items.
-func breadcrumbMore(c *ui.Context, hidden []BreadcrumbItem, choose func(int)) {
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	b := ui.ButtonBase(c).Padding(u, u*1.5).Radius(theme.ControlRadius).MinWidth(theme.MinHitSize).
-		Label(core.Msg(c, "breadcrumb.more")).Tooltip(core.Msg(c, "breadcrumb.more")).Cursor(ui.CursorPointer)
-	internal.Ring(b, k.Focus, theme.ControlRadius)
-	open := ui.Local(b, "open", func() bool { return false })
-	fg := k.TextMuted
-	if b.Hovered() || *open {
-		b.Background(k.SurfaceHover)
-		fg = k.Text
-	}
-	internal.Ease(b, core.Motion(c, theme.StateDuration), fg)
-	if b.Clicked() {
-		*open = !*open
-	}
-	b.Children(func() { ui.Icon(c, icons.Must("ellipsis")).Size(16, 16) })
-	ui.PopoverBase(c, b, open, func(panel ui.Element) {
-		core.OverlayStyle(c, panel, core.OverlayEnter(c, panel))
-		panel.Margin(u, 0, 0, 0).Padding(u).Gap(u * 0.5).MinWidth(160).MaxWidth(320)
-		for j, it := range hidden {
-			item := ui.ButtonBase(c).Role(ui.RoleLink).Justify(ui.Start).Gap(u*2).Padding(u*1.5, u*2).
-				Radius(theme.ControlRadius).MinHeight(core.Density(c).ControlHeight() - u*2).Label(it.Label).TextColor(k.Text)
-			if j == 0 {
-				core.AutoFocus(c, item)
-			}
-			internal.Ring(item, k.Focus, theme.ControlRadius)
-			if item.Hovered() {
-				item.Background(k.SurfaceHover)
-			}
-			internal.Ease(item, core.Motion(c, theme.StateDuration), k.Text)
+func breadcrumbMore(hidden func() []string, of *ui.Memo[map[string]BreadcrumbItem], choose func(id string)) {
+	k, d, open := core.Tokens(), core.Density(), ui.NewSignal(false)
+	u, name := d.Unit(), core.Msg("breadcrumb.more")
+	b := breadcrumbButton().Style(s.MinWidth(theme.MinHitSize), s.When(open, steady(s.Background(k.SurfaceHover), s.TextColor(k.Text)))).
+		Label(name).Tooltip(name).OnClick(func() { open.Set(!open.Peek()) }).
+		Children(func() { ui.Icon(icons.Must("ellipsis")).Style(s.Size(16, 16)) })
+	core.OverlaySite(open)
+	ui.PopoverBase(b, open, func(panel ui.Element) {
+		panel.Style(core.OverlayStyle(), s.Padding(u), s.Gap(u*0.5), s.MinWidth(160), s.MaxWidth(320))
+		rows := map[string]ui.Element{}
+		ui.For(hidden, self, func(id string) {
+			it := func() BreadcrumbItem { return of.Get()[id] }
+			item := ui.ButtonBase().Role(ui.RoleLink).Label(func() string { return it().Label }).OnClick(func() {
+				open.Set(false)
+				choose(id)
+			}).Style(s.Justify(s.Start), s.Gap(u*2), s.Padding(u*1.5, u*2), s.Radius(theme.ControlRadius),
+				s.MinHeight(d.ControlHeight()-u*2), s.TextColor(k.Text), s.Hover(s.Background(k.SurfaceHover)), core.Ease())
+			rows[id] = item
 			item.Children(func() {
-				if it.Icon != nil {
-					ui.Icon(c, it.Icon).Size(14, 14).Shrink(0)
-				}
-				ui.Text(c, it.Label).SingleLine().MinWidth(0)
+				iconOf(func() *ui.SVG { return it().Icon }, s.Size(14, 14), s.NoShrink(true))
+				ui.Text(func() string { return it().Label }).Style(s.SingleLine(true), s.MinWidth(0))
 			})
-			if item.Clicked() {
-				*open = false
-				choose(j)
+		})
+		first := func() ui.Element {
+			if ids := ui.Untrack(hidden); len(ids) > 0 {
+				return rows[ids[0]]
 			}
+			return ui.Element{}
 		}
-	})
+		first().AutoFocus()
+		keepKeys(panel, first)
+	}, ui.Placement{Offset: u})
 }

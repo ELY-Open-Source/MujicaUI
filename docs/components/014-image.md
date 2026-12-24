@@ -8,16 +8,18 @@
 
 ```go
 var photo *ui.Bitmap // decode once with ui.DecodeBitmap, outside the view
-loading, loadErr := false, errors.New("timeout")
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	img := display.Image(c, photo, display.ImageOptions{
-		Width: 160, Height: 120, Crop: true, Alt: "Hall of mirrors",
-		Loading: loading, Err: loadErr,
+view := func() {
+	core.Use(nil, func() {
+		loading, loadErr := ui.NewSignal(false), ui.NewSignal(errors.New("timeout"))
+		display.Image(photo, display.ImageOptions{
+			Width: 160, Height: 120, Crop: true, Alt: "Hall of mirrors",
+			Loading: loading.Get, Err: loadErr.Get,
+			OnRetry: func() {
+				loading.Set(true) // start loading again here
+				loadErr.Set(nil)
+			},
+		})
 	})
-	if img.Retry {
-		loading, loadErr = true, nil // start loading again here
-	}
 }
 ```
 

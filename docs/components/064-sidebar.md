@@ -7,12 +7,15 @@
 ## 最小示例
 
 ```go
-navigation.Sidebar(c, &selected, []navigation.SidebarSection{
-	{Title: "Mail", Items: []navigation.SidebarItem{
-		{ID: "inbox", Label: "Inbox", Icon: icons.Must("inbox"), Count: 3},
-		{Label: "Folders", Items: []navigation.SidebarItem{{ID: "work", Label: "Work", Icon: icons.Must("folder")}}},
-	}},
-}, navigation.SidebarOptions{})
+selected := ui.NewSignal("inbox")
+view := func() {
+	navigation.Sidebar(selected, []navigation.SidebarSection{
+		{ID: "mail", Title: "Mail", Items: []navigation.SidebarItem{
+			{ID: "inbox", Label: "Inbox", Icon: icons.Must("inbox"), Count: 3},
+			{ID: "folders", Label: "Folders", Items: []navigation.SidebarItem{{ID: "work", Label: "Work", Icon: icons.Must("folder")}}},
+		}},
+	}, navigation.SidebarOptions{})
+}
 ```
 
 签名：`func Sidebar(c *ui.Context, selected *string, sections []SidebarSection, opts SidebarOptions) ChoiceResult`

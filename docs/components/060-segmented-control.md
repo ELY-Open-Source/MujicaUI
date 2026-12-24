@@ -7,11 +7,12 @@
 ## 最小示例
 
 ```go
-if navigation.SegmentedControl(c, &view, []navigation.Segment{
-	{Label: "List", Icon: icons.Must("list"), HideLabel: true},
-	{Label: "Grid", Icon: icons.Must("layout-grid"), HideLabel: true},
-}, navigation.SegmentedControlOptions{Label: "View"}).Changed() {
-	fmt.Println("view", view)
+shown := ui.NewSignal("list")
+view := func() {
+	navigation.SegmentedControl(shown, []navigation.Segment{
+		{ID: "list", Label: "List", Icon: icons.Must("list"), HideLabel: true},
+		{ID: "grid", Label: "Grid", Icon: icons.Must("layout-grid"), HideLabel: true},
+	}, navigation.SegmentedControlOptions{Label: "View"}).OnChange(func() { fmt.Println("view", shown.Peek()) })
 }
 ```
 

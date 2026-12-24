@@ -7,16 +7,17 @@
 ## 最小示例
 
 ```go
-navigation.Toolbar(c, navigation.ToolbarOptions{Label: "Format"}, func() {
-	navigation.ToolbarGroup(c, func() {
-		navigation.ToolbarButton(c, "Bold", navigation.ToolbarButtonOptions{Icon: icons.Must("bold")})
-		navigation.ToolbarButton(c, "Italic", navigation.ToolbarButtonOptions{Icon: icons.Must("italic")})
+bold, italic := func() { fmt.Println("bold") }, func() { fmt.Println("italic") }
+view := func() {
+	navigation.Toolbar(navigation.ToolbarOptions{Label: "Format"}, func() {
+		navigation.ToolbarGroup(func() {
+			navigation.ToolbarButton("Bold", bold, navigation.ToolbarButtonOptions{Icon: icons.Must("bold")})
+			navigation.ToolbarButton("Italic", italic, navigation.ToolbarButtonOptions{Icon: icons.Must("italic")})
+		})
+		navigation.ToolbarSeparator()
+		navigation.ToolbarButton("Copy", func() { fmt.Println("copy") }, navigation.ToolbarButtonOptions{Icon: icons.Must("copy"), ShowLabel: true})
 	})
-	navigation.ToolbarSeparator(c)
-	if navigation.ToolbarButton(c, "Copy", navigation.ToolbarButtonOptions{Icon: icons.Must("copy"), ShowLabel: true}).Clicked() {
-		fmt.Println("copy")
-	}
-})
+}
 ```
 
 签名：

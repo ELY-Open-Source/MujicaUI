@@ -1,10 +1,9 @@
-//go:build mujica_old
-
 package display
 
 import (
 	"unicode"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -13,14 +12,25 @@ import (
 
 // AvatarOptions configure an Avatar.
 type AvatarOptions struct {
-	// Image is the picture; nil falls back to initials, icon.
-	Image *ui.Bitmap
-	// Size is the diameter in DIPs; zero means 32.
+	// Image follows; nil, itself or its result, falls back to initials, icon.
+	Image func() *ui.Bitmap
+	// Size is the diameter in DIPs; zero means 32. It is read once.
 	Size float32
 }
 
+type avatarLook int
+
+const (
+	avatarIcon avatarLook = iota
+	avatarLetters
+	avatarPicture
+)
+
 // Avatar shows a person as picture, initials or icon.
-func Avatar(c *ui.Context, name string, opts AvatarOptions) ui.Element {
+func Avatar[N ui.StringValue](name N, opts AvatarOptions) ui.Element {
+	if core.IsNil(name) {
+		panic("mujica: Avatar requires non-nil name")
+	}
 	size := opts.Size
 	if size < 0 {
 		panic("mujica: Avatar Size must not be negative")
@@ -28,27 +38,39 @@ func Avatar(c *ui.Context, name string, opts AvatarOptions) ui.Element {
 	if size == 0 {
 		size = 32
 	}
-	k := core.Tokens(c)
-	label := name
-	if label == "" {
-		label = core.Msg(c, "avatar.unnamed")
-	}
-	e := ui.Box(c).Size(size, size).Radius(size / 2).Clip().Shrink(0).Center().Role(ui.RoleImage).Label(label)
-	initials := avatarInitials(name)
-	e.Children(func() {
+	k, unnamed, read, picture := core.Tokens(), core.Msg("avatar.unnamed"), core.Str(name), optional(opts.Image)
+	initials := ui.NewMemo(func() string { return avatarInitials(read()) })
+	look := ui.NewMemo(func() avatarLook {
 		switch {
-		case opts.Image != nil:
-			ui.Image(c, opts.Image).Fit(ui.Cover).Size(size, size)
-		case initials != "":
-			e.Background(k.Selection).Border(theme.BorderWidth, k.Border)
-			ui.Text(c, initials).Font(theme.SerifFont).FontSize(size * avatarInitialsScale(initials)).FontWeight(600).
-				TextColor(k.AccentText).SingleLine()
-		default:
-			e.Background(k.SurfaceHover).Border(theme.BorderWidth, k.Border)
-			Icon(c, "user", IconOptions{Size: size * 0.5, Tone: IconMuted})
+		case picture() != nil:
+			return avatarPicture
+		case initials.Get() != "":
+			return avatarLetters
 		}
+		return avatarIcon
 	})
-	return e
+	is := func(l avatarLook) func() bool { return func() bool { return look.Get() == l } }
+	edge := s.Of(s.BorderWidth(theme.BorderWidth), s.BorderColor(k.Border))
+	return ui.Box().Style(s.Size(size), s.Radius(size/2), s.Overflow(s.Clip), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center),
+		s.When(is(avatarLetters), s.Background(k.Selection), edge), s.When(is(avatarIcon), s.Background(k.SurfaceHover), edge)).
+		Role(ui.RoleImage).Label(func() string {
+		if text := read(); text != "" {
+			return text
+		}
+		return unnamed
+	}).Children(func() {
+		ui.DynamicOn(look.Get, func(l avatarLook) {
+			switch l {
+			case avatarPicture:
+				ui.Image(func() ui.ImageSource { return picture() }).Fit(ui.Cover).Style(s.Size(size))
+			case avatarLetters:
+				ui.Text(initials).Style(s.Font(theme.SerifFont), s.FontWeight(600), s.TextColor(k.AccentText), s.SingleLine(true),
+					s.FontSize(func() float32 { return size * avatarInitialsScale(initials.Get()) }))
+			case avatarIcon:
+				Icon("user", IconOptions{Size: size * 0.5, Tone: IconMuted})
+			}
+		})
+	})
 }
 
 // avatarInitials returns first letters of first and last words.

@@ -1,10 +1,9 @@
-//go:build mujica_old
-
 package layout
 
 import (
 	"log/slog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -22,91 +21,90 @@ type AppShellOptions struct {
 	Content func()
 	// StatusBar goes across the bottom, as a StatusBar.
 	StatusBar func()
-	// SidebarWidth is the open sidebar's width in DIPs; zero is 240.
-	SidebarWidth float32
-	// ContentScroll keeps the content's offset; nil keeps it by the shell's place.
+	// SidebarWidth follows: the open sidebar's width in DIPs; nil or zero is 240.
+	SidebarWidth func() float32
+	// ContentScroll keeps the content's offset; nil keeps it as long as the shell lasts.
 	ContentScroll *ui.ScrollState
 }
 
-// AppShellResult is an AppShell and its event in this frame.
-type AppShellResult struct {
-	Element ui.Element
-	// Toggled reports the sidebar opened or collapsed.
-	Toggled bool
-}
-
-// AppShell lays out title bar, sidebar, content and status bar; *collapsed folds the sidebar.
-func AppShell(c *ui.Context, collapsed *bool, opts AppShellOptions) AppShellResult {
+// AppShell lays out title bar, sidebar, content and status bar; collapsed folds the sidebar.
+func AppShell(collapsed *ui.Signal[bool], opts AppShellOptions) ui.Element {
 	if collapsed == nil {
 		panic("mujica: AppShell needs a collapsed state")
 	}
 	if opts.Content == nil {
 		panic("mujica: AppShell needs Content")
 	}
-	if opts.SidebarWidth < 0 {
-		panic("mujica: AppShell SidebarWidth must not be negative")
-	}
-	k := core.Tokens(c)
-	var res AppShellResult
+	e := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch), s.Background(s.Palette.Background))
 	toggle := func() {
-		*collapsed = !*collapsed
-		res.Toggled = true
-		slog.Debug("mujica: app_shell toggled", "collapsed", *collapsed)
+		collapsed.Set(!collapsed.Peek())
+		slog.Debug("mujica: app_shell toggled", "collapsed", collapsed.Peek())
+		e.SetChanged()
 	}
-	if opts.Sidebar != nil && c.Shortcut(ui.Cmd, ui.KeyB) {
-		toggle()
+	width := func() float32 {
+		var w float32
+		if opts.SidebarWidth != nil {
+			w = opts.SidebarWidth()
+		}
+		if !(w >= 0) {
+			panic("mujica: AppShell SidebarWidth must not be negative")
+		}
+		if w == 0 {
+			return 240
+		}
+		return w
 	}
-	e := ui.Column(c).Fill().AlignItems(ui.Stretch).Background(k.Background)
-	e.Children(func() {
+	if opts.Sidebar != nil {
+		ui.Shortcut(ui.Cmd, ui.KeyB, toggle)
+	} else if opts.SidebarWidth != nil {
+		// Nothing shows the width; it is only checked.
+		e.Style(s.Dynamic(func() s.Attr {
+			width()
+			return s.Of()
+		}))
+	}
+	return e.Children(func() {
 		if opts.TitleBar != nil {
 			opts.TitleBar()
 		}
-		ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
-			if opts.Sidebar != nil && appShellSidebar(c, *collapsed, opts) {
-				toggle()
+		ui.Row().Style(s.Grow(1), s.MinHeight(0), s.Align(s.Stretch)).Children(func() {
+			if opts.Sidebar != nil {
+				appShellSidebar(collapsed, width, opts.Sidebar, toggle)
 			}
-			ScrollArea(c, opts.ContentScroll, ScrollAreaOptions{}, opts.Content).Grow(1).MinWidth(0)
+			ScrollArea(opts.ContentScroll, ScrollAreaOptions{}, opts.Content).Style(s.Grow(1), s.MinWidth(0))
 		})
 		if opts.StatusBar != nil {
 			opts.StatusBar()
 		}
 	})
-	res.Element = e
-	return res
 }
 
-// appShellSidebar builds the sidebar or its rail and reports whether its toggle was pressed.
-func appShellSidebar(c *ui.Context, collapsed bool, opts AppShellOptions) bool {
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	open := opts.SidebarWidth
-	if open == 0 {
-		open = 240
-	}
-	rail := theme.MinHitSize + 4*u
-	target := open
-	if collapsed {
-		target = rail
-	}
-	side := ui.Column(c).Shrink(0).Clip().AlignItems(ui.Stretch).Background(k.Surface).
-		BorderWidth(0, theme.BorderWidth, 0, 0).BorderColor(k.Border)
-	side.Width(side.AnimateWith("app_shell.width", target, core.Motion(c, theme.StateDuration), ui.EaseOut))
-	var pressed bool
-	side.Children(func() {
-		head := ui.Row(c).Shrink(0).Padding(u * 2).Justify(ui.End)
-		if collapsed {
-			head.Justify(ui.Center)
-		}
-		head.Children(func() {
-			label := core.Msg(c, "app_shell.collapse")
-			if collapsed {
-				label = core.Msg(c, "app_shell.expand")
+// appShellSidebar builds the sidebar, which shrinks to a rail.
+func appShellSidebar(collapsed *ui.Signal[bool], width func() float32, sidebar, toggle func()) {
+	u := core.Density().Unit()
+	side := ui.Column().Style(
+		s.NoShrink(true), s.Overflow(s.Clip), s.Align(s.Stretch), s.Background(s.Palette.Surface),
+		s.BorderWidth(0, theme.BorderWidth, 0, 0), s.BorderColor(core.Tokens().Border),
+		s.Width(func() float32 {
+			if w := width(); !collapsed.Get() {
+				return w
 			}
-			pressed = core.IconAction(c, icons.Must("panel-left"), label).Tooltip(label).Clicked()
+			return theme.MinHitSize + 4*u
+		}),
+		ui.Animate(&ui.Transition{Width: true, Animation: ui.Animation{Duration: theme.StateDuration, Ease: ui.EaseOut}}))
+	side.Children(func() {
+		ui.Row().Style(s.NoShrink(true), s.Padding(u*2), s.Justify(s.End), s.When(collapsed, s.Justify(s.Center))).Children(func() {
+			expand, collapse := core.Msg("app_shell.expand"), core.Msg("app_shell.collapse")
+			label := func() string {
+				if collapsed.Get() {
+					return expand
+				}
+				return collapse
+			}
+			core.IconAction(icons.Must("panel-left"), label, toggle).Tooltip(label)
 		})
-		if !collapsed {
-			ScrollArea(c, nil, ScrollAreaOptions{}, opts.Sidebar).Grow(1).MinHeight(0)
-		}
+		ui.Show(func() bool { return !collapsed.Get() }, func() {
+			ScrollArea(nil, ScrollAreaOptions{}, sidebar).Style(s.Grow(1), s.MinHeight(0))
+		})
 	})
-	return pressed
 }

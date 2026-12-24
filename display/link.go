@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package display
 
 import (
@@ -7,64 +5,83 @@ import (
 	"log/slog"
 	"net/url"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
-// LinkOptions configure a Link; empty URL means in-app action.
+// LinkOptions configure a Link; nil or empty URL means in-app action.
 type LinkOptions struct {
-	// URL opens in the browser; paths go to the router.
-	URL string
-	// Error is the caller's open failure, shown below the link.
-	Error string
+	// URL follows and opens in the browser; paths go to the router.
+	URL func() string
+	// Error follows: the caller's open failure, shown below the link.
+	Error func() string
+	// OnClick runs on each activation, except on a path: MyGo's router takes that one.
+	OnClick func()
+}
+
+// linkTarget is a checked URL; one that is not ok opens nothing.
+type linkTarget struct {
+	url          string
+	external, ok bool
 }
 
 // Link is underlined text; malformed URLs show an error instead.
-func Link(c *ui.Context, label string, opts LinkOptions) ui.Element {
-	if label == "" {
-		panic("mujica: Link needs a label")
-	}
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	external := false
-	problem := opts.Error
-	target := opts.URL
-	if opts.URL != "" {
-		ok := false
-		external, ok = linkCheck(opts.URL)
-		if !ok {
-			external, target = false, ""
-			if problem == "" {
-				problem = fmt.Sprintf(core.Msg(c, "link.invalid"), opts.URL)
-			}
-		}
-	}
-	var l ui.Element
-	ui.Column(c).Gap(u).AlignItems(ui.Start).Children(func() {
-		ui.Row(c).Gap(u).AlignItems(ui.Center).Children(func() {
-			l = ui.Link(c, label, target).Underline().DecorationThickness(1)
-			internal.Ring(l, k.Focus, theme.ControlRadius)
-			color := k.AccentText
-			if l.Pressed() || l.Hovered() {
-				color = k.Text
-			}
-			l.TextColor(color).DecorationColor(color)
-			if external {
-				Icon(c, "external-link", IconOptions{Size: 12, Tone: IconAccent})
-			}
-		})
-		if problem != "" {
-			l.Error(problem)
-			ui.Text(c, problem).TextColor(k.Danger).FontSize(core.FontSize(c, theme.CaptionSize))
-		}
+func Link[L ui.StringValue](label L, opts LinkOptions) ui.Element {
+	needsLabel(label, "mujica: Link needs a label")
+	c, k, u, invalid := ui.Current(), core.Tokens(), core.Density().Unit(), core.Msg("link.invalid")
+	address, failure := optional(opts.URL), optional(opts.Error)
+	to := ui.NewMemo(func() linkTarget {
+		raw := address()
+		external, ok := linkCheck(raw)
+		return linkTarget{raw, external && ok, ok}
 	})
-	if l.Clicked() {
-		slog.Debug("mujica: link activate", "url", opts.URL, "opened", target != "")
+	problem := ui.NewMemo(func() string {
+		if text := failure(); text != "" {
+			return text
+		}
+		if t := to.Get(); t.url != "" && !t.ok {
+			return fmt.Sprintf(invalid, t.url)
+		}
+		return ""
+	})
+	// Only MyGo's own handler reaches the router, so a path makes the link anew.
+	path := func() string {
+		if t := to.Get(); t.ok && !t.external {
+			return t.url
+		}
+		return ""
 	}
-	return l
+	open := func() {
+		t := to.Peek()
+		if t.external {
+			c.OpenURL(t.url)
+		}
+		slog.Debug("mujica: link activate", "url", t.url, "opened", t.external)
+		if opts.OnClick != nil {
+			opts.OnClick()
+		}
+	}
+	lit := s.TextColor(k.Text)
+	return ui.Column().Style(s.Gap(u), s.Align(s.Start)).Children(func() {
+		ui.Row().Style(s.Gap(u)).Children(func() {
+			ui.DynamicOn(path, func(path string) {
+				l := ui.Link(label, path).Error(problem)
+				if path == "" {
+					l.OnClick(open)
+				}
+				l.Style(s.Underline(true), s.DecorationThickness(1), s.Radius(theme.ControlRadius), s.TextColor(k.AccentText),
+					s.Hover(lit), s.Pressed(lit))
+			})
+			ui.Show(func() bool { return to.Get().external }, func() {
+				Icon("external-link", IconOptions{Size: 12, Tone: IconAccent})
+			})
+		})
+		ui.Text(problem).Hidden(func() bool { return problem.Get() == "" }).
+			Style(s.TextColor(k.Danger), s.FontSize(core.FontSize(theme.CaptionSize)))
+	})
 }
 
 // linkCheck reports whether raw has a scheme and is openable.

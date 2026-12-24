@@ -1,8 +1,7 @@
-//go:build mujica_old
-
 package layout
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -24,47 +23,41 @@ type DividerOptions struct {
 }
 
 // Divider is a thin separating line. It never takes focus and its ornament is not read out.
-func Divider(c *ui.Context, opts DividerOptions) ui.Element {
+func Divider(opts DividerOptions) ui.Element {
 	if opts.Vertical && opts.Label != "" {
 		panic("mujica: a vertical Divider cannot have a Label")
 	}
-	k := core.Tokens(c)
+	k := core.Tokens()
 	line := k.Border
 	if opts.Ornament {
 		line = k.Ornament
 	}
-	if opts.Label == "" && !opts.Ornament {
-		e := ui.Box(c).Background(line).Shrink(0).AlignSelf(ui.Stretch)
-		if opts.Vertical {
-			return e.Width(theme.BorderWidth)
-		}
-		return e.Height(theme.BorderWidth)
+	across := s.Of(s.NoShrink(true), s.AlignSelf(s.Stretch))
+	thin := s.Height(theme.BorderWidth)
+	if opts.Vertical {
+		thin = s.Width(theme.BorderWidth)
 	}
+	if opts.Label == "" && !opts.Ornament {
+		return ui.Box().Style(across, thin, s.Background(line))
+	}
+	gap := core.Density().Unit() * 2
 	if opts.Label == "" && !opts.Vertical {
-		gap := core.Density(c).Unit()*2 + dividerDiamond/2
-		return ui.Box(c).Height(dividerDiamond).Shrink(0).AlignSelf(ui.Stretch).Draw(func(p *ui.Painter, r ui.Rect) {
-			internal.RuleDiamond(p, r, gap, dividerDiamond, line)
+		return ui.Box().Style(across, s.Height(dividerDiamond)).Draw(func(p *ui.Painter, r ui.Rect) {
+			internal.RuleDiamond(p, r, gap+dividerDiamond/2, dividerDiamond, line)
 		})
 	}
-	e := ui.Row(c).Gap(core.Density(c).Unit() * 2).Shrink(0).AlignSelf(ui.Stretch)
+	box := ui.Row
 	if opts.Vertical {
-		e.Column().AlignItems(ui.Center)
+		box = ui.Column
 	}
-	segment := func() {
-		s := ui.Box(c).Grow(1).Background(line)
-		if opts.Vertical {
-			s.Width(theme.BorderWidth)
-		} else {
-			s.Height(theme.BorderWidth)
-		}
-	}
-	return e.Children(func() {
+	segment := func() { ui.Box().Style(s.Grow(1), s.Background(line), thin) }
+	return box().Style(across, s.Gap(gap), s.Align(s.Center)).Children(func() {
 		segment()
 		if opts.Label != "" {
-			ui.Text(c, opts.Label).Font(theme.SerifFont).FontSize(core.FontSize(c, theme.CaptionSize)).
-				TextColor(k.TextMuted).SingleLine().Shrink(0)
+			ui.Text(opts.Label).Style(s.Font(theme.SerifFont), s.FontSize(core.FontSize(theme.CaptionSize)),
+				s.TextColor(k.TextMuted), s.SingleLine(true), s.NoShrink(true))
 		} else {
-			ui.Box(c).Size(dividerDiamond, dividerDiamond).Shrink(0).Role(ui.RoleNone).
+			ui.Box().Style(s.Size(s.Length(dividerDiamond)), s.NoShrink(true)).Role(ui.RoleNone).
 				Draw(func(p *ui.Painter, r ui.Rect) {
 					p.FillPath(internal.Diamond(r.X+r.W/2, r.Y+r.H/2, r.W), k.Ornament)
 				})

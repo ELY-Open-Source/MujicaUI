@@ -7,12 +7,16 @@
 ## 最小示例
 
 ```go
-var offset ui.ScrollState
-layout.ScrollArea(c, &offset, layout.ScrollAreaOptions{Label: "Log"}, func() {
-	for range 50 {
-		ui.Text(c, "A line of the log")
-	}
-}).Height(200)
+offset := ui.NewScrollState()
+view := func() {
+	core.Use(nil, func() {
+		layout.ScrollArea(offset, layout.ScrollAreaOptions{Label: "Log"}, func() {
+			for range 50 {
+				ui.Text("A line of the log")
+			}
+		}).Style(s.Height(200))
+	})
+}
 ```
 
 签名：`func ScrollArea(c *ui.Context, state *ui.ScrollState, opts ScrollAreaOptions, children func()) ui.Element`

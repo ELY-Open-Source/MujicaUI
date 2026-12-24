@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package navigation_test
 
 import (
@@ -13,85 +11,80 @@ import (
 )
 
 func ExampleTabs() {
-	tab := 0
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if navigation.Tabs(c, &tab, []navigation.Tab{
-			{Label: "General", Panel: func() { ui.Text(c, "General settings") }},
-			{Label: "Fonts", Icon: icons.Must("italic"), Panel: func() { ui.Text(c, "Fonts") }},
-			{Label: "Archive", Disabled: true},
-		}, navigation.TabsOptions{Label: "Settings"}).Changed() {
-			fmt.Println("tab", tab)
-		}
+	tab := ui.NewSignal("general")
+	view := func() {
+		navigation.Tabs(tab, []navigation.Tab{
+			{ID: "general", Label: "General", Panel: func() { ui.Text("General settings") }},
+			{ID: "fonts", Label: "Fonts", Icon: icons.Must("italic"), Panel: func() { ui.Text("Fonts") }},
+			{ID: "archive", Label: "Archive", Disabled: true},
+		}, navigation.TabsOptions{Label: "Settings"}).OnChange(func() { fmt.Println("tab", tab.Peek()) })
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }
 
 func ExampleSegmentedControl() {
-	view := 0
-	build := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if navigation.SegmentedControl(c, &view, []navigation.Segment{
-			{Label: "List", Icon: icons.Must("list"), HideLabel: true},
-			{Label: "Grid", Icon: icons.Must("layout-grid"), HideLabel: true},
-		}, navigation.SegmentedControlOptions{Label: "View"}).Changed() {
-			fmt.Println("view", view)
-		}
+	shown := ui.NewSignal("list")
+	view := func() {
+		navigation.SegmentedControl(shown, []navigation.Segment{
+			{ID: "list", Label: "List", Icon: icons.Must("list"), HideLabel: true},
+			{ID: "grid", Label: "Grid", Icon: icons.Must("layout-grid"), HideLabel: true},
+		}, navigation.SegmentedControlOptions{Label: "View"}).OnChange(func() { fmt.Println("view", shown.Peek()) })
 	}
-	ui.Render(build, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }
 
 func ExamplePagination() {
-	page, size := 1, 20
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		if navigation.Pagination(c, &page, &size, navigation.PaginationOptions{Total: 420, PageSizes: []int{10, 20, 50}, Jump: true}).Changed() {
-			fmt.Println("load page", page, "of size", size)
-		}
+	page, size := ui.NewSignal(1), ui.NewSignal(20)
+	view := func() {
+		navigation.Pagination(page, size, navigation.PaginationOptions{
+			Total: func() int { return 420 }, PageSizes: []int{10, 20, 50}, Jump: true,
+		}).OnChange(func() { fmt.Println("load page", page.Peek(), "of size", size.Peek()) })
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }
 
 func ExampleSteps() {
-	current := 1
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		navigation.Steps(c, &current, []navigation.Step{
-			{Title: "Account", Clickable: true},
-			{Title: "Profile", Description: "Name and seal"},
-			{Title: "Confirm"},
+	current := ui.NewSignal(1)
+	view := func() {
+		navigation.Steps(current, []navigation.Step{
+			{ID: "account", Title: "Account", Clickable: true},
+			{ID: "profile", Title: "Profile", Description: "Name and seal"},
+			{ID: "confirm", Title: "Confirm"},
 		}, navigation.StepsOptions{Label: "Sign-up"})
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }
 
 func ExampleSidebar() {
-	selected := "inbox"
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		navigation.Sidebar(c, &selected, []navigation.SidebarSection{
-			{Title: "Mail", Items: []navigation.SidebarItem{
+	selected := ui.NewSignal("inbox")
+	view := func() {
+		navigation.Sidebar(selected, []navigation.SidebarSection{
+			{ID: "mail", Title: "Mail", Items: []navigation.SidebarItem{
 				{ID: "inbox", Label: "Inbox", Icon: icons.Must("inbox"), Count: 3},
-				{Label: "Folders", Items: []navigation.SidebarItem{{ID: "work", Label: "Work", Icon: icons.Must("folder")}}},
+				{ID: "folders", Label: "Folders", Items: []navigation.SidebarItem{{ID: "work", Label: "Work", Icon: icons.Must("folder")}}},
 			}},
 		}, navigation.SidebarOptions{})
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }
 
 func ExampleToolbar() {
-	view := func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		navigation.Toolbar(c, navigation.ToolbarOptions{Label: "Format"}, func() {
-			navigation.ToolbarGroup(c, func() {
-				navigation.ToolbarButton(c, "Bold", navigation.ToolbarButtonOptions{Icon: icons.Must("bold")})
-				navigation.ToolbarButton(c, "Italic", navigation.ToolbarButtonOptions{Icon: icons.Must("italic")})
+	bold, italic := func() { fmt.Println("bold") }, func() { fmt.Println("italic") }
+	view := func() {
+		navigation.Toolbar(navigation.ToolbarOptions{Label: "Format"}, func() {
+			navigation.ToolbarGroup(func() {
+				navigation.ToolbarButton("Bold", bold, navigation.ToolbarButtonOptions{Icon: icons.Must("bold")})
+				navigation.ToolbarButton("Italic", italic, navigation.ToolbarButtonOptions{Icon: icons.Must("italic")})
 			})
-			navigation.ToolbarSeparator(c)
-			if navigation.ToolbarButton(c, "Copy", navigation.ToolbarButtonOptions{Icon: icons.Must("copy"), ShowLabel: true}).Clicked() {
-				fmt.Println("copy")
-			}
+			navigation.ToolbarSeparator()
+			navigation.ToolbarButton("Copy", func() { fmt.Println("copy") }, navigation.ToolbarButtonOptions{Icon: icons.Must("copy"), ShowLabel: true})
 		})
 	}
-	ui.Render(view, 400, 300, 1)
+	ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
+	// Output:
 }

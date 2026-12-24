@@ -7,8 +7,8 @@
 ## 最小示例
 
 ```go
-layout.Container(c, layout.ContainerOptions{MaxWidth: 320, Center: true}, func() {
-	ui.Text(c, "A centered column of prose.")
+layout.Container(layout.ContainerOptions{MaxWidth: 320, Center: true}, func() {
+	ui.Text("A centered column of prose.")
 })
 ```
 

@@ -1,22 +1,22 @@
-//go:build mujica_old
-
 package navigation
 
 import (
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/icons"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
-// Step is one stage of Steps.
+// Step is one stage of Steps; ID is unique in them.
 type Step struct {
+	ID          string
 	Title       string
 	Description string
 	// Error marks the step as failed, whatever its place.
@@ -41,136 +41,166 @@ const (
 	stepsFailed
 )
 
-// Steps shows a process whose step *current is under way: earlier steps are done.
-func Steps(c *ui.Context, current *int, steps []Step, opts StepsOptions) core.ChoiceResult {
-	if len(steps) == 0 {
-		panic("mujica: Steps needs at least one step")
+// stepsPart is what makes a step's elements anew when it changes.
+type stepsPart struct {
+	id        string
+	clickable bool
+}
+
+// stepsPlace is a step and where it stands.
+type stepsPlace struct {
+	Step
+	at, count int
+	state     stepsState
+	// after and before tell whether the line to the next step and the one from the last are done.
+	after, before bool
+}
+
+// Steps shows a process whose step number current, from 0, is under way: earlier steps are done, and all are at their count.
+func Steps[V ui.ListValue[Step]](current *ui.Signal[int], steps V, opts StepsOptions) ui.Element {
+	name := titled("Steps", opts.Label)
+	if current == nil {
+		panic(name + " requires non-nil current signal")
 	}
-	if *current < 0 || *current > len(steps) {
-		panic("mujica: Steps current out of range")
-	}
-	u := core.Density(c).Unit()
-	root := ui.Row(c).AlignItems(ui.Start).Gap(u * 2).FocusGroup(ui.Horizontal | ui.Vertical).Role(ui.RoleList)
+	list := followed[Step](steps, name, "steps", "mujica: Steps needs at least one step")
+	id := func(t Step) string { return t.ID }
+	places := ui.NewMemoFunc(func() map[string]stepsPlace {
+		all, cur := list(), current.Get()
+		if len(all) > 0 && (cur < 0 || cur > len(all)) {
+			panic("mujica: Steps current out of range")
+		}
+		core.Unique(all, id, name)
+		of := make(map[string]stepsPlace, len(all))
+		for i, t := range all {
+			if t.Title == "" {
+				panic("mujica: Step needs a Title")
+			}
+			of[t.ID] = stepsPlace{t, i, len(all), stepsStateOf(t, i, cur), i < cur, i > 0 && i-1 < cur && !all[i-1].Error}
+		}
+		return of
+	}, nil)
+	u := core.Density().Unit()
+	root := ui.Box().FocusGroup(ui.Horizontal | ui.Vertical).Role(ui.RoleList)
 	if opts.Vertical {
-		root.Column().AlignItems(ui.Stretch).Gap(0)
+		root.Style(s.Align(s.Stretch))
+	} else {
+		root.Style(s.Direction(s.Horizontal), s.Align(s.Start), s.Gap(u*2))
 	}
 	if opts.Label != "" {
 		root.Label(opts.Label)
 	}
-	res := core.ChoiceResult{Element: root}
-	root.Children(func() {
-		for i, s := range steps {
-			if s.Title == "" {
-				panic("mujica: Step needs a Title")
+	return root.Children(func() {
+		ui.For(func() []stepsPart {
+			places.Get()
+			all := list()
+			parts := make([]stepsPart, len(all))
+			for i, t := range all {
+				parts[i] = stepsPart{t.ID, t.Clickable}
 			}
-			st := stepsWaiting
-			switch {
-			case s.Error:
-				st = stepsFailed
-			case i < *current:
-				st = stepsDone
-			case i == *current:
-				st = stepsCurrent
+			return parts
+		}, func(p stepsPart) string { return p.id }, func(p stepsPart) {
+			at := func() stepsPlace { return places.Get()[p.id] }
+			if !opts.Vertical {
+				ui.Show(func() bool { return at().at > 0 }, func() { stepsLine(func() bool { return at().before }) })
 			}
-			if !opts.Vertical && i > 0 {
-				stepsLine(c, steps, i-1, *current)
+			var e ui.Element
+			if p.clickable {
+				e = ui.ButtonBase().OnClick(func() {
+					to := slices.IndexFunc(ui.Untrack(list), func(t Step) bool { return t.ID == p.id })
+					if from := current.Peek(); to >= 0 && to != from {
+						slog.Debug("mujica: steps choose", "from", from, "to", to)
+						current.Set(to)
+						root.SetChanged()
+					}
+				}).Style(s.Cursor(s.CursorPointer), s.TextColor(core.Tokens().Text), s.Hover(s.Background(core.Tokens().SurfaceHover)), core.Ease())
+			} else {
+				e = ui.Row().Style(s.NoShrink(true)).Role(ui.RoleListItem)
 			}
-			if stepsItem(c, i, len(steps), s, st, opts.Vertical, i < len(steps)-1 && opts.Vertical, i < *current) && i != *current {
-				slog.Debug("mujica: steps choose", "from", *current, "to", i)
-				*current, res = i, core.NewChoiceResult(res.Element, true)
-			}
-		}
+			stepsItem(e, at, opts.Vertical)
+		})
 	})
-	return res
 }
 
-// stepsItem builds one step and reports a click on it.
-func stepsItem(c *ui.Context, i, n int, s Step, st stepsState, vertical, tail, doneLine bool) bool {
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	var e ui.Element
-	if s.Clickable {
-		e = ui.ButtonBase(c).Cursor(ui.CursorPointer)
-		internal.Ring(e, k.Focus, theme.ControlRadius)
-		if e.Hovered() {
-			e.Background(k.SurfaceHover)
-		}
-		internal.Ease(e, core.Motion(c, theme.StateDuration), k.Text)
-	} else {
-		e = ui.Row(c).Shrink(0).Role(ui.RoleListItem)
+func stepsStateOf(t Step, i, current int) stepsState {
+	switch {
+	case t.Error:
+		return stepsFailed
+	case i < current:
+		return stepsDone
+	case i == current:
+		return stepsCurrent
 	}
-	e.AlignItems(ui.Stretch).Justify(ui.Start).Gap(u * 3).Padding(u).Radius(theme.ControlRadius).
-		Label(fmt.Sprintf(core.Msg(c, "steps.item"), i+1, n, s.Title, core.Msg(c, stepsStateKey[st])))
-	e.Children(func() {
-		ui.Column(c).AlignItems(ui.Center).Gap(u).Shrink(0).Children(func() {
-			stepsMarker(c, i, st)
-			if tail {
-				ui.Box(c).Width(2).Grow(1).MinHeight(u * 4).Background(stepsLineColor(k, doneLine)).Radius(1)
+	return stepsWaiting
+}
+
+// stepsItem fills e with one step.
+func stepsItem(e ui.Element, at func() stepsPlace, vertical bool) {
+	k, u := core.Tokens(), core.Density().Unit()
+	is := func(st stepsState) func() bool { return func() bool { return at().state == st } }
+	e.Style(s.Align(s.Stretch), s.Justify(s.Start), s.Gap(u*3), s.Padding(u), s.Radius(theme.ControlRadius)).
+		Label(func() string {
+			p := at()
+			return fmt.Sprintf(core.Msg("steps.item"), p.at+1, p.count, p.Title, core.Msg(stepsStateKey[p.state]))
+		}).
+		Children(func() {
+			ui.Column().Style(s.Align(s.Center), s.Gap(u), s.NoShrink(true)).Children(func() {
+				stepsMarker(at)
+				if vertical {
+					ui.Show(func() bool { return at().at < at().count-1 }, func() {
+						ui.Box().Style(s.Width(2), s.Grow(1), s.MinHeight(u*4), s.Radius(1), stepsLineColor(func() bool { return at().after }))
+					})
+				}
+			})
+			below := float32(0)
+			if vertical {
+				below = u * 4
 			}
+			ui.Column().Style(s.Gap(u*0.5), s.MinWidth(0), s.Padding(2, 0, below, 0)).Children(func() {
+				ui.Text(func() string { return at().Title }).Style(s.SingleLine(true), s.TextColor(k.TextMuted),
+					s.When(is(stepsCurrent), s.FontWeight(s.Semibold), s.TextColor(k.Text)),
+					s.When(is(stepsFailed), s.FontWeight(s.Semibold), s.TextColor(k.Danger)),
+					s.When(is(stepsDone), s.TextColor(k.Text)))
+				ui.Show(func() bool { return at().Description != "" }, func() {
+					ui.Text(func() string { return at().Description }).
+						Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(k.TextMuted), s.MaxWidth(240))
+				})
+			})
 		})
-		texts := ui.Column(c).Gap(u*0.5).MinWidth(0).Padding(2, 0, 0, 0)
-		if vertical {
-			texts.Padding(2, 0, u*4, 0)
-		}
-		texts.Children(func() {
-			title := ui.Text(c, s.Title).SingleLine()
-			switch st {
-			case stepsCurrent:
-				title.FontWeight(600).TextColor(k.Text)
-			case stepsFailed:
-				title.FontWeight(600).TextColor(k.Danger)
-			case stepsDone:
-				title.TextColor(k.Text)
-			default:
-				title.TextColor(k.TextMuted)
-			}
-			if s.Description != "" {
-				ui.Text(c, s.Description).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted).MaxWidth(240)
-			}
-		})
-	})
-	return s.Clickable && e.Clicked()
 }
 
 var stepsStateKey = map[stepsState]string{
 	stepsWaiting: "steps.waiting", stepsCurrent: "steps.current", stepsDone: "steps.done", stepsFailed: "steps.error",
 }
 
-func stepsMarker(c *ui.Context, i int, st stepsState) {
-	k := core.Tokens(c)
-	m := ui.Box(c).Size(24, 24).Radius(12).Center().Shrink(0).Role(ui.RoleNone)
-	var icon string
-	switch st {
-	case stepsDone:
-		m.Background(k.Accent).TextColor(k.OnAccent)
-		icon = "check"
-	case stepsCurrent:
-		m.Background(k.Surface).Border(2, k.AccentText).TextColor(k.AccentText).FontWeight(700)
-	case stepsFailed:
-		m.Background(k.Surface).Border(2, k.Danger).TextColor(k.Danger)
-		icon = "x"
-	default:
-		m.Background(k.Surface).Border(theme.BorderWidth, k.ControlBorder).TextColor(k.TextMuted)
-	}
-	m.Children(func() {
-		if icon != "" {
-			ui.Icon(c, icons.Must(icon)).Size(14, 14)
-		} else {
-			ui.Text(c, strconv.Itoa(i+1)).FontSize(core.FontSize(c, theme.CaptionSize)).SingleLine()
-		}
+func stepsMarker(at func() stepsPlace) {
+	k := core.Tokens()
+	is := func(st stepsState) func() bool { return func() bool { return at().state == st } }
+	check, cross := icons.Must("check"), icons.Must("x")
+	ui.Box().Style(s.Size(24, 24), s.Radius(12), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+		s.Background(k.Surface), s.BorderWidth(theme.BorderWidth), s.BorderColor(k.ControlBorder), s.TextColor(k.TextMuted),
+		s.When(is(stepsDone), s.Background(k.Accent), s.BorderWidth(0), s.TextColor(k.OnAccent)),
+		s.When(is(stepsCurrent), s.BorderWidth(2), s.BorderColor(k.AccentText), s.TextColor(k.AccentText), s.FontWeight(s.Bold)),
+		s.When(is(stepsFailed), s.BorderWidth(2), s.BorderColor(k.Danger), s.TextColor(k.Danger))).
+		Role(ui.RoleNone).Children(func() {
+		ui.Show(func() bool { st := at().state; return st == stepsDone || st == stepsFailed }, func() {
+			ui.Icon(func() *ui.SVG {
+				if at().state == stepsFailed {
+					return cross
+				}
+				return check
+			}).Style(s.Size(14, 14))
+		}, func() {
+			ui.Text(func() string { return strconv.Itoa(at().at + 1) }).Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.SingleLine(true))
+		})
 	})
 }
 
-// stepsLine joins step i to the next in the horizontal layout.
-func stepsLine(c *ui.Context, steps []Step, i, current int) {
-	k := core.Tokens(c)
-	ui.Box(c).Height(2).Grow(1).MinWidth(24).Margin(core.Density(c).Unit()+11, 0, 0, 0).Radius(1).
-		Background(stepsLineColor(k, i < current && !steps[i].Error)).Role(ui.RoleNone)
+// stepsLine joins a step to the one before in the horizontal layout.
+func stepsLine(done func() bool) {
+	ui.Box().Style(s.Height(2), s.Grow(1), s.MinWidth(24), s.Margin(core.Density().Unit()+11, 0, 0, 0), s.Radius(1), stepsLineColor(done)).Role(ui.RoleNone)
 }
 
-func stepsLineColor(k theme.Tokens, done bool) ui.Color {
-	if done {
-		return k.AccentText
-	}
-	return k.Border
+func stepsLineColor(done func() bool) s.Attr {
+	k := core.Tokens()
+	return s.Of(s.Background(k.Border), s.When(done, s.Background(k.AccentText)))
 }

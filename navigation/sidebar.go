@@ -1,22 +1,21 @@
-//go:build mujica_old
-
 package navigation
 
 import (
 	"fmt"
 	"log/slog"
+	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/icons"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
 // SidebarItem is a destination of a Sidebar, or with Items a nested group.
 type SidebarItem struct {
-	// ID is what choosing the item stores; unused for groups.
+	// ID is what choosing the item stores; unique among the items beside it, groups too.
 	ID    string
 	Label string
 	Icon  *ui.SVG
@@ -26,8 +25,9 @@ type SidebarItem struct {
 	Items []SidebarItem
 }
 
-// SidebarSection is a titled group of a Sidebar; its title collapses it.
+// SidebarSection is a titled group of a Sidebar; its title collapses it. ID is unique in the sidebar.
 type SidebarSection struct {
+	ID    string
 	Title string
 	Items []SidebarItem
 }
@@ -40,9 +40,36 @@ type SidebarOptions struct {
 	Width float32
 }
 
-// Sidebar is a source list choosing an item ID into *selected, built on MyGo's Sidebar.
-func Sidebar(c *ui.Context, selected *string, sections []SidebarSection, opts SidebarOptions) core.ChoiceResult {
-	k := core.Tokens(c)
+// sidebarPart is what makes a row anew when it changes.
+type sidebarPart struct {
+	id    string
+	icon  *ui.SVG
+	group bool
+}
+
+// sidebarTree keeps what outlives the rows: which groups are open and their titles, by path.
+type sidebarTree struct {
+	selected *ui.Signal[string]
+	// ring is on while the sidebar has the focus by the keyboard, which its chosen item shows.
+	ring     *ui.Signal[bool]
+	open     map[string]*ui.Signal[bool]
+	triggers map[string]ui.Element
+}
+
+// Sidebar is a source list choosing an item ID into selected, built on MyGo's Sidebar.
+func Sidebar[V ui.ListValue[SidebarSection]](selected *ui.Signal[string], sections V, opts SidebarOptions) ui.Element {
+	const name = "mujica: Sidebar"
+	if selected == nil {
+		panic(name + " requires non-nil selected signal")
+	}
+	list := followed[SidebarSection](sections, name, "sections", "")
+	id := func(t SidebarSection) string { return t.ID }
+	of := byID(list, id, name, func(t SidebarSection) {
+		if !opts.Compact && t.Title == "" {
+			panic("mujica: SidebarSection needs a Title")
+		}
+		sidebarCheck(t.Items, opts.Compact)
+	})
 	width := opts.Width
 	if width == 0 {
 		width = 240
@@ -50,166 +77,233 @@ func Sidebar(c *ui.Context, selected *string, sections []SidebarSection, opts Si
 			width = 56
 		}
 	}
-	wrap := ui.Column(c).Width(width).FillHeight().AlignItems(ui.Stretch).Shrink(0)
-	closed := ui.Local(wrap, "closed", func() map[string]*bool { return map[string]*bool{} })
-	res := core.ChoiceResult{Element: wrap}
-	prev := *selected
-	wrap.Children(func() {
-		// MyGo draws icons in Accent: swap in readable state colors for the sidebar.
-		saved := c.Theme()
-		t := *saved
-		t.Accent, t.AccentText, t.Surface = k.AccentText, k.AccentText, k.Surface
-		c.SetTheme(&t)
-		sb := ui.Sidebar(c, selected, func() {
-			for si, s := range sections {
+	c, k := ui.Current(), core.Tokens()
+	t := &sidebarTree{selected: selected, ring: ui.NewSignal(false), open: map[string]*ui.Signal[bool]{}, triggers: map[string]ui.Element{}}
+	// MyGo draws icons in Accent: swap in readable state colors for the sidebar.
+	look := ui.NewMemo(func() *ui.Theme {
+		th, text := *c.Theme(), core.Resolved().AccentText
+		th.Accent, th.AccentText = text, text
+		return &th
+	})
+	root := ui.Themed(look).Style(s.Width(width), s.Height(s.Fill), s.Align(s.Stretch), s.NoShrink(true), s.Background(s.Transparent))
+	return root.Children(func() {
+		prev := ""
+		ui.Watch(selected.Get, func(v, _ string) { prev = v })
+		var sb ui.Element
+		sb = ui.Sidebar(selected, func() {
+			ids := idsOf(list, id)
+			ui.For(func() []string {
+				of.Get()
+				return ids()
+			}, self, func(id string) {
+				items := func() []SidebarItem { return of.Get()[id].Items }
 				if opts.Compact {
-					if si > 0 {
-						sidebarRule(c)
-					}
-					sidebarFlat(c, *selected, s.Items)
-					continue
+					ui.Show(func() bool { return slices.Index(ids(), id) > 0 }, sidebarRule)
+					t.flat(items)
+					return
 				}
-				if s.Title == "" {
-					panic("mujica: SidebarSection needs a Title")
-				}
-				path := s.Title
-				sidebarGroup(c, s.Title, sidebarOpen(*closed, path), true, 0, func() {
-					sidebarItems(c, *selected, s.Items, *closed, path, 0)
-				})
-			}
-		}).FillHeight().FillWidth()
-		sb.DrawOver(func(p *ui.Painter, r ui.Rect) {
+				t.group(id, func() string { return of.Get()[id].Title }, true, 0, func() { t.items(items, id, 0) })
+			})
+		}).Style(s.Height(s.Fill), s.Width(s.Fill)).FocusRing(false).DrawOver(func(p *ui.Painter, r ui.Rect) {
 			p.Fill(ui.Rect{X: r.X + r.W - 1, Y: r.Y, W: 1, H: r.H}, k.Border, 0)
 		})
-		c.SetTheme(saved)
-		if sb.Changed() {
-			res = core.NewChoiceResult(res.Element, true)
-			slog.Debug("mujica: sidebar choose", "from", prev, "to", *selected)
-		}
+		ui.Watch(sb.FocusVisible, func(on, _ bool) { t.ring.Set(on) })
+		sb.OnChange(func() {
+			slog.Debug("mujica: sidebar choose", "from", prev, "to", selected.Peek())
+			root.SetChanged()
+		})
+		// MyGo's sidebar is one Tab stop, titles included; here each title is one.
+		sb.OnKey(func(e ui.KeyEvent) bool {
+			if e.Key != ui.KeyTab || e.Mods&^ui.Shift != 0 {
+				return false
+			}
+			stops := []ui.Element{sb}
+			if !opts.Compact {
+				for _, it := range ui.Untrack(list) {
+					stops = t.stops(stops, it.ID, it.Items)
+				}
+			}
+			at := 0
+			for i, el := range stops {
+				if el.Focused() {
+					at = i
+				}
+			}
+			if e.Mods == ui.Shift {
+				at--
+			} else {
+				at++
+			}
+			if at < 0 || at >= len(stops) {
+				return false
+			}
+			stops[at].Focus(ui.FocusOptions{FocusVisible: true})
+			return true
+		})
 	})
-	return res
 }
 
-// sidebarOpen returns the shown state of a collapsible part, open at first.
-func sidebarOpen(closed map[string]*bool, key string) *bool {
-	o, ok := closed[key]
-	if !ok {
-		o = new(bool)
-		*o = true
-		closed[key] = o
-	}
-	return o
-}
-
-func sidebarItems(c *ui.Context, selected string, items []SidebarItem, closed map[string]*bool, parent string, depth int) {
-	u := core.Density(c).Unit()
+// sidebarCheck panics on items that cannot work.
+func sidebarCheck(items []SidebarItem, compact bool) {
+	core.Unique(items, func(it SidebarItem) string { return it.ID }, "mujica: Sidebar")
 	for _, it := range items {
-		if it.Label == "" {
+		if !compact && it.Label == "" {
 			panic("mujica: SidebarItem needs a Label")
 		}
 		if it.Items != nil {
-			// The key holds the whole path, so same-named groups stay apart.
-			path := parent + "\x00" + it.Label
-			sidebarGroup(c, it.Label, sidebarOpen(closed, path), false, depth, func() {
-				sidebarItems(c, selected, it.Items, closed, path, depth+1)
-			})
+			sidebarCheck(it.Items, compact)
 			continue
 		}
-		ui.Column(c).Padding(0, 0, 0, float32(depth)*u*4).Children(func() {
-			sidebarItem(c, selected, it, false)
-		})
+		if compact && it.Icon == nil {
+			panic("mujica: compact Sidebar items need an Icon")
+		}
+		if it.ID == "" {
+			panic("mujica: SidebarItem needs an ID")
+		}
 	}
 }
 
-// sidebarGroup is a section title or nested group that Enter, Space or a click opens and closes.
-func sidebarGroup(c *ui.Context, title string, open *bool, section bool, depth int, fn func()) {
-	k := core.Tokens(c)
-	d := core.Density(c)
-	u := d.Unit()
-	ui.Column(c).Gap(u*0.5).Shrink(0).Padding(0, 0, 0, float32(depth)*u*4).Children(func() {
-		was := *open
-		tr := ui.CollapsibleBase(c, open).Trigger
-		if *open != was {
-			slog.Debug("mujica: sidebar group toggle", "group", title, "open", *open)
+// sidebarPath joins the IDs from the section on, so equal IDs in two groups stay apart.
+func sidebarPath(parent, id string) string { return parent + "\x00" + id }
+
+// opened returns the shown state of a collapsible part, open at first.
+func (t *sidebarTree) opened(path string) *ui.Signal[bool] {
+	if t.open[path] == nil {
+		t.open[path] = ui.NewSignal(true)
+	}
+	return t.open[path]
+}
+
+// stops appends the titles shown at and under path, in order.
+func (t *sidebarTree) stops(to []ui.Element, path string, items []SidebarItem) []ui.Element {
+	to = append(to, t.triggers[path])
+	if !t.opened(path).Peek() {
+		return to
+	}
+	for _, it := range items {
+		if it.Items != nil {
+			to = t.stops(to, sidebarPath(path, it.ID), it.Items)
 		}
-		tr.AlignItems(ui.Center).Gap(u*2).Padding(u, u*2).Radius(theme.ControlRadius).Label(title).Cursor(ui.CursorPointer)
-		if section {
-			tr.Margin(u*2, 0, 0, 0).FontWeight(600).FontSize(core.FontSize(c, theme.CaptionSize))
-		} else {
-			tr.MinHeight(d.ControlHeight())
+	}
+	return to
+}
+
+// sidebarFind returns the item with id, the zero one when it is gone.
+func sidebarFind(items func() []SidebarItem, id string) SidebarItem {
+	for _, it := range items() {
+		if it.ID == id {
+			return it
 		}
-		internal.Ring(tr, k.Focus, theme.ControlRadius)
-		if tr.Hovered() {
-			tr.Background(k.SurfaceHover)
+	}
+	return SidebarItem{}
+}
+
+func (t *sidebarTree) items(items func() []SidebarItem, parent string, depth int) {
+	u := core.Density().Unit()
+	ui.For(func() []sidebarPart {
+		all := items()
+		parts := make([]sidebarPart, len(all))
+		for i, it := range all {
+			parts[i] = sidebarPart{it.ID, it.Icon, it.Items != nil}
 		}
-		fg := k.Text
-		if section {
-			fg = k.TextMuted
+		return parts
+	}, func(p sidebarPart) string { return p.id }, func(p sidebarPart) {
+		it := func() SidebarItem { return sidebarFind(items, p.id) }
+		if p.group {
+			// The key holds the whole path, so same-named groups stay apart.
+			path := sidebarPath(parent, p.id)
+			t.group(path, func() string { return it().Label }, false, depth, func() {
+				t.items(func() []SidebarItem { return it().Items }, path, depth+1)
+			})
+			return
 		}
-		internal.Ease(tr, core.Motion(c, theme.StateDuration), fg)
-		turn := tr.Animate("mujica.turn", sidebarTurn(*open), core.Motion(c, theme.StateDuration))
-		tr.Children(func() {
-			ui.Icon(c, icons.Must("chevron-right")).Size(12, 12).Shrink(0).Rotate(turn).TextColor(k.TextMuted)
-			ui.Text(c, title).SingleLine().Grow(1)
+		ui.Column().Style(s.Padding(0, 0, 0, float32(depth)*u*4), s.NoShrink(true)).Children(func() {
+			t.item(p, it, false)
 		})
-		if *open {
-			fn()
-		}
 	})
 }
 
-func sidebarTurn(open bool) float32 {
-	if open {
-		return 90
-	}
-	return 0
+// group is a section title or nested group that Enter, Space or a click opens and closes.
+func (t *sidebarTree) group(path string, title func() string, section bool, depth int, fn func()) {
+	k, d, open := core.Tokens(), core.Density(), t.opened(path)
+	u := d.Unit()
+	ui.Column().Style(s.Gap(u*0.5), s.NoShrink(true), s.Padding(0, 0, 0, float32(depth)*u*4)).Children(func() {
+		tr := ui.CollapsibleBase(open).Trigger
+		t.triggers[path] = tr
+		tr.OnChange(func() {
+			slog.Debug("mujica: sidebar group toggle", "group", ui.Untrack(title), "open", open.Peek())
+		}).Label(title).Style(s.Gap(u*2), s.Padding(u, u*2), s.Radius(theme.ControlRadius), s.Cursor(s.CursorPointer),
+			s.Hover(s.Background(k.SurfaceHover)), core.Ease())
+		if section {
+			tr.Style(s.Margin(u*2, 0, 0, 0), s.FontWeight(s.Semibold), s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(k.TextMuted))
+		} else {
+			tr.Style(s.MinHeight(d.ControlHeight()), s.TextColor(k.Text))
+		}
+		tr.Children(func() {
+			ui.Icon(icons.Must("chevron-right")).Style(s.Size(12, 12), s.NoShrink(true), s.TextColor(k.TextMuted), s.When(open, s.Rotate(90)),
+				core.Motion(&ui.Transition{Animation: ui.Animation{Duration: theme.StateDuration}}))
+			ui.Text(title).Style(s.SingleLine(true), s.Grow(1))
+		})
+		ui.Show(open, fn)
+	})
 }
 
-// sidebarFlat lists every leaf for the compact rail.
-func sidebarFlat(c *ui.Context, selected string, items []SidebarItem) {
-	for _, it := range items {
-		if it.Items != nil {
-			sidebarFlat(c, selected, it.Items)
-			continue
+// flat lists every leaf for the compact rail.
+func (t *sidebarTree) flat(items func() []SidebarItem) {
+	ui.For(func() []sidebarPart {
+		all := items()
+		parts := make([]sidebarPart, len(all))
+		for i, it := range all {
+			parts[i] = sidebarPart{it.ID, it.Icon, it.Items != nil}
 		}
-		if it.Icon == nil {
-			panic("mujica: compact Sidebar items need an Icon")
+		return parts
+	}, func(p sidebarPart) string { return p.id }, func(p sidebarPart) {
+		it := func() SidebarItem { return sidebarFind(items, p.id) }
+		if p.group {
+			t.flat(func() []SidebarItem { return it().Items })
+			return
 		}
-		sidebarItem(c, selected, it, true)
-	}
+		t.item(p, it, true)
+	})
 }
 
-func sidebarItem(c *ui.Context, selected string, it SidebarItem, compact bool) {
-	if it.ID == "" {
-		panic("mujica: SidebarItem needs an ID")
+func (t *sidebarTree) item(p sidebarPart, it func() SidebarItem, compact bool) {
+	k, d := core.Tokens(), core.Density()
+	on := func() bool { return t.selected.Get() == p.id }
+	name := func() string {
+		if v := it(); v.Count > 0 {
+			return fmt.Sprintf("%s (%d)", v.Label, v.Count)
+		}
+		return it().Label
 	}
-	k := core.Tokens(c)
-	d := core.Density(c)
-	on := it.ID == selected
-	label := it.Label
+	e := ui.SidebarItem(p.id, p.icon, func() string {
+		if compact {
+			return ""
+		}
+		return it().Label
+	}).Label(name).Style(s.MinHeight(d.ControlHeight()), s.Radius(theme.ControlRadius), s.TextColor(k.Text),
+		s.When(on, steady(s.Background(k.Selection), s.FontWeight(s.Semibold), s.TextColor(k.Text))), core.Ease())
+	markChosen(e, on)
+	ring := ui.NewMemo(func() bool { return on() && t.ring.Get() })
+	e.FocusRingOffset(0).DrawOver(func(p *ui.Painter, r ui.Rect) {
+		if ring.Peek() {
+			p.FocusRing(r, theme.ControlRadius)
+		}
+	})
+	ui.Effect(func() {
+		ring.Get()
+		e.Repaint()
+	})
 	if compact {
-		label = ""
+		e.Tooltip(name)
+		return
 	}
-	e := ui.SidebarItem(c, it.ID, it.Icon, label).MinHeight(d.ControlHeight()).Radius(theme.ControlRadius)
-	name := it.Label
-	if it.Count > 0 {
-		name = fmt.Sprintf("%s (%d)", it.Label, it.Count)
-	}
-	if compact {
-		e.Tooltip(name).Label(name)
-	} else if it.Count > 0 {
-		e.Label(name).Children(func() {
-			ui.Text(c, sidebarCount(it.Count)).FontSize(core.FontSize(c, theme.CaptionSize)).FontFeatures("tnum").
-				TextColor(k.TextMuted).Padding(0, d.Unit()*1.5).Radius(theme.ControlRadius).Background(k.Background)
+	e.Children(func() {
+		ui.Show(func() bool { return it().Count > 0 }, func() {
+			ui.Text(func() string { return sidebarCount(it().Count) }).Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.FontFeatures("tnum"),
+				s.TextColor(k.TextMuted), s.Padding(0, d.Unit()*1.5), s.Radius(theme.ControlRadius), s.Background(k.Background))
 		})
-	}
-	internal.Ease(e, core.Motion(c, theme.StateDuration), k.Text)
-	if on {
-		e.Background(k.Selection).FontWeight(600)
-		e.Draw(func(p *ui.Painter, r ui.Rect) {
-			p.Fill(ui.Rect{X: r.X, Y: r.Y + 4, W: 3, H: r.H - 8}, k.AccentText, 1.5)
-		})
-	}
+	})
 }
 
 func sidebarCount(n int) string {
@@ -219,6 +313,6 @@ func sidebarCount(n int) string {
 	return fmt.Sprint(n)
 }
 
-func sidebarRule(c *ui.Context) {
-	ui.Box(c).Height(1).Margin(core.Density(c).Unit()*2, 4).Background(core.Tokens(c).Ornament).Role(ui.RoleNone)
+func sidebarRule() {
+	ui.Box().Style(s.Height(1), s.Margin(core.Density().Unit()*2, 4), s.Background(core.Tokens().Ornament), s.NoShrink(true)).Role(ui.RoleNone)
 }

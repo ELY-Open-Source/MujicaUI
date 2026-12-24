@@ -1,53 +1,50 @@
-//go:build mujica_old
-
 package layout
 
 import (
 	"fmt"
+	"math"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/MujicaUI/core"
 )
 
 type appShellProbe struct {
-	collapsed bool
+	collapsed *ui.Signal[bool]
+	width     *ui.Signal[float32]
 	toggled   int
-	content   ui.ScrollState
+	content   *ui.ScrollState
 }
 
-func (p *appShellProbe) view(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	r := AppShell(c, &p.collapsed, AppShellOptions{
-		TitleBar: func() { TitleBar(c, "Court Records", TitleBarOptions{}) },
-		Sidebar: func() {
-			for i := range 30 {
-				ui.Text(c, fmt.Sprintf("Nav %d", i)).Height(24)
+func ready() []StatusItem { return []StatusItem{{ID: "s", Text: "Ready"}} }
+
+func appShellTester(t *testing.T) (*ui.Tester, *appShellProbe) {
+	t.Helper()
+	p := &appShellProbe{ui.NewSignal(false), ui.NewSignal(float32(0)), 0, ui.NewScrollState()}
+	lines := func(name string, n int) func() {
+		return func() {
+			for i := range n {
+				ui.Text(fmt.Sprintf("%s %d", name, i)).Style(s.Height(24), s.NoShrink(true))
 			}
-		},
-		Content: func() {
-			for i := range 40 {
-				ui.Text(c, fmt.Sprintf("Entry %d", i)).Height(24)
-			}
-		},
-		StatusBar:     func() { StatusBar(c, StatusBarOptions{Left: []StatusItem{{ID: "s", Text: "Ready"}}}) },
-		ContentScroll: &p.content,
-	})
-	if r.Toggled {
-		p.toggled++
+		}
 	}
-}
-
-func appShellTester(p *appShellProbe) *ui.Tester {
-	tt := ui.NewTester(p.view, 640, 400)
+	tt := open(t, 640, 400, func() {
+		AppShell(p.collapsed, AppShellOptions{
+			TitleBar:      func() { TitleBar("Court Records", TitleBarOptions{}) },
+			Sidebar:       lines("Nav", 30),
+			Content:       lines("Entry", 40),
+			StatusBar:     func() { StatusBar(StatusBarOptions{Left: ready}) },
+			SidebarWidth:  p.width.Get,
+			ContentScroll: p.content,
+		}).OnChange(func() { p.toggled++ })
+	})
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
 	tt.Frame()
-	return tt
+	return tt, p
 }
 
 func TestAppShellSlots(t *testing.T) {
-	tt := appShellTester(&appShellProbe{})
+	tt, _ := appShellTester(t)
 	title, _ := tt.Find("Court Records")
 	nav, _ := tt.Find("Nav 0")
 	entry, _ := tt.Find("Entry 0")
@@ -61,45 +58,56 @@ func TestAppShellSlots(t *testing.T) {
 }
 
 func TestAppShellCollapseByButton(t *testing.T) {
-	p := &appShellProbe{}
-	tt := appShellTester(p)
-	if err := tt.Click("Collapse sidebar"); err != nil {
-		t.Fatal(err)
-	}
-	if !p.collapsed || p.toggled != 1 || tt.HasText("Nav 0") {
-		t.Fatalf("after collapse: collapsed=%v toggled=%d nav shown=%v", p.collapsed, p.toggled, tt.HasText("Nav 0"))
+	tt, p := appShellTester(t)
+	must(t, tt.Click("Collapse sidebar"))
+	if !p.collapsed.Peek() || p.toggled != 1 || tt.HasText("Nav 0") {
+		t.Fatalf("after collapse: collapsed=%v toggled=%d nav shown=%v", p.collapsed.Peek(), p.toggled, tt.HasText("Nav 0"))
 	}
 	if entry, _ := tt.Find("Entry 0"); entry.X != 44 {
 		t.Fatalf("content at %v beside the rail, want 44", entry.X)
 	}
-	if err := tt.Click("Expand sidebar"); err != nil {
-		t.Fatal(err)
-	}
-	if p.collapsed || !tt.HasText("Nav 0") || p.toggled != 2 {
+	must(t, tt.Click("Expand sidebar"))
+	if p.collapsed.Peek() || !tt.HasText("Nav 0") || p.toggled != 2 {
 		t.Fatal("Expand did not reopen the sidebar")
 	}
 }
 
 func TestAppShellCollapseByShortcut(t *testing.T) {
-	p := &appShellProbe{}
-	tt := appShellTester(p)
+	tt, p := appShellTester(t)
 	tt.Key(ui.Cmd, ui.KeyB)
-	if !p.collapsed {
+	if !p.collapsed.Peek() {
 		t.Fatal("Cmd+B did not collapse")
 	}
 	tt.Key(ui.Cmd, ui.KeyB)
-	if p.collapsed || p.toggled != 2 {
-		t.Fatalf("Cmd+B twice: collapsed=%v toggled=%d", p.collapsed, p.toggled)
+	if p.collapsed.Peek() || p.toggled != 2 {
+		t.Fatalf("Cmd+B twice: collapsed=%v toggled=%d", p.collapsed.Peek(), p.toggled)
+	}
+}
+
+// TestAppShellFollowsOutsideChange shows a change of the app's without a report.
+func TestAppShellFollowsOutsideChange(t *testing.T) {
+	tt, p := appShellTester(t)
+	p.width.Set(300)
+	tt.Frame()
+	if entry, _ := tt.Find("Entry 0"); entry.X != 300 {
+		t.Fatalf("content at %v beside a 300 DIP sidebar", entry.X)
+	}
+	p.collapsed.Set(true)
+	tt.Frame()
+	if entry, _ := tt.Find("Entry 0"); entry.X != 44 || tt.HasText("Nav 0") {
+		t.Fatalf("content at %v beside the rail, want 44; nav shown=%v", entry.X, tt.HasText("Nav 0"))
+	}
+	if p.toggled != 0 {
+		t.Fatalf("the app's own change was reported %d times", p.toggled)
 	}
 }
 
 func TestAppShellContentScrollsAlone(t *testing.T) {
-	p := &appShellProbe{}
-	tt := appShellTester(p)
+	tt, p := appShellTester(t)
 	nav, _ := tt.Find("Nav 0")
-	tt.Scroll(400, 200, 0, 96)
-	if p.content.Y != 96 {
-		t.Fatalf("content offset %v, want 96", p.content.Y)
+	tt.Scroll(ui.Point{X: 400, Y: 200}, 0, 96)
+	if p.content.Y() != 96 {
+		t.Fatalf("content offset %v, want 96", p.content.Y())
 	}
 	if r, _ := tt.Find("Nav 0"); r.Y != nav.Y {
 		t.Fatalf("sidebar moved from %v to %v with the content", nav.Y, r.Y)
@@ -109,44 +117,60 @@ func TestAppShellContentScrollsAlone(t *testing.T) {
 	}
 	// Collapsing keeps the content's place.
 	tt.Key(ui.Cmd, ui.KeyB)
-	if p.content.Y != 96 {
-		t.Fatalf("collapse reset the content offset to %v", p.content.Y)
+	if p.content.Y() != 96 {
+		t.Fatalf("collapse reset the content offset to %v", p.content.Y())
 	}
 }
 
-func TestAppShellNeedsContent(t *testing.T) {
-	defer func() {
-		if recover() == nil {
-			t.Fatal("missing Content did not panic")
+func TestAppShellRejects(t *testing.T) {
+	refuses(t, "mujica: AppShell needs Content", func() { AppShell(ui.NewSignal(false), AppShellOptions{}) })
+	refuses(t, "mujica: AppShell needs a collapsed state", func() { AppShell(nil, AppShellOptions{Content: func() {}}) })
+	refuses(t, "mujica: AppShell SidebarWidth must not be negative", func() {
+		AppShell(ui.NewSignal(false), AppShellOptions{
+			Sidebar: func() {}, Content: func() {}, SidebarWidth: func() float32 { return -1 },
+		})
+	})
+}
+
+// TestAppShellChecksWidth refuses a bad width at once and later, also without a sidebar to show it.
+func TestAppShellChecksWidth(t *testing.T) {
+	const want = "mujica: AppShell SidebarWidth must not be negative"
+	for _, sidebar := range []func(){nil, func() {}} {
+		shell := func(width func() float32) func() {
+			return func() {
+				AppShell(ui.NewSignal(false), AppShellOptions{Sidebar: sidebar, Content: func() {}, SidebarWidth: width})
+			}
 		}
-	}()
-	var collapsed bool
-	ui.NewTester(func(c *ui.Context) {
-		core.Use(c, core.Settings{})
-		AppShell(c, &collapsed, AppShellOptions{})
-	}, 100, 100)
+		for _, bad := range []float32{-1, float32(math.NaN())} {
+			refuses(t, want, shell(func() float32 { return bad }))
+			width := ui.NewSignal(float32(200))
+			open(t, 400, 300, shell(width.Get))
+			panics(t, want, func() { width.Set(bad) })
+		}
+		// A width that never changes is no fault.
+		open(t, 400, 300, shell(func() float32 { return 200 }))
+	}
 }
 
 func TestAppShellSnapshot(t *testing.T) {
-	snapshot(t, "app_shell", 560, 260, func(c *ui.Context) {
-		collapsed := ui.Local(c.Root(), "snap", func() bool { return false })
-		AppShell(c, collapsed, AppShellOptions{
-			TitleBar: func() { TitleBar(c, "Court Records", TitleBarOptions{}) },
+	snapshot(t, "app_shell", 560, 260, func() {
+		AppShell(ui.NewSignal(false), AppShellOptions{
+			TitleBar: func() { TitleBar("Court Records", TitleBarOptions{}) },
 			Sidebar: func() {
-				for _, s := range []string{"Chronicles", "Letters", "Decrees"} {
-					ui.Text(c, s).Padding(6, 12)
+				for _, text := range []string{"Chronicles", "Letters", "Decrees"} {
+					ui.Text(text).Style(s.Padding(6, 12))
 				}
 			},
 			Content: func() {
-				Container(c, ContainerOptions{}, func() {
-					Stack(c, StackOptions{Gap: SpaceM}, func() {
-						ui.Text(c, "The Grand Hall").FontSize(18)
-						Divider(c, DividerOptions{Ornament: true})
-						ui.Text(c, "Content scrolls on its own, apart from the sidebar.")
+				Container(ContainerOptions{}, func() {
+					Stack(StackOptions{Gap: SpaceM}, func() {
+						ui.Text("The Grand Hall").Style(s.FontSize(18))
+						Divider(DividerOptions{Ornament: true})
+						ui.Text("Content scrolls on its own, apart from the sidebar.")
 					})
 				})
 			},
-			StatusBar: func() { StatusBar(c, StatusBarOptions{Left: []StatusItem{{ID: "s", Text: "Ready"}}}) },
+			StatusBar: func() { StatusBar(StatusBarOptions{Left: ready}) },
 		})
 	})
 }

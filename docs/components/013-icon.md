@@ -7,11 +7,12 @@
 ## 最小示例
 
 ```go
-view := func(c *ui.Context) {
-	core.Use(c, core.Settings{})
-	ui.Row(c).Gap(8).Children(func() {
-		display.Icon(c, "star", display.IconOptions{})
-		display.Icon(c, "circle-check", display.IconOptions{Size: 20, Tone: display.IconSuccess, Label: "Done"})
+view := func() {
+	core.Use(nil, func() {
+		ui.Row().Style(s.Gap(8)).Children(func() {
+			display.Icon("star", display.IconOptions{})
+			display.Icon("circle-check", display.IconOptions{Size: 20, Tone: display.IconSuccess, Label: "Done"})
+		})
 	})
 }
 ```

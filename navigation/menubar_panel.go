@@ -1,11 +1,12 @@
-//go:build mujica_old
-
 package navigation
 
 import (
 	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -14,163 +15,183 @@ import (
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
-// overlay draws the open menu and its submenus above the window.
-func (m *menubarRun) overlay(titles []ui.Rect) {
-	c, st := m.c, m.st
-	ui.Overlay(c, func() {
-		back := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0)
-		if back.Clicked() {
-			m.close()
-			return
-		}
-		if back.Pressed() {
-			m.focus(st.open)
-		}
-		// Title hotspots above the backdrop switch menus as the pointer moves.
-		for i, r := range titles {
-			hot := ui.Box(c).Absolute().Left(r.X).Top(r.Y).Size(r.W, r.H).Cursor(ui.CursorPointer)
-			if hot.Clicked() {
-				if i == st.open {
-					m.close()
-				} else {
-					m.openMenu(i, false)
-				}
-				return
-			}
-			if hot.Pressed() {
-				m.focus(st.open)
-			}
-			if hot.Hovered() && i != st.open {
-				m.openMenu(i, false)
-			}
-		}
-		if st.open < 0 {
-			return
-		}
-		r := titles[st.open]
-		x, y := r.X, r.Y+r.H+2
-		var prev ui.Rect
-		for l := 0; l < len(st.hl) && st.open >= 0; l++ {
-			panel, anchor := m.panel(l, x, y, prev)
-			if !anchor.Valid() || l+1 >= len(st.hl) {
-				break
-			}
-			a := anchor.Bounds()
-			prev = panel.Bounds()
-			x, y = prev.X+prev.W-2, a.Y-core.Density(c).Unit()
-		}
-	})
+// menubarPart is what makes a row anew when it changes.
+type menubarPart struct {
+	id   string
+	kind MenubarItemKind
+	sub  bool
 }
 
-// panel builds level l at (x, y) and returns it with its highlighted row.
-func (m *menubarRun) panel(l int, x, y float32, parent ui.Rect) (ui.Element, ui.Element) {
-	c, st := m.c, m.st
-	k := core.Tokens(c)
-	u := core.Density(c).Unit()
-	items := m.items(l)
-	ww, wh := c.Size()
+// menubarParts keys separators by their count, as they have no ID.
+func menubarParts(items []MenubarItem) []menubarPart {
+	parts, rules := make([]menubarPart, len(items)), 0
+	for i, it := range items {
+		parts[i] = menubarPart{it.ID, it.Kind, it.Items != nil}
+		if it.Kind == MenubarSeparator {
+			parts[i] = menubarPart{id: strconv.Itoa(rules), kind: it.Kind}
+			rules++
+		}
+	}
+	return parts
+}
+
+// panel fills a panel of the menu id, top or a submenu, and returns what finds its first enabled row, invalid for none.
+func (m *menubar) panel(parts *ui.MenuParts, panel ui.Element, id string, top bool, items func() []MenubarItem) func() ui.Element {
+	u, size := core.Density().Unit(), m.c.Size()
 	// Long menus scroll within the window instead of running off it.
-	panel := ui.Scroll(c).Absolute().Padding(u).MinWidth(200).MaxHeight(wh - 8).AlignItems(ui.Stretch).Role(ui.RolePopup)
-	core.OverlayStyle(c, panel, core.OverlayEnter(c, panel))
-	pb := panel.Bounds()
-	if x+pb.W > ww-4 {
-		x = ww - 4 - pb.W
-		if l > 0 {
-			x = parent.X - pb.W + 2
-		}
-	}
-	if y+pb.H > wh-4 {
-		y = max(4, wh-4-pb.H)
-	}
-	panel.Left(max(4, x)).Top(y)
-	if panel.Clicked() || panel.Pressed() {
-		m.focus(st.open)
-	}
-	var anchor ui.Element
-	panel.Children(func() {
-		for j, it := range items {
-			if it.Kind == MenubarSeparator {
-				ui.Box(c).Height(1).Margin(u, u*2).Background(k.Border).Role(ui.RoleNone)
-				continue
-			}
-			row := m.item(it, st.hl[l] == j)
-			if it.Disabled {
-				row.PassThrough() // its press reaches the panel, which keeps the title focused
-			}
-			if st.hl[l] == j {
-				anchor = row
-				if st.reveal && l == len(st.hl)-1 {
-					row.ScrollIntoView()
-					st.reveal = false
-				}
-			}
-			if row.Clicked() {
-				st.hl = append(st.hl[:l], j)
-				m.activate(l, j)
+	panel.FocusRing(false).Style(core.OverlayStyle(), s.Padding(u), s.MinWidth(200), s.Overflow(s.Scroll), s.Align(s.Stretch),
+		s.MaxHeight(func() float32 { return size.Get().Height - 8 }))
+	var subs []*ui.MenuParts
+	rows := map[string]ui.Element{}
+	body := ui.Column().TabStop(false).FocusRing(false)
+	body.Children(func() {
+		ui.For(func() []menubarPart { return menubarParts(items()) }, func(p menubarPart) menubarPart { return p }, func(p menubarPart) {
+			if p.kind == MenubarSeparator {
+				parts.Separator().Style(s.Height(1), s.Margin(u, u*2), s.NoShrink(true), s.Background(core.Tokens().Border))
 				return
 			}
-			if row.Pressed() {
-				// A press takes the focus off the title, which drives the keys.
-				m.focus(st.open)
-			}
-			px, py, over := row.PointerPosition()
-			b := row.Bounds()
-			at := [2]float32{b.X + px, b.Y + py}
-			if over && at != st.ptr && !it.Disabled {
-				st.ptr = at
-				if st.hl[l] != j || it.Items != nil && len(st.hl) == l+1 {
-					st.hl = append(st.hl[:l], j)
-					if it.Items != nil {
-						st.hl = append(st.hl, -1)
+			it := func() MenubarItem {
+				for _, it := range items() {
+					if it.ID == p.id && it.Kind == p.kind {
+						return it
 					}
-					c.Invalidate()
 				}
+				return MenubarItem{}
 			}
-		}
+			var row ui.Element
+			if p.sub {
+				sub := parts.Submenu()
+				subs = append(subs, sub)
+				row = m.submenu(sub, id, func() []MenubarItem { return it().Items })
+			} else {
+				row = parts.Item().OnClick(func() { m.choose(p.id) }).OnHover(func(bool) {})
+				// MyGo's hover also takes rows that scroll under the pointer.
+				row.OnPointerMove(func(float32, float32) {
+					if row.Focused() || ui.Untrack(it).Disabled {
+						return
+					}
+					for _, sub := range subs {
+						sub.Close()
+					}
+					row.Focus(ui.FocusOptions{NoRing: true, PreventScroll: true})
+				})
+			}
+			menubarRow(row, it, p)
+			rows[p.id] = row
+		})
 	})
-	return panel, anchor
+	panel.OnFocus(func(on bool) {
+		if !on {
+			return
+		}
+		m.c.Post(func() {
+			if panel.Focused() {
+				body.Focus(ui.FocusOptions{NoRing: true, PreventScroll: true})
+			}
+		})
+	})
+	keepKeys(panel, func() ui.Element { return panel })
+	panel.OnKey(func(e ui.KeyEvent) bool {
+		onSub := slices.ContainsFunc(subs, func(sub *ui.MenuParts) bool { return sub.Trigger.Focused() })
+		switch {
+		case e.Mods != 0:
+			return false
+		case e.Key == ui.KeyRight && !onSub:
+			m.step(id, 1)
+		case e.Key == ui.KeyLeft && top:
+			m.step(id, -1)
+		default:
+			return false
+		}
+		return true
+	})
+	body.OnKey(func(e ui.KeyEvent) bool {
+		if e.Key == ui.KeyTab && e.Mods&^ui.Shift == 0 {
+			// MyGo's menu keeps Tab: out of the panel, the key goes on from the title.
+			m.titles[id].Focus()
+			body.Remove()
+			m.opens[id].Set(false)
+		}
+		return false
+	})
+	return func() ui.Element {
+		all := ui.Untrack(items)
+		i := slices.IndexFunc(all, func(it MenubarItem) bool { return it.Kind != MenubarSeparator && !it.Disabled })
+		if i < 0 {
+			return ui.Element{}
+		}
+		return rows[all[i].ID]
+	}
 }
 
-func (m *menubarRun) item(it MenubarItem, hl bool) ui.Element {
-	c := m.c
-	k := core.Tokens(c)
-	d := core.Density(c)
+// submenu makes the item opening sub; a click goes into it.
+func (m *menubar) submenu(sub *ui.MenuParts, id string, items func() []MenubarItem) ui.Element {
+	var first func() ui.Element
+	u, open := core.Density().Unit(), ui.NewSignal(false)
+	sub.Popup(func(panel ui.Element) {
+		first = m.panel(sub, panel, id, false, items)
+		// Its first item stands beside the item opening it.
+		panel.Style(s.Translate(0, -u))
+		ui.Watch(m.opens[id].Get, func(on, _ bool) { open.Set(on) })
+		ui.OnCleanup(func() { open.Set(false) })
+		// MyGo leaves the keys to the item opening it, as the pointer did.
+		ui.Watch(sub.Trigger.Focused, func(on, _ bool) {
+			if on {
+				panel.Focus(ui.FocusOptions{NoRing: true, PreventScroll: true})
+			}
+		})
+	}, ui.Placement{Side: ui.SideRight, Offset: u - 1})
+	return sub.Trigger.Style(s.When(open, s.Background(core.Tokens().Selection))).OnClick(func() {
+		// The click made the submenu, which shows once applied.
+		ui.Flush()
+		first().Focus(ui.FocusOptions{NoRing: true})
+	})
+}
+
+// menubarRow fills row with an item.
+func menubarRow(row ui.Element, it func() MenubarItem, p menubarPart) {
+	k, d := core.Tokens(), core.Density()
 	u := d.Unit()
-	name := menubarName(c, it)
-	row := ui.Row(c).AlignItems(ui.Center).Gap(u*2).MinHeight(d.ControlHeight()-4).Padding(0, u*2).
-		Radius(theme.ControlRadius).Label(name).TextColor(k.Text).Disabled(it.Disabled).Role(ui.RoleButton)
-	if hl {
-		row.Background(k.Selection)
+	checked := ui.NewMemo(func() bool { return it().Checked })
+	row.FocusRing(false).Label(func() string { return it().Label }).Disabled(func() bool { return it().Disabled }).
+		Style(s.Gap(u*2), s.MinHeight(d.ControlHeight()-4), s.Padding(0, u*2), s.NoShrink(true), s.Radius(theme.ControlRadius),
+			s.TextColor(k.Text), s.Focused(s.Background(k.Selection)), core.Ease())
+	switch p.kind {
+	case MenubarCheck:
+		row.Role(ui.RoleMenuItemCheckBox).Checked(checked)
+	case MenubarRadio:
+		row.Role(ui.RoleMenuItemRadio).Checked(checked)
 	}
-	internal.Ease(row, core.Motion(c, theme.StateDuration), k.Text)
 	row.Children(func() {
-		mark := ui.Box(c).Size(16, 16).Shrink(0).Center().Role(ui.RoleNone)
-		if it.Checked && it.Kind == MenubarCheck {
-			mark.TextColor(k.AccentText).Children(func() { ui.Icon(c, icons.Must("check")).Size(14, 14) })
-		}
-		if it.Checked && it.Kind == MenubarRadio {
+		mark := ui.Box().Style(s.Size(16, 16), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.TextColor(k.AccentText)).Role(ui.RoleNone)
+		switch p.kind {
+		case MenubarCheck:
+			mark.Children(func() { ui.Show(checked, func() { ui.Icon(icons.Must("check")).Style(s.Size(14, 14)) }) })
+		case MenubarRadio:
 			mark.Draw(func(p *ui.Painter, r ui.Rect) {
-				p.FillPath(internal.Diamond(r.X+r.W/2, r.Y+r.H/2, 8), k.AccentText)
+				if checked.Peek() {
+					p.FillPath(internal.Diamond(r.X+r.W/2, r.Y+r.H/2, 8), k.AccentText)
+				}
+			})
+			ui.Effect(func() {
+				checked.Get()
+				mark.Repaint()
 			})
 		}
-		ui.Text(c, it.Label).SingleLine()
-		ui.Box(c).Grow(1).MinWidth(u * 6)
-		if it.Shortcut.Key != 0 {
-			ui.Text(c, MenubarShortcutText(it.Shortcut)).FontSize(core.FontSize(c, theme.CaptionSize)).TextColor(k.TextMuted).SingleLine()
-		}
-		if it.Items != nil {
-			ui.Icon(c, icons.Must("chevron-right")).Size(14, 14).TextColor(k.TextMuted)
+		ui.Text(func() string { return it().Label }).Style(s.SingleLine(true))
+		ui.Box().Style(s.Grow(1), s.MinWidth(u*6))
+		ui.Show(func() bool { return it().Shortcut.Key != 0 }, func() {
+			ui.Text(func() string {
+				if sc := it().Shortcut; sc.Key != 0 {
+					return MenubarShortcutText(sc)
+				}
+				return ""
+			}).Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(k.TextMuted), s.SingleLine(true))
+		})
+		if p.sub {
+			ui.Icon(icons.Must("chevron-right")).Style(s.Size(14, 14), s.TextColor(k.TextMuted))
 		}
 	})
-	return row
-}
-
-// menubarName is an item's label, with its checked state for assistive technology.
-func menubarName(c *ui.Context, it MenubarItem) string {
-	if (it.Kind == MenubarCheck || it.Kind == MenubarRadio) && it.Checked {
-		return it.Label + ", " + core.Msg(c, "menubar.checked")
-	}
-	return it.Label
 }
 
 var menubarKeyNames = map[ui.Key]string{

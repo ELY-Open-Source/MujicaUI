@@ -7,12 +7,23 @@
 ## 最小示例
 
 ```go
-bar := layout.StatusBar(c, layout.StatusBarOptions{
-	Left:  []layout.StatusItem{{ID: "sync", Text: "Syncing", ShowProgress: true, Progress: 0.4}},
-	Right: []layout.StatusItem{{ID: "bell", Label: "Notifications", Icon: icons.Must("bell"), Action: true}},
-})
-if bar.Clicked == "bell" {
-	opened++
+opened := 0
+view := func() {
+	core.Use(nil, func() {
+		layout.StatusBar(layout.StatusBarOptions{
+			Left: func() []layout.StatusItem {
+				return []layout.StatusItem{{ID: "sync", Text: "Syncing", ShowProgress: true, Progress: 0.4}}
+			},
+			Right: func() []layout.StatusItem {
+				return []layout.StatusItem{{ID: "bell", Label: "Notifications", Icon: icons.Must("bell"), Action: true}}
+			},
+			OnAction: func(id string) {
+				if id == "bell" {
+					opened++
+				}
+			},
+		})
+	})
 }
 ```
 

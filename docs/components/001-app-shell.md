@@ -7,12 +7,16 @@
 ## 最小示例
 
 ```go
-var collapsed bool
-layout.AppShell(c, &collapsed, layout.AppShellOptions{
-	TitleBar: func() { layout.TitleBar(c, "Court Records", layout.TitleBarOptions{}) },
-	Sidebar:  func() { ui.Text(c, "Chronicles") },
-	Content:  func() { ui.Text(c, "The Grand Hall") },
-})
+collapsed := ui.NewSignal(false)
+view := func() {
+	core.Use(nil, func() {
+		layout.AppShell(collapsed, layout.AppShellOptions{
+			TitleBar: func() { layout.TitleBar("Court Records", layout.TitleBarOptions{}) },
+			Sidebar:  func() { ui.Text("Chronicles") },
+			Content:  func() { ui.Text("The Grand Hall") },
+		})
+	})
+}
 ```
 
 签名：`func AppShell(c *ui.Context, collapsed *bool, opts AppShellOptions) AppShellResult`

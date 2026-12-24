@@ -1,8 +1,7 @@
-//go:build mujica_old
-
 package layout
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
@@ -23,13 +22,13 @@ const (
 	SpaceXXL // 8 units
 )
 
-// containerSpace returns s in DIPs for density d, using def when s is SpaceDefault.
-func containerSpace(d theme.Density, s, def Space) float32 {
-	if s == SpaceDefault {
-		s = def
+// containerSpace returns v in DIPs for density d, using def when v is SpaceDefault.
+func containerSpace(d theme.Density, v, def Space) float32 {
+	if v == SpaceDefault {
+		v = def
 	}
 	var u float32
-	switch s {
+	switch v {
 	case SpaceNone:
 	case SpaceXS:
 		u = 1
@@ -64,25 +63,25 @@ type ContainerOptions struct {
 }
 
 // Container pads its children, caps their width and can center, fill and clip.
-func Container(c *ui.Context, opts ContainerOptions, children func()) ui.Element {
-	if opts.MaxWidth < 0 {
+func Container(opts ContainerOptions, children func()) ui.Element {
+	if !(opts.MaxWidth >= 0) {
 		panic("mujica: Container MaxWidth must not be negative")
 	}
 	if children == nil {
 		panic("mujica: Container needs children")
 	}
-	e := ui.Column(c).Padding(containerSpace(core.Density(c), opts.Padding, SpaceL))
+	e := ui.Column().Style(s.Padding(containerSpace(core.Density(), opts.Padding, SpaceL)))
 	if opts.MaxWidth > 0 {
-		e.MaxWidth(opts.MaxWidth)
+		e.Style(s.MaxWidth(opts.MaxWidth))
 	}
 	if opts.Fill {
-		e.Fill()
+		e.Style(s.Width(s.Fill), s.Height(s.Fill))
 	}
 	if opts.Center {
-		e.FillWidth().Margin(0, ui.Auto)
+		e.Style(s.Width(s.Fill), s.Margin(0, s.AutoMargin))
 	}
 	if opts.Clip {
-		e.Clip()
+		e.Style(s.Overflow(s.Clip))
 	}
 	return e.Children(children)
 }

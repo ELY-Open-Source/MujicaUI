@@ -1,5 +1,3 @@
-//go:build mujica_old
-
 package navigation
 
 import (
@@ -9,37 +7,33 @@ import (
 	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/icons"
-	"github.com/ELY-Open-Source/MujicaUI/internal"
 	"github.com/ELY-Open-Source/MujicaUI/theme"
 )
 
 // PaginationOptions configure a Pagination.
 type PaginationOptions struct {
-	// Total is the number of records; it must not be negative.
-	Total int
+	// Total is the number of records and follows; nil is none, and it must not be negative.
+	Total func() int
 	// PageSizes lists the page sizes offered; nil hides the choice.
 	PageSizes []int
 	// Jump shows a field going to a typed page.
 	Jump bool
 	// Siblings is how many pages show each side of the current; zero means 1.
 	Siblings int
-	Disabled bool
 }
 
-// Pagination pages *page (from 1) through Total records, clamping it when Total shrinks.
-func Pagination(c *ui.Context, page, pageSize *int, opts PaginationOptions) core.ChoiceResult {
-	if opts.Total < 0 {
-		panic("mujica: Pagination Total is negative")
+// Pagination pages page (from 1) through Total records, clamping it when Total shrinks.
+func Pagination(page, pageSize *ui.Signal[int], opts PaginationOptions) ui.Element {
+	if page == nil {
+		panic("mujica: Pagination requires non-nil page signal")
 	}
-	if *pageSize <= 0 {
-		panic("mujica: Pagination pageSize must be positive")
-	}
-	if opts.PageSizes != nil && !slices.Contains(opts.PageSizes, *pageSize) {
-		panic("mujica: Pagination pageSize is not one of PageSizes")
+	if pageSize == nil {
+		panic("mujica: Pagination requires non-nil pageSize signal")
 	}
 	sib := opts.Siblings
 	if sib == 0 {
@@ -48,54 +42,65 @@ func Pagination(c *ui.Context, page, pageSize *int, opts PaginationOptions) core
 	if sib < 0 {
 		panic("mujica: Pagination Siblings is negative")
 	}
-	k := core.Tokens(c)
-	d := core.Density(c)
-	u := d.Unit()
-	row := ui.Row(c).AlignItems(ui.Center).Gap(u * 3).Wrap().Role(ui.RoleGroup).Label(core.Msg(c, "pagination.label")).Disabled(opts.Disabled)
-	res := core.ChoiceResult{Element: row}
-	pages := paginationPages(opts.Total, *pageSize)
-	if p := max(1, min(*page, pages)); p != *page {
-		slog.Debug("mujica: pagination correct", "from", *page, "to", p, "pages", pages)
-		*page, res = p, core.NewChoiceResult(res.Element, true)
-	}
-	set := func(p int) {
-		if p != *page {
-			slog.Debug("mujica: pagination page", "from", *page, "to", p)
-			*page, res = p, core.NewChoiceResult(res.Element, true)
+	total := ui.NewMemo(func() int {
+		if opts.Total == nil {
+			return 0
 		}
-	}
-	row.Children(func() {
-		ui.Text(c, fmt.Sprintf(core.Msg(c, "pagination.total"), opts.Total)).TextColor(k.TextMuted).SingleLine()
-		ui.Row(c).AlignItems(ui.Center).Gap(u).FocusGroup(ui.Horizontal).Children(func() {
-			if paginationButton(c, "", icons.Must("chevron-left"), core.Msg(c, "pagination.prev"), false, *page <= 1).Clicked() {
-				set(*page - 1)
-			}
-			for _, p := range paginationItems(*page, pages, sib) {
-				if p == 0 {
-					ui.Text(c, "…").TextColor(k.TextMuted).Padding(0, u).Role(ui.RoleNone)
-					continue
-				}
-				n := strconv.Itoa(p)
-				name := fmt.Sprintf(core.Msg(c, "pagination.page"), p)
-				if p == *page {
-					name += ", " + core.Msg(c, "pagination.current")
-				}
-				if paginationButton(c, n, nil, name, p == *page, false).Clicked() {
-					set(p)
-				}
-			}
-			if paginationButton(c, "", icons.Must("chevron-right"), core.Msg(c, "pagination.next"), false, *page >= pages).Clicked() {
-				set(*page + 1)
-			}
-		})
-		if opts.PageSizes != nil {
-			paginationSizes(c, page, pageSize, opts.PageSizes, &res)
+		n := opts.Total()
+		if n < 0 {
+			panic("mujica: Pagination Total is negative")
 		}
-		if opts.Jump {
-			paginationJump(c, pages, set)
+		return n
+	})
+	pages := ui.NewMemo(func() int {
+		size := pageSize.Get()
+		if size <= 0 {
+			panic("mujica: Pagination pageSize must be positive")
+		}
+		if opts.PageSizes != nil && !slices.Contains(opts.PageSizes, size) {
+			panic("mujica: Pagination pageSize is not one of PageSizes")
+		}
+		return paginationPages(total.Get(), size)
+	})
+	k, u := core.Tokens(), core.Density().Unit()
+	row := ui.Row().Style(s.Gap(u*3), s.Wrap(true)).Role(ui.RoleGroup).Label(core.Msg("pagination.label"))
+	ui.Watch(func() [2]int { return [2]int{page.Get(), pages.Get()} }, func(v, _ [2]int) {
+		if p := max(1, min(v[0], v[1])); p != v[0] {
+			slog.Debug("mujica: pagination correct", "from", v[0], "to", p, "pages", v[1])
+			page.Set(p)
+			row.SetChanged()
 		}
 	})
-	return res
+	set := func(p int) {
+		if from := page.Peek(); p != from {
+			slog.Debug("mujica: pagination page", "from", from, "to", p)
+			page.Set(p)
+			row.SetChanged()
+		}
+	}
+	return row.Children(func() {
+		ui.Text(func() string { return fmt.Sprintf(core.Msg("pagination.total"), total.Get()) }).
+			Style(s.TextColor(k.TextMuted), s.SingleLine(true))
+		ui.Row().Style(s.Gap(u)).FocusGroup(ui.Horizontal).Children(func() {
+			paginationArrow("chevron-left", core.Msg("pagination.prev"), func() { set(page.Peek() - 1) }).
+				Disabled(func() bool { return page.Get() <= 1 })
+			ui.For(func() []int { return paginationKeys(paginationItems(page.Get(), pages.Get(), sib)) }, func(p int) int { return p }, func(p int) {
+				if p < 0 {
+					ui.Text("…").Style(s.TextColor(k.TextMuted), s.Padding(0, u)).Role(ui.RoleNone)
+					return
+				}
+				paginationNumber(p, func() bool { return page.Get() == p }, func() { set(p) })
+			})
+			paginationArrow("chevron-right", core.Msg("pagination.next"), func() { set(page.Peek() + 1) }).
+				Disabled(func() bool { return page.Get() >= pages.Get() })
+		})
+		if opts.PageSizes != nil {
+			paginationSizes(row, page, pageSize, opts.PageSizes)
+		}
+		if opts.Jump {
+			paginationJump(pages, set)
+		}
+	})
 }
 
 func paginationPages(total, size int) int { return max(1, (total+size-1)/size) }
@@ -128,118 +133,105 @@ func paginationItems(cur, pages, sib int) []int {
 	return append(out, pages)
 }
 
-func paginationButton(c *ui.Context, text string, icon *ui.SVG, name string, on, disabled bool) ui.Element {
-	k := core.Tokens(c)
-	h := core.Density(c).ControlHeight()
-	b := ui.ButtonBase(c).MinHeight(h).MinWidth(h).Padding(0, core.Density(c).Unit()*2).Radius(theme.ControlRadius).
-		Label(name).Disabled(disabled)
-	internal.Ring(b, k.Focus, theme.ControlRadius)
-	fg := k.Text
-	switch {
-	case on:
-		b.Background(k.Accent).Border(theme.BorderWidth, k.Accent).FontWeight(600)
-		fg = k.OnAccent
-	case b.Pressed():
-		b.Background(k.Selection).Border(theme.BorderWidth, k.ControlBorder)
-	case b.Hovered():
-		b.Background(k.SurfaceHover).Border(theme.BorderWidth, k.ControlBorder)
-	default:
-		b.Border(theme.BorderWidth, k.Border)
-	}
-	internal.Ease(b, core.Motion(c, theme.StateDuration), fg)
-	if icon != nil {
-		b.Tooltip(name)
-	}
-	b.Children(func() {
-		if icon != nil {
-			ui.Icon(c, icon).Size(16, 16)
-		} else {
-			ui.Text(c, text).SingleLine().FontFeatures("tnum")
+// paginationKeys tells the ellipses apart: -1 is the one after page 1, -2 the other.
+func paginationKeys(items []int) []int {
+	for i, p := range items {
+		if p == 0 && i == 1 {
+			items[i] = -1
+		} else if p == 0 {
+			items[i] = -2
 		}
-	})
-	return b
+	}
+	return items
 }
 
-func paginationSizes(c *ui.Context, page, pageSize *int, sizes []int, res *core.ChoiceResult) {
-	k := core.Tokens(c)
-	d := core.Density(c)
-	u := d.Unit()
-	old := *pageSize
-	sel := ui.SelectBase(c, pageSize)
-	sel.Trigger.MinHeight(d.ControlHeight()).Padding(0, u*3).Gap(u*2).Radius(theme.ControlRadius).
-		Background(k.Surface).Border(theme.BorderWidth, k.ControlBorder).Label(core.Msg(c, "pagination.size"))
-	internal.Ring(sel.Trigger, k.Focus, theme.ControlRadius)
-	if sel.Trigger.Hovered() {
-		sel.Trigger.Background(k.SurfaceHover)
-	}
-	internal.Ease(sel.Trigger, core.Motion(c, theme.StateDuration), k.Text)
-	sel.Trigger.Children(func() {
-		ui.Text(c, fmt.Sprintf(core.Msg(c, "pagination.per_page"), *pageSize)).SingleLine()
-		ui.Icon(c, icons.Must("chevron-down")).Size(14, 14).TextColor(k.TextMuted)
-	})
-	sel.Popup(func(panel ui.Element) {
-		core.OverlayStyle(c, panel, core.OverlayEnter(c, panel))
-		panel.Margin(u, 0, 0, 0).Padding(u)
-		for _, s := range sizes {
-			it := sel.Item(s).Padding(u*1.5, u*3).Radius(theme.ControlRadius).Gap(u * 2)
-			if it.Highlighted() {
-				it.Background(k.Selection)
+// paginationButton is a bordered button without content.
+func paginationButton(onClick func()) ui.Element {
+	k, d := core.Tokens(), core.Density()
+	h := d.ControlHeight()
+	return ui.ButtonBase().OnClick(onClick).Style(s.MinHeight(h), s.MinWidth(h), s.Padding(0, d.Unit()*2), s.Radius(theme.ControlRadius),
+		s.BorderWidth(theme.BorderWidth), s.BorderColor(k.Border), s.TextColor(k.Text),
+		s.Hover(s.Background(k.SurfaceHover), s.BorderColor(k.ControlBorder)),
+		s.Pressed(s.Background(k.Selection), s.BorderColor(k.ControlBorder)), core.Ease())
+}
+
+func paginationArrow(icon, name string, onClick func()) ui.Element {
+	return paginationButton(onClick).Label(name).Tooltip(name).Children(func() { ui.Icon(icons.Must(icon)).Style(s.Size(16, 16)) })
+}
+
+func paginationNumber(p int, on func() bool, onClick func()) {
+	k, name := core.Tokens(), fmt.Sprintf(core.Msg("pagination.page"), p)
+	paginationButton(onClick).Style(s.When(on, steady(s.Background(k.Accent), s.BorderColor(k.Accent), s.FontWeight(s.Semibold), s.TextColor(k.OnAccent)))).
+		Label(func() string {
+			if on() {
+				return name + ", " + core.Msg("pagination.current")
 			}
-			internal.Ease(it, core.Motion(c, theme.StateDuration), k.Text)
-			it.Children(func() {
-				ui.Text(c, fmt.Sprintf(core.Msg(c, "pagination.per_page"), s)).SingleLine().Grow(1)
-				if s == *pageSize {
-					ui.Icon(c, icons.Must("check")).Size(14, 14).TextColor(k.AccentText)
-				}
-			})
-		}
-	})
-	if *pageSize != old {
-		// Keep the first record of the old page in view.
-		first := (*page-1)*old + 1
-		*page = (first-1) / *pageSize + 1
-		*res = core.NewChoiceResult(res.Element, true)
-		slog.Debug("mujica: pagination size", "from", old, "to", *pageSize, "page", *page)
-	}
+			return name
+		}).
+		Children(func() { ui.Text(strconv.Itoa(p)).Style(s.SingleLine(true), s.FontFeatures("tnum")) })
 }
 
-func paginationJump(c *ui.Context, pages int, set func(int)) {
-	k := core.Tokens(c)
-	d := core.Density(c)
+func paginationSizes(row ui.Element, page, pageSize *ui.Signal[int], sizes []int) {
+	k, d := core.Tokens(), core.Density()
 	u := d.Unit()
-	ui.Row(c).AlignItems(ui.Center).Gap(u * 2).Children(func() {
-		ui.Text(c, core.Msg(c, "pagination.jump")).TextColor(k.TextMuted).SingleLine()
-		box := ui.Row(c).AlignItems(ui.Center).MinHeight(d.ControlHeight()).Width(64).Padding(0, u*2).
-			Radius(theme.ControlRadius).Background(k.Surface)
-		text := ui.Local(box, "text", func() string { return "" })
-		bad := ui.Local(box, "bad", func() bool { return false })
-		var in ui.Element
-		box.Children(func() {
-			in = ui.TextInputBase(c, text).FillWidth().Label(core.Msg(c, "pagination.field"))
+	text := func(size int) string { return fmt.Sprintf(core.Msg("pagination.per_page"), size) }
+	old, open := 0, ui.NewSignal(false)
+	ui.Watch(pageSize.Get, func(size, _ int) { old = size })
+	sel := ui.SelectBaseOpen(pageSize, open)
+	sel.Trigger.Style(s.MinHeight(d.ControlHeight()), s.Padding(0, u*3), s.Gap(u*2), s.Radius(theme.ControlRadius), s.Background(k.Surface),
+		s.BorderWidth(theme.BorderWidth), s.BorderColor(k.ControlBorder), s.TextColor(k.Text), s.Hover(s.Background(k.SurfaceHover)), core.Ease()).
+		Label(core.Msg("pagination.size")).Value(func() string { return strconv.Itoa(pageSize.Get()) }).
+		OnChange(func() {
+			// Keep the first record of the old page in view.
+			size, first := pageSize.Peek(), (page.Peek()-1)*old+1
+			page.Set((first-1)/size + 1)
+			slog.Debug("mujica: pagination size", "from", old, "to", size, "page", page.Peek())
+			row.SetChanged()
+		}).
+		Children(func() {
+			ui.Text(func() string { return text(pageSize.Get()) }).Style(s.SingleLine(true))
+			ui.Icon(icons.Must("chevron-down")).Style(s.Size(14, 14), s.TextColor(k.TextMuted))
 		})
-		if in.Changed() {
-			*bad = false
-		}
-		if in.Submitted() {
-			p, err := strconv.Atoi(strings.TrimSpace(*text))
-			if err != nil || p < 1 || p > pages {
-				*bad = true
-				slog.Debug("mujica: pagination jump rejected", "text", *text, "pages", pages)
-			} else {
-				*text, *bad = "", false
-				set(p)
+	core.CloseBlocked(sel.Trigger, open, nil, func() {
+		sel.Popup(func(panel ui.Element) {
+			panel.Style(core.OverlayStyle(), s.Padding(u), s.MinWidth(sel.Trigger.LayoutBounds().W)).FocusRing(false)
+			for _, size := range sizes {
+				sel.Item(size).FocusRing(false).Label(text(size)).Style(s.Padding(u*1.5, u*3), s.Radius(theme.ControlRadius), s.Gap(u*2),
+					s.TextColor(k.Text), s.Focused(s.Background(k.Selection)), core.Ease()).Children(func() {
+					ui.Text(text(size)).Style(s.SingleLine(true), s.Grow(1))
+					ui.Show(func() bool { return pageSize.Get() == size }, func() {
+						ui.Icon(icons.Must("check")).Style(s.Size(14, 14), s.TextColor(k.AccentText))
+					})
+				})
 			}
-		}
-		border := k.ControlBorder
-		if *bad {
-			border = k.Danger
-			in.Error(fmt.Sprintf(core.Msg(c, "pagination.range"), pages))
-		} else if in.Focused() {
-			border = k.Focus
-		}
-		internal.Ease(box.Border(theme.BorderWidth, border), core.Motion(c, theme.StateDuration), k.Text)
-		if *bad {
-			ui.Text(c, fmt.Sprintf(core.Msg(c, "pagination.range"), pages)).TextColor(k.Danger).SingleLine()
-		}
+		}, ui.Placement{Offset: u})
+	})
+}
+
+func paginationJump(pages *ui.Memo[int], set func(int)) {
+	k, d := core.Tokens(), core.Density()
+	u := d.Unit()
+	text, bad := ui.NewSignal(""), ui.NewSignal(false)
+	ui.Row().Style(s.Gap(u * 2)).Children(func() {
+		ui.Text(core.Msg("pagination.jump")).Style(s.TextColor(k.TextMuted), s.SingleLine(true))
+		danger := s.BorderColor(k.Danger)
+		var in ui.Element
+		ui.Row().Style(s.MinHeight(d.ControlHeight()), s.Width(64), s.Padding(0, u*2), s.Radius(theme.ControlRadius), s.Background(k.Surface),
+			s.BorderWidth(theme.BorderWidth), s.BorderColor(k.ControlBorder), s.FocusWithin(s.BorderColor(k.Focus)),
+			s.When(bad, danger, s.FocusWithin(danger)), s.TextColor(k.Text), core.Ease()).Children(func() {
+			in = ui.TextInputBase(text).OnSubmit(func() {
+				p, err := strconv.Atoi(strings.TrimSpace(text.Peek()))
+				if err != nil || p < 1 || p > pages.Peek() {
+					bad.Set(true)
+					slog.Debug("mujica: pagination jump rejected", "text", text.Peek(), "pages", pages.Peek())
+					return
+				}
+				text.Set("")
+				bad.Set(false)
+				set(p)
+			}).OnChange(func() { bad.Set(false) }).Label(core.Msg("pagination.field")).Invalid(bad).Style(s.Width(s.Fill))
+		})
+		in.ErrorMessage(ui.Text(func() string { return fmt.Sprintf(core.Msg("pagination.range"), pages.Get()) }).
+			Style(s.TextColor(k.Danger), s.SingleLine(true)).Hidden(func() bool { return !bad.Get() }))
 	})
 }

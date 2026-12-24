@@ -7,13 +7,16 @@
 ## 最小示例
 
 ```go
-layout.Stack(c, layout.StackOptions{Horizontal: true, Gap: layout.SpaceM}, func() {
-	input.Button(c, "Save", input.ButtonOptions{})
-	if showDraft {
-		input.Button(c, "Draft", input.ButtonOptions{Variant: input.Secondary})
-	}
-	input.Button(c, "Cancel", input.ButtonOptions{Variant: input.Ghost})
-})
+showDraft := ui.NewSignal(false)
+view := func() {
+	core.Use(nil, func() {
+		layout.Stack(layout.StackOptions{Horizontal: true, Gap: layout.SpaceM}, func() {
+			ui.Button("Save")
+			ui.Show(showDraft, func() { ui.Button("Draft") })
+			ui.Button("Cancel")
+		})
+	})
+}
 ```
 
 签名：
