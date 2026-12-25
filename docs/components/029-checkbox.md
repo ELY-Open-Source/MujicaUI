@@ -45,8 +45,6 @@ type CheckboxOptions struct {
 
 禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
-禁用整个组件：对返回的元素调用 `.Disabled(v)`。
-
 ## 状态
 
 未选（Surface 底、ControlBorder 边）、悬停与按下（AccentText 边）、选中（酒红底、象牙白勾；悬停与按下时底色加深、边框变为正文色）、半选（酒红底、象牙白横线）、键盘聚焦（方框外焦点环）、禁用。行高不低于密度控件高度。
@@ -54,8 +52,6 @@ type CheckboxOptions struct {
 全选框：全部选中为选中，部分选中为半选，全不选为未选。点击时若可用项未全选则全部勾选，否则全部清除；禁用项保持不变。
 
 ## 事件
-
-用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 

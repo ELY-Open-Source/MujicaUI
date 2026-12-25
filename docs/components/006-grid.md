@@ -14,8 +14,6 @@ layout.Grid(layout.GridOptions{Columns: []s.Track{s.Fixed(96), s.Fr(1)}}, func()
 })
 ```
 
-签名：
-
 ## 参数
 
 以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。

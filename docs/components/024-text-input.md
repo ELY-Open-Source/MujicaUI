@@ -58,10 +58,6 @@ type TextInputOptions struct {
 
 交互动作由选项中的回调处理：`OnSubmit`。
 
-用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
-
-交互动作由选项中的回调处理：`OnSubmit`。
-
 ## 键盘操作
 
 Tab 聚焦（全选内容）；Enter 提交；Escape 清空（仅 `Clearable` 且有内容时，否则交给外层）；Cmd/Ctrl+Z、Shift+Cmd+Z 撤销重做；Cmd/Ctrl+A/C/X/V；组合中的文本不会写入值。
