@@ -22,18 +22,37 @@ view := func() {
 
 ## 参数
 
-`func Badge(c *ui.Context, opts BadgeOptions, content func()) ui.Element`
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Badge(opts BadgeOptions, content func()) ui.Element
+
+type BadgeOptions struct {
+	// Text follows and shows as is; when nil or empty, Count shows instead.
+	Text func() string
+	// Count follows and must not be negative; zero without Text hides the badge.
+	Count func() int
+	// Max caps the shown count as "Max+"; zero means 99.
+	Max      int
+	Tone     BadgeTone
+	Position BadgePosition
+	// Label says what is counted; read before the full value.
+	Label string
+}
+```
 
 `Position` 为 `BadgeInline` 时 `content` 必须为 `nil`；为角落位置时 `content` 必须不为 `nil`。否则 panic。
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `Text` | `string` | `""` | 显示的文字；非空时忽略 `Count`。 |
-| `Count` | `int` | `0` | 计数。`Text` 为空且计数为 0 时不显示徽标。负数 panic。 |
+| `Text` | `func() string` | `""` | 显示的文字；非空时忽略 `Count`。 |
+| `Count` | `func() int` | `0` | 计数。`Text` 为空且计数为 0 时不显示徽标。负数 panic。 |
 | `Max` | `int` | `0`（即 99） | 显示上限，超过时显示 `Max+`。负数 panic。 |
 | `Tone` | `BadgeTone` | `BadgeAccent` | `BadgeAccent`、`BadgeNeutral`、`BadgeSuccess`、`BadgeWarning`、`BadgeDanger`、`BadgeInfo`。 |
 | `Position` | `BadgePosition` | `BadgeInline` | `BadgeTopRight`、`BadgeTopLeft`、`BadgeBottomRight`、`BadgeBottomLeft`：徽标中心对准内容的对应角。 |
 | `Label` | `string` | `""` | 计数的含义，朗读时放在完整数值前，如“Unread 1204”。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 

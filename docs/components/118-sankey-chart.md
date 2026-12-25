@@ -19,7 +19,16 @@ ui.Render(view, 400, 300, 1)
 
 ## 参数
 
-`func SankeyChart(c *ui.Context, nodes []SankeyNode, links []SankeyLink, opts SankeyChartOptions) ChartResult`；`SankeyNode{ID, Label}`，`SankeyLink{From, To, Value}`。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func SankeyChart[N ui.ListValue[SankeyNode], L ui.ListValue[SankeyLink]](nodes N, links L, opts SankeyChartOptions) ui.Element
+
+type SankeyChartOptions struct {
+	Frame  ChartFrame
+	Format func(v float64) string
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
@@ -28,7 +37,9 @@ ui.Render(view, 400, 300, 1)
 | `Frame.Status` | `DataStatus` | `DataReady` | `DataLoading` 显示加载标记，`DataFailed` 显示错误与“重试”；占位与图表同尺寸。 |
 | `Frame.Error` | `string` | 内置“加载失败” | 失败时的具体说明。 |
 | `Frame.Empty` | `string` | 内置“暂无数据” | 无数据时的说明。 |
-| `Format` | `func(float64) string` | 6 位有效数字 | 数值格式。 |
+| `Format` | `func(v float64) string` | 6 位有效数字 | 数值格式。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -36,7 +47,7 @@ ui.Render(view, 400, 300, 1)
 
 ## 事件
 
-返回 `ChartResult`：`Point` 为当前读数点（无则 -1）；`Changed()` 读数点变化；`Retried()` 点击了重试。
+无。
 
 ## 键盘操作
 

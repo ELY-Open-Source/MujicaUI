@@ -25,7 +25,20 @@ ui.Render(func() { core.Use(nil, view) }, 640, 400, 1)
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func MultiChartLayout(state *ui.Signal[MultiChartState], opts MultiChartLayoutOptions, cell func(i int, cell *ui.Signal[ChartCell])) ui.Element
+
+type MultiChartLayoutOptions struct {
+	// Height of the grid; zero is 480.
+	Height float32
+}
+```
+
 Count 支持 1、2、4、6，零值为 1；Cells 保存六个独立品种、周期与窗口；Active 指向可见单元。Height 默认 480。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -33,7 +46,7 @@ Count 支持 1、2、4、6，零值为 1；Cells 保存六个独立品种、周�
 
 ## 事件
 
-ChoiceResult.Changed() 表示选择变化。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

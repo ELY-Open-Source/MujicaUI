@@ -16,7 +16,22 @@ ui.Render(func() { core.Use(nil, view) }, 640, 400, 1)
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func VolumeProfile[V ui.ListValue[ProfileBin]](bins V, opts VolumeProfileOptions) ui.Element
+
+type VolumeProfileOptions struct {
+	Frame ChartFrame
+	// ValueArea defaults to 0.7.
+	ValueArea float64
+	Decimals  int
+}
+```
+
 ProfileBin 按价格递增排列；Volume 非负。ValueArea 默认 0.7；VolumeProfileOf 可按 OHLC 区间生成分布。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -24,7 +39,7 @@ ProfileBin 按价格递增排列；Volume 非负。ValueArea 默认 0.7；Volume
 
 ## 事件
 
-ChartResult.Point 提供读数索引；Changed 表示读数变化；Retried 表示重试。
+无。
 
 ## 键盘操作
 

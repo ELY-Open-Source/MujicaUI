@@ -18,7 +18,23 @@ ui.Render(view, 400, 300, 1)
 
 ## 参数
 
-`func BulletChart(c *ui.Context, value float64, opts BulletChartOptions) ChartResult`；值须 ≥ 0。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func BulletChart[N ui.FloatValue](value N, opts BulletChartOptions) ui.Element
+
+type BulletChartOptions struct {
+	Frame ChartFrame
+	// Target, when set, draws a cross line at the goal.
+	Target *float64
+	// Bands are the ascending upper ends of the qualitative ranges.
+	Bands []float64
+	// Max ends the scale; 0 means automatic.
+	Max      float64
+	Vertical bool
+	Format   func(v float64) string
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
@@ -31,7 +47,9 @@ ui.Render(view, 400, 300, 1)
 | `Bands` | `[]float64` | nil | 各区间的上界，须为正且递增。 |
 | `Max` | `float64` | 自动取整 | 刻度终点；0 按值、目标与区间取整。 |
 | `Vertical` | `bool` | false | 纵向摆放。 |
-| `Format` | `func(float64) string` | 6 位有效数字 | 数值格式。 |
+| `Format` | `func(v float64) string` | 6 位有效数字 | 数值格式。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -39,7 +57,7 @@ ui.Render(view, 400, 300, 1)
 
 ## 事件
 
-返回 `ChartResult`：`Point` 为当前读数点（无则 -1）；`Changed()` 读数点变化；`Retried()` 点击了重试。
+无。
 
 ## 键盘操作
 

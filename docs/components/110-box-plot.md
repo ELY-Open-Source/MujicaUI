@@ -18,7 +18,16 @@ ui.Render(view, 400, 300, 1)
 
 ## 参数
 
-`func BoxPlot(c *ui.Context, groups []BoxGroup, opts BoxPlotOptions) ChartResult`；`BoxGroup{Name, Values}`，名称必填。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func BoxPlot[V ui.ListValue[BoxGroup]](groups V, opts BoxPlotOptions) ui.Element
+
+type BoxPlotOptions struct {
+	Frame  ChartFrame
+	Format func(v float64) string
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
@@ -27,7 +36,9 @@ ui.Render(view, 400, 300, 1)
 | `Frame.Status` | `DataStatus` | `DataReady` | `DataLoading` 显示加载标记，`DataFailed` 显示错误与“重试”；占位与图表同尺寸。 |
 | `Frame.Error` | `string` | 内置“加载失败” | 失败时的具体说明。 |
 | `Frame.Empty` | `string` | 内置“暂无数据” | 无数据时的说明。 |
-| `Format` | `func(float64) string` | 6 位有效数字 | 读数格式。 |
+| `Format` | `func(v float64) string` | 6 位有效数字 | 读数格式。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -35,7 +46,7 @@ ui.Render(view, 400, 300, 1)
 
 ## 事件
 
-返回 `ChartResult`：`Point` 为当前读数点（无则 -1）；`Changed()` 读数点变化；`Retried()` 点击了重试。
+无。
 
 ## 键盘操作
 

@@ -19,14 +19,27 @@ view := func() {
 
 ## 参数
 
-`func Avatar(c *ui.Context, name string, opts AvatarOptions) ui.Element`
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Avatar[N ui.StringValue](name N, opts AvatarOptions) ui.Element
+
+type AvatarOptions struct {
+	// Image follows; nil, itself or its result, falls back to initials, icon.
+	Image func() *ui.Bitmap
+	// Size is the diameter in DIPs; zero means 32. It is read once.
+	Size float32
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `Image` | `*ui.Bitmap` | `nil` | 头像图片，按圆形裁切填充。 |
+| `Image` | `func() *ui.Bitmap` | `nil` | 头像图片，按圆形裁切填充。 |
 | `Size` | `float32` | `0`（即 32） | 直径（DIP）。负数 panic。 |
 
 `name` 用作无障碍名称和首字母来源；为空时无障碍名称是“未命名”。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 

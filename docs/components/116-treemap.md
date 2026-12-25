@@ -24,7 +24,16 @@ ui.Render(view, 400, 300, 1)
 
 ## 参数
 
-`func Treemap(c *ui.Context, path *[]string, root ChartNode, opts TreemapOptions) ChartResult`；`ChartNode{Name, Value, Children}`，叶子的 `Value` 为大小，分支为子项之和；`*path` 是从根的子项起的名称路径。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Treemap(path *ui.Signal[[]string], root func() ChartNode, opts TreemapOptions) ui.Element
+
+type TreemapOptions struct {
+	Frame  ChartFrame
+	Format func(v float64) string
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
@@ -33,7 +42,9 @@ ui.Render(view, 400, 300, 1)
 | `Frame.Status` | `DataStatus` | `DataReady` | `DataLoading` 显示加载标记，`DataFailed` 显示错误与“重试”；占位与图表同尺寸。 |
 | `Frame.Error` | `string` | 内置“加载失败” | 失败时的具体说明。 |
 | `Frame.Empty` | `string` | 内置“暂无数据” | 无数据时的说明。 |
-| `Format` | `func(float64) string` | 6 位有效数字 | 数值格式。 |
+| `Format` | `func(v float64) string` | 6 位有效数字 | 数值格式。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -41,7 +52,7 @@ ui.Render(view, 400, 300, 1)
 
 ## 事件
 
-返回 `ChartResult`：`Point` 为当前读数点（无则 -1）；`Changed()` 读数点变化；`Retried()` 点击了重试；`ValueChanged()` 表示下钻、返回或点击面包屑改变了 `*path`。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 
@@ -52,5 +63,5 @@ ui.Render(view, 400, 300, 1)
 
 ## 限制
 
-- 名称为空、兄弟同名或值为负时 panic；`*path` 指向不存在的节点时 panic。
+- 名称为空、兄弟同名或值为负时 panic；`path` 指向不存在的节点时 panic。
 - 只显示当前节点的一层子项。

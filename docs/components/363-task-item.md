@@ -21,7 +21,21 @@ ui.Render(view, 1000, 700, 1)
 
 ## 参数
 
-`task *Task` 保存标题、完成、优先级、日期、负责人；`Members` 解析负责人；`Today` 默认当前日期；`Disabled` 禁用输入。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func TaskItem(task *ui.Signal[Task], opts TaskItemOptions) ui.Element
+
+type TaskItemOptions struct {
+	Members []ProjectMember
+	// Today anchors the overdue mark; zero uses the system clock.
+	Today core.Date
+	// OnOpen runs as the user activates the title.
+	OnOpen func()
+}
+```
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -29,7 +43,9 @@ ui.Render(view, 1000, 700, 1)
 
 ## 事件
 
-`Changed()` 返回完成或标题编辑的任务 ID；`Opened()` 返回打开任务 ID。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnOpen`。
 
 ## 键盘操作
 

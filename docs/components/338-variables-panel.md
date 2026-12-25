@@ -18,20 +18,34 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
-`func VariablesPanel(c *ui.Context, vars []Variable, s *VariablesPanelState, opts VariablesPanelOptions) VariablesPanelResult`。变量按名称以点连接成路径作为键，同层重名 panic。修改值通过结果交给调用方写回调试器并传入新值。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func VariablesPanel[V ui.ListValue[Variable]](vars V, opts VariablesPanelOptions) ui.Element
+
+type VariablesPanelOptions struct {
+	// OnEdit gets a committed edit.
+	OnEdit func(VariableEdit)
+}
+```
+
+变量按名称以点连接成路径作为键，同层重名 panic。修改值通过结果交给调用方写回调试器并传入新值。
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
 | `Variable.Name`, `Value`, `Type` | `string` | — | 名称、显示值与类型。 |
 | `Variable.Changed` | `bool` | false | 值自上次停止后变化。 |
 | `Variable.Children` | `[]Variable` | nil（叶子） | 成员；非 nil 时可展开。 |
-| `Disabled` | `bool` | false | 不能编辑。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
 变化的值以菱形标记、粗体与 AccentText 显示并带无障碍描述“已变化”；编辑中的输入框；选中行 Selection；无变量；禁用。
 
 ## 事件
+
+交互动作由选项中的回调处理：`OnEdit`。
 
 `Edited`：新值与变量路径。
 

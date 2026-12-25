@@ -22,7 +22,26 @@ ui.Render(view, 400, 300, 1)
 
 ## 参数
 
-`MailDraft` 保存 `To`、`Cc`、`Bcc`、`Subject`、`Body`、`Attachments`。`Contacts` 提供联系人。`OnSaveDraft func(MailDraft)` 必填，收到独立的切片副本；`OnAttach func()` 可选；`Disabled` 默认 false。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func MailComposer(draft *ui.Signal[MailDraft], opts MailComposerOptions) ui.Element
+
+type MailComposerOptions struct {
+	// Contacts follows; nil is none.
+	Contacts func() []Contact
+	// OnSaveDraft saves rested edits or manual requests; required.
+	OnSaveDraft func(MailDraft)
+	// OnAttach asks the caller to pick files; nil hides Attach.
+	OnAttach func()
+	// OnSend requests sending; OnDiscard requests discarding the draft.
+	OnSend, OnDiscard func()
+}
+```
+
+`MailDraft` 保存 `To`、`Cc`、`Bcc`、`Subject`、`Body`、`Attachments`。`Contacts` 提供联系人。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -31,6 +50,10 @@ ui.Render(view, 400, 300, 1)
 默认、聚焦和悬停状态沿用主题、密度与文字缩放；适用操作在自身或祖先禁用时停止处理。
 
 ## 事件
+
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnSaveDraft`、`OnAttach`、`OnSend`、`OnDiscard`。
 
 `Sent` 表示发送请求，`Discarded` 表示舍弃请求。编辑后静置两秒调用 OnSaveDraft；手动保存立即回调。
 

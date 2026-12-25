@@ -21,13 +21,20 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
-`func TerminalSearch(c *ui.Context, term *TerminalState, s *TerminalSearchState, opts TerminalSearchOptions) ChoiceResult`。匹配在查询或终端内容变化时重算一次，不逐帧计算；匹配结果写入 `term`，由同一 `TerminalState` 的 `Terminal` 绘制下划线，当前匹配加框。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func TerminalSearch(term *TerminalState, query *ui.Signal[string], current *ui.Signal[int]) ui.Element
+```
+
+匹配在查询或终端内容变化时重算一次，不逐帧计算；匹配结果写入 `term`，由同一 `TerminalState` 的 `Terminal` 绘制下划线，当前匹配加框。
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
 | `TerminalSearchState.Query` | `string` | "" | 查找文字，不区分大小写。 |
 | `TerminalSearchState.Current` | `int` | 0 | 当前匹配序号，从 0 开始。 |
-| `Disabled` | `bool` | false | 不能输入与跳转。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -35,7 +42,7 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-`Changed()`：查询变化或跳到另一匹配。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

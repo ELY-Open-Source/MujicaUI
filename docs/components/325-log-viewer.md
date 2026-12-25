@@ -17,16 +17,23 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
-`func LogViewer(c *ui.Context, lines []LogLine, s *LogViewerState, opts LogViewerOptions) ChoiceResult`。新追加的行增量过滤；级别变化时重新过滤一次，不逐帧计算。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func LogViewer[V ui.ListValue[LogLine]](lines V, hidden *ui.Signal[[4]bool], query *ui.Signal[string], follow *ui.Signal[bool]) ui.Element
+```
+
+新追加的行增量过滤；级别变化时重新过滤一次，不逐帧计算。
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
 | `LogLine.Level` | `LogLevel` | `LogDebug` | `LogDebug`、`LogInfo`、`LogWarn`、`LogError`；越界 panic。 |
-| `LogLine.Time`, `Text` | `time.Time`, `string` | — | 时间（零值不显示）与内容。 |
+| `LogLine.Time`, `Text` | `string` | — | 时间（零值不显示）与内容。 |
 | `LogViewerState.Hidden` | `[4]bool` | 全显示 | 被隐藏的级别。 |
 | `LogViewerState.Query` | `string` | "" | 高亮关键字，不区分大小写。 |
 | `LogViewerState.Follow` | `bool` | 首次为 true | 跟随尾部；向上滚动后 MyGo 暂停跟随，滚回底部恢复。 |
-| `Disabled` | `bool` | false | 不能改过滤与跟随。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -34,7 +41,7 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-`Changed()`：级别过滤或跟随开关变化。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

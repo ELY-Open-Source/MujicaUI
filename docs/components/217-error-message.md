@@ -14,15 +14,27 @@ view := func() {
 }
 ```
 
-签名：`func ErrorMessage(c *ui.Context, text string, opts ErrorMessageOptions) ErrorMessageResult`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ErrorMessage[S ui.StringValue](text S, onRetry func(), opts ErrorMessageOptions) ui.Element
+
+type ErrorMessageOptions struct {
+	// Title sums the failure up; empty uses the built-in "Something went wrong".
+	Title string
+	// RetryAt is when a rate limit lifts; until then retry waits with a countdown.
+	RetryAt func() time.Time
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `text` | `string` | 必填 | 原始错误文本，原样显示；为空 panic。 |
 | `Title` | `string` | “出错了” | 概括失败原因。 |
-| `RetryAt` | `time.Time` | 零值 | 限流解除时间；之前重试按钮禁用并显示“n 秒后重试”与“已限流”。 |
+| `RetryAt` | `func() time.Time` | 零值 | 限流解除时间；之前重试按钮禁用并显示“n 秒后重试”与“已限流”。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -30,7 +42,7 @@ view := func() {
 
 ## 事件
 
-`Retried()`：按下重试。
+无。
 
 ## 键盘操作
 

@@ -34,6 +34,12 @@ type TradeHistoryTableOptions struct {
 	Version func() int
 	Status  func() data.DataStatus
 	Error   func() string
+	// OnRetry runs on a click on a failed load's retry.
+	OnRetry func()
+	// OnSubmit runs on Enter or a double click on a row.
+	OnSubmit func(r FillRow)
+	// OnSort runs as a header click or menu choice changes Sort.
+	OnSort func(order ui.SortOrder)
 	// Selected, Sort, Hidden and Layout are the table's state; nil keeps it inside.
 	Selected *ui.Signal[string]
 	Sort     *ui.Signal[ui.SortOrder]
@@ -120,8 +126,10 @@ func TradeHistoryTable[V ui.ListValue[FillRow]](dates *ui.Signal[datetime.DateRa
 				}
 			}, input.ButtonOptions{Variant: secondary, Icon: func() *ui.SVG { return upload }}).Disabled(func() bool { return len(shown.Get()) == 0 })
 		})
-		data.DataTable(selected, shown, data.DataTableOptions[FillRow, string]{Columns: cols, Key: func(f FillRow) string { return f.ID },
+		t := data.DataTable(selected, shown, data.DataTableOptions[FillRow, string]{Columns: cols, Key: func(f FillRow) string { return f.ID },
 			Sort: opts.Sort, Hidden: opts.Hidden, Layout: opts.Layout, Version: opts.Version,
-			Status: opts.Status, Error: opts.Error, Empty: func() string { return empty }}).Style(s.Grow(1))
+			Status: opts.Status, Error: opts.Error, Empty: func() string { return empty },
+			OnSubmit: opts.OnSubmit, OnSort: opts.OnSort, OnRetry: opts.OnRetry})
+		t.Style(s.Grow(1)).OnChange(func() { root.SetChanged() })
 	})
 }

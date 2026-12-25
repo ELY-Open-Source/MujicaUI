@@ -2,7 +2,7 @@
 
 ## 用途
 
-一个触发区控制下方内容的显示。展开状态由调用方的 `*bool` 控制，可在外部打开或关闭；关闭后的内容不构建，因此退出焦点序列。
+一个触发区控制下方内容的显示。展开状态由调用方的 `*ui.Signal[bool]` 控制，可在外部打开或关闭；关闭后的内容不构建，因此退出焦点序列。
 
 ## 最小示例
 
@@ -17,13 +17,28 @@ view := func() {
 
 ## 参数
 
-`func Collapsible(c *ui.Context, open *bool, opts CollapsibleOptions, content func()) ChoiceResult`。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Collapsible(open *ui.Signal[bool], opts CollapsibleOptions, content func()) ui.Element
+
+type CollapsibleOptions struct {
+	// Title follows and is the trigger's text; required unless Trigger is set, which it then names.
+	Title func() string
+	// Trigger builds custom trigger content after the arrow.
+	Trigger func()
+	// Disabled follows and turns off the trigger, not the content.
+	Disabled func() bool
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `Title` | `string` | 空 | 触发区文字；与 `Trigger` 至少设置一个。 |
+| `Title` | `func() string` | 空 | 触发区文字；与 `Trigger` 至少设置一个。 |
 | `Trigger` | `func()` | nil | 自定义触发区内容（箭头之后）。 |
-| `Disabled` | `bool` | false | 禁止展开或关闭，退出 Tab 序列。 |
+| `Disabled` | `func() bool` | false | 禁止展开或关闭，退出 Tab 序列。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -31,7 +46,7 @@ view := func() {
 
 ## 事件
 
-`ChoiceResult.Changed()`：用户点击或按键切换了展开状态。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

@@ -16,17 +16,30 @@ view := func() {
 }
 ```
 
-签名：`func Masonry(c *ui.Context, n int, opts MasonryOptions, item func(i int)) ui.Element`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Masonry[T any, K comparable, V ui.ListValue[T]](items V, key func(T) K, opts MasonryOptions, item func(T)) ui.Element
+
+type MasonryOptions struct {
+	// ColumnWidth follows and is the narrowest column; nil or zero is 220. Columns fill the width.
+	ColumnWidth func() float32
+	// Gap is between items; zero is 3 spacing units.
+	Gap float32
+	// Estimate is the height assumed until an item is measured; zero is 160.
+	Estimate float32
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `n` | `int` | 必填 | 项数；负数 panic。 |
-| `Key` | `func(int) string` | 必填 | 稳定且唯一的键；重复 panic。 |
-| `ColumnWidth` | `float32` | 220 | 最窄列宽。 |
+| `ColumnWidth` | `func() float32` | 220 | 最窄列宽。 |
 | `Gap` | `float32` | 3 个间距单位 | 间隔。 |
 | `Estimate` | `float32` | 160 | 测量前的估计高度。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 

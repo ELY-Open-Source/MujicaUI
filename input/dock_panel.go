@@ -64,7 +64,7 @@ func DockPanel[V ui.ListValue[DockItem]](layout *ui.Signal[DockLayout], items V)
 	p.shape = ui.NewMemoFunc(func() DockLayout {
 		p.items.Get()
 		return dockPanelPlace(layout.Get(), list())
-	}, dockPanelSame)
+	}, nil)
 	ui.WatchFunc(p.shape.Get, func(l, _ DockLayout) {
 		if !dockPanelSame(l, layout.Peek()) {
 			layout.Set(l)

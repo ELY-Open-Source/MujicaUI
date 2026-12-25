@@ -16,7 +16,18 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
-`func MicLevelMeter(c *ui.Context, level float32, opts MicLevelMeterOptions) ui.Element`
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func MicLevelMeter[V ui.FloatValue](level V, opts MicLevelMeterOptions) ui.Element
+
+type MicLevelMeterOptions struct {
+	// Hold keeps the peak mark this long; zero is 1.5s.
+	Hold time.Duration
+	// Label names the meter for assistive technology.
+	Label string
+}
+```
 
 `level` 为满刻度的 0 到 1，超出 panic。
 
@@ -24,6 +35,8 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 | --- | --- | --- | --- |
 | `Hold` | `time.Duration` | 1.5 秒 | 峰值保持时长。 |
 | `Label` | `string` | "Microphone level" | 无障碍名称；描述中读出当前与峰值 dB。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 

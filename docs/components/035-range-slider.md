@@ -17,7 +17,26 @@ view := func() {
 
 ## 参数
 
-`func RangeSlider(c *ui.Context, low, high *float64, opts RangeSliderOptions) ChoiceResult`。`*low > *high` 时两者交换；超出范围的值被夹回并对齐步长。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func RangeSlider(low, high *ui.Signal[float64], opts RangeSliderOptions) ui.Element
+
+type RangeSliderOptions struct {
+	Min, Max float64
+	// Step snaps both ends to Min plus multiples of it; zero is continuous.
+	Step  float64
+	Marks []SliderMark
+	// ShowValue shows both values above the thumbs while hovered, dragged or focused.
+	ShowValue bool
+	// Format writes a value; nil prints as many decimals as Min and Step need.
+	Format func(float64) string
+	// Label names the range; the thumbs read "<Label> minimum/maximum, value".
+	Label string
+}
+```
+
+`*low > *high` 时两者交换；超出范围的值被夹回并对齐步长。
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
@@ -26,8 +45,9 @@ view := func() {
 | `Marks` | `[]SliderMark` | nil | 刻度与文字。 |
 | `ShowValue` | `bool` | false | 悬停、拖动或聚焦时显示两端数值；低端提示向左、高端向右，互不遮挡。 |
 | `Format` | `func(float64) string` | 按 `Min`、`Step` 所需小数位（连续时至少 1 位） | 数值文字。 |
-| `Disabled` | `bool` | false | 禁用。 |
 | `Label` | `string` | "" | 区间名称；两个滑块分别名为“`Label` 最小值”“`Label` 最大值”，数值与范围由 Slider 角色报告。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -35,7 +55,7 @@ view := func() {
 
 ## 事件
 
-`Changed()` 在任一端变化的那一帧返回 true。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

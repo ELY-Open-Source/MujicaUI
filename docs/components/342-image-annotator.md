@@ -20,7 +20,17 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
-`func ImageAnnotator(c *ui.Context, src ui.ImageSource, notes *[]Annotation, opts ImageAnnotatorOptions) ChoiceResult`
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ImageAnnotator(src ui.ImageSource, notes *ui.Signal[[]Annotation], opts ImageAnnotatorOptions) ui.Element
+
+type ImageAnnotatorOptions struct {
+	// Height is the stage's height; zero means 320.
+	Height float32
+	Label  string
+}
+```
 
 `func ExportAnnotations(notes []Annotation) ([]byte, error)` 把标注写成 JSON（kind、x0、y0、x1、y1、text）。
 
@@ -29,8 +39,9 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
 | `Height` | `float32` | 0（即 320） | 舞台高度。 |
-| `Disabled` | `bool` | false | 禁用绘制、选择和删除。 |
 | `Label` | `string` | "Annotations" | 舞台的无障碍名称。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -40,7 +51,7 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-`Changed()` 在新增、移动、改字或删除标注后为 true。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

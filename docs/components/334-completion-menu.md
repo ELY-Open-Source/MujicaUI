@@ -20,7 +20,18 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
-`func CompletionMenu(c *ui.Context, anchor ui.Element, open *bool, items []Completion, s *CompletionMenuState, opts CompletionMenuOptions) CompletionMenuResult`。`anchor` 是编辑器元素（如 `InputResult.Input`）；打开期间组件替换它的 `HandleInput` 以先拿到菜单按键。候选为空、禁用或编辑器禁用时自动关闭。列表虚拟化，最多显示 8 行后滚动；窗口下方空间不足时在上方弹出。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func CompletionMenu[V ui.ListValue[Completion]](anchor ui.Element, open *ui.Signal[bool], items V, chosen *ui.Signal[string], onAccept func(Completion), opts CompletionMenuOptions)
+
+type CompletionMenuOptions struct {
+	// Disabled follows and keeps the menu closed.
+	Disabled func() bool
+}
+```
+
+候选为空、禁用或编辑器禁用时自动关闭。列表虚拟化，最多显示 8 行后滚动；窗口下方空间不足时在上方弹出。
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
@@ -28,7 +39,7 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 | `Completion.Kind` | `SymbolKind` | `SymbolFunction` | 类型徽记；越界 panic。 |
 | `Completion.Detail`, `Doc` | `string` | "" | 右侧详情与当前候选的说明。 |
 | `CompletionMenuState.Selected` | `int` | 0 | 当前候选。 |
-| `Disabled` | `bool` | false | 关闭菜单。 |
+| `Disabled` | `func() bool` | false | 关闭菜单。 |
 
 ## 状态
 
@@ -36,7 +47,7 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-`Accepted`：被接受的候选，同时 `*open` 置为 false。
+无。
 
 ## 键盘操作
 

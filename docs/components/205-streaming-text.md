@@ -13,16 +13,30 @@ view := func() {
 }
 ```
 
-签名：`func StreamingText(c *ui.Context, text string, opts StreamingTextOptions) ui.Element`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func StreamingText[S ui.StringValue](text S, opts StreamingTextOptions) ui.Element
+
+type StreamingTextOptions struct {
+	// Streaming shows the cursor after the text while more is coming.
+	Streaming func() bool
+	// Smooth reveals new text gradually instead of at once.
+	Smooth bool
+	// Rate is the smooth reveal speed in characters per second; zero means 80.
+	Rate float64
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `text` | `string` | 必填 | 当前收到的全部文本。 |
-| `Streaming` | `bool` | false | 在文本末尾显示 AccentText 色的静态光标 ▍。 |
+| `Streaming` | `func() bool` | false | 在文本末尾显示 AccentText 色的静态光标 ▍。 |
 | `Smooth` | `bool` | false | 新到的文本按 Rate 逐字显示；关闭时立即显示。 |
 | `Rate` | `float64` | 80 | 平滑出字速度，字符/秒；负数 panic。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 

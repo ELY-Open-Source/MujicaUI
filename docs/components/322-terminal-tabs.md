@@ -18,15 +18,27 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
-`func TerminalTabs(c *ui.Context, tabs *[]TerminalTab, active *string, opts TerminalTabsOptions, content func(id string)) TerminalTabsResult`。`*tabs` 与 `*active` 由调用方持有，组件直接修改：重命名改 `Title`，关闭删除元素并把 `active` 移到相邻标签。`active` 不是任何标签 ID 时 panic。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func TerminalTabs(tabs *ui.Signal[[]TerminalTab], active *ui.Signal[string], opts TerminalTabsOptions, content func(id string)) ui.Element
+
+type TerminalTabsOptions struct {
+	// OnRename and OnClose run with the ID of the tab the user renamed or closed.
+	OnRename func(id string)
+	OnClose  func(id string)
+}
+```
+
+`active` 不是任何标签 ID 时 panic。
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
 | `TerminalTab.ID` | `string` | 必填 | 稳定标识，也是事件值。 |
 | `TerminalTab.Title` | `string` | 必填 | 标签文字。 |
 | `TerminalTab.Busy` | `bool` | false | 进程仍在运行：显示小圆点并在关闭前确认。 |
-| `Disabled` | `bool` | false | 不响应切换、重命名与关闭。 |
-| `content` | `func(id string)` | 必填 | 构建当前标签的内容。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -34,7 +46,9 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-`Changed`：当前标签变化；`Renamed`：被重命名的标签 ID；`Closed`：被关闭的标签 ID（调用方应关闭对应 PTY）。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnRename`、`OnClose`。
 
 ## 键盘操作
 
@@ -44,4 +58,4 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 限制
 
-- 不提供新建按钮与拖动排序；新建由调用方向 `*tabs` 追加。
+- 不提供新建按钮与拖动排序；新建由调用方向 `tabs` 追加。

@@ -27,6 +27,16 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ChartAnnotation(notes *ui.Signal[[]ChartNote], opts ChartAnnotationOptions) ChartAnnotationPart
+
+type ChartAnnotationOptions struct {
+	X, Y *ChartAxisPart
+}
+```
+
 `notes []ChartNote`：`Kind` 默认为 `NoteHLine`；`Value` 是水平线 Y 或其他标注 X；`End` 是带末端 X 或文字 Y；`Text` 是文案；`Draggable` 默认 false。`X, Y` 均必填；坐标必须有限，带需要 End > Value，文字需要非空 Text。
 
 ## 状态
@@ -35,7 +45,7 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-`Drag(element, plot)` 处理指针和键盘，修改原切片并返回是否发生变化。`Draw` 绘制当前标注。
+`Draw` 绘制当前标注。
 
 ## 键盘操作
 

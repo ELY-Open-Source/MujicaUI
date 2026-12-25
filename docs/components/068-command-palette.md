@@ -16,9 +16,23 @@ view := func() {
 }
 ```
 
-签名：`func CommandPalette(c *ui.Context, open *bool, commands []Command, opts CommandPaletteOptions) CommandPaletteResult`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func CommandPalette[V ui.ListValue[Command]](open *ui.Signal[bool], commands V, opts CommandPaletteOptions)
+
+type CommandPaletteOptions struct {
+	// OpenMods and OpenKey open the palette; zero key means Cmd+K (Ctrl+K off macOS).
+	OpenMods ui.Modifiers
+	OpenKey  ui.Key
+	// OnAction runs with the ID of the command the user runs, which closes the palette.
+	OnAction func(id string)
+	// OnClose runs as the user closes the palette without a command; setting open again keeps it.
+	OnClose func()
+}
+```
 
 `open`：是否显示；快捷键把它设为 true，执行、Escape 或点击遮罩设为 false。调用方也可直接设置。
 
@@ -39,8 +53,6 @@ view := func() {
 | `OpenMods` | `ui.Modifiers` | 0 | 打开快捷键的修饰键。 |
 | `OpenKey` | `ui.Key` | 0（即 `ui.Cmd`+K） | 打开快捷键；为 0 时忽略 `OpenMods`。 |
 
-返回 `CommandPaletteResult`；关闭时其 `Element` 为 nil。
-
 ## 状态
 
 - 打开：遮罩变暗，面板在窗口上部，焦点在搜索框；每次打开都清空搜索。
@@ -51,7 +63,7 @@ view := func() {
 
 ## 事件
 
-- `Chosen() (string, bool)`：本帧执行的命令 ID（Enter 或点击），同时关闭面板。
+交互动作由选项中的回调处理：`OnAction`、`OnClose`。
 
 ## 键盘操作
 

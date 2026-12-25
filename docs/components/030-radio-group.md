@@ -18,9 +18,20 @@ view := func() {
 }
 ```
 
-签名：`func RadioGroup[T comparable](c *ui.Context, value *T, items []RadioItem[T], opts RadioGroupOptions) ChoiceResult`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func RadioGroup[T comparable, V ui.ListValue[RadioItem[T]]](value *ui.Signal[T], items V, opts RadioGroupOptions) ui.Element
+
+type RadioGroupOptions struct {
+	// Horizontal lays the choices in a row; the default is a column.
+	Horizontal bool
+	// Label names the group for assistive technology.
+	Label string
+}
+```
 
 `RadioItem[T]`
 
@@ -38,7 +49,9 @@ view := func() {
 | `Label` | `string` | `""` | 组的无障碍名称。 |
 | `Disabled` | `bool` | `false` | 禁用整组。 |
 
-`value` 为 nil 或 `items` 为空时 panic。`*value` 不在选项中时没有选中项。
+`value` 为 nil 或 `items` 为空时 panic。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -46,7 +59,7 @@ view := func() {
 
 ## 事件
 
-`Changed()`：用户选择了另一个值（点击、Space 或方向键）。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

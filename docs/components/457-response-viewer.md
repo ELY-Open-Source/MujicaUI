@@ -18,7 +18,25 @@ ui.Render(view, 720, 480, 1)
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ResponseViewer(resp func() *ApiResponse, opts ResponseViewerOptions) ui.Element
+
+type ResponseViewerOptions struct {
+	// Status replaces the response while loading or failed.
+	Status func() data.DataStatus
+	Error  func() string
+	// Height of the body; zero means 320.
+	Height float32
+	// OnRetry runs on a click on a failed load's retry.
+	OnRetry func()
+}
+```
+
 resp 为 nil 时显示等待；Status、Error 控制请求状态；Height 默认 320 DIP；HTTP 状态码须在 100 到 599；Size 为非负字节数。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -26,7 +44,7 @@ resp 为 nil 时显示等待；Status、Error 控制请求状态；Height 默认
 
 ## 事件
 
-Changed() 表示重试。
+交互动作由选项中的回调处理：`OnRetry`。
 
 ## 键盘操作
 

@@ -21,7 +21,17 @@ ui.Render(view, 1000, 700, 1)
 
 ## 参数
 
-`value *string`、`statuses []WorkflowStatus`；状态 `Group` 为 Backlog、Unstarted、Started、Completed、Canceled；`Disabled` 和 `Label` 控制交互与名称。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func StatusSelect(value *ui.Signal[string], statuses []WorkflowStatus, opts StatusSelectOptions) ui.Element
+
+type StatusSelectOptions struct {
+	Label string
+}
+```
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -29,7 +39,7 @@ ui.Render(view, 1000, 700, 1)
 
 ## 事件
 
-`Changed()` 表示受控状态 ID 更改。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

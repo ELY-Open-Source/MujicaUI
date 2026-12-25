@@ -13,9 +13,27 @@ view := func() {
 }
 ```
 
-签名：`func Knob(c *ui.Context, value *float64, opts KnobOptions) ChoiceResult`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Knob(value *ui.Signal[float64], opts KnobOptions) ui.Element
+
+type KnobOptions struct {
+	Min, Max float64
+	// Step snaps the value; zero is continuous, moving 1% per arrow press.
+	Step float64
+	// Ticks draws that many evenly spaced marks around the dial; zero draws none.
+	Ticks int
+	// Size is the dial diameter; zero is 56.
+	Size float32
+	// Format writes the value under the dial; nil prints as many decimals as Min and Step need.
+	Format func(float64) string
+	// Label names the knob and shows above it.
+	Label string
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
@@ -24,8 +42,9 @@ view := func() {
 | `Ticks` | `int` | 0 | 刻度数；负数 panic。 |
 | `Size` | `float32` | 56 | 直径。 |
 | `Format` | `func(float64) string` | 自动 | 数值文字。 |
-| `Disabled` | `bool` | `false` | 不可调。 |
 | `Label` | `string` | “Knob” | 名称与标题。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -33,7 +52,7 @@ view := func() {
 
 ## 事件
 
-`Changed()`：值变化。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

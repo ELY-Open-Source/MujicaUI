@@ -17,14 +17,24 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
-`func ImageCompare(c *ui.Context, before, after ui.ImageSource, split *float64, opts ImageCompareOptions) ChoiceResult`
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
 
-`*split` 取 0 到 1，表示分隔线位置；超出 panic。两张图都须为 `*ui.Bitmap` 或 `*ui.SVG`，盒子按 `before` 的宽高比。
+```go
+func ImageCompare(before, after ui.ImageSource, split *ui.Signal[float64], opts ImageCompareOptions) ui.Element
+
+type ImageCompareOptions struct {
+	// BeforeLabel and AfterLabel caption the sides; empty uses defaults.
+	BeforeLabel, AfterLabel string
+}
+```
+
+两张图都须为 `*ui.Bitmap` 或 `*ui.SVG`，盒子按 `before` 的宽高比。
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
 | `BeforeLabel / AfterLabel` | `string` | "Before" / "After" | 两侧标签，也组成无障碍名称。 |
-| `Disabled` | `bool` | false | 禁用。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -32,7 +42,7 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-`Changed()` 在分隔位置变化后为 true。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

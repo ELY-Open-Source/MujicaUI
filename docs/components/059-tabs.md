@@ -17,9 +17,20 @@ view := func() {
 }
 ```
 
-签名：`func Tabs(c *ui.Context, selected *int, tabs []Tab, opts TabsOptions) ChoiceResult`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Tabs[V ui.ListValue[Tab]](selected *ui.Signal[string], tabs V, opts TabsOptions) ui.Element
+
+type TabsOptions struct {
+	// Vertical stacks the tabs at the start with the panel beside them.
+	Vertical bool
+	// Label names the tab list for assistive technology.
+	Label string
+}
+```
 
 `selected`：当前标签下标（从 0 开始）。越界或指向禁用标签时 panic。`tabs` 为空时 panic。
 
@@ -39,7 +50,7 @@ view := func() {
 | `Vertical` | `bool` | false | 标签竖排在左侧，面板在右侧。 |
 | `Label` | `string` | "" | 标签列表的无障碍名称。 |
 
-返回 `ChoiceResult`，`Element` 字段是包含标签与面板的元素。
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -51,7 +62,7 @@ view := func() {
 
 ## 事件
 
-- `Changed()`：本帧用户选择了新标签（点击或方向键）。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

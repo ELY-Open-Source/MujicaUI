@@ -19,6 +19,28 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func PromptComposer(value *ui.Signal[string], onSubmit func(), opts PromptComposerOptions) (root, in ui.Element)
+
+type PromptComposerOptions struct {
+	Placeholder string
+	// Label names the field; empty uses the built-in "Message".
+	Label string
+	// CmdEnterSends sends with Cmd+Enter (Ctrl+Enter) and makes Enter a newline.
+	CmdEnterSends bool
+	// Composing follows and blocks submission while the caller's input method composes.
+	Composing func() bool
+	// MaxHeight caps input height; zero means 200 DIPs.
+	MaxHeight float32
+	// Attachments builds the row above the field, as AttachmentChips.
+	Attachments func()
+	// Tools and Actions build opposite ends of the toolbar.
+	Tools, Actions func()
+}
+```
+
 `value` 为调用方持有的文本指针。`Placeholder`、`Label` 配置占位与名称；`CmdEnterSends=false` 使用 Enter 发送；`Composing=false`，调用方在组合输入时设为 true；`MaxHeight=0` 使用 200 DIP。`Attachments`、`Tools`、`Actions` 为内容插槽；`Disabled=false`。
 
 ## 状态
@@ -27,7 +49,7 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-InputResult.Changed() 表示文本编辑；Submitted() 表示发送请求；Input 暴露编辑器。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

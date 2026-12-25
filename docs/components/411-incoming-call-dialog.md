@@ -22,13 +22,31 @@ ui.Render(view, 400, 300, 1)
 
 ## 参数
 
-`open *bool` 控制显示；`IncomingCall.Caller` 必填，`Image` 为头像，`Video` 默认 false。`OnAccept func(video bool)` 与 `OnDecline func()` 必填。`FocusAccept` 默认 false，初始聚焦拒绝；`Disabled` 默认 false，禁用时关闭。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func IncomingCallDialog(open *ui.Signal[bool], call func() IncomingCall, opts IncomingCallOptions)
+
+type IncomingCallOptions struct {
+	// FocusAccept focuses Accept instead of the default Decline.
+	FocusAccept bool
+	// Disabled follows and closes the dialog.
+	Disabled func() bool
+	// OnAccept answers; OnDecline refuses or handles Escape.
+	OnAccept  func(video bool)
+	OnDecline func()
+}
+```
+
+`OnAccept func(video bool)` 与 `OnDecline func()` 必填。
 
 ## 状态
 
 默认、聚焦和悬停状态沿用主题、密度与文字缩放；适用操作在自身或祖先禁用时停止处理。
 
 ## 事件
+
+交互动作由选项中的回调处理：`OnAccept`、`OnDecline`。
 
 接听调用 `OnAccept`，视频接听参数为 true；拒绝和 Escape 调用 `OnDecline`。完成后设置 `*open=false`。
 

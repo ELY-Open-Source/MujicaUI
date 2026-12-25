@@ -15,14 +15,24 @@ view := func() {
 ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
-签名：`func MessageActions(c *ui.Context, role MessageRole, opts MessageActionsOptions) MessageActionsResult`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func MessageActions(role MessageRole, onAction func(action MessageAction), opts MessageActionsOptions) ui.Element
+
+type MessageActionsOptions struct {
+	// Feedback holds the rating; nil hides like and dislike.
+	Feedback *ui.Signal[MessageFeedback]
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `role` | `MessageRole` | 必填 | 决定显示哪些操作。 |
-| `Feedback` | `*MessageFeedback` | nil | 赞踩状态；nil 时不显示赞与踩。再次点击已选的赞或踩会取消。 |
+| `Feedback` | `*ui.Signal[MessageFeedback]` | nil | 赞踩状态；nil 时不显示赞与踩。再次点击已选的赞或踩会取消。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -30,7 +40,7 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-`Action()` 返回本帧的操作：`ActionCopy`、`ActionRegenerate`、`ActionEdit`、`ActionLike`、`ActionDislike`、`ActionSpeak`、`ActionShare`。复制、朗读与分享由调用方执行。
+复制、朗读与分享由调用方执行。
 
 ## 键盘操作
 

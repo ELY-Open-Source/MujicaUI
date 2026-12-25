@@ -24,9 +24,22 @@ view := func() {
 ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
-签名：`func ToolRegistryPanel(c *ui.Context, s *ListState[string], tools []AgentTool, opts ToolRegistryPanelOptions) ToolRegistryResult`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ToolRegistryPanel[V ui.ListValue[AgentTool]](selected *ui.Signal[string], tools V, opts ToolRegistryPanelOptions) ui.Element
+
+type ToolRegistryPanelOptions struct {
+	// Version follows and changes when tools are edited in place.
+	Version func() int
+	// OnToggle runs as a tool is switched; the caller applies it.
+	OnToggle func(name string, on bool)
+	// OnSubmit runs on Enter or a double click on an item.
+	OnSubmit func(item AgentTool)
+}
+```
 
 `AgentTool`
 
@@ -44,7 +57,9 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 | Disabled | bool | false | 禁用开关。 |
 | Version | int | 0 | 原地修改数据时递增；新切片或长度变化自动刷新。 |
 
-给返回的 `Element` 一个高度；`List.Changed()` 报告工具选择。名称索引按数据版本缓存，参数预览独立滚动，按可见行虚拟化。
+名称索引按数据版本缓存，参数预览独立滚动，按可见行虚拟化。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -53,7 +68,10 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-- `Toggled()`：被切换的工具与新状态。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnToggle`、`OnSubmit`。
+
 - 列表选择变化时右侧预览随之更新。
 
 ## 键盘操作

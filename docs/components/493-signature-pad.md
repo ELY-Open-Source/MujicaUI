@@ -15,16 +15,27 @@ view := func() {
 }
 ```
 
-签名：`func SignaturePad(c *ui.Context, strokes *[][]SignaturePoint, opts SignaturePadOptions) ChoiceResult`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func SignaturePad(strokes *ui.Signal[[][]SignaturePoint], opts SignaturePadOptions) ui.Element
+
+type SignaturePadOptions struct {
+	// Height is the drawing area's height; zero is 160. The pad fills its parent's width.
+	Height float32
+	// Label names the pad; empty uses "Signature".
+	Label string
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `strokes` | `*[][]SignaturePoint` | 必填 | 笔画，坐标为相对画板的 DIP。 |
 | `Height` | `float32` | 160 | 画板高度；宽度填满。 |
 | `Label` | `string` | “Signature” | 名称。 |
-| `Disabled` | `bool` | `false` | 不可书写与清除。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -32,7 +43,7 @@ view := func() {
 
 ## 事件
 
-`Changed()`：完成一笔或清除。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

@@ -19,9 +19,22 @@ view := func() {
 ui.Render(view, 400, 300, 1)
 ```
 
-签名：`func CommandBlock(c *ui.Context, run CommandRun, open *bool, opts CommandBlockOptions) CommandBlockResult`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func CommandBlock(run func() agent.CommandRun, open *ui.Signal[bool], opts CommandBlockOptions) ui.Element
+
+type CommandBlockOptions struct {
+	// Prompt precedes the command; empty means "$".
+	Prompt string
+	// MaxOutputHeight scrolls longer output; zero means 320 DIPs.
+	MaxOutputHeight float32
+	// OnCopy runs after "command" or "output" is copied.
+	OnCopy func(what string)
+}
+```
 
 `CommandRun`
 
@@ -42,6 +55,8 @@ ui.Render(view, 400, 300, 1)
 
 `open` 控制输出是否展开。
 
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
+
 ## 状态
 
 - 成功：Success 色对勾与“退出码 0”；失败：Danger 色叉号与退出码。
@@ -50,8 +65,9 @@ ui.Render(view, 400, 300, 1)
 
 ## 事件
 
-- `Toggled()`：展开或折叠。
-- `Copied()`：`"command"` 或 `"output"`；复制的输出已去除 ANSI 转义。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnCopy`。
 
 ## 键盘操作
 

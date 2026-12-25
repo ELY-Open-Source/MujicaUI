@@ -21,7 +21,22 @@ ui.Render(view, 960, 440, 1)
 
 ## 参数
 
-`account` 空值汇总全部账户；`accounts` 使用稳定 ID。`Currency` 默认 $；`Decimals` 默认 2；`Disabled` 默认 false。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func PortfolioSummary[V ui.ListValue[PortfolioAccount]](account *ui.Signal[string], accounts V, opts PortfolioSummaryOptions) ui.Element
+
+type PortfolioSummaryOptions struct {
+	// Currency prefixes amounts; empty is "$".
+	Currency string
+	// Decimals of amounts; zero means 2.
+	Decimals int
+}
+```
+
+`account` 空值汇总全部账户；`accounts` 使用稳定 ID。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -29,7 +44,7 @@ ui.Render(view, 960, 440, 1)
 
 ## 事件
 
-if r.Changed() { 调用方回调(account) }
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

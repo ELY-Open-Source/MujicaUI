@@ -98,3 +98,29 @@ func TestNewsFeedAncestorDisabledAndLarge(t *testing.T) {
 		t.Fatalf("built %d texts", n)
 	}
 }
+
+func TestNewsFeedMarkAllKeepsFocus(t *testing.T) {
+	const markAll = "Mark all read"
+	read := ui.NewSignalFunc(map[string]bool{}, nil)
+	opened, changes := "", 0
+	rows := []NewsItem{{ID: "a", Title: "Alpha", Source: "Wire", Time: mktNow}}
+	tt := chatTester(t, 640, 420, func() {
+		NewsFeed(read, rows, NewsFeedOptions{Today: core.DateOf(mktNow), OnOpen: func(id string) { opened = id }}).
+			Style(s.Height(s.Length(380))).OnChange(func() { changes++ })
+	})
+	tt.Key(0, ui.KeyTab)
+	tt.KeyPress(0, ui.KeyEnter)
+	tt.KeyRepeat(0, ui.KeyEnter)
+	tt.KeyRelease(0, ui.KeyEnter)
+	if !tt.Focused(markAll) || changes != 1 || opened != "" {
+		t.Fatalf("Mark all read dropped the focus: changes %d opened %q", changes, opened)
+	}
+	if info, ok := tt.AccessNamed(markAll); !ok || !info.Disabled {
+		t.Fatalf("%s does not read as off: %+v", markAll, info)
+	}
+	tt.Key(0, ui.KeyTab)
+	tt.Key(0, ui.KeyEnter)
+	if opened != "a" {
+		t.Fatalf("Tab did not go on to the list: opened %q", opened)
+	}
+}

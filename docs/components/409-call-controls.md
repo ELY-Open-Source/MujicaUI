@@ -28,13 +28,28 @@ ui.Render(view, 400, 300, 1)
 
 ## 参数
 
-`CallState` 包含 `Muted`、`CameraOff`、`Sharing`。`OnMute`、`OnCamera`、`OnShare`、`OnHangUp` 均必填。摄像头回调参数表示是否关闭。`Disabled` 默认 false。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func CallControls(state func() CallState, opts CallControlsOptions) ui.Element
+
+type CallControlsOptions struct {
+	OnMute, OnCamera, OnShare func(on bool)
+	OnHangUp                  func()
+}
+```
+
+`CallState` 包含 `Muted`、`CameraOff`、`Sharing`。`OnMute`、`OnCamera`、`OnShare`、`OnHangUp` 均必填。摄像头回调参数表示是否关闭。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
 默认、聚焦和悬停状态沿用主题、密度与文字缩放；适用操作在自身或祖先禁用时停止处理。
 
 ## 事件
+
+交互动作由选项中的回调处理：`OnMute`、`OnCamera`、`OnShare`、`OnHangUp`。
 
 每次操作调用对应回调一次；调用方回传更新后的 CallState。
 

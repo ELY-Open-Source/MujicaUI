@@ -16,7 +16,22 @@ ui.Render(func() { core.Use(nil, view) }, 400, 100, 1)
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func SparkBar[V ui.ListValue[float64]](values V, opts SparkBarOptions) ui.Element
+
+type SparkBarOptions struct {
+	Frame ChartFrame
+	// BarWidth defaults to 6 DIPs; width fits the window.
+	BarWidth float32
+	Format   func(v float64) string
+}
+```
+
 `values []float64`：有限数值，NaN 表示缺值。`Frame.Label` 必填；`Frame.Height` 默认 28 DIP。`Frame.Status`、`Error`、`Empty` 控制占位。`BarWidth` 默认 6 DIP，负值 panic；整体宽度受窗口限制。`Format` 自定义读数。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -24,7 +39,7 @@ ui.Render(func() { core.Use(nil, view) }, 400, 100, 1)
 
 ## 事件
 
-返回 `ChartResult`，`Point` 为当前索引，`Changed()` 表示读数变化，`Retried()` 表示重试。
+无。
 
 ## 键盘操作
 

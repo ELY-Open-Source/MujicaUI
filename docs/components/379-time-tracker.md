@@ -21,7 +21,19 @@ ui.Render(view, 1000, 700, 1)
 
 ## 参数
 
-`state *TimeTrackerState`；`Now` 固定时钟供测试；`Disabled` 禁用操作；`Label` 为读数名称。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func TimeTracker(state *ui.Signal[TimeTrackerState], opts TimeTrackerOptions) ui.Element
+
+type TimeTrackerOptions struct {
+	// Now follows and fixes the clock; nil or zero uses the window's clock.
+	Now   func() time.Time
+	Label string
+}
+```
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -29,7 +41,7 @@ ui.Render(view, 1000, 700, 1)
 
 ## 事件
 
-`Changed()` 表示开始、停止或手动修正；`Entries` 和 `Adjust` 由调用方持有。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

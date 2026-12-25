@@ -16,7 +16,24 @@ ui.Render(func() { core.Use(nil, view) }, 720, 480, 1)
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func KeyValueInput(rows *ui.Signal[[]KeyValue], opts KeyValueInputOptions) ui.Element
+
+type KeyValueInputOptions struct {
+	// KeyPlaceholder and ValuePlaceholder default to "Key" and "Value".
+	KeyPlaceholder, ValuePlaceholder string
+	// Label names the editor for assistive technology.
+	Label string
+	// MaxHeight caps the rows; zero means 320.
+	MaxHeight float32
+}
+```
+
 KeyPlaceholder、ValuePlaceholder 默认内置文案；Label 为控件名称；MaxHeight 默认 320 DIP；Disabled 禁用；rows 必填。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -24,7 +41,7 @@ KeyPlaceholder、ValuePlaceholder 默认内置文案；Label 为控件名称；M
 
 ## 事件
 
-Changed() 报告编辑、启用切换或增删。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

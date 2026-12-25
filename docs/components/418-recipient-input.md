@@ -17,7 +17,21 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
-`recipients *[]string` 保存邮箱标签。`Contacts []Contact` 提供 Name、Email；联系人数据变化时替换切片。`Label` 默认“收件人”；`Placeholder` 默认空；`Disabled` 默认 false。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func RecipientInput(list *ui.Signal[[]string], opts RecipientInputOptions) (root, in ui.Element)
+
+type RecipientInputOptions struct {
+	// Contacts follows and supplies suggestions matched by name or address; nil is none.
+	Contacts    func() []Contact
+	Placeholder string
+	// Label names the field, as "To".
+	Label string
+}
+```
+
+`Contacts []Contact` 提供 Name、Email；联系人数据变化时替换切片。
 
 ## 状态
 
@@ -25,7 +39,7 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-返回 `TagsInputParts`；`Changed()` 表示标签变化，`Input` 可用于焦点控制。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

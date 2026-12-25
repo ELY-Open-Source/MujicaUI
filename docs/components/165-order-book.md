@@ -25,14 +25,30 @@ ui.Render(view, 400, 300, 1)
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func OrderBook(group *ui.Signal[float64], book func() OrderBookData, opts OrderBookOptions) ui.Element
+
+type OrderBookOptions struct {
+	// Decimals of prices and sizes; zero means 2 and 0.
+	Decimals, SizeDecimals int
+	// Depth is the levels shown each side; zero means 8.
+	Depth int
+	// Groups are the offered aggregation steps; nil shows raw levels.
+	Groups []float64
+	// OnClick runs with the clicked level's price and side.
+	OnClick func(price float64, side OrderSide)
+}
+```
+
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `s` | `*OrderBookState` | 必填 | Group 为合并步长，0 取 Groups 第一项；不在 Groups 中 panic。 |
-| `book` | `OrderBookData` | 必填 | Bids、Asks 与 Version（原地修改时递增）。 |
 | `Decimals / SizeDecimals` | `int` | 2 / 0 | 价格与数量小数位。 |
 | `Depth` | `int` | 8 | 每侧档数。 |
 | `Groups` | `[]float64` | nil | 可选合并步长，须为价格精度的整数倍，否则 panic。 |
-| `Disabled` | `bool` | false | 禁用点击与合并选择。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -40,7 +56,9 @@ ui.Render(view, 400, 300, 1)
 
 ## 事件
 
-`OrderBookResult.Clicked()` 返回被点击档位的价格与方向。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnClick`。
 
 ## 键盘操作
 

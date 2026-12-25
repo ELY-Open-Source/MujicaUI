@@ -19,9 +19,23 @@ view := func() {
 ui.Render(view, 400, 300, 1)
 ```
 
-签名：`func TagList(c *ui.Context, s *ListState[string], tags []GitTag, opts TagListOptions) GitListResult`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func TagList[V ui.ListValue[GitTag]](selected *ui.Signal[string], tags V, opts TagListOptions) ui.Element
+
+type TagListOptions struct {
+	// Status and Error follow and show the load state.
+	Status func() data.DataStatus
+	Error  func() string
+	// OnAction runs on "jump" with the target hash.
+	OnAction func(action, item string)
+	// OnSubmit runs on Enter or a double click on a tag.
+	OnSubmit func(GitTag)
+}
+```
 
 `GitTag`
 
@@ -38,7 +52,9 @@ ui.Render(view, 400, 300, 1)
 | Status | DataStatus | DataReady | 加载、追加、失败状态。 |
 | Error | string | "" | 失败说明。 |
 
-Name 或 Target 为空时 panic。给返回的 `Element` 一个高度。
+Name 或 Target 为空时 panic。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -46,8 +62,9 @@ Name 或 Target 为空时 panic。给返回的 `Element` 一个高度。
 
 ## 事件
 
-- `Action()` 返回 `"jump"` 与目标哈希。
-- `Changed()`、`Submitted()` 同 CommitList。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnAction`、`OnSubmit`。
 
 ## 键盘操作
 

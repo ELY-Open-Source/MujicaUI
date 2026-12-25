@@ -17,7 +17,24 @@ ui.Render(func() { core.Use(nil, view) }, 640, 400, 1)
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func LineQuoteChart[V ui.ListValue[QuotePoint]](points V, opts LineQuoteChartOptions) ui.Element
+
+type LineQuoteChartOptions struct {
+	Frame ChartFrame
+	// PrevClose is the required positive baseline price.
+	PrevClose float64
+	// RegularOpen and RegularClose optionally delimit extended trading sessions.
+	RegularOpen, RegularClose time.Time
+	Decimals                  int
+}
+```
+
 `PrevClose` 为必填正数；RegularOpen、RegularClose 成对提供，零值展示同一时段。均价使用 Price × Volume 累计。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -25,7 +42,7 @@ ui.Render(func() { core.Use(nil, view) }, 640, 400, 1)
 
 ## 事件
 
-ChartResult.Point 提供读数索引；Changed 表示读数变化；Retried 表示重试。
+无。
 
 ## 键盘操作
 

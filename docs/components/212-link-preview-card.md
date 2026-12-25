@@ -13,9 +13,13 @@ view := func() {
 }
 ```
 
-签名：`func LinkPreviewCard(c *ui.Context, p LinkPreview) ui.Element`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func LinkPreviewCard(p LinkPreview, onOpen func()) ui.Element
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
@@ -25,13 +29,15 @@ view := func() {
 | `Site` | `string` | URL | 站点名；为空时显示 URL。 |
 | `Thumbnail` | `ui.ImageSource` | nil | 缩略图，64×64 裁切显示。 |
 
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
+
 ## 状态
 
 悬停时底色加深；聚焦时显示焦点环。
 
 ## 事件
 
-`Clicked()`：点击或 Enter、Space；打开链接由调用方完成。
+无。
 
 ## 键盘操作
 

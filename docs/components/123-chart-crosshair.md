@@ -23,7 +23,20 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
-`X, Y *ChartAxisPart`：至少提供一条轴。`Reach` 默认 24 DIP，负值 panic。返回 `ChartCrosshairPart`；`Snap(n, at, x, y)` 返回范围内最近索引，范围外为 -1。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ChartCrosshair(opts ChartCrosshairOptions) ChartCrosshairPart
+
+type ChartCrosshairOptions struct {
+	// X draws vertical lines; Y draws horizontal lines.
+	X, Y *ChartAxisPart
+	// Reach defaults to 24 DIPs for point snapping.
+	Reach float32
+}
+```
+
+`X, Y *ChartAxisPart`：至少提供一条轴。`Reach` 默认 24 DIP，负值 panic。
 
 ## 状态
 
@@ -31,12 +44,8 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-吸附返回索引；读数变化使用所属 `ChartResult.Changed()`。
+无。
 
 ## 键盘操作
 
 与 Chart 的 `Pick`、`Anchor`、`Readout` 组合，方向键逐点显示并朗读数值。
-
-## 限制
-
-`Draw` 使用窗口坐标，`Snap` 和 at 必须采用相同坐标系；轴部件在每帧创建。

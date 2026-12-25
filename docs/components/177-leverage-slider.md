@@ -22,13 +22,28 @@ ui.Render(view, 960, 440, 1)
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func LeverageSlider(value *ui.Signal[float64], opts LeverageSliderOptions) ui.Element
+
+type LeverageSliderOptions struct {
+	// Levels are the rising leverages; nil means 1× to 100×.
+	Levels []float64
+	// Warning and Danger start the risk zones; zero omits one.
+	Warning, Danger float64
+	// Label names the slider; empty uses the built-in "Leverage".
+	Label string
+}
+```
+
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `value` | `*float64` | 必填 | 当前杠杆，须为 Levels 之一。 |
 | `Levels` | `[]float64` | 1–100 八档 | 递增档位，至少两档。 |
 | `Warning / Danger` | `float64` | 0 | 高风险与极高风险起点；Danger 须大于 Warning。 |
 | `Label` | `string` | 内置“Leverage” | 名称。 |
-| `Disabled` | `bool` | false | 禁用。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -36,7 +51,7 @@ ui.Render(view, 960, 440, 1)
 
 ## 事件
 
-`ChoiceResult.Changed()` 在确认写入时为 true。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

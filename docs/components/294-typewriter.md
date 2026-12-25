@@ -15,9 +15,22 @@ view := func() {
 ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
-签名：`func Typewriter(c *ui.Context, text string, opts TypewriterOptions) ChoiceResult`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Typewriter[V ui.StringValue](text V, opts TypewriterOptions) ui.Element
+
+type TypewriterOptions struct {
+	// Speed is characters per second; zero means 40.
+	Speed float64
+	// Skippable adds a Skip button.
+	Skippable bool
+	// OnDone runs each time the whole text shows.
+	OnDone func()
+}
+```
 
 `TypewriterOptions`
 
@@ -26,7 +39,7 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 | Speed | float64 | 0（即每秒 40 字） | 速度；须为有限值，并产生 1 ns 到 time.Duration 上限之间的正间隔。非法值 panic。 |
 | Skippable | bool | false | 显示“跳过”按钮。 |
 
-返回 `ChoiceResult`，含 `Element`。
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -36,7 +49,7 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-- `Changed()`：全文显示完的那一帧（含跳过）。
+交互动作由选项中的回调处理：`OnDone`。
 
 ## 键盘操作
 

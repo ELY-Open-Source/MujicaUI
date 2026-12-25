@@ -17,7 +17,22 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
-`func BarChart(c *ui.Context, categories []string, series []ChartSeries, opts BarChartOptions) ChartResult`；每条序列的值与类别一一对应，NaN 不画柱。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func BarChart[C ui.ListValue[string], V ui.ListValue[ChartSeries]](categories C, series V, opts BarChartOptions) ui.Element
+
+type BarChartOptions struct {
+	Frame ChartFrame
+	// Horizontal lays categories down the side and bars across.
+	Horizontal bool
+	// Stacked piles series into one bar per category.
+	Stacked bool
+	// Labels writes each bar's value at its end.
+	Labels bool
+	Format func(v float64) string
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
@@ -29,7 +44,9 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 | `Horizontal` | `bool` | false | 类别在纵轴，柱横向延伸。 |
 | `Stacked` | `bool` | false | 每个类别一根柱，正值向上、负值向下堆叠。 |
 | `Labels` | `bool` | false | 在柱端写出数值（堆叠时不写）。 |
-| `Format` | `func(float64) string` | 6 位有效数字 | 数值格式。 |
+| `Format` | `func(v float64) string` | 6 位有效数字 | 数值格式。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -37,7 +54,7 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-返回 `ChartResult`：`Point` 为当前读数点（无则 -1）；`Changed()` 读数点变化；`Retried()` 点击了重试；多序列时 `Toggled()` 报告图例切换。
+无。
 
 ## 键盘操作
 

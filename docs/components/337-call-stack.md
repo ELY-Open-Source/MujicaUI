@@ -22,15 +22,20 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
-`func CallStack(c *ui.Context, threads []DebugThread, s *CallStackState, opts CallStackOptions) ChoiceResult`。调用方修改 `s.Current` 时选中行随之移动。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func CallStack[V ui.ListValue[DebugThread]](threads V, current *ui.Signal[string], collapsed *ui.Set[string]) ui.Element
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
 | `DebugThread.ID`, `Name` | `string` | — | 线程标识与名称。 |
-| `StackFrame.ID`, `Name`, `File`, `Line` | `string`, `int` | — | 帧标识、函数名与位置，最内层在前。 |
+| `StackFrame.ID`, `Name`, `File`, `Line` | `string, int` | — | 帧标识、函数名与位置，最内层在前。 |
 | `CallStackState.Current` | `string` | "" | 当前帧 ID。 |
 | `CallStackState.Collapsed` | `ui.Selection[string]` | 空 | 折叠的线程 ID。 |
-| `Disabled` | `bool` | false | 不能切换与折叠。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -38,7 +43,7 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-`Changed()`：用户选了另一帧，读取 `s.Current`。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

@@ -19,14 +19,24 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
-`func VideoThumbnailStrip(c *ui.Context, current *int, frames []StripFrame, opts VideoThumbnailStripOptions) ChoiceResult`
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
 
-`StripFrame` 有 `Image`（可为 nil）和 `At`。`*current` 越界 panic。
+```go
+func VideoThumbnailStrip[V ui.ListValue[StripFrame]](current *ui.Signal[int], frames V, opts VideoThumbnailStripOptions) ui.Element
+
+type VideoThumbnailStripOptions struct {
+	// FrameWidth is each cell's width; zero means 96.
+	FrameWidth float32
+}
+```
+
+`StripFrame` 有 `Image`（可为 nil）和 `At`。
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
 | `FrameWidth` | `float32` | 0（即 96） | 每格宽度，高度按 16:9。 |
-| `Disabled` | `bool` | false | 禁用。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -35,7 +45,7 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-`Changed()` 在当前帧变化后为 true；调用方据此跳转播放器。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

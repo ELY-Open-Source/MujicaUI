@@ -15,7 +15,26 @@ view := func() {
 
 ## 参数
 
-`func Slider(c *ui.Context, value *float64, opts SliderOptions) ChoiceResult`。范围外的值在构建时被夹到范围内并对齐步长（不算一次用户变更）。`Min >= Max` 或 `Step < 0` 时 panic。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Slider(value *ui.Signal[float64], opts SliderOptions) ui.Element
+
+type SliderOptions struct {
+	Min, Max float64
+	// Step snaps the value to Min plus multiples of it; zero is continuous.
+	Step  float64
+	Marks []SliderMark
+	// ShowValue shows the value above the thumb while hovered, dragged or focused.
+	ShowValue bool
+	// Format writes the value; nil prints as many decimals as Min and Step need.
+	Format func(float64) string
+	// Label names the slider for assistive technology.
+	Label string
+}
+```
+
+范围外的值在构建时被夹到范围内并对齐步长（不算一次用户变更）。`Min >= Max` 或 `Step < 0` 时 panic。
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
@@ -24,8 +43,9 @@ view := func() {
 | `Marks` | `[]SliderMark` | nil | 刻度：`Value` 处画刻线，`Label` 非空时在下方显示文字。 |
 | `ShowValue` | `bool` | false | 悬停、拖动或聚焦时在滑块上方显示数值提示（预留高度，不改变布局）。 |
 | `Format` | `func(float64) string` | 按 `Min`、`Step` 所需小数位（连续时至少 1 位） | 数值文字。 |
-| `Disabled` | `bool` | false | 禁用。 |
 | `Label` | `string` | "" | 无障碍名称。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -33,7 +53,7 @@ view := func() {
 
 ## 事件
 
-`Changed()` 在值变化的那一帧返回 true。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

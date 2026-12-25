@@ -19,7 +19,18 @@ ui.Render(view, 400, 300, 1)
 
 ## 参数
 
-`func ScatterChart(c *ui.Context, selected *[]ScatterKey, groups []ScatterGroup, opts ScatterChartOptions) ChartResult`；`ScatterGroup{Name, Points []ScatterPoint{X, Y, Size}}`，`ScatterKey{Group, Point}` 标识一个点。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ScatterChart[V ui.ListValue[ScatterGroup]](selected *ui.Signal[[]ScatterKey], groups V, opts ScatterChartOptions) ui.Element
+
+type ScatterChartOptions struct {
+	Frame ChartFrame
+	// Bubbles maps Size to dot area, 4–18 DIPs across.
+	Bubbles bool
+	Format  func(v float64) string
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
@@ -29,7 +40,9 @@ ui.Render(view, 400, 300, 1)
 | `Frame.Error` | `string` | 内置“加载失败” | 失败时的具体说明。 |
 | `Frame.Empty` | `string` | 内置“暂无数据” | 无数据时的说明。 |
 | `Bubbles` | `bool` | false | 按 `Size` 映射点面积（直径 4–18 DIP）。 |
-| `Format` | `func(float64) string` | 6 位有效数字 | 读数格式。 |
+| `Format` | `func(v float64) string` | 6 位有效数字 | 读数格式。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -37,7 +50,7 @@ ui.Render(view, 400, 300, 1)
 
 ## 事件
 
-返回 `ChartResult`：`Point` 为当前读数点（无则 -1）；`Changed()` 读数点变化；`Retried()` 点击了重试；`ValueChanged()` 表示 `*selected` 被框选或键盘改变；多组时 `Toggled()` 报告图例切换。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

@@ -14,14 +14,24 @@ ui.Box().Style(s.Size(320, 240)).Children(func() {
 })
 ```
 
-签名：`func AspectRatio(c *ui.Context, opts AspectRatioOptions, child func()) ui.Element`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func AspectRatio(opts AspectRatioOptions, child func()) ui.Element
+
+type AspectRatioOptions struct {
+	// Ratio is width over height; zero is 1.
+	Ratio float32
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
 | `Ratio` | `float32` | 1 | 宽 / 高；负数 panic。 |
-| `child` | `func()` | 必填 | 框内内容；nil 时 panic。需要铺满框时让子元素 `Fill()`。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 

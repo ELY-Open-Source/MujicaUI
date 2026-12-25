@@ -17,15 +17,33 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
-`func Playlist(c *ui.Context, items *[]PlaylistItem, opts PlaylistOptions) PlaylistResult`
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
 
-`PlaylistItem`：`ID`（唯一且非空，否则 panic）、`Title`、`Subtitle`、`Duration`。组件直接修改 `*items` 完成排序和移除。
+```go
+func Playlist(items *ui.Signal[[]PlaylistItem], opts PlaylistOptions) ui.Element
+
+type PlaylistOptions struct {
+	// Current follows the playing item's ID; empty is none.
+	Current func() string
+	// Height caps the list; zero means 320.
+	Height float32
+	// OnPlay runs for the item chosen by Enter or double click.
+	OnPlay func(id string)
+	// OnRemove runs after the user takes an item out of items.
+	OnRemove func(id string)
+	// OnMove runs after the user reorders items.
+	OnMove func()
+}
+```
+
+`PlaylistItem`：`ID`（唯一且非空，否则 panic）、`Title`、`Subtitle`、`Duration`。
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `Current` | `string` | "" | 正在播放项的 ID，显示播放标记和强调文字。 |
+| `Current` | `func() string` | "" | 正在播放项的 ID，显示播放标记和强调文字。 |
 | `Height` | `float32` | 0（即 320） | 列表高度。 |
-| `Disabled` | `bool` | false | 禁用选择、排序和移除。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -33,7 +51,9 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-`PlaylistResult`：`Played` 为 Enter 或双击选择的 ID；`Removed` 为被移除的 ID；`Moved` 表示顺序变化。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnPlay`、`OnRemove`、`OnMove`。
 
 ## 键盘操作
 

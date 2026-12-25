@@ -22,16 +22,38 @@ view := func() {
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func InputGroup(value *ui.Signal[string], opts InputGroupOptions) (root, in ui.Element)
+
+type InputGroupOptions struct {
+	// Prefix and Suffix are fixed text beside the input, such as "https://".
+	Prefix, Suffix string
+	Buttons        []InputGroupButton
+	Placeholder    string
+	// Label names the input when it is not inside a FormField.
+	Label string
+	// ReadOnly follows and shows the value as selectable text that cannot change.
+	ReadOnly func() bool
+	// Invalid follows and draws the border in the danger color.
+	Invalid func() bool
+	// OnAction gets the ID of a button clicked.
+	OnAction func(id string)
+	// OnSubmit runs on Enter in the input.
+	OnSubmit func()
+}
+```
+
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `value` | `*string` | 必填 | 输入框的值。 |
 | `Prefix / Suffix` | `string` | "" | 输入框前后的固定文字。 |
 | `Buttons` | `[]InputGroupButton` | nil | 按钮：Label（必填，文字或无障碍名称）、Icon、IconOnly、Leading（放在输入框前）、Disabled。 |
 | `Placeholder` | `string` | "" | 占位文字。 |
 | `Label` | `string` | "" | 不在 FormField 内时为输入框命名。 |
-| `Disabled` | `bool` | false | 禁用整个组合。 |
-| `ReadOnly` | `bool` | false | 值显示为可选择、可复制、可聚焦的文字，不能修改；按钮仍可用。 |
-| `Invalid` | `bool` | false | 边框显示危险色。 |
+| `Disabled` | `func() bool` | false | 禁用整个组合。 |
+| `ReadOnly` | `func() bool` | false | 值显示为可选择、可复制、可聚焦的文字，不能修改；按钮仍可用。 |
+| `Invalid` | `func() bool` | false | 边框显示危险色。 |
 
 ## 状态
 
@@ -39,7 +61,11 @@ view := func() {
 
 ## 事件
 
-`InputGroupParts.Changed()` 值被编辑；`Submitted()` 在输入框中按 Enter；`Clicked` 为被点击按钮在 Buttons 中的下标，未点击为 -1。`Input` 为可聚焦的输入元素。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnAction`、`OnSubmit`。
+
+`Input` 为可聚焦的输入元素。
 
 ## 键盘操作
 

@@ -17,13 +17,27 @@ view := func() {
 
 ## 参数
 
-`func Toggle(c *ui.Context, on *bool, label string, opts ToggleOptions) ui.Element`。`label` 与 `opts.Label` 至少提供一个，否则 panic。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Toggle[L ui.StringValue](on *ui.Signal[bool], label L, opts ToggleOptions) ui.Element
+
+type ToggleOptions struct {
+	// Icon goes before the label.
+	Icon *ui.SVG
+	// Label names an icon-only toggle for assistive technology.
+	Label string
+}
+```
+
+`label` 与 `opts.Label` 至少提供一个，否则 panic。
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
 | `Icon` | `*ui.SVG` | nil | 显示在文字前的图标。 |
-| `Disabled` | `bool` | false | 禁用：不响应输入，退出 Tab 序列。 |
 | `Label` | `string` | "" | 无文字按钮的无障碍名称。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -31,7 +45,7 @@ view := func() {
 
 ## 事件
 
-`Changed()` 在用户切换的那一帧返回 true。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

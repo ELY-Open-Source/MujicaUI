@@ -13,9 +13,26 @@ view := func() {
 }
 ```
 
-签名：`func VerticalSlider(c *ui.Context, value *float64, opts VerticalSliderOptions) ChoiceResult`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func VerticalSlider(value *ui.Signal[float64], opts VerticalSliderOptions) ui.Element
+
+type VerticalSliderOptions struct {
+	Min, Max float64
+	// Step snaps the value; zero is continuous.
+	Step  float64
+	Marks []SliderMark
+	// Height is the track length; zero is 160.
+	Height float32
+	// ShowValue shows the value beside the thumb while hovered, dragged or focused.
+	ShowValue bool
+	Format    func(float64) string
+	Label     string
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
@@ -25,8 +42,9 @@ view := func() {
 | `Height` | `float32` | 160 | 轨道长度；负数 panic。 |
 | `ShowValue` | `bool` | `false` | 悬停、拖动或聚焦时显示数值。 |
 | `Format` | `func(float64) string` | 自动 | 数值文字。 |
-| `Disabled` | `bool` | `false` | 不可调。 |
 | `Label` | `string` | `""` | 名称。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -34,7 +52,7 @@ view := func() {
 
 ## 事件
 
-`Changed()`：值变化。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

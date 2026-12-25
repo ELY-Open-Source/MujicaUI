@@ -17,7 +17,26 @@ ui.Render(view, 500, 100, 1)
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func LiveIndicator(status func() LiveStatus, opts LiveIndicatorOptions) ui.Element
+
+type LiveIndicatorOptions struct {
+	// LastSynced follows and dates the last good sync; nil or zero hides it.
+	LastSynced func() time.Time
+	// Now measures LastSynced; nil or zero uses the frame's time.
+	Now func() time.Time
+	// Error follows and explains LiveError.
+	Error func() string
+	// OnRetry runs as the user asks to retry.
+	OnRetry func()
+}
+```
+
 LastSynced 可选；Now 默认帧时间；Error 补充失败原因。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -25,7 +44,7 @@ LastSynced 可选；Now 默认帧时间；Error 补充失败原因。
 
 ## 事件
 
-ChoiceResult.Changed() 表示用户请求重试。
+交互动作由选项中的回调处理：`OnRetry`。
 
 ## 键盘操作
 

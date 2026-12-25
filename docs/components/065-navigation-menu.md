@@ -19,18 +19,28 @@ view := func() {
 }
 ```
 
-签名：`func NavigationMenu(c *ui.Context, router *ui.Router, links []NavigationLink, opts NavigationMenuOptions) ui.Element`
-
 ## 参数
 
-`router` 为 nil 或 `links` 为空时 panic。路由状态由应用持有，组件只读 `Path()` 并调用 `Push`。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func NavigationMenu[V ui.ListValue[NavigationLink]](router *ui.Router, links V, opts NavigationMenuOptions) ui.Element
+
+type NavigationMenuOptions struct {
+	// History shows back and forward buttons for the router.
+	History bool
+	// Label names the menu for assistive technology.
+	Label string
+}
+```
+
+`router` 为 nil 或 `links` 为空时 panic。
 
 `NavigationLink`
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
 | `Label` | `string` | 必填 | 名称；为空时 panic。 |
-| `Path` | `string` | 叶子必填 | 点击后 `router.Push(Path)`；既无 `Path` 也无 `Items` 时 panic。 |
 | `Icon` | `*ui.SVG` | nil | 名称前图标。 |
 | `Description` | `string` | "" | 下拉面板中名称下方的说明。 |
 | `Items` | `[]NavigationLink` | nil | 非 nil 时为分组：顶层显示为下拉按钮，面板内显示为小节标题。 |
@@ -42,6 +52,8 @@ view := func() {
 | `History` | `bool` | false | 在前面显示后退、前进按钮（MyGo `BackButton` / `ForwardButton`）。 |
 | `Label` | `string` | 内置“导航菜单” | 链接组的无障碍名称。 |
 
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
+
 ## 状态
 
 - 当前路径：路径等于链接，或位于其下（`/library` 覆盖 `/library/poems`；`/` 只匹配自身）。顶层项以 600 字重与底部 AccentText 线标记；面板中的当前项为 Selection 背景、左侧边线与 600 字重。
@@ -50,7 +62,7 @@ view := func() {
 
 ## 事件
 
-- 无返回事件：跳转直接作用于 `router`，调用方读取 `router.Path()`。
+无。
 
 ## 键盘操作
 

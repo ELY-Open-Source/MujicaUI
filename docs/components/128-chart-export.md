@@ -25,7 +25,18 @@ ui.Render(func() { core.Use(nil, view) }, 400, 160, 1)
 
 ## 参数
 
-`chart func(*ui.Context)` 必填；`Width, Height int` 为正 DIP 尺寸；有限 `Scale float32` 默认 2，负值 panic。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ChartExport(chart func(), opts ChartExportOptions) ([]byte, error)
+
+type ChartExportOptions struct {
+	// Width and Height are the image size in DIPs; required.
+	Width, Height int
+	// Scale is device pixels per DIP; 0 means 2.
+	Scale float32
+}
+```
 
 ## 状态
 

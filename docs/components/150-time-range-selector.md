@@ -16,7 +16,20 @@ ui.Render(func() { core.Use(nil, view) }, 640, 400, 1)
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func TimeRangeSelector(value *ui.Signal[MarketRange], opts TimeRangeSelectorOptions) ui.Element
+
+type TimeRangeSelectorOptions struct {
+	// Today marks the calendar's today; zero uses the clock.
+	Today core.Date
+}
+```
+
 MarketRange.Preset 默认 Range1D；Custom 保存 DateRange。Today 零值跟随系统日期，Bounds 使用调用方时间和时区。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -24,7 +37,7 @@ MarketRange.Preset 默认 Range1D；Custom 保存 DateRange。Today 零值跟随
 
 ## 事件
 
-ChoiceResult.Changed() 表示选择变化。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

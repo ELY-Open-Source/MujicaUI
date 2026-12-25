@@ -20,9 +20,25 @@ view := func() {
 ui.Render(view, 400, 300, 1)
 ```
 
-签名：`func BranchList(c *ui.Context, s *ListState[string], branches []Branch, opts BranchListOptions) GitListResult`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func BranchList[V ui.ListValue[Branch]](selected *ui.Signal[string], branches V, opts BranchListOptions) ui.Element
+
+type BranchListOptions struct {
+	// Actions show on every row; OnAction gets their IDs.
+	Actions []GitAction
+	// Status and Error follow and show the load state.
+	Status func() data.DataStatus
+	Error  func() string
+	// OnAction runs on a row action with its ID and the branch name.
+	OnAction func(action, item string)
+	// OnSubmit runs on Enter or a double click on a branch.
+	OnSubmit func(Branch)
+}
+```
 
 `BranchListOptions`
 
@@ -40,7 +56,9 @@ ui.Render(view, 400, 300, 1)
 | Label | string | 必填 | 按钮名称与提示。 |
 | Icon | string | 必填 | icons/ 中的图标名。 |
 
-`Branch` 见 BranchSelector。选择以分支名为键。给返回的 `Element` 一个高度。
+`Branch` 见 BranchSelector。选择以分支名为键。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -49,8 +67,9 @@ ui.Render(view, 400, 300, 1)
 
 ## 事件
 
-- `Action()` 返回操作 ID 与分支名。
-- `Changed()`、`Submitted()` 同 CommitList。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnAction`、`OnSubmit`。
 
 ## 键盘操作
 

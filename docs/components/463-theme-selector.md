@@ -19,10 +19,13 @@ ui.Render(func() {
 
 ## 参数
 
-| 字段 | 类型 | 默认值 | 含义 |
-| --- | --- | --- | --- |
-| `mode` | `*Mode` | 必填 | System、Light 或 Dark；其他值 panic。 |
-| `Disabled` | `bool` | false | 禁用。 |
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ThemeSelector(mode *ui.Signal[core.Mode]) ui.Element
+```
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -30,7 +33,7 @@ ui.Render(func() {
 
 ## 事件
 
-`ChoiceResult.Changed()`。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

@@ -17,13 +17,29 @@ view := func() {
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func PinInput(value *ui.Signal[string], opts PinInputOptions) ui.Element
+
+type PinInputOptions struct {
+	Length int
+	// Label names the input; empty uses the built-in "Verification code".
+	Label string
+	// Invalid follows and draws the cells in the danger color.
+	Invalid func() bool
+	// OnComplete runs as the user fills the last cell.
+	OnComplete func()
+}
+```
+
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `value` | `*string` | 必填 | 当前数字串；含非数字或超出位数时 panic。 |
 | `Length` | `int` | 6 | 位数。 |
 | `Label` | `string` | 内置“Verification code/验证码” | 无障碍名称。 |
-| `Disabled` | `bool` | false | 禁用。 |
-| `Invalid` | `bool` | false | 格子边框显示危险色。 |
+| `Invalid` | `func() bool` | false | 格子边框显示危险色。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -31,7 +47,9 @@ view := func() {
 
 ## 事件
 
-`PinInputParts.Changed()` 值改变；`Completed()` 在用户填满最后一格的那一帧为 true。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnComplete`。
 
 ## 键盘操作
 

@@ -17,7 +17,20 @@ ui.Render(func() { core.Use(nil, view) }, 640, 400, 1)
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func DepthChart[B, A ui.ListValue[DepthLevel]](bids B, asks A, opts DepthChartOptions) ui.Element
+
+type DepthChartOptions struct {
+	Frame    ChartFrame
+	Decimals int
+}
+```
+
 买盘价格递减，卖盘递增，Size 为正数；最优买价小于最优卖价。Decimals 默认两位。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -25,7 +38,7 @@ ui.Render(func() { core.Use(nil, view) }, 640, 400, 1)
 
 ## 事件
 
-ChartResult.Point 提供读数索引；Changed 表示读数变化；Retried 表示重试。
+无。
 
 ## 键盘操作
 

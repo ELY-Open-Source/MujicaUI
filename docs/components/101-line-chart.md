@@ -19,7 +19,21 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
-`func LineChart(c *ui.Context, series []ChartSeries, opts LineChartOptions) ChartResult`；`ChartSeries{Name, Values}`，各序列等长且名称唯一。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func LineChart[V ui.ListValue[ChartSeries]](series V, opts LineChartOptions) ui.Element
+
+type LineChartOptions struct {
+	Frame ChartFrame
+	// X follows and places point i at ascending X[i]; nil means i.
+	X func() []float64
+	// Times follows and makes a time axis; set X or Times.
+	Times func() []time.Time
+	// Format writes readout values; nil uses six digits.
+	Format func(v float64) string
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
@@ -28,9 +42,11 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 | `Frame.Status` | `DataStatus` | `DataReady` | `DataLoading` 显示加载标记，`DataFailed` 显示错误与“重试”；占位与图表同尺寸。 |
 | `Frame.Error` | `string` | 内置“加载失败” | 失败时的具体说明。 |
 | `Frame.Empty` | `string` | 内置“暂无数据” | 无数据时的说明。 |
-| `X` | `[]float64` | nil | 点 i 的横坐标，须递增；nil 时为下标。 |
-| `Times` | `[]time.Time` | nil | 时间轴；与 `X` 二选一，须递增。 |
-| `Format` | `func(float64) string` | 6 位有效数字 | 读数中的数值格式。 |
+| `X` | `func() []float64` | nil | 点 i 的横坐标，须递增；nil 时为下标。 |
+| `Times` | `func() []time.Time` | nil | 时间轴；与 `X` 二选一，须递增。 |
+| `Format` | `func(v float64) string` | 6 位有效数字 | 读数中的数值格式。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -38,7 +54,7 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-返回 `ChartResult`：`Point` 为当前读数点（无则 -1）；`Changed()` 读数点变化；`Retried()` 点击了重试；`Toggled()` 返回本帧被切换显隐的序列名。
+无。
 
 ## 键盘操作
 

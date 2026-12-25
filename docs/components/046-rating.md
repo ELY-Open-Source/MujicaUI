@@ -17,15 +17,33 @@ view := func() {
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Rating(value *ui.Signal[float64], opts RatingOptions) ui.Element
+
+type RatingOptions struct {
+	Max int
+	// Step is the smallest change, such as 0.5 for half stars; it must divide 1.
+	Step float64
+	// ReadOnly follows.
+	ReadOnly func() bool
+	// Label names the rating; empty uses the built-in "Rating".
+	Label string
+	// ShowValue prints "3.5 / 5" beside the stars.
+	ShowValue bool
+}
+```
+
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `value` | `*float64` | 必填 | 评分，0 到 Max。 |
 | `Max` | `int` | 5 | 星数；负数 panic。 |
 | `Step` | `float64` | 1 | 最小变化量，须整除 1（如 0.5、0.25）；否则 panic。 |
-| `ReadOnly` | `bool` | false | 只显示，可聚焦以便读出数值。 |
-| `Disabled` | `bool` | false | 禁用。 |
+| `ReadOnly` | `func() bool` | false | 只显示，可聚焦以便读出数值。 |
 | `Label` | `string` | 内置“Rating/评分” | 无障碍名称。 |
 | `ShowValue` | `bool` | false | 在星形右侧显示“3.5 / 5”。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -33,7 +51,7 @@ view := func() {
 
 ## 事件
 
-`ChoiceResult.Changed()` 用户设置了新值；同值点击不触发。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

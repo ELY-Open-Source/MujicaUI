@@ -44,6 +44,10 @@ type CostBreakdownOptions struct {
 	Decimals int
 	// Sort is the table's order; nil is the table's own.
 	Sort *ui.Signal[ui.SortOrder]
+	// OnSubmit runs on Enter or a double click on a group.
+	OnSubmit func(name string)
+	// OnSort runs as a header click or menu choice changes Sort.
+	OnSort func(order ui.SortOrder)
 }
 
 type costRow struct {
@@ -118,6 +122,10 @@ func CostBreakdown[V ui.ListValue[CostItem]](selected *ui.Signal[string], items 
 			ui.Text(fmt.Sprintf("%.0f%%", 100*f)).Style(s.FontFeatures("tnum"), s.TextColor(k.TextMuted), s.FontSize(core.FontSize(theme.CaptionSize)), s.Width(36), s.TextAlign(s.End), s.Shrink(0))
 		})
 	}
+	var submit func(costRow)
+	if opts.OnSubmit != nil {
+		submit = func(r costRow) { opts.OnSubmit(r.name) }
+	}
 	col := ui.Column().Style(s.Align(s.Stretch), s.Gap(u*2))
 	return col.Children(func() {
 		ui.DynamicOn(by.Get, func(g CostGroup) {
@@ -130,7 +138,8 @@ func CostBreakdown[V ui.ListValue[CostItem]](selected *ui.Signal[string], items 
 					Text: func(r costRow) string { return money(r.cost) }, Cell: cell},
 			}
 			t := data.DataTable(selected, func() []costRow { return sums.Get().rows }, data.DataTableOptions[costRow, string]{Columns: cols,
-				Key: func(r costRow) string { return r.name }, Empty: func() string { return empty }, Sort: opts.Sort})
+				Key: func(r costRow) string { return r.name }, Empty: func() string { return empty }, Sort: opts.Sort,
+				OnSubmit: submit, OnSort: opts.OnSort})
 			t.Style(s.Grow(1))
 			t.OnChange(func() { col.SetChanged() })
 		})

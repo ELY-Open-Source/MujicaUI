@@ -27,19 +27,58 @@ view := func() {
 
 ## 参数
 
-`func TreeTable[K comparable](c *ui.Context, s *TreeTableState[K], opts TreeTableOptions[K]) DataTableView`。`TreeTableState` 字段：`Sort`、`Layout`、`Selection`；方法：`Selected()`、`SetOpen`、`IsOpen`。表格上方的“列”按钮弹层提供每列的排序、左移/右移与列宽调整，是这些操作的键盘入口。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func TreeTable[K comparable](selected *ui.Signal[K], opts TreeTableOptions[K]) ui.Element
+
+type TreeTableOptions[K comparable] struct {
+	Columns []TreeColumn[K]
+	// Roots follows.
+	Roots func() []K
+	// Children follows and returns kids (nil leaf, empty unloaded); required; return a new slice on change.
+	Children func(item K) []K
+	// Label returns an item's text, read out and matched by typing; required.
+	Label func(item K) string
+	// ItemStatus follows and returns the load state of an item's children; nil means loaded.
+	ItemStatus func(item K) DataStatus
+	// Load asks for an item's children when it opens DataUnloaded, and on retry.
+	Load func(item K)
+	// Open holds the items that show their children.
+	Open *ui.Set[K]
+	// Selection holds the chosen items of a table choosing several; nil chooses one.
+	Selection *ui.Set[K]
+	// Sort orders siblings by a column; the header shows it.
+	Sort *ui.Signal[ui.SortOrder]
+	// Layout is the column order and widths the user set; make it with ui.TableLayout.Equal.
+	Layout *ui.Signal[ui.TableLayout]
+	// Empty, Status and Error follow, as a List's.
+	Empty  func() string
+	Status func() DataStatus
+	Error  func() string
+	// OnSubmit runs on Enter or a double click on an item.
+	OnSubmit func(item K)
+	// OnSort runs as a header click or menu choice changes Sort.
+	OnSort func(order ui.SortOrder)
+	// OnRetry runs on the retry action of a failed first load.
+	OnRetry func()
+}
+```
+
+表格上方的“列”按钮弹层提供每列的排序、左移/右移与列宽调整，是这些操作的键盘入口。
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
 | `Columns` | `[]TreeColumn[K]` | 必填 | 列：`ID`（必填、唯一）、`Title`、`Width`、`MinWidth`、`Align`、`Compare`（设置后可点击排序同级节点）、`Cell`（必填）。首列在箭头后显示 `Cell`。 |
-| `Roots` | `[]K` | 空 | 顶层节点。 |
-| `Children` | `func(K) []K` | 必填 | 子节点：nil 为叶子，空切片为未加载。子项变化时请返回新切片（排序缓存按切片识别）。 |
-| `Label` | `func(K) string` | 必填 | 无障碍名称与输入定位。 |
-| `ItemStatus`, `Load` | | nil | 与 Tree 相同的外部加载协议。 |
-| `Multiple` | `bool` | false | 多选。 |
-| `Status` | `DataStatus` | `DataReady` | 加载状态：`DataLoading` 首次加载（无行时显示加载标记）、`DataLoadingMore` 追加加载（行下方显示“正在加载更多”）、`DataFailed` 失败（显示错误与“重试”）。 |
-| `Error` | `string` | 内置“加载失败” | `DataFailed` 时显示的具体错误。 |
-| `Empty` | `string` | 内置“暂无数据” | 无数据时的说明文字。 |
+| `Roots` | `func() []K` | 空 | 顶层节点。 |
+| `Children` | `func(item K) []K` | 必填 | 子节点：nil 为叶子，空切片为未加载。子项变化时请返回新切片（排序缓存按切片识别）。 |
+| `Label` | `func(item K) string` | 必填 | 无障碍名称与输入定位。 |
+| `ItemStatus`, `Load` | `func(item K) DataStatus, func(item K)` | 与 Tree 相同的外部加载协议。 |
+| `Status` | `func() DataStatus` | `DataReady` | 加载状态：`DataLoading` 首次加载（无行时显示加载标记）、`DataLoadingMore` 追加加载（行下方显示“正在加载更多”）、`DataFailed` 失败（显示错误与“重试”）。 |
+| `Error` | `func() string` | 内置“加载失败” | `DataFailed` 时显示的具体错误。 |
+| `Empty` | `func() string` | 内置“暂无数据” | 无数据时的说明文字。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -47,7 +86,9 @@ view := func() {
 
 ## 事件
 
-返回 `DataTableView`：`Changed()`、`Submitted()`、`SortChanged()`、`Retried()`。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnSubmit`、`OnSort`、`OnRetry`。
 
 ## 键盘操作
 

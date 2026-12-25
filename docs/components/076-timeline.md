@@ -18,11 +18,19 @@ view := func() {
 
 ## 参数
 
-`func Timeline(c *ui.Context, items []TimelineItem) ui.Element`。`TimelineItem` 字段：`Time`、`Title`、`Content`、`Status`。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Timeline[V ui.ListValue[TimelineItem]](items V) ui.Element
+```
+
+`TimelineItem` 字段：`Time`、`Title`、`Content`、`Status`。
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
 | `Status` | `TimelineStatus` | `TimelineDefault` | `TimelineDefault`（空心菱形）、`TimelineDone`（勾选图标 + “已完成”）、`TimelineActive`（实心菱形 + “进行中”）、`TimelineWarning`（警告图标 + “警告”）、`TimelineError`（错误图标 + “错误”）。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 

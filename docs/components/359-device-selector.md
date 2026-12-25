@@ -20,13 +20,15 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
-`func DeviceSelector(c *ui.Context, sel *DeviceSelection, devices MediaDevices, opts DeviceSelectorOptions) ChoiceResult`
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func DeviceSelector(sel *ui.Signal[DeviceSelection], devices func() MediaDevices) ui.Element
+```
 
 `MediaDevices` 的某类列表为 nil 时不显示该类；为空切片时显示禁用的“未找到设备”。设备 ID 重复，或已选 ID 不在列表中时 panic。
 
-| 字段 | 类型 | 默认值 | 含义 |
-| --- | --- | --- | --- |
-| `Disabled` | `bool` | false | 禁用全部选择。 |
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -34,7 +36,7 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-`Changed()` 在任一类选择变化后为 true。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

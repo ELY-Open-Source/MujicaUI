@@ -18,7 +18,22 @@ ui.Render(view, 400, 300, 1)
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ViolinPlot[V ui.ListValue[BoxGroup]](groups V, opts ViolinPlotOptions) ui.Element
+
+type ViolinPlotOptions struct {
+	Frame ChartFrame
+	// Bandwidth follows; nil or 0 is the per-group estimate.
+	Bandwidth func() float64
+	Format    func(v float64) string
+}
+```
+
 `groups []BoxGroup`：唯一非空 Name 与样本 Values；NaN 为缺值，无穷值 panic。`Frame` 指定名称、高度、状态和占位文案。有限 `Bandwidth` 默认 0，按组自动估计；负值 panic。`Format` 自定义数值读数。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -26,7 +41,7 @@ ui.Render(view, 400, 300, 1)
 
 ## 事件
 
-`ChartResult.Point` 为组索引；`Changed()` 表示读数组变化；`Retried()` 表示重试。
+无。
 
 ## 键盘操作
 

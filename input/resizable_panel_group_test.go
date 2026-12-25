@@ -253,3 +253,12 @@ func TestResizablePanelGroupSnapshot(t *testing.T) {
 		})
 	})
 }
+
+func TestResizablePanelGroupSizesEditedInPlace(t *testing.T) {
+	r := panelTester(t, 0.5, 0.25, 0.25)
+	r.want(t, "given sizes", 0, 0, 300, 150, 150)
+	sizes := r.sizes.Peek()
+	sizes[0], sizes[1] = 0.25, 0.5
+	r.sizes.Notify()
+	r.want(t, "swapped in place", 0, 0, 150, 300, 150)
+}

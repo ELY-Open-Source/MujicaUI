@@ -21,14 +21,26 @@ view := func() {
 
 ## 参数
 
-`func RecurrenceEditor(c *ui.Context, rule *Recurrence, opts RecurrenceEditorOptions) RecurrenceResult`
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func RecurrenceEditor(rule *ui.Signal[Recurrence], opts RecurrenceEditorOptions) ui.Element
+
+type RecurrenceEditorOptions struct {
+	// Start follows and is the first occurrence; Until must not precede it.
+	Start     func() core.Date
+	WeekStart WeekStart
+	Label     string
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `Start` | `Date` | 零值 | 首次发生日期；结束日期不能早于它，每周规则默认取其星期。 |
+| `Start` | `func() core.Date` | 零值 | 首次发生日期；结束日期不能早于它，每周规则默认取其星期。 |
 | `WeekStart` | `WeekStart` | `WeekStartLocale` | 周起始日：跟随语言或周日、周一、周六。 |
-| `Disabled` | `bool` | false | 禁用：不响应点击、拖动与快捷键，弹层随之关闭。 |
 | `Label` | `string` | 内置文案 | 辅助技术读出的名称。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -36,7 +48,7 @@ view := func() {
 
 ## 事件
 
-`Changed()` 报告规则变化；`Problem()` 返回当前不可保存的原因；`RecurrenceSummary` 生成本地化描述。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

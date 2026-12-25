@@ -82,3 +82,43 @@ func TestArtifactVersionSwitcherSnapshot(t *testing.T) {
 		})
 	})
 }
+
+func TestArtifactVersionSwitcherKeepsFocusAtEnds(t *testing.T) {
+	const older, newer = "Older version", "Newer version"
+	var got []versionEvent
+	sig := ui.NewSignal(1)
+	tt := versionTester(sig, &got, false)
+	tt.Key(0, ui.KeyTab)
+	tt.KeyPress(0, ui.KeyEnter)
+	tt.KeyRepeat(0, ui.KeyEnter)
+	tt.KeyRelease(0, ui.KeyEnter)
+	if sig.Peek() != 0 || len(got) != 1 || !tt.Focused(older) {
+		t.Fatalf("at the first: cur %d events %d", sig.Peek(), len(got))
+	}
+	if info, ok := tt.AccessNamed(older); !ok || !info.Disabled {
+		t.Fatalf("%s does not read as off: %+v", older, info)
+	}
+	tt.Key(0, ui.KeyRight)
+	tt.Key(0, ui.KeyRight)
+	if sig.Peek() != 2 {
+		t.Fatalf("reverse arrow: cur %d", sig.Peek())
+	}
+	tt.Key(0, ui.KeyTab)
+	if tt.Focused(older) || tt.Focused(newer) {
+		t.Fatal("the button that is off took the Tab")
+	}
+}
+
+func TestArtifactVersionSwitcherCompareGoneKeepsArrows(t *testing.T) {
+	var got []versionEvent
+	sig := ui.NewSignal(1)
+	tt := versionTester(sig, &got, false)
+	if err := tt.Focus("Compare with v1"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(0, ui.KeyLeft)
+	tt.Key(0, ui.KeyRight)
+	if sig.Peek() != 1 {
+		t.Fatalf("Compare gone: cur %d", sig.Peek())
+	}
+}

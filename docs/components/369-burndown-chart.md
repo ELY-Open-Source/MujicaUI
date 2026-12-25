@@ -24,7 +24,25 @@ ui.Render(view, 1000, 700, 1)
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func BurndownChart[V ui.ListValue[float64]](remaining V, opts BurndownChartOptions) ui.Element
+
+type BurndownChartOptions struct {
+	Frame chart.ChartFrame
+	// Start and End are the sprint's first and last days.
+	Start, End core.Date
+	// Total starts the ideal line, which reaches zero.
+	Total float64
+	// Format writes amounts; nil uses up to two decimals.
+	Format func(v float64) string
+}
+```
+
 `Frame` 提供必填 `Label`、默认 240 DIP `Height`、`Status/Error/Empty`；`Start < End`，`Total > 0`；`Format` 自定义读数；`Version` 刷新原地修改。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -32,7 +50,7 @@ ui.Render(view, 1000, 700, 1)
 
 ## 事件
 
-`Changed()` 与 `Point` 返回活跃日期索引；`Toggled()` 返回图例名称；`Retried()` 请求重试。
+无。
 
 ## 键盘操作
 

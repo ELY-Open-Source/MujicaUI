@@ -18,15 +18,32 @@ view := func() {
 
 ## 参数
 
-`func EventEditor(c *ui.Context, ev *CalendarEvent, opts EventEditorOptions) EventEditorResult`
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func EventEditor(ev *ui.Signal[CalendarEvent], opts EventEditorOptions) ui.Element
+
+type EventEditorOptions struct {
+	// Location is the zone times are edited in; required.
+	Location  *time.Location
+	Hour12    bool
+	WeekStart WeekStart
+	Label     string
+	// OnSave runs once a valid draft is written to the event.
+	OnSave func()
+	// OnCancel runs as the user discards the draft.
+	OnCancel func()
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
 | `Location` | `*time.Location` | 必填 | 切分日期与显示时间所用的时区；为 nil 时 panic，不做隐式 UTC 转换。 |
 | `Hour12` | `bool` | false | 12 小时制显示时间。 |
 | `WeekStart` | `WeekStart` | `WeekStartLocale` | 周起始日：跟随语言或周日、周一、周六。 |
-| `Disabled` | `bool` | false | 禁用：不响应点击、拖动与快捷键，弹层随之关闭。 |
 | `Label` | `string` | 内置文案 | 辅助技术读出的名称。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -34,7 +51,9 @@ view := func() {
 
 ## 事件
 
-`Saved()`：校验通过并写回 `*ev`；`Canceled()`：丢弃草稿。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnSave`、`OnCancel`。
 
 ## 键盘操作
 

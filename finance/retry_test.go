@@ -5,6 +5,7 @@ import (
 
 	"github.com/ELY-Open-Source/MujicaUI/core"
 	"github.com/ELY-Open-Source/MujicaUI/data"
+	"github.com/ELY-Open-Source/MujicaUI/datetime"
 	"github.com/ELY-Open-Source/MujicaUI/internal/snaptest"
 	"github.com/egoist/mygo/ui"
 )
@@ -17,6 +18,9 @@ func TestFailedTablesReportRetry(t *testing.T) {
 		},
 		"EconomicCalendar": func(retry func()) {
 			EconomicCalendar(ui.NewSignalFunc([]string{}, nil), ui.NewSignal(0), ui.NewSignal(""), []EconomicEvent{}, EconomicCalendarOptions{Status: failed, OnRetry: retry})
+		},
+		"TradeHistoryTable": func(retry func()) {
+			TradeHistoryTable(ui.NewSignal(datetime.DateRange{}), []FillRow{}, TradeHistoryTableOptions{Status: failed, OnRetry: retry})
 		},
 		"EarningsCalendar": func(retry func()) {
 			EarningsCalendar(ui.NewSignal(""), []EarningsEvent{}, EarningsCalendarOptions{Status: failed, OnRetry: retry})

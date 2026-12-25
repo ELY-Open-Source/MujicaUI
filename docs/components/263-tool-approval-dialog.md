@@ -21,9 +21,25 @@ view := func() {
 ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
-签名：`func ToolApprovalDialog(c *ui.Context, open *bool, opts ToolApprovalOptions) ToolApprovalResult`。`Tool` 为空时 panic。
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ToolApprovalDialog(open *ui.Signal[bool], opts ToolApprovalOptions)
+
+type ToolApprovalOptions struct {
+	Tool string
+	// Args is the call's arguments, JSON when valid.
+	Args string
+	// Reason says why the agent wants to run the tool.
+	Reason string
+	// OnAction runs with the choice made; Escape is ToolDeny.
+	OnAction func(id string)
+	// OnClose runs as the user closes the dialog by Escape.
+	OnClose func()
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
@@ -38,9 +54,10 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
+交互动作由选项中的回调处理：`OnAction`、`OnClose`。
+
 - `Allowed`：点击允许，或焦点在允许上按 Enter / Space。
 - `Denied`：点击拒绝、焦点在拒绝上按 Enter、或按 Escape。
-- `Element`：对话框面板，关闭时为 nil。
 
 ## 键盘操作
 

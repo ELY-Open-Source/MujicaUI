@@ -21,19 +21,38 @@ view := func() {
 }
 ```
 
-签名：`func SearchInput(c *ui.Context, query *string, opts SearchInputOptions) SearchInputResult`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func SearchInput(query *ui.Signal[string], opts SearchInputOptions) (root, in ui.Element)
+
+type SearchInputOptions struct {
+	// Placeholder is empty for the built-in "Search" or "Find".
+	Placeholder string
+	// Label names the field; empty uses the placeholder.
+	Label string
+	// Find turns on find-bar mode: match count, previous and next.
+	Find bool
+	// Matches follows and is how many matches the caller found for the query.
+	Matches func() int
+	// Current is the chosen match index; Find mode requires it and keeps it inside Matches.
+	Current *ui.Signal[int]
+	// OnMove runs after the user went to another match, which OnChange does not hear.
+	OnMove func()
+	// OnSubmit runs on Enter, which goes to the next match in Find mode instead.
+	OnSubmit func()
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `query` | `*string` | 必填 | 查询文字。 |
 | `Placeholder` | `string` | “搜索”或“查找” | 占位文字。 |
 | `Label` | `string` | 占位文字 | 无障碍名称。 |
-| `Disabled` | `bool` | `false` | 禁用（查找快捷键也停用）。 |
 | `Find` | `bool` | `false` | 开启查找栏模式。 |
-| `Matches` | `int` | `0` | 匹配数量；负数 panic。 |
-| `Current` | `*int` | `nil` | 当前匹配下标；`Find` 时必填，组件会把它夹在有效范围内。 |
+| `Matches` | `func() int` | `0` | 匹配数量；负数 panic。 |
+| `Current` | `*ui.Signal[int]` | `nil` | 当前匹配下标；`Find` 时必填，组件会把它夹在有效范围内。 |
 
 ## 状态
 
@@ -41,9 +60,9 @@ view := func() {
 
 ## 事件
 
-- `Changed()`：查询改变（含清空）。
-- `Submitted()`：搜索模式下 Enter。
-- `Moved()`：查找栏模式下当前匹配改变。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnMove`、`OnSubmit`。
 
 ## 键盘操作
 
@@ -51,6 +70,4 @@ view := func() {
 
 ## 限制
 
-- MyGo 单行编辑器把 Shift+Enter 当作普通提交且不公开修饰键（`editor.go:489`，`submitMods` 未导出），组件用 `HandleInput` 先截获 Shift+Enter。
-- 输入法组合期间无法阻止提交与匹配跳转：MyGo 不公开组合状态，组合文本存在未导出的 `editor.compose`（`ui/editor.go:73`），带编辑器的元素收不到 `InputCompose` 事件（`ui/input.go:689`）。各平台输入法在组合时通常自己消费 Enter；只有未被输入法消费的按键会触发提交或跳转。公开接口也无法间接得知：`Element.TextCaret`（`ui/handler.go:82`）只是自绘控件声明输入位置的设置方法，`Tester.TextCaret` 返回的 `Active`（`ui/headless.go:370-373`）只表示可编辑元素持有键盘，不表示正在组合。
 - 没有“完成/关闭”按钮；是否显示查找栏由调用方决定。

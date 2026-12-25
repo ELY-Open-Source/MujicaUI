@@ -14,13 +14,20 @@ view := func() {
 }
 ```
 
-签名：`func MarkdownView(c *ui.Context, src string) MarkdownResult`
-
 ## 参数
 
-| 字段 | 类型 | 默认值 | 含义 |
-| --- | --- | --- | --- |
-| `src` | `string` | 必填 | Markdown 源文本；流式输出时每帧传入增长后的全文即可。 |
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func MarkdownView[S ui.StringValue](src S, opts MarkdownViewOptions) ui.Element
+
+type MarkdownViewOptions struct {
+	// OnLink runs with the URL of the link clicked or activated.
+	OnLink func(url string)
+}
+```
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -28,7 +35,7 @@ view := func() {
 
 ## 事件
 
-`Link()` 返回本帧被点击或用 Enter 激活的链接地址；打开链接由调用方决定。
+交互动作由选项中的回调处理：`OnLink`。
 
 ## 键盘操作
 

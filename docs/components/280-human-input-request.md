@@ -16,9 +16,24 @@ view := func() {
 ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
-签名：`func HumanInputRequest(c *ui.Context, answer *string, opts HumanInputRequestOptions) HumanInputResult`。`answer` 为 nil、`Question` 为空、既无选项又不允许自由回答时 panic。
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func HumanInputRequest(answer *ui.Signal[string], onSubmit func(), opts HumanInputRequestOptions) ui.Element
+
+type HumanInputRequestOptions struct {
+	Question string
+	// Options are suggested answers; AllowFree adds a free one.
+	Options   []string
+	AllowFree bool
+	// Deadline is when the agent stops waiting; zero waits forever.
+	Deadline time.Time
+	// OnTimeout hears that the deadline passed.
+	OnTimeout func()
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
@@ -26,7 +41,8 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 | `Options` | `[]string` | `nil` | 可选答案。 |
 | `AllowFree` | `bool` | `false` | 允许自由回答。 |
 | `Deadline` | `time.Time` | 零值 | 截止时间；零值不限时。 |
-| `Disabled` | `bool` | `false` | 禁止回答。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -36,8 +52,9 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-- `Submitted`：用户发送了 `*answer`。
-- `TimedOut`：截止时间在本帧到达（只报告一次）。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnTimeout`。
 
 ## 键盘操作
 

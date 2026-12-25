@@ -139,3 +139,22 @@ func TestAccountSwitcherArrowsContinueFromTabFocus(t *testing.T) {
 		t.Fatalf("arrow choice after Tab: %q", cur.Peek())
 	}
 }
+
+func TestAccountSwitcherOpenMenuFollowsCurrent(t *testing.T) {
+	cur, n := ui.NewSignal("a"), 0
+	tt := accountTester(t, 500, 400, func() {
+		AccountSwitcher(cur, switcherAccounts, AccountSwitcherOptions{}).OnChange(func() { n++ })
+	})
+	if err := tt.Click("Sakiko Togawa"); err != nil {
+		t.Fatal(err)
+	}
+	const first, second = "Sakiko Togawa · sakiko@court", "Oblivionis · ob@mask"
+	if !tt.Checked(first) || tt.Checked(second) {
+		t.Fatal("current account is not the checked one")
+	}
+	cur.Set("b")
+	tt.Frame()
+	if tt.Checked(first) || !tt.Checked(second) || n != 0 {
+		t.Fatalf("open menu did not follow: %v %v changes %d", tt.Checked(first), tt.Checked(second), n)
+	}
+}

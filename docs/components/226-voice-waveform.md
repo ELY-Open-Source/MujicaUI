@@ -16,7 +16,24 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func VoiceWaveform[V ui.ListValue[float32]](levels V, opts VoiceWaveformOptions) ui.Element
+
+type VoiceWaveformOptions struct {
+	// Silence sets the quiet threshold; zero means 0.05.
+	Silence float32
+	// SilentFor sets consecutive quiet samples; zero means 20.
+	SilentFor int
+	// Width sets waveform width; zero means 200 DIPs.
+	Width float32
+}
+```
+
 `levels` 为 0–1 的电平样本，最新样本放在末尾。`Silence=0` 使用 0.05；`SilentFor=0` 使用 20 个样本；`Width=0` 使用 200 DIP。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 

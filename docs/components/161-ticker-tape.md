@@ -18,13 +18,31 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func TickerTape[V ui.ListValue[TickerItem]](items V, opts TickerTapeOptions) ui.Element
+
+type TickerTapeOptions struct {
+	// Decimals of the prices; zero means 2.
+	Decimals int
+	// Speed is in DIPs a second; zero means 40.
+	Speed float32
+	// PerPage is items per reduced-motion page; zero means 4.
+	PerPage int
+	// Label names the tape; empty uses the built-in "Market ticker".
+	Label string
+}
+```
+
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `items` | `[]TickerItem` | 必填 | 代码、价格、涨跌幅（%）。 |
 | `Decimals` | `int` | 2 | 价格小数位，0 表示 2，负数 panic。 |
 | `Speed` | `float32` | 40 | 每秒滚动的 DIP。 |
 | `PerPage` | `int` | 4 | 减少动画时每页条数。 |
 | `Label` | `string` | 内置“Market ticker” | 无障碍名称。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 

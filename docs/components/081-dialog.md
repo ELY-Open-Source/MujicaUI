@@ -25,20 +25,44 @@ view := func() {
 ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
-签名：`func Dialog(c *ui.Context, open *bool, opts DialogOptions, content func()) ui.Element`，关闭时返回 nil。
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Dialog(open *ui.Signal[bool], opts DialogOptions, content func())
+
+type DialogOptions struct {
+	// Title and Description follow.
+	Title       func() string
+	Description func() string
+	// Width is 440 DIPs when zero; the window always bounds it.
+	Width float32
+	// Decorated draws the double border, corner ornaments and title rule.
+	Decorated bool
+	// Actions builds the footer, usually buttons, aligned to the end.
+	Actions func()
+	// KeepOnBackdrop follows and ignores clicks on the backdrop.
+	KeepOnBackdrop func() bool
+	// KeepOnEscape follows and ignores Escape.
+	KeepOnEscape func() bool
+	// HideClose follows and removes the close button from the header.
+	HideClose func() bool
+	// OnClose runs as the user closes the dialog; setting open again keeps it.
+	OnClose func()
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `Title` | `string` | 必填 | 衬线标题，也是对话框的无障碍名称；为空时 panic。 |
-| `Description` | `string` | `""` | 标题下的说明文字，同时作为无障碍描述。 |
+| `Title` | `func() string` | 必填 | 衬线标题，也是对话框的无障碍名称；为空时 panic。 |
+| `Description` | `func() string` | `""` | 标题下的说明文字，同时作为无障碍描述。 |
 | `Width` | `float32` | `440` | 面板宽度（DIP），始终不超过窗口宽度减 32。 |
 | `Decorated` | `bool` | `false` | 开启双线边框、四角菱形角饰和标题下的装饰线。 |
 | `Actions` | `func()` | `nil` | 页脚操作区，靠右排列，可换行。 |
-| `KeepOnBackdrop` | `bool` | `false` | 点击遮罩不关闭。 |
-| `KeepOnEscape` | `bool` | `false` | Escape 不关闭。 |
-| `HideClose` | `bool` | `false` | 不显示右上角关闭按钮。 |
+| `KeepOnBackdrop` | `func() bool` | `false` | 点击遮罩不关闭。 |
+| `KeepOnEscape` | `func() bool` | `false` | Escape 不关闭。 |
+| `HideClose` | `func() bool` | `false` | 不显示右上角关闭按钮。 |
 
 `open` 为 false 时不构建任何元素。`content` 可为 nil；说明与内容一起滚动，标题与操作区始终留在窗口内（含 200% 文字缩放）。
 
@@ -50,7 +74,8 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-- 关闭按钮、遮罩点击、Escape 把 `*open` 设为 false（各自可关闭）。
+交互动作由选项中的回调处理：`OnClose`。
+
 - 业务事件由 `Actions` 和 `content` 中的控件自己报告。
 
 ## 键盘操作
@@ -63,6 +88,4 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 限制
 
-- 输入法组合期间按 Escape 仍会关闭浮层：MyGo 没有公开组合状态（`ui/editor.go:73` 的 `compose` 未导出，组合事件不交给带编辑器元素的 `HandleInput`，`ui/input.go:689`），编辑器也不接收 Escape（`ui/editor.go:163`），macOS 上按键先于输入法送达应用（`internal/darwin/surface.go:704`）。
-- 关闭后焦点优先由 MyGo 还给打开者；打开者已消失、焦点落空时，焦点停在组件调用处的不可见占位元素上，Tab 从这里继续。不能回到打开者的父级：MyGo 不公开当前焦点或打开者（`ui/scope.go:123`、`ui/scope.go:137`）。
-- 没有关闭过渡：`*open` 变为 false 的下一帧浮层元素即被移除。
+- 没有关闭过渡：`open` 变为 false 的下一帧浮层元素即被移除。

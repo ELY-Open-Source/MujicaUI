@@ -56,10 +56,11 @@ type toastItem struct {
 type toastQueue struct {
 	c     *ui.Context
 	items []*toastItem
-	users int
+	// mounted are the options of the Toasters in the view.
+	mounted []*ToasterOptions
 }
 
-// toastQueues are the windows that have a Toaster.
+// toastQueues are the windows with a Toaster or waiting toasts.
 var toastQueues = map[*ui.Context]*toastQueue{}
 
 func toastLife(m ToastMessage) time.Duration {
@@ -145,6 +146,56 @@ func (q *toastQueue) run(it *toastItem) {
 	}
 }
 
+// hide takes the toasts off screen; their time runs on.
+func (q *toastQueue) hide() {
+	for _, it := range q.items {
+		it.cancel()
+		if it.mygoID != "" {
+			q.c.CloseToast(it.mygoID)
+			it.mygoID = ""
+		}
+	}
+	if len(q.items) == 0 && toastQueues[q.c] == q {
+		delete(toastQueues, q.c)
+	}
+}
+
+// restore shows again the toasts that have time left.
+func (q *toastQueue) restore() {
+	now := q.c.Now()
+	elapsed := func(it *toastItem) time.Duration {
+		if it.held {
+			return it.spent
+		}
+		return it.spent + now.Sub(it.runFrom)
+	}
+	off := func(it *toastItem) bool { return it.visible && it.mygoID == "" }
+	q.items = slices.DeleteFunc(q.items, func(it *toastItem) bool {
+		expired := off(it) && it.life > 0 && elapsed(it) >= it.life
+		if expired {
+			slog.Debug("mujica: toast expired", "id", it.msg.ID)
+		}
+		return expired
+	})
+	for _, it := range q.items {
+		if off(it) {
+			it.spent, it.held = elapsed(it), false
+			q.show(it)
+		}
+	}
+	q.promote()
+}
+
+// report calls the func of the newest mounted Toaster that has one.
+func (q *toastQueue) report(pick func(*ToasterOptions) func(string), id string) {
+	for _, o := range slices.Backward(q.mounted) {
+		if fn := pick(o); fn != nil {
+			fn(id)
+			return
+		}
+	}
+}
+
 // hold pauses or resumes the time of a shown toast.
 func (q *toastQueue) hold(mygoID string, held bool) {
 	for _, it := range q.items {
@@ -170,7 +221,7 @@ func (q *toastQueue) remove(id string) {
 	}
 	it.cancel()
 	q.items = slices.DeleteFunc(q.items, func(o *toastItem) bool { return o == it })
-	if it.visible {
+	if it.mygoID != "" {
 		q.c.CloseToast(it.mygoID)
 	}
 	q.promote()
@@ -179,7 +230,7 @@ func (q *toastQueue) remove(id string) {
 // ShowToast queues m in the window, which needs a Toaster. Call it from a handler on the UI thread.
 func ShowToast(m ToastMessage) {
 	q := toastQueues[ui.Current()]
-	if q == nil {
+	if q == nil || len(q.mounted) == 0 {
 		panic("mujica: ShowToast requires a Toaster in this window")
 	}
 	q.push(m)
@@ -188,7 +239,7 @@ func ShowToast(m ToastMessage) {
 // DismissToast closes the toast with id, shown or queued.
 func DismissToast(id string) {
 	q := toastQueues[ui.Current()]
-	if q == nil {
+	if q == nil || len(q.mounted) == 0 {
 		panic("mujica: DismissToast requires a Toaster in this window")
 	}
 	q.remove(id)
@@ -202,16 +253,19 @@ func Toaster(opts ToasterOptions) {
 		q = &toastQueue{c: c}
 		toastQueues[c] = q
 	}
-	q.users++
+	q.mounted = append(q.mounted, &opts)
 	ui.OnCleanup(func() {
-		q.users--
-		if q.users == 0 {
-			for _, it := range q.items {
-				it.cancel()
+		q.mounted = slices.DeleteFunc(q.mounted, func(o *ToasterOptions) bool { return o == &opts })
+		// Posted: a view made anew mounts again before this runs.
+		c.Post(func() {
+			if len(q.mounted) == 0 {
+				q.hide()
 			}
-			delete(toastQueues, c)
-		}
+		})
 	})
+	if len(q.items) > 0 {
+		c.Post(q.restore)
+	}
 	k := core.Tokens()
 	u := core.Density().Unit()
 	region, closeLabel := core.Msg("toast.region"), core.Msg("toast.close")
@@ -222,29 +276,36 @@ func Toaster(opts ToasterOptions) {
 	}, func(t ui.ToastParts) {
 		at := slices.IndexFunc(q.items, func(it *toastItem) bool { return it.mygoID == t.ID })
 		if at < 0 {
-			toastCard(t, ToastMessage{Message: t.Title, Action: t.Action}, k, u, tall, closeLabel, q, opts)
+			// One of MyGo's own: it has no ID to report.
+			toastCard(t, ToastMessage{Message: t.Title, Action: t.Action}, k, u, tall, closeLabel, q, t.Dismiss, func() {
+				t.Dismiss()
+				if t.OnAction != nil {
+					t.OnAction()
+				}
+			})
 			return
 		}
-		toastCard(t, q.items[at].msg, k, u, tall, closeLabel, q, opts)
+		m := q.items[at].msg
+		toastCard(t, m, k, u, tall, closeLabel, q, func() {
+			slog.Debug("mujica: toast closed", "id", m.ID)
+			q.remove(m.ID)
+			q.report(func(o *ToasterOptions) func(string) { return o.OnClose }, m.ID)
+		}, func() {
+			slog.Debug("mujica: toast action", "id", m.ID)
+			q.remove(m.ID)
+			q.report(func(o *ToasterOptions) func(string) { return o.OnAction }, m.ID)
+		})
 	})
 }
 
 // toastCard is one toast; hover or focus holds its time.
-func toastCard(t ui.ToastParts, m ToastMessage, k theme.Tokens, u, tall float32, closeLabel string, q *toastQueue, opts ToasterOptions) {
+func toastCard(t ui.ToastParts, m ToastMessage, k theme.Tokens, u, tall float32, closeLabel string, q *toastQueue, closed, act func()) {
 	tone, icon := core.SeverityLook(k, m.Severity)
 	c := ui.Current()
-	w := c.Size().Peek().Width
 	hovered := ui.NewSignal(false)
 	root := t.Root
 	root.OnHover(func(in bool) { hovered.Set(in) })
 	ui.Watch(func() bool { return hovered.Get() || root.FocusWithin() }, func(held, _ bool) { q.hold(t.ID, held) })
-	closed := func() {
-		slog.Debug("mujica: toast closed", "id", m.ID)
-		q.remove(m.ID)
-		if opts.OnClose != nil {
-			opts.OnClose(m.ID)
-		}
-	}
 	root.OnKey(func(ev ui.KeyEvent) bool {
 		if ev.Key != ui.KeyEscape || ev.Mods != 0 {
 			return false
@@ -253,11 +314,14 @@ func toastCard(t ui.ToastParts, m ToastMessage, k theme.Tokens, u, tall float32,
 		return true
 	})
 	root.Label(m.Message)
-	card := ui.Row().Style(s.Width(s.Length(min(360, w-u*8))), s.Align(s.Center), s.Gap(u*3), s.Padding(u*2, u*2, u*2, u*4),
+	card := ui.Row().Style(s.Align(s.Center), s.Gap(u*3), s.Padding(u*2, u*2, u*2, u*4),
 		s.Radius(theme.PopupRadius), s.Background(k.Surface), s.BorderWidth(theme.BorderWidth), s.BorderColor(k.ControlBorder),
 		s.Shadow(s.BoxShadow{Y: 4, Blur: 12, Color: s.RGBA(0, 0, 0, 0.14)}),
 		s.Enter(s.Y(8), s.Opacity(0)), s.Exit(s.Opacity(0)),
 		ui.Animate(&ui.Transition{Pose: true, Opacity: true, Animation: ui.Animation{Duration: theme.PopupDuration}}))
+	ui.Watch(func() float32 { return min(360, c.Size().Get().Width-u*8) }, func(w, _ float32) {
+		card.Style(s.Width(s.Length(w)))
+	})
 	card.Draw(func(p *ui.Painter, r ui.Rect) {
 		p.Fill(ui.Rect{X: r.X, Y: r.Y + theme.PopupRadius, W: 3, H: r.H - 2*theme.PopupRadius}, tone, 0)
 	})
@@ -265,14 +329,7 @@ func toastCard(t ui.ToastParts, m ToastMessage, k theme.Tokens, u, tall float32,
 		ui.Icon(icon).Style(s.Size(20, 20), s.TextColor(tone))
 		ui.Text(m.Message).Style(s.TextColor(k.Text), s.Grow(1), s.Shrink(1), s.LineHeight(theme.LineHeight))
 		if m.Action != "" {
-			// MyGo's part closes the toast and keeps the focus handling.
-			input.Button(m.Action, func() {
-				slog.Debug("mujica: toast action", "id", m.ID)
-				q.remove(m.ID)
-				if opts.OnAction != nil {
-					opts.OnAction(m.ID)
-				}
-			}, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Ghost }})
+			input.Button(m.Action, act, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Ghost }})
 		}
 		core.IconAction(icons.Must("x"), closeLabel, closed).Style(s.Height(s.Length(tall)))
 	})

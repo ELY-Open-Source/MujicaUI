@@ -20,22 +20,36 @@ view := func() {
 }
 ```
 
-签名：`func ResizablePanelGroup(c *ui.Context, sizes *[]float32, panels []ResizablePanel, opts ResizablePanelGroupOptions) ResizablePanelGroupResult`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ResizablePanelGroup[V ui.ListValue[ResizablePanel]](sizes *ui.Signal[[]float32], panels V, opts ResizablePanelGroupOptions) ui.Element
+
+type ResizablePanelGroupOptions struct {
+	// Vertical stacks the panels top to bottom; it is read once.
+	Vertical bool
+	// OnCommit runs when a change is done, to save: on a release, a key or a collapse. OnChange hears each move of a drag too.
+	OnCommit func()
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `sizes` | `*[]float32` | 空则平分 | 各面板比例，和为 1，否则 panic；0 只允许可折叠面板。 |
-| `panels` | `[]ResizablePanel` | 必填 | Label、Min（默认 10 个间距单位）、Collapsible、Build；至少两个。 |
 | `Vertical` | `bool` | `false` | 上下排列。 |
-| `Disabled` | `bool` | `false` | 不可调整。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
 分隔条悬停或拖动时变为强调色；折叠后分隔条报告“已折叠”。
 
 ## 事件
+
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnCommit`。
 
 `Resized`：拖动中尺寸变化；`Committed`：一次调整完成（松开、按键、折叠），用于保存。
 

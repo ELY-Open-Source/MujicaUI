@@ -17,7 +17,21 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
-`func WelcomeScreen(c *ui.Context, opts WelcomeScreenOptions) CapabilityCardsView`。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func WelcomeScreen(opts WelcomeScreenOptions) ui.Element
+
+type WelcomeScreenOptions struct {
+	Greeting string
+	Subtitle string
+	Cards    []CapabilityCard
+	// Prompts is the slot for starter prompts, such as SuggestionChips.
+	Prompts func()
+	// OnExample hears the card example clicked.
+	OnExample func(text string)
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
@@ -25,7 +39,8 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 | `Subtitle` | `string` | "" | 副标题。 |
 | `Cards` | `[]CapabilityCard` | nil | 能力卡片，最多三列。 |
 | `Prompts` | `func()` | nil | 起始提示插槽，例如 `SuggestionChips`。 |
-| `Disabled` | `bool` | false | 禁用卡片示例与插槽内容。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -33,7 +48,9 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-返回值的 `Example`：点击的示例提示。插槽内组件的事件由调用方自行读取。
+交互动作由选项中的回调处理：`OnExample`。
+
+插槽内组件的事件由调用方自行读取。
 
 ## 键盘操作
 

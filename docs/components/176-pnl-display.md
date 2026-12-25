@@ -20,12 +20,25 @@ ui.Render(view, 400, 300, 1)
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func PnLDisplay(pnl func() PnL, hidden *ui.Signal[bool], opts PnLDisplayOptions) ui.Element
+
+type PnLDisplayOptions struct {
+	// Decimals of the amounts; zero means 2.
+	Decimals int
+	// Currency prefixes each amount, as "$".
+	Currency string
+}
+```
+
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `pnl` | `PnL` | 必填 | Realized、Unrealized、Today。 |
-| `hidden` | `*bool` | 必填 | 为 true 时以“••••”遮蔽。 |
 | `Decimals` | `int` | 2 | 小数位。 |
 | `Currency` | `string` | "" | 金额前缀，例如 "$"。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -33,7 +46,7 @@ ui.Render(view, 400, 300, 1)
 
 ## 事件
 
-`ChoiceResult.Changed()` 在遮蔽切换时为 true。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

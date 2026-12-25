@@ -15,14 +15,20 @@ view := func() {
 }
 ```
 
-签名：`func Mermaid(c *ui.Context, source string, opts MermaidOptions) ui.Element`
-
 ## 参数
 
-| 字段 | 类型 | 默认值 | 含义 |
-| --- | --- | --- | --- |
-| `source` | `string` | 必填 | Mermaid 源码。 |
-| `Label` | `string` | 源码的 `accTitle`，再无则“图表” | 读给辅助技术的名称。 |
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Mermaid[S ui.StringValue](source S, opts MermaidOptions) ui.Element
+
+type MermaidOptions struct {
+	// Label names the diagram; empty takes the source's accTitle.
+	Label string
+}
+```
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 

@@ -28,9 +28,22 @@ view := func() {
 ui.Render(view, 400, 300, 1)
 ```
 
-签名：`func ReviewComment(c *ui.Context, thread ReviewThread, draft *string, opts ReviewCommentOptions) ReviewCommentResult`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ReviewComment(thread func() ReviewThread, draft *ui.Signal[string], opts ReviewCommentOptions) ui.Element
+
+type ReviewCommentOptions struct {
+	// TimeFormat lays out message times; empty means "2006-01-02 15:04".
+	TimeFormat string
+	// OnReply runs with the reply sent.
+	OnReply func(text string)
+	// OnResolve and OnReopen run on their buttons.
+	OnResolve, OnReopen func()
+}
+```
 
 `ReviewThread`
 
@@ -50,6 +63,8 @@ ui.Render(view, 400, 300, 1)
 
 `draft` 保存回复草稿，发送后清空。
 
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
+
 ## 状态
 
 - 已解决：标题栏显示 Success 色图标与“已解决”。
@@ -57,8 +72,9 @@ ui.Render(view, 400, 300, 1)
 
 ## 事件
 
-- `Replied()`：发送的回复文本（去除首尾空白）。
-- `Resolved()`、`Reopened()`：对应按钮。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnReply`、`OnResolve`、`OnReopen`。
 
 ## 键盘操作
 

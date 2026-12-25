@@ -100,3 +100,29 @@ func TestProfileEditorDisabledAndBioLimit(t *testing.T) {
 	}
 	accountPanics(t, func() { ProfileEditor(p, ProfileEditorOptions{BioLimit: -1}) })
 }
+
+func TestProfileEditorRejectedNameReturns(t *testing.T) {
+	old := Profile{Name: "Uika"}
+	p := ui.NewSignal(old)
+	tt := accountTester(t, 480, 500, func() {
+		ProfileEditor(p, ProfileEditorOptions{}).OnChange(func() {
+			if p.Peek().Name != old.Name {
+				p.Set(old)
+			}
+		})
+	})
+	if err := tt.Click("Name"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("x")
+	if tt.HasText("Uikax") || tt.HasText("xUika") {
+		t.Fatalf("rejected name stays: %q", tt.Texts())
+	}
+	if err := tt.Click("Bio"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("Drums.")
+	if want := (Profile{Name: "Uika", Bio: "Drums."}); p.Peek() != want {
+		t.Fatalf("bio edit: %+v", p.Peek())
+	}
+}

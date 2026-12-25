@@ -78,6 +78,10 @@ type ScreenerOptions struct {
 	Error   func() string
 	// OnRetry runs on a click on a failed load's retry.
 	OnRetry func()
+	// OnSubmit runs on Enter or a double click on a row.
+	OnSubmit func(r ScreenerRow)
+	// OnSort runs as a header click or menu choice changes Sort.
+	OnSort func(order ui.SortOrder)
 	// Selected, Sort, Hidden and Layout are the table's state; nil keeps it inside.
 	Selected *ui.Signal[string]
 	Sort     *ui.Signal[ui.SortOrder]
@@ -235,9 +239,10 @@ func Screener[V ui.ListValue[ScreenerRow]](conditions *ui.Signal[[]ScreenerCondi
 		})
 		ui.Text(func() string { return fmt.Sprintf(matches, len(matched.Get()), len(read())) }).
 			Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(k.TextMuted)).Role(ui.RoleStatus)
-		data.DataTable(selected, matched, data.DataTableOptions[ScreenerRow, string]{Columns: cols, Key: func(r ScreenerRow) string { return r.ID },
+		t := data.DataTable(selected, matched, data.DataTableOptions[ScreenerRow, string]{Columns: cols, Key: func(r ScreenerRow) string { return r.ID },
 			Sort: opts.Sort, Hidden: opts.Hidden, Layout: opts.Layout, Version: opts.Version, Status: opts.Status, Error: opts.Error, OnRetry: opts.OnRetry,
-			Empty: func() string { return empty }}).Style(s.Grow(1))
+			OnSubmit: opts.OnSubmit, OnSort: opts.OnSort, Empty: func() string { return empty }})
+		t.Style(s.Grow(1)).OnChange(func() { root.SetChanged() })
 	})
 }
 

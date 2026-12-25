@@ -18,19 +18,31 @@ feedback.Alert(open, "The archive could not be read.", feedback.AlertOptions{
 })
 ```
 
-签名：`func Alert(c *ui.Context, open *bool, message string, opts AlertOptions) AlertResult`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Alert[M ui.StringValue](open *ui.Signal[bool], message M, opts AlertOptions) ui.Element
+
+type AlertOptions struct {
+	Severity core.Severity
+	// Title goes above the message in bold; empty shows none.
+	Title string
+	// Action labels a button at the end; empty shows none.
+	Action string
+	// OnAction runs as the user clicks the Action button.
+	OnAction func()
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `open` | `*bool` | `nil` | 非 nil 时显示关闭按钮，关闭后置为 `false`；为 `false` 时不构建任何元素。`nil` 表示不可关闭。 |
-| `message` | `string` | 必填 | 正文；为空时 panic。 |
-| `Severity` | `Severity` | `SeverityInfo` | `SeverityInfo`、`SeveritySuccess`、`SeverityWarning`、`SeverityError`。 |
+| `Severity` | `core.Severity` | `SeverityInfo` | `SeverityInfo`、`SeveritySuccess`、`SeverityWarning`、`SeverityError`。 |
 | `Title` | `string` | `""` | 正文上方的粗体标题。 |
 | `Action` | `string` | `""` | 操作按钮文字；为空不显示。 |
 
-返回 `AlertResult{Element, Action, Closed}`；关闭状态下 `Element` 为 nil。
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -38,8 +50,11 @@ feedback.Alert(open, "The archive could not be read.", feedback.AlertOptions{
 
 ## 事件
 
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnAction`。
+
 - `Action`：操作按钮被点击或经键盘触发。
-- `Closed`：用户关闭；同时 `*open` 变为 `false`。
 
 ## 键盘操作
 

@@ -18,11 +18,23 @@ render(func() {
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func WhatsNewDialog[V ui.ListValue[Release]](open, hide *ui.Signal[bool], releases V, opts WhatsNewDialogOptions)
+
+type WhatsNewDialogOptions struct {
+	// Title replaces the built-in "What's new".
+	Title string
+	// OnAction runs with WhatsNewHide after the user changed the hide choice.
+	OnAction func(id string)
+	// OnClose runs as the user closes the dialog.
+	OnClose func()
+}
+```
+
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `open` | `*bool` | 必填 | 是否显示。 |
-| `hide` | `*bool` | 必填 | “不再显示”的值，由调用方保存。 |
-| `releases` | `[]Release` | 必填 | Version 必填；Date、Changes。 |
 | `Title` | `string` | 内置“What's new” | 标题。 |
 
 ## 状态
@@ -31,7 +43,7 @@ render(func() {
 
 ## 事件
 
-`ChoiceResult.Changed()` 在“不再显示”变化时。
+交互动作由选项中的回调处理：`OnAction`、`OnClose`。
 
 ## 键盘操作
 

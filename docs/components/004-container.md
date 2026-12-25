@@ -12,9 +12,26 @@ layout.Container(layout.ContainerOptions{MaxWidth: 320, Center: true}, func() {
 })
 ```
 
-签名：`func Container(c *ui.Context, opts ContainerOptions, children func()) ui.Element`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Container(opts ContainerOptions, children func()) ui.Element
+
+type ContainerOptions struct {
+	// Padding defaults to SpaceL.
+	Padding Space
+	// MaxWidth caps the width in DIPs; zero leaves it unbounded.
+	MaxWidth float32
+	// Center places the container in the middle of its parent's width.
+	Center bool
+	// Fill takes the parent's whole content box.
+	Fill bool
+	// Clip cuts content that overflows the padding box.
+	Clip bool
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
@@ -23,9 +40,10 @@ layout.Container(layout.ContainerOptions{MaxWidth: 320, Center: true}, func() {
 | `Center` | `bool` | false | 占满父级宽度后受 `MaxWidth` 限制并水平居中。 |
 | `Fill` | `bool` | false | 占满父级内容区（宽和高）。 |
 | `Clip` | `bool` | false | 裁剪超出的内容。 |
-| `children` | `func()` | 必填 | 子内容，纵向排列；nil 时 panic。 |
 
 `Space` 取值：`SpaceDefault`（组件默认）、`SpaceNone`、`SpaceXS`（1 单位）、`SpaceS`（2）、`SpaceM`（3）、`SpaceL`（4）、`SpaceXL`（6）、`SpaceXXL`（8）。单位为 Compact 3、Default 4、Comfortable 5 DIP。非法值 panic。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 

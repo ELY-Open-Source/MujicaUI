@@ -15,13 +15,24 @@ view := func() {
 
 ## 参数
 
-`func Stopwatch(c *ui.Context, s *StopwatchState, opts StopwatchOptions) ChoiceResult`
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Stopwatch(state *ui.Signal[StopwatchState], opts StopwatchOptions) ui.Element
+
+type StopwatchOptions struct {
+	// Now follows and stops ticking; nil is the window's clock.
+	Now   func() time.Time
+	Label string
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `Now` | `time.Time` | 零值（系统时钟） | 固定当前时间并停止刷新。 |
-| `Disabled` | `bool` | false | 禁用：不响应点击、拖动与快捷键，弹层随之关闭。 |
+| `Now` | `func() time.Time` | 零值（系统时钟） | 固定当前时间并停止刷新。 |
 | `Label` | `string` | 内置文案 | 辅助技术读出的名称。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -29,7 +40,7 @@ view := func() {
 
 ## 事件
 
-`Changed()` 报告开始、暂停、计次或复位；`StopwatchState.Elapsed` 与 `Laps` 读取结果。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

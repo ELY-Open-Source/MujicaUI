@@ -19,7 +19,22 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
-`func ConversationList(c *ui.Context, s *ConversationListState, items []ChatConversation, opts ConversationListOptions, row func(conv ChatConversation)) ConversationListView`。`row` 为 nil 时显示标题；传入时可放 `ConversationItem` 等自定义内容。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ConversationList[V ui.ListValue[ChatConversation]](selected *ui.Signal[string], items V, opts ConversationListOptions, row func(conv ChatConversation)) ui.Element
+
+type ConversationListOptions struct {
+	// Now dates the groups; zero uses the window clock.
+	Now time.Time
+	// Label names the list for assistive technology.
+	Label string
+	// OnSubmit runs on Enter or a double click on a conversation.
+	OnSubmit func(id string)
+}
+```
+
+`row` 为 nil 时显示标题；传入时可放 `ConversationItem` 等自定义内容。
 
 `ChatConversation`：`ID`（唯一）、`Title`、`Updated`、`Pinned`。
 
@@ -27,9 +42,8 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 | --- | --- | --- | --- |
 | `Now` | `time.Time` | 零值（窗口时钟） | 分组用的当前时间。 |
 | `Label` | `string` | "" | 列表的无障碍名称。 |
-| `Disabled` | `bool` | false | 禁用：不能选择，退出 Tab 序列。 |
 
-`ConversationListState.Selected` 为当前会话 ID，调用方可直接设置。
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -37,7 +51,9 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-`Changed()`：选中了另一会话，ID 在 `State.Selected`。`Submitted()`：在选中行上按 Enter 或双击。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnSubmit`。
 
 ## 键盘操作
 
@@ -48,5 +64,4 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ## 限制
 
 - 分组与排序只在 `items` 切片（首元素地址或长度）或当天日期变化时重算。原地修改切片元素后，请传入新切片以触发重新分组。
-- 选中行由 MyGo 列表报告选中状态；分组标题由 `ListState.Header` 标记，不可选中。
 - 自定义 `row` 中若含按钮（如 `ConversationItem`），点击由按钮处理，不会改变列表选择；请在按钮事件里设置 `State.Selected`。

@@ -22,15 +22,29 @@ ui.Render(view, 960, 440, 1)
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func DepthLadder[L ui.FloatValue](offset *ui.Signal[int], last L, book func() OrderBookData, opts DepthLadderOptions) ui.Element
+
+type DepthLadderOptions struct {
+	TickSize float64
+	// Decimals of prices and sizes; zero means 2 and 0.
+	Decimals, SizeDecimals int
+	// Rows shown; zero means 15.
+	Rows int
+	// OnOrder runs with the clicked cell's price and side.
+	OnOrder func(price float64, side OrderSide)
+}
+```
+
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `s` | `*DepthLadderState` | 必填 | Offset 为相对最新价滚动的档数。 |
-| `last` | `float64` | 必填 | 最新价。 |
-| `book` | `OrderBookData` | 必填 | 盘口数据。 |
 | `TickSize` | `float64` | 必填 | 最小变动价位，须为价格精度的整数倍，否则 panic。 |
 | `Decimals / SizeDecimals` | `int` | 2 / 0 | 小数位。 |
 | `Rows` | `int` | 15 | 显示的行数。 |
-| `Disabled` | `bool` | false | 禁用。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -38,7 +52,9 @@ ui.Render(view, 960, 440, 1)
 
 ## 事件
 
-`DepthLadderResult.Clicked()` 返回价格与方向（买量列为买入，卖量列为卖出）。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnOrder`。
 
 ## 键盘操作
 

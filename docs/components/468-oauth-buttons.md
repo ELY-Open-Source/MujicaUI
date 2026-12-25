@@ -17,11 +17,22 @@ render(func() {
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func OAuthButtons[V ui.ListValue[OAuthProvider]](providers V, onChoose func(id string), opts OAuthButtonsOptions) ui.Element
+
+type OAuthButtonsOptions struct {
+	// Pending follows: the provider signing in; the others are blocked.
+	Pending func() string
+}
+```
+
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `providers` | `[]OAuthProvider` | 必填 | ID、Name 必填；Icon 可选，应为非商标图形。 |
-| `Pending` | `string` | "" | 正在进行的提供方：显示加载，其余禁用。 |
-| `Disabled` | `bool` | false | 禁用。 |
+| `Pending` | `func() string` | "" | 正在进行的提供方：显示加载，其余禁用。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -29,7 +40,7 @@ render(func() {
 
 ## 事件
 
-`OAuthButtonsResult.Chosen()` 返回提供方 ID。
+无。
 
 ## 键盘操作
 

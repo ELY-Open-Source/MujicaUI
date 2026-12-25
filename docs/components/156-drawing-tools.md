@@ -23,7 +23,34 @@
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func CandlestickChart[V ui.ListValue[Candle]](candles V, view *ui.Signal[MarketView], opts CandlestickOptions) ui.Element
+
+type CandlestickOptions struct {
+	Frame ChartFrame
+	Type  ChartType
+	// Decimals of prices; zero means 2.
+	Decimals int
+	// Overlays draw indicators over the prices.
+	Overlays func() []IndicatorOverlay
+	// Compare switches the chart to normalized percent prices.
+	Compare *ui.Signal[[]CompareSymbol]
+	// Alerts provides draggable lines and price-crossing callbacks.
+	Alerts  *ui.Signal[[]PriceAlertLine]
+	OnAlert func(a PriceAlertLine, last Candle)
+	// Drawings, when set, takes clicks for the current tool.
+	Drawings *DrawingTools
+	// Sync links the window and crosshair under SyncID.
+	Sync   *ChartSync
+	SyncID string
+}
+```
+
 Items 保存时间和价格锚点；Tool 默认选择工具；Text 为文字标注内容；Locked 阻止编辑；Selected、Delete、Undo、Clear 管理画线。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -31,7 +58,9 @@ Items 保存时间和价格锚点；Tool 默认选择工具；Text 为文字标�
 
 ## 事件
 
-ChartResult.Point 提供读数索引；Changed 表示读数变化；Retried 表示重试。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnAlert`。
 
 ## 键盘操作
 

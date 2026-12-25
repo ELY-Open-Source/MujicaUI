@@ -16,7 +16,20 @@
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func DrawingToolbar(d *DrawingTools, opts DrawingToolbarOptions) ui.Element
+
+type DrawingToolbarOptions struct {
+	// Horizontal uses a row; the default uses a column.
+	Horizontal bool
+}
+```
+
 传入 DrawingTools；Horizontal=true 横向，默认纵向；工具名称附快捷键提示。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -24,7 +37,7 @@
 
 ## 事件
 
-ChoiceResult.Changed() 表示选择变化。
+无。
 
 ## 键盘操作
 

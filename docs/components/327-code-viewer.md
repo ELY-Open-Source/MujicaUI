@@ -17,13 +17,26 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
-`func CodeViewer(c *ui.Context, lines []string, s *CodeViewerState, opts CodeViewerOptions) ChoiceResult`。块注释状态与折叠范围在代码变化时扫描一次。`s.Line()` 返回当前行，`s.GoTo(line)` 跳转并展开遮住它的折叠，`s.Visible()` 返回可见行范围，`s.ScrollTo(line)` 只滚动；`s.Selection` 保存选中行，`s.Folded` 保存折叠起始行。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func CodeViewer[V ui.ListValue[string]](lines V, state *ui.Signal[CodeViewerState], opts CodeViewerOptions) ui.Element
+
+type CodeViewerOptions struct {
+	// Language follows and picks the highlighting; nil or empty is plain.
+	Language func() string
+	// Label names the view for assistive technology.
+	Label string
+}
+```
+
+块注释状态与折叠范围在代码变化时扫描一次。
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `Language` | `string` | ""（纯文本） | `go`、`javascript`、`typescript`、`python`、`json`、`shell`、`sql`。 |
 | `Label` | `string` | "" | 无障碍名称。 |
-| `Disabled` | `bool` | false | 不能折叠。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -31,7 +44,7 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-`Changed()`：当前行或选择变化。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

@@ -140,11 +140,15 @@ func OptionChain[E ui.ListValue[string], V ui.ListValue[OptionStrike]](state *ui
 		if len(now.list) == 0 {
 			return
 		}
-		if st.Expiry == "" {
+		switch {
+		case st.Expiry != "":
+			if !slices.Contains(now.list, st.Expiry) {
+				panic("mujica: OptionChain expiry is not listed")
+			}
+		// A NaN Strike makes an unchanged write wake this.
+		case now.list[0] != "":
 			st.Expiry = now.list[0]
 			state.Set(st)
-		} else if !slices.Contains(now.list, st.Expiry) {
-			panic("mujica: OptionChain expiry is not listed")
 		}
 	}, nil)
 	ui.Watch(func() float64 {

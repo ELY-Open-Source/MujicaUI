@@ -22,9 +22,25 @@ view := func() {
 ui.Render(view, 400, 300, 1)
 ```
 
-签名：`func CommitGraph(c *ui.Context, s *CommitGraphState, commits []Commit, opts CommitGraphOptions) GitListResult`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func CommitGraph[V ui.ListValue[Commit]](selected *ui.Signal[string], commits V, opts CommitGraphOptions) ui.Element
+
+type CommitGraphOptions struct {
+	// TimeFormat lays out commit times; empty means "2006-01-02 15:04".
+	TimeFormat string
+	// MaxLanes caps the graph width in lanes; zero means 8.
+	MaxLanes int
+	// Status and Error follow and show the load state.
+	Status func() data.DataStatus
+	Error  func() string
+	// OnSubmit runs on Enter or a double click on a commit.
+	OnSubmit func(Commit)
+}
+```
 
 `Commit`
 
@@ -46,7 +62,9 @@ ui.Render(view, 400, 300, 1)
 | Status | DataStatus | DataReady | 加载、追加、失败状态。 |
 | Error | string | "" | 失败说明。 |
 
-`CommitGraphState.List` 保存选择（`Selected()` 返回哈希）。泳道布局在提交切片或长度变化时计算一次，不在每帧计算。提交须按子提交在前的拓扑顺序给出。给返回的 `Element` 一个高度。
+提交须按子提交在前的拓扑顺序给出。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -56,7 +74,9 @@ ui.Render(view, 400, 300, 1)
 
 ## 事件
 
-- `Changed()` 选择变化；`Submitted()` 双击或 Enter 打开提交。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnSubmit`。
 
 ## 键盘操作
 

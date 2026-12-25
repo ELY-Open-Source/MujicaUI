@@ -18,15 +18,26 @@ view := func() {
 ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
-签名：`func MCPServerList(c *ui.Context, servers []MCPServer, opts MCPServerListOptions) MCPServerListResult`。`ID` 为空或重复、`Name` 为空、状态未知、`Tools` 为负、`MaxHeight` 为负时 panic。
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func MCPServerList[V ui.ListValue[MCPServer]](servers V, onAction func(server string, action MCPAction), opts MCPServerListOptions) ui.Element
+
+type MCPServerListOptions struct {
+	// MaxHeight caps the scrolling list; zero means 360.
+	MaxHeight float32
+	Still     bool
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
 | `MaxHeight` | `float32` | 360 | 列表最大高度，超出后滚动。 |
-| `Disabled` | `bool` | `false` | 禁止所有操作。 |
 | `Still` | `bool` | `false` | 停止执行中动画；系统减少动画时也自动静止。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -36,7 +47,7 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-- `Action`：本帧请求 `MCPStart`、`MCPStop` 或 `MCPReconnect`，`Server` 为对应 ID。
+无。
 
 ## 键盘操作
 

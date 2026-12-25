@@ -36,6 +36,10 @@ type EarningsCalendarOptions struct {
 	Error   func() string
 	// OnRetry runs on a click on a failed load's retry.
 	OnRetry func()
+	// OnSubmit runs on Enter or a double click on a row.
+	OnSubmit func(r EarningsEvent)
+	// OnSort runs as a header click or menu choice changes Sort.
+	OnSort func(order ui.SortOrder)
 }
 
 // EarningsCalendar lists earnings reports; selected is the chosen event's ID.
@@ -75,7 +79,7 @@ func EarningsCalendar[V ui.ListValue[EarningsEvent]](selected *ui.Signal[string]
 			}},
 	}
 	return data.DataTable(selected, events, data.DataTableOptions[EarningsEvent, string]{Columns: cols, Key: func(e EarningsEvent) string { return e.ID },
-		Version: opts.Version, Status: opts.Status, Error: opts.Error, OnRetry: opts.OnRetry, Empty: func() string { return core.Msg("earnings_calendar.empty") }}).Style(s.Grow(1))
+		Version: opts.Version, Status: opts.Status, Error: opts.Error, OnRetry: opts.OnRetry, OnSubmit: opts.OnSubmit, OnSort: opts.OnSort, Empty: func() string { return core.Msg("earnings_calendar.empty") }}).Style(s.Grow(1))
 }
 
 var earningsTimings = [3]struct{ key, icon string }{

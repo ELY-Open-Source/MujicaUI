@@ -16,7 +16,26 @@ view := func() {
 
 ## 参数
 
-`func TimePicker(c *ui.Context, value *TimeOfDay, opts TimePickerOptions) DateTimeResult`，返回值的 `Element` 字段是组件元素。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func TimePicker(value *ui.Signal[TimeOfDay], opts TimePickerOptions) ui.Element
+
+type TimePickerOptions struct {
+	// Seconds shows and edits the seconds.
+	Seconds bool
+	// Hour12 shows a 12-hour clock with AM and PM.
+	Hour12 bool
+	// MinuteStep and SecondStep must divide 60; zero means 1.
+	MinuteStep, SecondStep int
+	// Min and Max bound the time; a zero Max means 23:59:59.
+	Min, Max TimeOfDay
+	// ReadOnly follows and keeps the segments focusable and copyable but blocks edits and the popup.
+	ReadOnly func() bool
+	// Label names the field for assistive technology.
+	Label string
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
@@ -26,9 +45,10 @@ view := func() {
 | `SecondStep` | `int` | 0（即 1） | 秒步长，必须整除 60。 |
 | `Min` | `TimeOfDay` | 00:00:00 | 最早时间。 |
 | `Max` | `TimeOfDay` | 零值（即 23:59:59） | 最晚时间。 |
-| `ReadOnly` | `bool` | false | 只读：可聚焦、可复制（Cmd/Ctrl+C），不能修改，不打开弹层。 |
-| `Disabled` | `bool` | false | 禁用。 |
+| `ReadOnly` | `func() bool` | false | 只读：可聚焦、可复制（Cmd/Ctrl+C），不能修改，不打开弹层。 |
 | `Label` | `string` | 空 | 组名；各段名称为“Label: 时/分/秒”。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -36,7 +56,9 @@ view := func() {
 
 ## 事件
 
-`Changed()`：编辑后的时间合法（在范围内且符合步长）并与原值不同时为 true。不合法时不写入，显示错误。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+不合法时不写入，显示错误。
 
 ## 键盘操作
 
@@ -51,6 +73,4 @@ view := func() {
 
 - 超出范围或不符合步长的时间会提示，不会被自动夹取或取整；键入超出段范围的数字（如小时 29）会保留显示并报错。
 - 段顺序固定为“时:分:秒 上午/下午”，zh-CN 下上午/下午也位于末尾。
-- MyGo 的 `ui.TimeInput` 只有时分且无 12 小时制、步长和范围（ui/timeinput.go:18），因此本组件自绘分段。
 - 日期与时间值不带时区：`Date`、`YearMonth`、`TimeOfDay` 只保存日历字段，组件内部计算不做 UTC 转换。
-- 无障碍：MyGo v0.2.10 没有公开设置弹出按钮展开状态（`expanded`）、数值范围（`hasRange`/`accRange`）与值（`accValue`）的接口，这些字段只在 MyGo 内部组件中赋值（ui/element.go:286-295，例如 ui/base.go:297、ui/indicators.go:61）。因此触发器只能声明为 `RolePopUpButton` 而无法报告展开状态；时间段以 `Description` 读出当前值与范围，错误通过 `Error()` 关联。

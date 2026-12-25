@@ -21,9 +21,26 @@ ui.Render(view, 960, 440, 1)
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func CurrencyConverter(amount *ui.Signal[float64], from, to *ui.Signal[string], currencies []Currency, opts CurrencyConverterOptions) ui.Element
+
+type CurrencyConverterOptions struct {
+	Rate func() float64
+	// RateFrom and RateTo identify refreshed rates, including equal rates.
+	RateFrom, RateTo func() string
+	RateTime         func() time.Time
+	// OnPairChange asks the caller for the new pair's rate.
+	OnPairChange func(from, to string)
+	// OnResult runs with the converted amount as it changes; NaN while there is no rate.
+	OnResult func(result float64)
+}
+```
+
 `RateFrom/RateTo` 指定汇率所属货币对，支持数值相同的刷新结果；货币小数位范围 0—12。
 
-`s` 保存金额及货币对；`currencies` 至少两种，Decimals 为最小单位精度。`Rate` 默认 0 表示待提供；`RateTime` 零值隐藏；`Disabled` 默认 false。
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -31,7 +48,9 @@ ui.Render(view, 960, 440, 1)
 
 ## 事件
 
-if r.PairChanged { rate = 0; 调用方回调(state.From, state.To) }
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnPairChange`、`OnResult`。
 
 ## 键盘操作
 

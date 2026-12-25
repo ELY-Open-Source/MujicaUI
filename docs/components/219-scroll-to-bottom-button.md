@@ -15,14 +15,19 @@ view := func() {
 }
 ```
 
-签名：`func ScrollToBottomButton(c *ui.Context, away bool, unread int) ui.Element`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ScrollToBottomButton(away func() bool, unread func() int, onClick func()) ui.Element
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `away` | `bool` | 必填 | 是否已离开底部；false 时返回不可见的空元素，其 Clicked 为 false。 |
-| `unread` | `int` | 0 | 未读数，大于 0 时显示；负数 panic。 |
+| `unread` | `*ui.Signal[int]` | 0 | 未读数，大于 0 时显示；负数 panic。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -30,7 +35,7 @@ view := func() {
 
 ## 事件
 
-`Clicked()`：点击或 Enter、Space；滚动由调用方完成。
+无。
 
 ## 键盘操作
 

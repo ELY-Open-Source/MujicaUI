@@ -50,6 +50,10 @@ type TraceViewerOptions struct {
 	Open *ui.Set[string]
 	// Sort orders siblings; nil is the viewer's own.
 	Sort *ui.Signal[ui.SortOrder]
+	// OnSubmit runs on Enter or a double click on an item.
+	OnSubmit func(item string)
+	// OnSort runs as a header click or menu choice changes Sort.
+	OnSort func(order ui.SortOrder)
 }
 
 // TraceViewer shows a span tree with time bars and attributes; selected is the chosen span.
@@ -153,7 +157,8 @@ func TraceViewer[V ui.ListValue[TraceSpan]](selected *ui.Signal[string], spans V
 			Roots:    func() []string { return index.Get().roots },
 			Children: func(id string) []string { return index.Get().kids[id] },
 			Label:    func(id string) string { return span(id).Name },
-			Open:     open, Sort: opts.Sort, Status: opts.Status, Error: opts.Error, OnRetry: opts.OnRetry, Empty: func() string { return empty }})
+			Open:     open, Sort: opts.Sort, Status: opts.Status, Error: opts.Error, OnRetry: opts.OnRetry, Empty: func() string { return empty },
+			OnSubmit: opts.OnSubmit, OnSort: opts.OnSort})
 		tree.Style(s.Grow(1))
 		tree.OnChange(func() { col.SetChanged() })
 		ui.Show(func() bool {

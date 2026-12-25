@@ -22,7 +22,22 @@
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func VolumeChart[V ui.ListValue[Candle]](candles V, view *ui.Signal[MarketView], opts VolumeChartOptions) ui.Element
+
+type VolumeChartOptions struct {
+	Frame ChartFrame
+	// Sync links the crosshair to other charts under SyncID.
+	Sync   *ChartSync
+	SyncID string
+}
+```
+
 传入与主图相同的 MarketView 共享时间窗口；Frame.Height 默认 120；Sync 与 SyncID 可关联光标。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -30,7 +45,7 @@
 
 ## 事件
 
-ChartResult.Point 提供读数索引；Changed 表示读数变化；Retried 表示重试。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

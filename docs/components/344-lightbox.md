@@ -18,15 +18,20 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
-`func Lightbox(c *ui.Context, open *bool, index *int, images []ViewerImage) ChoiceResult`
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
 
-与 ImageViewer 共用 `ViewerImage`（`Source`、`Alt`）。`Alt` 同时是说明文字。关闭时 `Element` 为 nil。
+```go
+func Lightbox[V ui.ListValue[data.ViewerImage]](open *ui.Signal[bool], index *ui.Signal[int], images V, opts LightboxOptions)
 
-| 字段 | 类型 | 默认值 | 含义 |
-| --- | --- | --- | --- |
-| `open` | `*bool` | — | 是否显示；Escape、点击关闭或背景时设为 false。 |
-| `index` | `*int` | — | 当前图片；越界 panic。 |
-| `images` | `[]ViewerImage` | — | 至少一张，`Source` 须为 `*ui.Bitmap` 或 `*ui.SVG`。 |
+type LightboxOptions struct {
+	// OnChange runs as the user moves to the picture at index.
+	OnChange func(index int)
+	// OnClose runs as the user closes the lightbox.
+	OnClose func()
+}
+```
+
+与 ImageViewer 共用 `ViewerImage`（`Source`、`Alt`）。`Alt` 同时是说明文字。
 
 ## 状态
 
@@ -35,7 +40,7 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-`Changed()` 在切换图片后为 true，并朗读“第 n 张，共 m 张”。
+交互动作由选项中的回调处理：`OnChange`、`OnClose`。
 
 ## 键盘操作
 

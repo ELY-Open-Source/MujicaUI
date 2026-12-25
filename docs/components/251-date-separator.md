@@ -15,11 +15,24 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
-`func DateSeparator(c *ui.Context, day Date, opts DateSeparatorOptions) ui.Element`。`day` 必须是有效日期。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func DateSeparator(day core.Date, opts DateSeparatorOptions) ui.Element
+
+type DateSeparatorOptions struct {
+	// Today decides "Today" and "Yesterday"; zero uses the window clock.
+	Today core.Date
+}
+```
+
+`day` 必须是有效日期。
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `Today` | `Date` | 零值（窗口时钟） | 判断“今天/昨天”的当天。 |
+| `Today` | `core.Date` | 零值（窗口时钟） | 判断“今天/昨天”的当天。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 

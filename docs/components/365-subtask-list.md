@@ -20,7 +20,17 @@ ui.Render(view, 1000, 700, 1)
 
 ## 参数
 
-`subs *[]Subtask` 保存子任务；`Disabled` 禁用所有操作；`Label` 为进度与列表名称；`Version` 用于外部原地修改。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func SubtaskList(subs *ui.Signal[[]Subtask], opts SubtaskListOptions) ui.Element
+
+type SubtaskListOptions struct {
+	Label string
+}
+```
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -28,7 +38,7 @@ ui.Render(view, 1000, 700, 1)
 
 ## 事件
 
-`Changed()` 表示勾选、新增、删除或排序；变更已写入切片。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

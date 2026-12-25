@@ -18,12 +18,29 @@ view := func() {
 
 ## 参数
 
-`func DescriptionList(c *ui.Context, items []DescriptionItem, opts DescriptionListOptions) DescriptionListView`。`DescriptionItem` 字段：`Label`、`Value`、`Span`（跨列数，负数跨整行）、`Copyable`。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func DescriptionList[V ui.ListValue[DescriptionItem]](items V, opts DescriptionListOptions) ui.Element
+
+type DescriptionListOptions struct {
+	// Columns is the most columns shown; 0 means 2.
+	Columns int
+	// MinColumnWidth drops columns when narrower; 0 means 220 DIPs.
+	MinColumnWidth float32
+	// OnCopy runs with the ID of the item whose value the user copied.
+	OnCopy func(id string)
+}
+```
+
+`DescriptionItem` 字段：`Label`、`Value`、`Span`（跨列数，负数跨整行）、`Copyable`。
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
 | `Columns` | `int` | 2 | 最多列数。 |
 | `MinColumnWidth` | `float32` | 220 | 每列最小宽度（DIP）；容器放不下时减少列数。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -31,7 +48,7 @@ view := func() {
 
 ## 事件
 
-`DescriptionListView.Copied()` 返回本帧被复制项的下标。
+交互动作由选项中的回调处理：`OnCopy`。
 
 ## 键盘操作
 

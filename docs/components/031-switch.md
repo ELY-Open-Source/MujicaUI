@@ -2,7 +2,7 @@
 
 ## 用途
 
-表示立即生效的开/关设置，如“自动备份”。组件只翻转值并回传结果，不调用任何业务接口；调用方在 `Changed()` 时执行操作，可用 `Loading` 表示“正在应用”。
+表示立即生效的开/关设置，如“自动备份”。组件只翻转值，不调用业务接口；调用方在 `.OnChange` 里执行操作，可用 `Loading` 表示“正在应用”。
 
 ## 最小示例
 
@@ -17,13 +17,25 @@ view := func() {
 
 ## 参数
 
-`func Switch(c *ui.Context, on *bool, label string, opts SwitchOptions) ui.Element`。`label` 为空时请在返回值上调用 `Label` 命名。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Switch[L ui.StringValue](on *ui.Signal[bool], label L, opts SwitchOptions) ui.Element
+
+type SwitchOptions struct {
+	// Loading follows and shows a pending result: the switch keeps its place and takes no input.
+	Loading func() bool
+	// Description is read out after the label.
+	Description string
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `Disabled` | `bool` | false | 禁用：不响应点击与键盘，退出 Tab 序列，由 MyGo 置灰。 |
-| `Loading` | `bool` | false | 调用方正在应用结果：滑块内显示旋转标记，保留尺寸与标签，暂不接受输入。 |
+| `Loading` | `func() bool` | false | 调用方正在应用结果：滑块内显示旋转标记，保留尺寸与标签，暂不接受输入。 |
 | `Description` | `string` | "" | 辅助说明，屏幕阅读器在标签后读出。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -31,7 +43,9 @@ view := func() {
 
 ## 事件
 
-`Changed()` 在用户切换的那一帧返回 true，`*on` 已是新值。若业务失败，调用方自行把值改回并提示错误。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+若业务失败，调用方自行把值改回并提示错误。
 
 ## 键盘操作
 

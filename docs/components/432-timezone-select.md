@@ -15,15 +15,30 @@ view := func() {
 
 ## 参数
 
-`func TimezoneSelect(c *ui.Context, zone *string, opts TimezoneSelectOptions) ChoiceResult`
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func TimezoneSelect(zone *ui.Signal[string], opts TimezoneSelectOptions) ui.Element
+
+type TimezoneSelectOptions struct {
+	// Zones are the IANA names offered; empty uses built-ins.
+	Zones []string
+	// Common are pinned first; empty uses a built-in short list.
+	Common []string
+	// Now follows and dates the offsets; nil is the window's clock.
+	Now   func() time.Time
+	Label string
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
 | `Zones` | `[]string` | 内置世界列表 | 可选时区。 |
 | `Common` | `[]string` | 内置常用列表 | 置顶的常用时区。 |
-| `Now` | `time.Time` | 零值（系统时钟） | 计算偏移所用的时刻（夏令时会改变偏移）。 |
-| `Disabled` | `bool` | false | 禁用：不响应点击、拖动与快捷键，弹层随之关闭。 |
+| `Now` | `func() time.Time` | 零值（系统时钟） | 计算偏移所用的时刻（夏令时会改变偏移）。 |
 | `Label` | `string` | 内置文案 | 辅助技术读出的名称。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -31,7 +46,7 @@ view := func() {
 
 ## 事件
 
-`Changed()` 报告选中的时区变化。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

@@ -257,3 +257,20 @@ func TestComboboxSnapshot(t *testing.T) {
 		})
 	})
 }
+
+func TestComboboxOptionsEditedInPlace(t *testing.T) {
+	options := ui.NewSignalFunc([]string{"Garamond", "Georgia"}, nil)
+	value := ui.NewSignal("")
+	tt := open(t, 500, 400, func() { Combobox(value, options, ComboboxOptions{Label: "Font"}) })
+	must(t, tt.Focus("Font"))
+	keys(tt, ui.KeyDown)
+	if !tt.HasText("Georgia") {
+		t.Fatalf("the list is not open: %q", tt.Texts())
+	}
+	options.Peek()[1] = "Bembo"
+	options.Notify()
+	tt.Frame()
+	if tt.HasText("Georgia") || !tt.HasText("Bembo") {
+		t.Fatalf("the open list reads %q", tt.Texts())
+	}
+}

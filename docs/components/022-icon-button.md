@@ -13,18 +13,30 @@ view := func() {
 }
 ```
 
-签名：`func IconButton(c *ui.Context, icon *ui.SVG, label string, opts IconButtonOptions) ui.Element`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func IconButton[I ui.SVGValue, L ui.StringValue](icon I, label L, onClick func(), opts IconButtonOptions) ui.Element
+
+type IconButtonOptions struct {
+	// Variant follows; nil is Primary, as for Button.
+	Variant func() ButtonVariant
+	// Tooltip shows on hover; empty uses the button's name.
+	Tooltip string
+	// Loading follows: it shows a spinner and blocks clicks.
+	Loading func() bool
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `icon` | `*ui.SVG` | 必填 | 图标；为 nil 时 panic。 |
-| `label` | `string` | 必填 | 操作名称；为空时 panic。 |
-| `Variant` | `ButtonVariant` | `Primary` | 与 Button 相同的五种变体；工具栏通常用 `Ghost`。 |
+| `Variant` | `func() ButtonVariant` | `Primary` | 与 Button 相同的五种变体；工具栏通常用 `Ghost`。 |
 | `Tooltip` | `string` | 操作名称 | 悬停约 600 毫秒后显示的提示。 |
-| `Loading` | `bool` | `false` | 显示加载标记并阻止点击。 |
-| `Disabled` | `bool` | `false` | 禁用。 |
+| `Loading` | `func() bool` | `false` | 显示加载标记并阻止点击。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -32,7 +44,7 @@ view := func() {
 
 ## 事件
 
-`Clicked()`，一次操作一次。
+无。
 
 ## 键盘操作
 

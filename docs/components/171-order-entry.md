@@ -24,17 +24,38 @@ ui.Render(view, 400, 300, 1)
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func OrderEntry(draft *ui.Signal[OrderDraft], state *OrderEntryState, onSubmit func(OrderDraft), opts OrderEntryOptions) ui.Element
+
+type OrderEntryOptions struct {
+	Symbol string
+	// Last follows: the last price; zero means unknown.
+	Last func() float64
+	// TickSize and LotSize step prices and quantities; zero: 0.01, 1.
+	TickSize, LotSize float64
+	// MaxQuantity caps the quantity; zero means no cap.
+	MaxQuantity float64
+	// Initial is what Reset restores; a zero Side means buy.
+	Initial OrderDraft
+	// Validate adds the caller's rules, returning a message or "".
+	Validate func(o OrderDraft) string
+	// Check starts an async check, finished with OrderEntryState.Resolve.
+	Check func(o OrderDraft, version uint64)
+}
+```
+
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `s` | `*OrderEntryState` | 必填 | Draft 为当前订单，Form 为表单状态。 |
 | `Symbol` | `string` | 必填 | 代码，空值 panic。 |
-| `Last` | `float64` | 0 | 最新价，用于市价预估和止损方向检查。 |
+| `Last` | `func() float64` | 0 | 最新价，用于市价预估和止损方向检查。 |
 | `TickSize / LotSize` | `float64` | 0.01 / 1 | 价格与数量步长。 |
 | `MaxQuantity` | `float64` | 0 | 数量上限，0 不限。 |
 | `Initial` | `OrderDraft` | 买入限价 | 重置恢复的订单。 |
-| `Validate` | `func(OrderDraft) string` | nil | 调用方同步规则。 |
-| `Check` | `func(OrderDraft, uint64)` | nil | 异步检查（如可用资金），以 `s.Resolve(version, msg)` 回传；旧版本结果被丢弃。 |
-| `Disabled` | `bool` | false | 禁用。 |
+| `Validate` | `func(o OrderDraft) string` | nil | 调用方同步规则。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -42,7 +63,7 @@ ui.Render(view, 400, 300, 1)
 
 ## 事件
 
-`OrderEntryResult.Submitted()` 返回通过全部校验的订单；处理完毕后调用 `s.EndSubmit(err)`。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

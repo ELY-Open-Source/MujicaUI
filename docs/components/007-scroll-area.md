@@ -19,18 +19,28 @@ view := func() {
 }
 ```
 
-签名：`func ScrollArea(c *ui.Context, state *ui.ScrollState, opts ScrollAreaOptions, children func()) ui.Element`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ScrollArea(state *ui.ScrollState, opts ScrollAreaOptions, children func()) ui.Element
+
+type ScrollAreaOptions struct {
+	Direction ScrollDirection
+	// Label names the region for assistive technology.
+	Label string
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `state` | `*ui.ScrollState` | nil | 滚动位置。设置 `X`/`Y` 即滚动到该处，`math.MaxFloat32` 表示末尾；组件写回 `MaxX`/`MaxY`。nil 时按区域在视图中的位置保留。 |
 | `Direction` | `ScrollDirection` | `ScrollVertical` | `ScrollVertical`、`ScrollHorizontal`、`ScrollBoth`；非法值 panic。 |
 | `Label` | `string` | "" | 区域的无障碍名称。 |
-| `children` | `func()` | 必填 | 内容；nil 时 panic。 |
 
 需给区域尺寸（`Height`、`Grow` 等）。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -41,7 +51,7 @@ view := func() {
 
 ## 事件
 
-无独立事件；比较 `state.X`/`state.Y` 的变化即可得知滚动。
+无。
 
 ## 键盘操作
 

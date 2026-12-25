@@ -12,15 +12,26 @@ view := func() {
 }
 ```
 
-签名：`func CopyButton(c *ui.Context, text string, opts CopyButtonOptions) ChoiceResult`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func CopyButton[V ui.StringValue](text V, opts CopyButtonOptions) ui.Element
+
+type CopyButtonOptions struct {
+	// Label shows beside the icon; empty makes a square icon button.
+	Label string
+	// OnCopy runs after the text went to the clipboard.
+	OnCopy func()
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `text` | `string` | 必填 | 要复制的文字；不进日志，只记录长度。 |
 | `Label` | `string` | `""` | 可见文字；为空时是方形图标按钮。 |
-| `Disabled` | `bool` | `false` | 不复制。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -28,7 +39,7 @@ view := func() {
 
 ## 事件
 
-`Changed()`：本帧完成复制。
+交互动作由选项中的回调处理：`OnCopy`。
 
 ## 键盘操作
 

@@ -13,14 +13,24 @@ ui.Row().Style(s.Gap(16)).Children(func() {
 })
 ```
 
-签名：`func StatusIndicator(c *ui.Context, status Status, opts StatusIndicatorOptions) ui.Element`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func StatusIndicator(status func() Status, opts StatusIndicatorOptions) ui.Element
+
+type StatusIndicatorOptions struct {
+	// Label follows and replaces the status's built-in word, as "Database online".
+	Label func() string
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `status` | `Status` | `StatusSuccess` | `StatusSuccess`、`StatusWarning`、`StatusError`、`StatusOffline`、`StatusBusy`；未知值 panic。 |
-| `Label` | `string` | 内置词（Healthy、Degraded、Failing、Offline、Working） | 替换显示的文字。 |
+| `Label` | `func() string` | 内置词（Healthy、Degraded、Failing、Offline、Working） | 替换显示的文字。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 

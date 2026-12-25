@@ -20,12 +20,22 @@ render(func() {
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func LoginForm(st *LoginFormState, onSubmit func(account, password string, remember bool), opts LoginFormOptions) ui.Element
+
+type LoginFormOptions struct {
+	// AccountLabel replaces the built-in "Email or username".
+	AccountLabel string
+}
+```
+
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `s` | `*LoginFormState` | 必填 | Account、Remember 可读写；密码不可读取。 |
-| `OnSubmit` | `func(account, password string, remember bool)` | 必填 | 唯一接收凭据的出口。 |
 | `AccountLabel` | `string` | 内置“Email or username” | 账号标签。 |
-| `Disabled` | `bool` | false | 禁用。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -33,7 +43,7 @@ render(func() {
 
 ## 事件
 
-`OnSubmit` 每次提交调用一次；完成后调用 `s.EndSubmit(err)`，密码随即清除。
+无。
 
 ## 键盘操作
 

@@ -18,7 +18,25 @@ ui.Render(func() { core.Use(nil, view) }, 400, 200, 1)
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ChartLegend[V ui.ListValue[ChartLegendItem]](hidden *ui.Signal[map[string]bool], items V, opts ChartLegendOptions) ui.Element
+
+type ChartLegendOptions struct {
+	Vertical bool
+	// MaxItems folds overflow; zero shows all items.
+	MaxItems int
+	// OnToggle runs as a key switches a series.
+	OnToggle func(name string)
+	// OnExpand runs as the overflow opens or folds.
+	OnExpand func(open bool)
+}
+```
+
 `hidden *map[string]bool`：名称映射到隐藏状态，nil 为静态图例。`items []ChartLegendItem`：唯一非空 `Name`、`Color`、`Shape`（0–4）。`Vertical` 默认 false；`MaxItems` 默认 0，显示全部，负值 panic。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -26,7 +44,9 @@ ui.Render(func() { core.Use(nil, view) }, 400, 200, 1)
 
 ## 事件
 
-`Toggled()` 返回本帧切换的序列名称和是否发生事件。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnToggle`、`OnExpand`。
 
 ## 键盘操作
 

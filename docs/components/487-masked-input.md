@@ -14,17 +14,29 @@ view := func() {
 }
 ```
 
-签名：`func MaskedInput(c *ui.Context, value *string, opts MaskedInputOptions) InputResult`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func MaskedInput(value *ui.Signal[string], opts MaskedInputOptions) (root, in ui.Element)
+
+type MaskedInputOptions struct {
+	// Mask is required and follows: 9 takes a digit, a a letter, * either; anything else shows as is.
+	Mask  func() string
+	Label string
+	// Error follows, marks the value invalid and shows the message below.
+	Error func() string
+	// OnSubmit runs on Enter.
+	OnSubmit func()
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `Mask` | `string` | 必填 | 掩码；没有可填位 panic。 |
-| `value` | `*string` | 必填 | 已填字符；超长或不符掩码 panic。 |
+| `Mask` | `func() string` | 必填 | 掩码；没有可填位 panic。 |
 | `Label` | `string` | `""` | 无障碍名称。 |
-| `Disabled` | `bool` | `false` | 不可编辑。 |
-| `Error` | `string` | `""` | 错误信息。 |
+| `Error` | `func() string` | `""` | 错误信息。 |
 
 ## 状态
 
@@ -32,7 +44,11 @@ view := func() {
 
 ## 事件
 
-`Changed()`：值变化；`Submitted()`：Enter。另有 `MaskFormat(mask, raw)` 生成带格式文字。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnSubmit`。
+
+另有 `MaskFormat(mask, raw)` 生成带格式文字。
 
 ## 键盘操作
 

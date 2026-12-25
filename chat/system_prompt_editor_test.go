@@ -100,3 +100,70 @@ func TestSystemPromptEditorSnapshot(t *testing.T) {
 		})
 	})
 }
+
+// focusEditor is an editor of "abc" whose save the caller finishes with done.
+func focusEditor() (tt *ui.Tester, value *ui.Signal[string], saves *int, done func()) {
+	value, saves = ui.NewSignal("abc"), new(int)
+	saved, saving := ui.NewSignal("abc"), ui.NewSignal(false)
+	tt = chatTester(520, 360, func() {
+		SystemPromptEditor(value, SystemPromptEditorOptions{Default: "x", Saved: saved.Get, Saving: saving.Get,
+			OnSave: func() { *saves++; saving.Set(true) }})
+	})
+	done = func() {
+		saved.Set(value.Peek())
+		saving.Set(false)
+		tt.Frame()
+	}
+	return tt, value, saves, done
+}
+
+// heldEnter presses Enter, runs done, then repeats the key.
+func heldEnter(tt *ui.Tester, done func()) {
+	tt.KeyPress(0, ui.KeyEnter)
+	done()
+	tt.KeyRepeat(0, ui.KeyEnter)
+	tt.KeyRelease(0, ui.KeyEnter)
+	tt.Frame()
+}
+
+func TestSystemPromptEditorShortcutSaveKeepsFocus(t *testing.T) {
+	const field = "System prompt"
+	tt, _, saves, done := focusEditor()
+	tt.Key(0, ui.KeyTab)
+	tt.Type("d")
+	tt.Key(chatMod(), ui.KeyS)
+	tt.Frame()
+	if *saves != 1 || !tt.Focused(field) {
+		t.Fatal("saving dropped the focus")
+	}
+	done()
+	if !tt.Focused(field) {
+		t.Fatal("the focus is gone after the save")
+	}
+}
+
+func TestSystemPromptEditorSaveButtonKeepsFocus(t *testing.T) {
+	tt, value, saves, done := focusEditor()
+	tt.Key(0, ui.KeyTab)
+	tt.Type("d")
+	tt.Key(0, ui.KeyTab) // Restore default
+	tt.Key(0, ui.KeyTab) // Save
+	text := value.Peek()
+	heldEnter(tt, done)
+	if *saves != 1 || value.Peek() != text || !tt.Focused("Save") {
+		t.Fatalf("Save button: saves %d value %q", *saves, value.Peek())
+	}
+	if info, ok := tt.AccessNamed("Save"); !ok || !info.Disabled {
+		t.Fatalf("Save does not read as off: %+v", info)
+	}
+}
+
+func TestSystemPromptEditorRestoreKeepsFocus(t *testing.T) {
+	tt, value, _, _ := focusEditor()
+	tt.Key(0, ui.KeyTab)
+	tt.Key(0, ui.KeyTab) // Restore default
+	heldEnter(tt, func() {})
+	if value.Peek() != "x" || !tt.Focused("Restore default") {
+		t.Fatalf("Restore dropped the focus: %q", value.Peek())
+	}
+}

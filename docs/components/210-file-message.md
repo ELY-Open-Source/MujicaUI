@@ -13,9 +13,26 @@ view := func() {
 }
 ```
 
-签名：`func FileMessage(c *ui.Context, opts FileMessageOptions) FileMessageResult`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func FileMessage(opts FileMessageOptions) ui.Element
+
+type FileMessageOptions struct {
+	// Name is the file name; required.
+	Name string
+	// Size is the length in bytes.
+	Size int64
+	// Type is the MIME type; empty guesses from the name's extension.
+	Type string
+	// OnOpen runs on a click or Enter on the file.
+	OnOpen func()
+	// OnDownload runs on a click on the download button.
+	OnDownload func()
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
@@ -23,13 +40,15 @@ view := func() {
 | `Size` | `int64` | 0 | 字节数，按 B、KB、MB、GB 显示（1024 进制）；负数 panic。 |
 | `Type` | `string` | "" | MIME 类型；为空时按扩展名选择图标。 |
 
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
+
 ## 状态
 
 悬停时文件区域加深；禁用时两个操作都不响应。
 
 ## 事件
 
-`Opened()`：点击或在文件区按 Enter。`Downloaded()`：点击下载按钮。
+交互动作由选项中的回调处理：`OnOpen`、`OnDownload`。
 
 ## 键盘操作
 

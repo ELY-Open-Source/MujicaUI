@@ -22,7 +22,21 @@ ui.Render(view, 960, 440, 1)
 
 ## 参数
 
-`indices` 为指数报价组；`Breadth` 是非负涨跌家数；`AsOf` 零值隐藏时间戳；`Decimals` 默认 2；`Disabled` 默认 false。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func MarketOverview[V ui.ListValue[IndexQuote]](indices V, opts MarketOverviewOptions) ui.Element
+
+type MarketOverviewOptions struct {
+	Breadth  func() MarketBreadth
+	AsOf     func() time.Time
+	Decimals int
+	// OnChoose runs with the ID of the index clicked.
+	OnChoose func(id string)
+}
+```
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -30,7 +44,7 @@ ui.Render(view, 960, 440, 1)
 
 ## 事件
 
-if r.Chosen >= 0 { 调用方回调(indices[r.Chosen].Name) }
+交互动作由选项中的回调处理：`OnChoose`。
 
 ## 键盘操作
 

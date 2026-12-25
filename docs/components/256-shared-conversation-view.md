@@ -18,7 +18,17 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
-`func SharedConversationView(c *ui.Context, messages []SessionMessage, opts SharedConversationViewOptions) ChoiceResult`。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func SharedConversationView[V ui.ListValue[SessionMessage]](messages V, onCopyLink func(), opts SharedConversationViewOptions) ui.Element
+
+type SharedConversationViewOptions struct {
+	Title    string
+	SharedBy string
+	SharedAt time.Time
+}
+```
 
 `SessionMessage`：`Role`（`SessionUser`、`SessionAssistant`、`SessionSystem`）、`Author`、`Text`、`Time`。
 
@@ -27,7 +37,8 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 | `Title` | `string` | 必填 | 会话标题。 |
 | `SharedBy` | `string` | "" | 分享者，空显示“未知”。 |
 | `SharedAt` | `time.Time` | 零值 | 分享时间，零值不显示。 |
-| `Disabled` | `bool` | false | 禁用复制链接。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -35,7 +46,7 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-`Changed()`：点击“复制链接”，由调用方生成链接并写入剪贴板。
+无。
 
 ## 键盘操作
 

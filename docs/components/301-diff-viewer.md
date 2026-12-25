@@ -18,9 +18,22 @@ view := func() {
 ui.Render(view, 400, 300, 1)
 ```
 
-签名：`func DiffViewer(c *ui.Context, s *DiffViewerState, from, to string, opts DiffViewerOptions) ui.Element`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func DiffViewer[F, T ui.StringValue](from F, to T, opts DiffViewerOptions) ui.Element
+
+type DiffViewerOptions struct {
+	// SideBySide follows and shows old and new in two columns.
+	SideBySide func() bool
+	// Context is unchanged lines kept around changes; zero means 3.
+	Context int
+	// Language picks syntax colors, as "go"; empty is plain.
+	Language string
+}
+```
 
 `DiffViewerOptions`
 
@@ -30,7 +43,9 @@ ui.Render(view, 400, 300, 1)
 | Context | int | 0（即 3） | 变更前后保留的未变更行数；为负 panic。 |
 | Language | string | "" | 语法高亮语言，如 go；空为纯文本。 |
 
-`DiffViewerState` 由调用方持有，保存差异、已展开的折叠与滚动位置。差异只在 from 或 to 改变时重新计算（Myers 行差异）。给返回元素一个高度。
+差异只在 from 或 to 改变时重新计算（Myers 行差异）。给返回元素一个高度。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 

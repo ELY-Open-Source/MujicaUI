@@ -20,16 +20,33 @@ feedback.Result(feedback.ResultOptions{
 })
 ```
 
-签名：`func Result(c *ui.Context, opts ResultOptions) ResultResult`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Result(opts ResultOptions) ui.Element
+
+type ResultOptions struct {
+	Kind ResultKind
+	// Title uses the kind's built-in copy when empty.
+	Title       string
+	Description string
+	// Actions are the next steps; the first is the primary button.
+	Actions []ResultAction
+	// OnAction runs with the ID of the clicked action.
+	OnAction func(id string)
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
 | `Kind` | `ResultKind` | `ResultSuccess` | `ResultSuccess`、`ResultFailure`、`ResultForbidden`；未知值 panic。 |
 | `Title` | `string` | 按类型的内置文案 | 衬线标题。 |
 | `Description` | `string` | `""` | 说明。 |
-| `Actions` | `[]string` | 无 | 下一步操作；第一个为主按钮，其余为次按钮。 |
+| `Actions` | `[]ResultAction` | 无 | 下一步操作；第一个为主按钮，其余为次按钮。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -37,7 +54,7 @@ feedback.Result(feedback.ResultOptions{
 
 ## 事件
 
-`ResultResult.Action`：被触发的操作序号，未触发为 -1。
+交互动作由选项中的回调处理：`OnAction`。
 
 ## 键盘操作
 

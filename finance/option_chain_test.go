@@ -1,6 +1,7 @@
 package finance
 
 import (
+	"math"
 	"testing"
 
 	s "github.com/egoist/mygo/style"
@@ -159,5 +160,17 @@ func TestOptionChainLarge(t *testing.T) {
 	tt := newOptionChainProbe().tester(t, strikes, 50000, false)
 	if n := len(tt.Texts()); n > 300 {
 		t.Fatalf("built %d texts", n)
+	}
+}
+
+// An unchanged empty expiry must not be written back.
+func TestOptionChainEmptyFirstExpiryWithNaNStrike(t *testing.T) {
+	state := ui.NewSignal(OptionChainState{Strike: math.NaN()})
+	tt := tradingTester(t, core.GreenUp, 780, 440, func() {
+		OptionChain(state, []string{"", "Nov 21"}, mktStrikes(), OptionChainOptions{})
+	})
+	tt.Frame()
+	if st := state.Peek(); st.Expiry != "" || !math.IsNaN(st.Strike) {
+		t.Fatalf("state %+v", st)
 	}
 }

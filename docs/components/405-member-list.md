@@ -24,7 +24,22 @@ ui.Render(view, 400, 300, 1)
 
 ## 参数
 
-`MemberListState` 保存 `Selected` 和滚动位置；`members []Member` 的 ID 唯一、姓名必填。`Image`、`Presence`、`Role` 控制展示。`Height` 默认 360 DIP；`Disabled` 默认 false。修改在线分组时替换成员切片，缓存仅在切片变化时重建。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func MemberList[V ui.ListValue[Member]](selected *ui.Signal[string], members V, opts MemberListOptions) ui.Element
+
+type MemberListOptions struct {
+	// Height is the list's height; zero means 360.
+	Height float32
+	// OnOpen runs on Enter or double-click.
+	OnOpen func(id string)
+}
+```
+
+`Image`、`Presence`、`Role` 控制展示。修改在线分组时替换成员切片，缓存仅在切片变化时重建。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -32,7 +47,9 @@ ui.Render(view, 400, 300, 1)
 
 ## 事件
 
-`Changed()` 表示选中成员变化；`Opened` 返回 Enter 或双击打开的成员 ID。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnOpen`。
 
 ## 键盘操作
 

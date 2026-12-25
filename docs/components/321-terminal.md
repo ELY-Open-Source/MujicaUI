@@ -20,7 +20,21 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
-`func Terminal(c *ui.Context, s *TerminalState, opts TerminalOptions) ui.Element`。`TerminalState` 零值是 80×24 空屏，由调用方持有；`Write(data)` 写入输出（须在界面线程，例如经 `Window.Update`），`Resize(cols, rows)`、`Lines()`、`LineText(i)`、`Select(a, b)`、`Selection()`、`ScrollBack(n)`、`Offset()`、`Cursor()`、`Size()` 供程序读取与控制。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Terminal(state *TerminalState, opts TerminalOptions) ui.Element
+
+type TerminalOptions struct {
+	// Input receives what the user types, encoded for the PTY.
+	Input func(data string)
+	// Resized reports a new grid size for the PTY.
+	Resized func(cols, rows int)
+	// Scrollback caps lines kept above; zero keeps 1000.
+	Scrollback int
+	Label      string
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
@@ -28,7 +42,8 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 | `Resized` | `func(cols, rows int)` | nil | 网格尺寸随元素大小变化时回调，用于同步 PTY 窗口大小。 |
 | `Scrollback` | `int` | 1000 | 滚动缓冲最多保留的行数；负数 panic。 |
 | `Label` | `string` | 内置“终端” | 无障碍名称。 |
-| `Disabled` | `bool` | false | 不接收任何输入。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 

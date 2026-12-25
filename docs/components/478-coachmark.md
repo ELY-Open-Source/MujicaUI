@@ -19,11 +19,18 @@ render(func() {
 
 ## 参数
 
-| 字段 | 类型 | 默认值 | 含义 |
-| --- | --- | --- | --- |
-| `open` | `*bool` | 必填 | 是否显示。 |
-| `step` | `*int` | 必填 | 当前步骤。 |
-| `steps` | `[]CoachmarkStep` | 必填 | Anchor（本帧已构建的元素）、Title 必填，Body 可选。 |
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Coachmark(open *ui.Signal[bool], step *ui.Signal[int], steps []CoachmarkStep, opts CoachmarkOptions)
+
+type CoachmarkOptions struct {
+	// OnAction runs with CoachmarkDone as the user finishes the tour.
+	OnAction func(id string)
+	// OnClose runs as the user dismisses it: Escape, a click outside or Skip.
+	OnClose func()
+}
+```
 
 ## 状态
 
@@ -31,7 +38,7 @@ render(func() {
 
 ## 事件
 
-`Finished()`；`Dismissed()` 在 Escape、点击外部或跳过时为 true。
+交互动作由选项中的回调处理：`OnAction`、`OnClose`。
 
 ## 键盘操作
 

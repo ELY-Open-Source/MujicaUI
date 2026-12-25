@@ -94,3 +94,24 @@ func TestLeverageSliderSnapshot(t *testing.T) {
 		})
 	})
 }
+
+func TestLeverageSliderApplyKeepsFocus(t *testing.T) {
+	p := &leverageProbe{value: ui.NewSignal(5.0)}
+	tt := p.tester(t, theme.Default)
+	tt.Key(0, ui.KeyTab)
+	tt.Key(0, ui.KeyRight)
+	tt.Key(0, ui.KeyTab) // Apply
+	tt.KeyPress(0, ui.KeyEnter)
+	tt.KeyRepeat(0, ui.KeyEnter)
+	tt.KeyRelease(0, ui.KeyEnter)
+	if p.value.Peek() != 10 || p.applied != 1 || !tt.Focused("Apply") {
+		t.Fatalf("Apply dropped the focus: value %v applied %d", p.value.Peek(), p.applied)
+	}
+	if info, ok := tt.AccessNamed("Apply"); !ok || !info.Disabled {
+		t.Fatalf("Apply does not read as off: %+v", info)
+	}
+	tt.Key(ui.Shift, ui.KeyTab)
+	if !tt.Focused("Leverage") {
+		t.Fatal("Shift+Tab did not go back to the slider")
+	}
+}

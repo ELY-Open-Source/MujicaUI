@@ -19,7 +19,26 @@ view := func() {
 
 ## 参数
 
-`func TimeRangePicker(c *ui.Context, value *TimeRange, opts TimeRangePickerOptions) DateTimeResult`，返回值的 `Element` 字段是组件元素。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func TimeRangePicker(value *ui.Signal[TimeRange], opts TimeRangePickerOptions) ui.Element
+
+type TimeRangePickerOptions struct {
+	Seconds bool
+	Hour12  bool
+	// MinuteStep and SecondStep must divide 60; zero means 1.
+	MinuteStep, SecondStep int
+	// Min and Max bound both ends; a zero Max means 23:59:59.
+	Min, Max TimeOfDay
+	// AllowOvernight accepts an end before the start, meaning the next day.
+	AllowOvernight bool
+	// ReadOnly follows and keeps both ends focusable and copyable but blocks edits.
+	ReadOnly func() bool
+	// Label names the pair for assistive technology.
+	Label string
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
@@ -30,9 +49,10 @@ view := func() {
 | `Min` | `TimeOfDay` | 00:00:00 | 两端最早时间。 |
 | `Max` | `TimeOfDay` | 零值（即 23:59:59） | 两端最晚时间。 |
 | `AllowOvernight` | `bool` | false | 允许结束早于开始，表示次日结束，并显示“次日”。 |
-| `ReadOnly` | `bool` | false | 只读：可聚焦、可复制（Cmd/Ctrl+C），不能修改，不打开弹层。 |
-| `Disabled` | `bool` | false | 禁用。 |
+| `ReadOnly` | `func() bool` | false | 只读：可聚焦、可复制（Cmd/Ctrl+C），不能修改，不打开弹层。 |
 | `Label` | `string` | 空 | 整组名称。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -40,7 +60,7 @@ view := func() {
 
 ## 事件
 
-`Changed()`：两端都合法且顺序正确、与原值不同时为 true。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 
@@ -52,4 +72,3 @@ view := func() {
 - 开始等于结束视为错误。
 - `TimeRange.Overnight()` 报告是否跨午夜。
 - 日期与时间值不带时区：`Date`、`YearMonth`、`TimeOfDay` 只保存日历字段，组件内部计算不做 UTC 转换。
-- 无障碍：MyGo v0.2.10 没有公开设置弹出按钮展开状态（`expanded`）、数值范围（`hasRange`/`accRange`）与值（`accValue`）的接口，这些字段只在 MyGo 内部组件中赋值（ui/element.go:286-295，例如 ui/base.go:297、ui/indicators.go:61）。因此触发器只能声明为 `RolePopUpButton` 而无法报告展开状态；时间段以 `Description` 读出当前值与范围，错误通过 `Error()` 关联。

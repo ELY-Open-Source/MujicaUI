@@ -22,9 +22,29 @@ ui.Render(view, 960, 440, 1)
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func NewsFeed[V ui.ListValue[NewsItem]](read *ui.Signal[map[string]bool], items V, opts NewsFeedOptions) ui.Element
+
+type NewsFeedOptions struct {
+	// Today decides the time stamps; zero uses the window clock.
+	Today core.Date
+	// Version follows and must change when items change in place.
+	Version func() int
+	Status  func() data.DataStatus
+	Error   func() string
+	// OnOpen runs with the ID of the item opened.
+	OnOpen func(id string)
+	// OnSymbol runs with the related code clicked.
+	OnSymbol func(code string)
+	OnRetry  func()
+}
+```
+
 `Version` 在调用方原地修改新闻或已读映射时递增；`ReadChanged` 报告已读状态变化。
 
-`s.Read` 以 ID 保存已读；`items` 按调用方给定顺序显示。`Today` 默认窗口日期；`Status/Error/Disabled` 默认零值。
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -32,7 +52,9 @@ ui.Render(view, 960, 440, 1)
 
 ## 事件
 
-if r.Opened != "" || r.Symbol != "" || r.Retry { 调用方回调(r.Opened, r.Symbol) }
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnOpen`、`OnSymbol`、`OnRetry`。
 
 ## 键盘操作
 

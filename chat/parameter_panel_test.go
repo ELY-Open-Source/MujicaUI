@@ -118,3 +118,57 @@ func TestParameterPanelFollowsOutsideSet(t *testing.T) {
 		t.Fatalf("outside set: changes %d texts %q", n, tt.Texts())
 	}
 }
+
+func TestParameterPanelResetAllReportsOnce(t *testing.T) {
+	temp, topP, n := ui.NewSignal(0.5), ui.NewSignal(0.9), 0
+	var seen [][2]float64
+	tt := open(t, 500, 400, func() {
+		ParameterPanel(paramSample(temp, topP)).OnChange(func() {
+			n++
+			seen = append(seen, [2]float64{temp.Peek(), topP.Peek()})
+		})
+	})
+	if err := tt.Click("Reset all"); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 || seen[0] != [2]float64{1, 1} {
+		t.Fatalf("reset all: changes %d saw %v", n, seen)
+	}
+	if err := tt.Click("Reset all"); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("reset of defaults reported: %d", n)
+	}
+}
+
+func TestParameterPanelResetKeepsFocus(t *testing.T) {
+	temp, n := ui.NewSignal(0.5), 0
+	tt := open(t, 500, 400, func() {
+		ParameterPanel(paramSample(temp, ui.NewSignal(1.0))).OnChange(func() { n++ })
+	})
+	const reset = "Reset Temperature"
+	if err := tt.Focus(reset); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(0, ui.KeyEnter)
+	if temp.Peek() != 1 || n != 1 {
+		t.Fatalf("reset: temp %v changes %d", temp.Peek(), n)
+	}
+	info, ok := tt.AccessNamed(reset)
+	if !tt.Focused(reset) || !ok || !info.Disabled {
+		t.Fatalf("after reset: focused %v disabled %v", tt.Focused(reset), info.Disabled)
+	}
+	tt.Key(0, ui.KeyEnter)
+	if !tt.Focused(reset) || n != 1 {
+		t.Fatalf("second Enter: focused %v changes %d", tt.Focused(reset), n)
+	}
+	tt.Key(0, ui.KeyTab)
+	if info, _ := tt.AccessNamed(reset); tt.Focused(reset) || !info.Disabled {
+		t.Fatal("reset at default is not off after the focus left")
+	}
+	tt.Key(ui.Shift, ui.KeyTab)
+	if tt.Focused(reset) {
+		t.Fatal("Shift+Tab reached a reset that is off")
+	}
+}

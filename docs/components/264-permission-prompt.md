@@ -21,9 +21,24 @@ view := func() {
 ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
-签名：`func PermissionPrompt(c *ui.Context, open *bool, opts PermissionPromptOptions) PermissionResult`。`Title` 或 `Scope` 为空时 panic。
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func PermissionPrompt(open *ui.Signal[bool], opts PermissionPromptOptions)
+
+type PermissionPromptOptions struct {
+	Title       string
+	Description string
+	// Scope says what "always" covers, as "Write access to ~/court".
+	Scope string
+	// OnAction runs with the choice made; Escape is PermissionDeny.
+	OnAction func(id string)
+	// OnClose runs as the user closes the prompt by Escape.
+	OnClose func()
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
@@ -38,7 +53,7 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-- `Choice`：本帧的选择，`PermissionAllowOnce`、`PermissionAllowAlways`、`PermissionDeny`；无选择为 `PermissionNone`。Escape 记为拒绝。
+交互动作由选项中的回调处理：`OnAction`、`OnClose`。
 
 ## 键盘操作
 

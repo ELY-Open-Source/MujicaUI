@@ -17,7 +17,15 @@ ui.Render(func() { core.Use(nil, view) }, 640, 400, 1)
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func IntervalSelector(value *ui.Signal[Interval], favorites *ui.Signal[[]Interval]) ui.Element
+```
+
 value 为 Intervals 中的周期；favorites 保存收藏列表；Disabled 禁用选择与收藏。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -25,7 +33,7 @@ value 为 Intervals 中的周期；favorites 保存收藏列表；Disabled 禁�
 
 ## 事件
 
-ChoiceResult.Changed() 表示选择变化。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

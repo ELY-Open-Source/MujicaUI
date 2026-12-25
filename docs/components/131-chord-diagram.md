@@ -19,7 +19,20 @@ ui.Render(view, 400, 300, 1)
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ChordDiagram[N ui.ListValue[string], M ui.ListValue[[]float64]](names N, matrix M, opts ChordDiagramOptions) ui.Element
+
+type ChordDiagramOptions struct {
+	Frame  ChartFrame
+	Format func(v float64) string
+}
+```
+
 `names []string` 为唯一非空组名；`matrix [][]float64` 为同阶方阵，数值须有限且非负。`Frame` 控制名称、尺寸和加载状态。`Format` 自定义关系数值。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -27,7 +40,7 @@ ui.Render(view, 400, 300, 1)
 
 ## 事件
 
-`Point` 先枚举组，再枚举关系；`Changed()` 表示读数变化；`Retried()` 表示重试。
+无。
 
 ## 键盘操作
 

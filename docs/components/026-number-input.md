@@ -14,13 +14,34 @@ view := func() {
 }
 ```
 
-签名：`func NumberInput(c *ui.Context, value *float64, opts NumberInputOptions) InputResult`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func NumberInput(value *ui.Signal[float64], opts NumberInputOptions) (root, in ui.Element)
+
+type NumberInputOptions struct {
+	// Min and Max bound the value; equal bounds (the zero value) mean no bounds.
+	Min, Max float64
+	// Step is what Up, Down and the buttons add; zero means 1.
+	Step float64
+	// Precision is the decimals kept and shown; zero takes the decimals of Step.
+	Precision int
+	// AllowEmpty lets the field be empty, which sets the value to NaN.
+	AllowEmpty bool
+	// StepperOnly shows the value with step buttons and no typing; it needs bounds.
+	StepperOnly bool
+	Placeholder string
+	// Label names the field for assistive technology.
+	Label string
+	// Error follows, marks the value invalid and shows the message below.
+	Error func() string
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `value` | `*float64` | 必填 | 数值；空值用 `math.NaN()` 表示，仅在 `AllowEmpty` 时允许。 |
 | `Min` / `Max` | `float64` | 都为 0 | 范围；相等（含零值）表示不限范围；`Min > Max` 时 panic。 |
 | `Step` | `float64` | `1` | 方向键与按钮的步长；负数 panic。 |
 | `Precision` | `int` | 取 `Step` 的小数位 | 保留与显示的小数位。范围边界向内取到该精度上（如 [0.11, 0.29] 精度 1 时有效值只有 0.2）；范围内没有任何该精度的值时 panic。 |
@@ -28,8 +49,7 @@ view := func() {
 | `StepperOnly` | `bool` | `false` | 只显示数值与上下箭头，不可输入；必须给出 `Min < Max`，且不能与 `AllowEmpty` 同用。 |
 | `Placeholder` | `string` | `""` | 空值时的占位。 |
 | `Label` | `string` | `""` | 无障碍名称。 |
-| `Disabled` | `bool` | `false` | 禁用；任一祖先容器禁用时同样生效。 |
-| `Error` | `string` | `""` | 调用方给出的错误。 |
+| `Error` | `func() string` | `""` | 调用方给出的错误。 |
 
 ## 状态
 
@@ -37,7 +57,7 @@ view := func() {
 
 ## 事件
 
-`Changed()`：值因输入、方向键、按钮或步进器改变。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 
@@ -48,6 +68,5 @@ view := func() {
 ## 限制
 
 - 输入模式下的加减按钮不进入 Tab 序列，键盘用 Up/Down。
-- 仅步进模式不使用 MyGo `ui.Stepper`：它的箭头不检查禁用（`ui/indicators.go:216`），吸附固定按 9 位小数取整（`ui/widgets.go` 中 `snap`），步长 1e-10 时无法前进。组件自绘箭头并自行计算；按住箭头不会连续步进，需重复点击或使用方向键。
 - 仅步进模式要求有界，以便 Home/End 有目标值。
 - 仅步进模式的值通过无障碍描述朗读，MyGo 未公开为自定义元素设置数值范围的接口。

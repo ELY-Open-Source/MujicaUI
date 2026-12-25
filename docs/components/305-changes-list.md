@@ -22,9 +22,20 @@ view := func() {
 ui.Render(view, 400, 300, 1)
 ```
 
-签名：`func ChangesList(c *ui.Context, s *ChangesListState, files []ChangedFile, opts ChangesListOptions) GitListResult`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ChangesList[V ui.ListValue[ChangedFile]](state *ChangesListState, files V, opts ChangesListOptions) ui.Element
+
+type ChangesListOptions struct {
+	// OnAction runs on "stage" or "unstage" with a path, or "stage_all" or "unstage_all".
+	OnAction func(action, path string)
+	// OnSubmit runs on Enter or a double click on a file.
+	OnSubmit func(ChangedFile)
+}
+```
 
 `ChangedFile`
 
@@ -40,7 +51,7 @@ ui.Render(view, 400, 300, 1)
 | --- | --- | --- | --- |
 | Disabled | bool | false | 禁用：不暂存、不改变选择。 |
 
-`ChangesListState` 由调用方持有，`Selected()` 返回所选文件在 `files` 中的下标，无则 -1。`files` 换成新切片或长度变化时重新分组，分组不在每帧计算。给返回的 `Element` 一个高度。
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -51,8 +62,7 @@ ui.Render(view, 400, 300, 1)
 
 ## 事件
 
-- `Action()` 返回 `"stage"`、`"unstage"`（附路径）或 `"stage_all"`、`"unstage_all"`。
-- `Changed()` 选择变化；`Submitted()` 双击或 Enter。
+交互动作由选项中的回调处理：`OnAction`、`OnSubmit`。
 
 ## 键盘操作
 

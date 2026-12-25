@@ -24,7 +24,24 @@ ui.Render(view, 400, 300, 1)
 
 ## 参数
 
-`ListState[string]` 保存滚动与选择；`MailItem` 包含必填 ID、`From`、`Subject`、`Snippet`、`Time`、`Unread`、`Starred`、`Attachments`。`Height` 默认 420 DIP，必须 ≥ 0；`Disabled` 默认 false。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func MailList[V ui.ListValue[MailItem]](selected *ui.Signal[string], mails V, opts MailListOptions) ui.Element
+
+type MailListOptions struct {
+	// Height is the list's height; zero means 420.
+	Height float32
+	// Selection holds the chosen IDs; nil keeps them inside.
+	Selection *ui.Set[string]
+	// OnOpen runs on Enter or double-click.
+	OnOpen func(id string)
+	// OnStar runs as the user toggles a star.
+	OnStar func(id string)
+}
+```
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -32,7 +49,11 @@ ui.Render(view, 400, 300, 1)
 
 ## 事件
 
-`Changed()` 表示选择变化；`Opened` 返回打开的邮件 ID；`Starred` 返回请求切换星标的 ID。调用方更新数据。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnOpen`、`OnStar`。
+
+调用方更新数据。
 
 ## 键盘操作
 

@@ -22,7 +22,23 @@ ui.Render(view, 1000, 700, 1)
 
 ## 参数
 
-`task Task`；`Statuses` 解析状态；`Members`、`Labels` 解析关联数据；`Selected` 显示选中底色与边标；`Disabled` 禁用激活。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func IssueCard(task func() Task, opts IssueCardOptions) ui.Element
+
+type IssueCardOptions struct {
+	Statuses []WorkflowStatus
+	Members  []ProjectMember
+	Labels   []TaskLabel
+	// Selected follows and marks the card; nil is unselected.
+	Selected func() bool
+	// OnOpen runs as the user activates the card.
+	OnOpen func()
+}
+```
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -30,7 +46,7 @@ ui.Render(view, 1000, 700, 1)
 
 ## 事件
 
-返回 `Element.Clicked()` 为卡片激活。
+交互动作由选项中的回调处理：`OnOpen`。
 
 ## 键盘操作
 

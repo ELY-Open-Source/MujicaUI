@@ -22,9 +22,13 @@ view := func() {
 ui.Render(view, 400, 300, 1)
 ```
 
-签名：`func ThreeWayMerge(c *ui.Context, s *ThreeWayMergeState, base, ours, theirs string, opts ThreeWayMergeOptions) ChoiceResult`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ThreeWayMerge[B, O, T ui.StringValue](state *ThreeWayMergeState, base B, ours O, theirs T) ui.Element
+```
 
 `ThreeWayMergeOptions`
 
@@ -32,7 +36,9 @@ ui.Render(view, 400, 300, 1)
 | --- | --- | --- | --- |
 | Disabled | bool | false | 禁用采纳。 |
 
-`ThreeWayMergeState.Result()` 返回合并文本，未解决的冲突保留冲突标记；`Resolved()` 返回已解决与总冲突数。分块只在三段文本改变时计算。给返回的 `Element` 一个高度。
+`ThreeWayMergeState.Result()` 返回合并文本，未解决的冲突保留冲突标记；`Resolved()` 返回已解决与总冲突数。分块只在三段文本改变时计算。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -43,7 +49,7 @@ ui.Render(view, 400, 300, 1)
 
 ## 事件
 
-- `Changed()`：某个冲突的选择改变。
+无。
 
 ## 键盘操作
 

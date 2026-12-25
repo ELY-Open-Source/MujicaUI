@@ -18,9 +18,22 @@ view := func() {
 }
 ```
 
-签名：`func Breadcrumb(c *ui.Context, items []BreadcrumbItem, opts BreadcrumbOptions) BreadcrumbResult`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Breadcrumb[V ui.ListValue[BreadcrumbItem]](items V, onChoose func(id string), opts BreadcrumbOptions) ui.Element
+
+type BreadcrumbOptions struct {
+	// MaxItems shown before middle items fold into a menu; zero means 4, minimum 3.
+	MaxItems int
+	// MaxItemWidth cuts longer labels with an ellipsis; zero means 160 DIPs.
+	MaxItemWidth float32
+	// Label names the path for assistive technology; empty uses the built-in name.
+	Label string
+}
+```
 
 `items` 为空时 panic。
 
@@ -39,7 +52,7 @@ view := func() {
 | `MaxItemWidth` | `float32` | 0（即 160 DIP） | 单项文字最大宽度，超出以省略号截断。 |
 | `Label` | `string` | 内置“路径导航” | 整组的无障碍名称。 |
 
-返回 `BreadcrumbResult`，`Element` 字段是组件元素。
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -50,7 +63,7 @@ view := func() {
 
 ## 事件
 
-- `Chosen() (int, bool)`：本帧被激活的项下标（含折叠菜单中的项）。组件不修改路径，由调用方处理。
+无。
 
 ## 键盘操作
 

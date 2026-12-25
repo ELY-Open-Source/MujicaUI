@@ -19,7 +19,20 @@ ui.Render(view, 1000, 700, 1)
 
 ## 参数
 
-`value *Date`；`Today` 默认当前日期；`WeekStart` 默认本地周起始；`Done`、`Disabled`、`Label` 控制展示与交互。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func DueDatePicker(value *ui.Signal[core.Date], opts DueDatePickerOptions) (root, in ui.Element)
+
+type DueDatePickerOptions struct {
+	// Done follows and stops a past date from showing as overdue.
+	Done      func() bool
+	WeekStart datetime.WeekStart
+	// Today anchors shortcuts and overdue marks; zero uses today.
+	Today core.Date
+	Label string
+}
+```
 
 ## 状态
 
@@ -27,7 +40,7 @@ ui.Render(view, 1000, 700, 1)
 
 ## 事件
 
-`Changed()` 表示日期更改；返回 `Input` 为日期编辑器。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

@@ -19,14 +19,31 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func TimeAndSales[V ui.ListValue[TradePrint]](paused *ui.Signal[bool], trades V, opts TimeAndSalesOptions) ui.Element
+
+type TimeAndSalesOptions struct {
+	// Decimals of prices and sizes; zero means 2 and 0.
+	Decimals, SizeDecimals int
+	// LargeSize marks trades at or above it; zero marks none.
+	LargeSize float64
+	// Height of the list in DIPs; zero means 320.
+	Height float32
+	Status func() data.DataStatus
+	Error  func() string
+}
+```
+
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `s` | `*TimeAndSalesState` | 必填 | Paused 暂停跟随。 |
-| `trades` | `[]TradePrint` | 必填 | 按时间先后追加；ID 唯一。 |
 | `Decimals / SizeDecimals` | `int` | 2 / 0 | 价格与数量小数位。 |
 | `LargeSize` | `float64` | 0 | 数量达到即标记为大单。 |
 | `Height` | `float32` | 320 | 高度（DIP）。 |
 | `Status / Error` | `DataStatus / string` | Ready | 加载、失败等状态。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -34,7 +51,7 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-`ChoiceResult.Changed()` 在暂停或继续时为 true。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

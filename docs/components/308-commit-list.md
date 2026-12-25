@@ -19,9 +19,23 @@ view := func() {
 ui.Render(view, 400, 300, 1)
 ```
 
-签名：`func CommitList(c *ui.Context, s *ListState[string], commits []Commit, opts CommitListOptions) GitListResult`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func CommitList[V ui.ListValue[Commit]](selected *ui.Signal[string], commits V, opts CommitListOptions) ui.Element
+
+type CommitListOptions struct {
+	// TimeFormat lays out commit times; empty means "2006-01-02 15:04".
+	TimeFormat string
+	// Status and Error follow and show the load state.
+	Status func() data.DataStatus
+	Error  func() string
+	// OnSubmit runs on Enter or a double click on a commit.
+	OnSubmit func(Commit)
+}
+```
 
 `CommitListOptions`
 
@@ -31,7 +45,9 @@ ui.Render(view, 400, 300, 1)
 | Status | DataStatus | DataReady | 加载、追加、失败状态。 |
 | Error | string | "" | 失败说明。 |
 
-`Commit` 见 CommitGraph。选择保存在 `ListState`，以哈希为键。给返回的 `Element` 一个高度。
+`Commit` 见 CommitGraph。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -41,7 +57,9 @@ ui.Render(view, 400, 300, 1)
 
 ## 事件
 
-- `Changed()` 选择变化；`Submitted()` 双击或 Enter。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnSubmit`。
 
 ## 键盘操作
 

@@ -15,7 +15,26 @@ ui.Render(func() { core.Use(nil, view) }, 400, 240, 1)
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ChartEmptyState(status func() data.DataStatus, opts ChartEmptyStateOptions) ui.Element
+
+type ChartEmptyStateOptions struct {
+	// Height keeps the chart's size; 0 means 240.
+	Height float32
+	// Error describes a DataFailed status; empty uses the built-in text.
+	Error func() string
+	// Empty replaces the built-in "No data" text.
+	Empty func() string
+	// OnRetry runs on a click on a failed load's retry.
+	OnRetry func()
+}
+```
+
 `status DataStatus`：DataReady 显示空数据，DataLoading 显示加载，DataFailed 显示错误和重试；其他有效加载状态同样显示加载。`Height` 默认 240 DIP，负值 panic；`Error`、`Empty` 默认内置本地化文案。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -23,7 +42,7 @@ ui.Render(func() { core.Use(nil, view) }, 400, 240, 1)
 
 ## 事件
 
-返回 `ChoiceResult`，`Changed()` 表示点击重试，数据请求由调用方执行。
+交互动作由选项中的回调处理：`OnRetry`。
 
 ## 键盘操作
 

@@ -25,14 +25,26 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
-`func OutputPanel(c *ui.Context, channels []OutputChannel, s *OutputPanelState, opts OutputPanelOptions) OutputPanelResult`。通道为空或 `Channel` 越界时 panic。行列表虚拟化。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func OutputPanel[V ui.ListValue[OutputChannel]](channels V, channel *ui.Signal[string], follow *ui.Signal[bool], opts OutputPanelOptions) ui.Element
+
+type OutputPanelOptions struct {
+	// OnClear runs with the name of the channel to clear.
+	OnClear func(name string)
+}
+```
+
+通道为空或 `Channel` 越界时 panic。行列表虚拟化。
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `OutputChannel.Name`, `Lines` | `string`, `[]string` | — | 通道名与内容，行内可含 ANSI 样式。 |
+| `OutputChannel.Name`, `Lines` | `[]string` | — | 通道名与内容，行内可含 ANSI 样式。 |
 | `OutputPanelState.Channel` | `int` | 0 | 当前通道。 |
 | `OutputPanelState.Follow` | `bool` | 首次为 true | 跟随尾部。 |
-| `Disabled` | `bool` | false | 不能切换、清空与改跟随。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -40,7 +52,9 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-`Changed`：切换了通道；`Cleared`：要清空的通道名，调用方清空其 `Lines`。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnClear`。
 
 ## 键盘操作
 

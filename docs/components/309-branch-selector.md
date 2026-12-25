@@ -19,9 +19,20 @@ view := func() {
 ui.Render(view, 400, 300, 1)
 ```
 
-签名：`func BranchSelector(c *ui.Context, selected *string, branches []Branch, opts BranchSelectorOptions) BranchSelectorResult`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func BranchSelector[V ui.ListValue[Branch]](selected *ui.Signal[string], branches V, opts BranchSelectorOptions) ui.Element
+
+type BranchSelectorOptions struct {
+	// AllowCreate offers to create a branch named by the search.
+	AllowCreate bool
+	// OnCreate runs with the name of a branch to create.
+	OnCreate func(name string)
+}
+```
 
 `Branch`
 
@@ -40,7 +51,9 @@ ui.Render(view, 400, 300, 1)
 | AllowCreate | bool | false | 搜索词不是已有分支名时，列表末尾提供“新建分支”。 |
 | Disabled | bool | false | 禁用；打开中的弹层会关闭。 |
 
-返回 `BranchSelectorResult`，含 `Element`。过滤结果在搜索词或分支切片变化时才重新计算。
+过滤结果在搜索词或分支切片变化时才重新计算。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -50,8 +63,9 @@ ui.Render(view, 400, 300, 1)
 
 ## 事件
 
-- `Changed()`：选择了另一个分支，`*selected` 已更新。
-- `Created()`：用户要求新建的分支名（已去除首尾空白）。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnCreate`。
 
 ## 键盘操作
 

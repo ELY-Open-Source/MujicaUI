@@ -17,13 +17,29 @@ render(func() {
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func UserMenu(status *ui.Signal[UserStatus], opts UserMenuOptions) ui.Element
+
+type UserMenuOptions struct {
+	Name, Email string
+	// Avatar follows; nil shows initials.
+	Avatar func() *ui.Bitmap
+	// OnSettings runs as the user asks for the settings.
+	OnSettings func()
+	// OnSignOut runs as the user asks to sign out.
+	OnSignOut func()
+}
+```
+
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `status` | `*UserStatus` | 必填 | UserStatusOnline、UserStatusAway、UserStatusBusy、UserStatusInvisible。 |
 | `Name` | `string` | 必填 | 用户名。 |
 | `Email` | `string` | "" | 邮箱。 |
-| `Avatar` | `*ui.Bitmap` | nil | 头像。 |
-| `Disabled` | `bool` | false | 禁用。 |
+| `Avatar` | `func() *ui.Bitmap` | nil | 头像。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -31,7 +47,9 @@ render(func() {
 
 ## 事件
 
-`StatusChanged()`、`Settings()`、`SignOut()`。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnSettings`、`OnSignOut`。
 
 ## 键盘操作
 

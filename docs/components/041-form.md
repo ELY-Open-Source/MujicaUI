@@ -26,6 +26,23 @@ view := func() {
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Form(st *FormState, onSubmit func(), opts FormOptions, fields func(f *FormScope)) ui.Element
+
+type FormOptions struct {
+	// Horizontal puts labels in a column beside the controls.
+	Horizontal bool
+	// SubmitLabel follows and replaces the built-in "Submit".
+	SubmitLabel func() string
+	// ResetLabel replaces the built-in "Reset".
+	ResetLabel string
+	// OnReset runs after the user restored the initial values.
+	OnReset func()
+}
+```
+
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
 | `FormOptions.Horizontal` | `bool` | false | 标签放在控件左侧一列，右对齐。 |
@@ -38,13 +55,15 @@ view := func() {
 | `FormItemOptions[T].Validate` | `func(T) string` | nil | 同步校验，返回错误文字或 ""；跨字段规则在此读取其他值。 |
 | `FormItemOptions[T].Async` | `func(v T, version uint64)` | nil | 启动异步校验；完成后在界面线程调用 `FormState.Resolve(name, version, msg)`。 |
 
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
+
 ## 状态
 
 默认；字段错误（触碰后或首次提交后才显示）；异步校验中（说明显示 Checking…）；提交中（提交按钮显示加载并阻止重复提交，重置禁用）；提交失败（表单级错误显示在按钮上方，保留全部值）。
 
 ## 事件
 
-`FormParts.Submitted()`：全部校验通过的一次提交，处理完毕后调用 `FormState.EndSubmit(err)`。`FormParts.Reset()`：已恢复初始值并清除校验与提交状态。`FormState.Submit()` 可在 Enter 等处请求提交。`FormState.Error(name)` 返回当前应显示的错误，用于给控件设置 Invalid。
+交互动作由选项中的回调处理：`OnReset`。
 
 ## 键盘操作
 

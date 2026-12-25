@@ -25,9 +25,28 @@ ui.Render(view, 960, 440, 1)
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func PerformanceChart[V ui.ListValue[float64]](values V, opts PerformanceChartOptions) ui.Element
+
+type PerformanceChartOptions struct {
+	Frame chart.ChartFrame
+	// Version follows and must change when values change in place.
+	Version func() int
+	// Times follows and dates each value; required, ascending.
+	Times func() []time.Time
+	// Benchmark follows and is compared against the portfolio; nil shows none.
+	Benchmark           func() []float64
+	Name, BenchmarkName string
+}
+```
+
 `Version` 在原地修改净值或基准时递增。
 
 `values` 为正净值；`Times` 必填且递增；`Benchmark` nil 隐藏或与净值等长。`Frame.Label` 必填；`Name/BenchmarkName` 默认本地化名称。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -35,7 +54,7 @@ ui.Render(view, 960, 440, 1)
 
 ## 事件
 
-if r.Changed() || r.Retried() { 调用方回调(r.Point) }; if name, ok := r.Toggled(); ok { 调用方回调(name) }
+无。
 
 ## 键盘操作
 

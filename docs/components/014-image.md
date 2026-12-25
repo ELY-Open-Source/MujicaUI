@@ -25,7 +25,26 @@ view := func() {
 
 ## 参数
 
-`func Image(c *ui.Context, src ui.ImageSource, opts ImageOptions) ImageView`
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Image[V ui.ImageValue](src V, opts ImageOptions) ui.Element
+
+type ImageOptions struct {
+	// Width, Height in DIPs; zero uses src size or 160×120.
+	Width, Height float32
+	// Crop covers and crops the box; false fits inside.
+	Crop bool
+	// Alt describes the picture for assistive technology.
+	Alt string
+	// Loading follows the caller's load in progress.
+	Loading func() bool
+	// Err follows the caller's load failure and shows it with a retry button.
+	Err func() error
+	// OnRetry runs as the user presses the retry button.
+	OnRetry func()
+}
+```
 
 `src` 为 `nil`（未赋值的接口）时显示占位。
 
@@ -34,10 +53,10 @@ view := func() {
 | `Width`, `Height` | `float32` | `0` | 盒子尺寸（DIP）。为 0 时使用 `src` 的尺寸（只给一边时按比例补齐）；`src` 为 nil 时为 160×120。占位、加载、错误状态与已加载图片使用相同的宽高比和伸缩规则，父容器变窄时一起按比例缩小，所以各状态的盒子完全相同。负数 panic。 |
 | `Crop` | `bool` | `false` | `true` 覆盖并裁切（`ui.Cover`）；`false` 完整放入（`ui.Contain`）。 |
 | `Alt` | `string` | `""` | 替代说明，供辅助技术读取；在其他状态下作为描述。 |
-| `Loading` | `bool` | `false` | 调用方正在加载。 |
-| `Err` | `error` | `nil` | 调用方加载失败；优先于 `Loading`。 |
+| `Loading` | `func() bool` | `false` | 调用方正在加载。 |
+| `Err` | `func() error` | `nil` | 调用方加载失败；优先于 `Loading`。 |
 
-返回值 `ImageView`：`Element` 为外层元素；`Retry` 表示本帧点击了重试。
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -50,7 +69,7 @@ view := func() {
 
 ## 事件
 
-- `ImageView.Retry`：用户点击了重试，或在按钮上按 Enter/Space。
+交互动作由选项中的回调处理：`OnRetry`。
 
 ## 键盘操作
 

@@ -18,11 +18,26 @@ render(func() {
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func OnboardingWizard(step *ui.Signal[int], steps []WizardStep, opts OnboardingWizardOptions) ui.Element
+
+type OnboardingWizardOptions struct {
+	// NoSkip hides the Skip action.
+	NoSkip bool
+	// OnFinish runs on Finish at the last step.
+	OnFinish func()
+	// OnSkip runs as the user skips the rest.
+	OnSkip func()
+}
+```
+
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `step` | `*int` | 必填 | 当前步骤，越界 panic。 |
-| `steps` | `[]WizardStep` | 必填 | Title 必填；Description、Content、Ready。 |
 | `NoSkip` | `bool` | false | 不显示跳过。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -30,7 +45,9 @@ render(func() {
 
 ## 事件
 
-`Finished()`、`Skipped()`。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnFinish`、`OnSkip`。
 
 ## 键盘操作
 

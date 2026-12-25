@@ -54,8 +54,13 @@ func ArtifactVersionSwitcher[V ui.ListValue[ArtifactVersion]](current *ui.Signal
 	u := core.Density().Unit()
 	count, compare := core.Msg("artifact_version_switcher.count"), core.Msg("artifact_version_switcher.compare")
 	root := ui.Row().Style(s.NoShrink(true), s.Gap(u*2), s.Align(s.Center)).Label(core.Msg("artifact_version_switcher.label"))
+	var older, diff ui.Element
 	move := func(d int) {
 		if to := current.Peek() + d; to >= 0 && to < at.Peek().n {
+			// Compare goes at the first, dropping focus and arrows.
+			if to == 0 && diff.Focused() {
+				older.Focus()
+			}
 			current.Set(to)
 			slog.Debug("mujica: artifact_version_switcher event", "current", to)
 			root.SetChanged()
@@ -63,9 +68,16 @@ func ArtifactVersionSwitcher[V ui.ListValue[ArtifactVersion]](current *ui.Signal
 	}
 	root.OnShortcut(0, ui.KeyLeft, func() { move(-1) })
 	root.OnShortcut(0, ui.KeyRight, func() { move(1) })
+	// A focused button only looks off: Disabled drops focus.
+	stay := func(b ui.Element, off func() bool) {
+		held := func() bool { return off() && b.Focused() }
+		clear := s.Background(s.Palette.Surface.Alpha(0))
+		b.Disabled(func() bool { return off() && !b.Focused() }).AccessDisabled(off).
+			Style(s.When(held, s.Opacity(0.5), s.Hover(clear, s.TextColor(s.Palette.TextMuted)), s.Pressed(clear, s.TextColor(s.Palette.TextMuted))))
+	}
 	return root.Children(func() {
-		core.IconAction(icons.Must("chevron-left"), core.Msg("artifact_version_switcher.older"), func() { move(-1) }).
-			Disabled(func() bool { return at.Get().i == 0 })
+		older = core.IconAction(icons.Must("chevron-left"), core.Msg("artifact_version_switcher.older"), func() { move(-1) })
+		stay(older, func() bool { return at.Get().i == 0 })
 		label := func() string { return at.Get().v.Label }
 		ui.Column().Style(s.Shrink(1)).Role(ui.RoleStatus).Label(label).Children(func() {
 			ui.Row().Style(s.Gap(u*2), s.Align(s.Center)).Children(func() {
@@ -76,10 +88,10 @@ func ArtifactVersionSwitcher[V ui.ListValue[ArtifactVersion]](current *ui.Signal
 				AgentCaption(func() string { return at.Get().v.Note }).Style(s.SingleLine(true))
 			})
 		})
-		core.IconAction(icons.Must("chevron-right"), core.Msg("artifact_version_switcher.newer"), func() { move(1) }).
-			Disabled(func() bool { return at.Get().i == at.Get().n-1 })
+		newer := core.IconAction(icons.Must("chevron-right"), core.Msg("artifact_version_switcher.newer"), func() { move(1) })
+		stay(newer, func() bool { return at.Get().i == at.Get().n-1 })
 		ui.Show(func() bool { return at.Get().i > 0 }, func() {
-			AgentToggle(func() string { return fmt.Sprintf(compare, at.Get().previous) }, "arrow-up-down", func() {
+			diff = AgentToggle(func() string { return fmt.Sprintf(compare, at.Get().previous) }, "arrow-up-down", func() {
 				slog.Debug("mujica: artifact_version_switcher event", "current", current.Peek(), "compare", true)
 				if opts.OnCompare != nil {
 					opts.OnCompare()

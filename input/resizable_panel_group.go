@@ -66,7 +66,7 @@ func ResizablePanelGroup[V ui.ListValue[ResizablePanel]](sizes *ui.Signal[[]floa
 		core.Unique(all, func(p ResizablePanel) string { return p.ID }, "mujica: ResizablePanelGroup")
 		return all
 	}, nil)
-	g.shares = ui.NewMemoFunc(func() []float32 { return resizablePanelShares(sizes.Get(), g.panels.Get()) }, slices.Equal)
+	g.shares = ui.NewMemoFunc(func() []float32 { return resizablePanelShares(sizes.Get(), g.panels.Get()) }, nil)
 	ui.WatchFunc(func() []float32 { return sizes.Get() }, func(now, _ []float32) {
 		if len(now) == 0 {
 			sizes.Set(slices.Clone(g.shares.Peek()))

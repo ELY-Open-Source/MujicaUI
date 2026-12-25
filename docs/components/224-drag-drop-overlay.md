@@ -23,7 +23,22 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func DragDropOverlay(onDrop func(accepted, rejected []string), opts DragDropOverlayOptions, content func()) ui.Element
+
+type DragDropOverlayOptions struct {
+	// Hint replaces the built-in "Drop files to attach".
+	Hint string
+	// Accept checks each dropped path; nil accepts all.
+	Accept func(path string) bool
+}
+```
+
 `content` 必填；`Hint` 默认“松开以添加文件”；`Accept` 接收路径并返回类型检查结果，nil 接受全部。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -31,7 +46,7 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-Accepted() 与 Rejected() 返回本帧接受和拒绝的文件路径。
+无。
 
 ## 键盘操作
 

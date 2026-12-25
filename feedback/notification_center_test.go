@@ -131,3 +131,36 @@ func TestNotificationCenterSnapshot(t *testing.T) {
 		})
 	})
 }
+
+// heldOnHeader holds Enter on label, which must keep the focus and read as off.
+func heldOnHeader(t *testing.T, tt *ui.Tester, label string) {
+	t.Helper()
+	tt.KeyPress(0, ui.KeyEnter)
+	tt.KeyRepeat(0, ui.KeyEnter)
+	tt.KeyRelease(0, ui.KeyEnter)
+	if !tt.Focused(label) {
+		t.Fatalf("%s dropped the focus", label)
+	}
+	if info, ok := tt.AccessNamed(label); !ok || !info.Disabled {
+		t.Fatalf("%s does not read as off: %+v", label, info)
+	}
+}
+
+func TestNotificationCenterMarkAllKeepsFocus(t *testing.T) {
+	tt, items, last := notificationTester(t)
+	tt.Key(0, ui.KeyTab) // Mark all read
+	heldOnHeader(t, tt, "Mark all read")
+	if len(items.Peek()) != 3 || last.changes != 1 {
+		t.Fatalf("held Enter: %d changes %d", len(items.Peek()), last.changes)
+	}
+}
+
+func TestNotificationCenterClearAllKeepsFocus(t *testing.T) {
+	tt, items, last := notificationTester(t)
+	tt.Key(0, ui.KeyTab)
+	tt.Key(0, ui.KeyTab) // Clear all
+	heldOnHeader(t, tt, "Clear all")
+	if len(items.Peek()) != 0 || last.changes != 1 {
+		t.Fatalf("held Enter: %d changes %d", len(items.Peek()), last.changes)
+	}
+}

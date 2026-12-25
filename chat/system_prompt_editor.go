@@ -72,6 +72,12 @@ func SystemPromptEditor(value *ui.Signal[string], opts SystemPromptEditorOptions
 			save()
 		}
 	})
+	// A focused button only looks off: Disabled drops focus.
+	stay := func(b ui.Element, off func() bool, rest s.Color) {
+		held := func() bool { return off() && b.Focused() }
+		b.Disabled(func() bool { return off() && !b.Focused() }).AccessDisabled(off).
+			Style(s.When(held, s.Opacity(0.5), s.Hover(s.Background(rest)), s.Pressed(s.Background(rest))))
+	}
 	body := func() {
 		ui.Row().Style(s.Gap(d.Unit()*2), s.Align(s.Center)).Children(func() {
 			ui.Text(core.Msg("system_prompt_editor.title")).Style(s.Font(theme.SerifFont), s.FontSize(core.FontSize(theme.H3Size)), s.TextColor(k.Text), s.Grow(1))
@@ -88,6 +94,7 @@ func SystemPromptEditor(value *ui.Signal[string], opts SystemPromptEditorOptions
 		if opts.MaxLength > 0 {
 			area.MaxLength = func() int { return opts.MaxLength }
 		}
+		area.ReadOnly = saving
 		_, in := input.TextArea(value, area)
 		in.OnChange(func() { col.SetChanged() })
 		ui.Row().Style(s.Gap(d.Unit()*2), s.Align(s.Center)).Children(func() {
@@ -98,7 +105,7 @@ func SystemPromptEditor(value *ui.Signal[string], opts SystemPromptEditorOptions
 				}
 				return fmt.Sprintf(core.Msg("system_prompt_editor.count"), length())
 			}).Style(s.FontSize(core.FontSize(theme.CaptionSize)), s.TextColor(k.TextMuted), s.Grow(1))
-			input.Button(core.Msg("system_prompt_editor.restore"), func() {
+			restore := input.Button(core.Msg("system_prompt_editor.restore"), func() {
 				if saving() || value.Peek() == opts.Default {
 					return
 				}
@@ -108,14 +115,14 @@ func SystemPromptEditor(value *ui.Signal[string], opts SystemPromptEditorOptions
 				if opts.OnRestore != nil {
 					opts.OnRestore()
 				}
-			}, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Ghost }, Icon: func() *ui.SVG { return icons.Must("refresh-cw") }}).
-				Disabled(func() bool { return value.Get() == opts.Default })
-			input.Button(core.Msg("system_prompt_editor.save"), save, input.ButtonOptions{Loading: saving}).
-				Disabled(func() bool { return !dirty() || over() })
+			}, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Ghost }, Icon: func() *ui.SVG { return icons.Must("refresh-cw") }})
+			stay(restore, func() bool { return value.Get() == opts.Default }, s.Transparent)
+			submit := input.Button(core.Msg("system_prompt_editor.save"), save, input.ButtonOptions{Loading: saving})
+			stay(submit, func() bool { return !dirty() || over() }, k.Accent)
 		})
 	}
-	return col.Children(func() {
-		// Saving blocks the parts inside, leaving col's own Disabled to the caller.
-		ui.Column().Style(s.Gap(d.Unit() * 2)).Disabled(saving).Children(body)
+	// Not Disabled while saving: that would drop the focus.
+	return col.Busy(saving).Children(func() {
+		ui.Column().Style(s.Gap(d.Unit()*2), s.When(saving, s.Opacity(0.5))).Children(body)
 	})
 }

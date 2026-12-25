@@ -25,7 +25,26 @@ ui.Render(view, 600, 300, 1)
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func FileExplorer(current *ui.Signal[string], selection *ui.Set[string], opts FileExplorerOptions) ui.Element
+
+type FileExplorerOptions struct {
+	// Roots are the top folders of the tree.
+	Roots []string
+	// Folders returns subfolders; required, nil means a leaf. It follows the signals it reads.
+	Folders func(dir string) []string
+	// Entries returns a folder's files and folders; required. It follows the signals it reads.
+	Entries func(dir string) []FileEntry
+	// OnOpen gets a file the user opened.
+	OnOpen func(e FileEntry)
+}
+```
+
 Roots、Folders、Entries 必填；Disabled 默认 false；Revision 用于原地更新条目。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -33,7 +52,9 @@ Roots、Folders、Entries 必填；Disabled 默认 false；Revision 用于原地
 
 ## 事件
 
-Navigated、Changed、Opened 返回本帧导航、选择和打开。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnOpen`。
 
 ## 键盘操作
 

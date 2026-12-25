@@ -22,7 +22,21 @@ view := func() {
 
 ## 参数
 
-`func ToggleGroup[T comparable](c *ui.Context, value *[]T, items []ToggleItem[T], opts ToggleGroupOptions) ChoiceResult`。单选模式下 `*value` 最多一个元素，否则 panic。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ToggleGroup[T comparable, V ui.ListValue[ToggleItem[T]]](value *ui.Signal[[]T], items V, opts ToggleGroupOptions) ui.Element
+
+type ToggleGroupOptions struct {
+	// Multiple lets several items be pressed at once.
+	Multiple bool
+	// AllowEmpty lets the user release the last pressed item.
+	AllowEmpty bool
+	Vertical   bool
+	// Label names the group for assistive technology.
+	Label string
+}
+```
 
 `ToggleItem[T]`：
 
@@ -44,13 +58,17 @@ view := func() {
 | `Disabled` | `bool` | false | 禁用整组。 |
 | `Label` | `string` | "" | 组的无障碍名称。 |
 
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
+
 ## 状态
 
 未按下、按下（玫瑰底 + 酒红文字 + 底部横条）、悬停、按住、聚焦、单项禁用、整组禁用。
 
 ## 事件
 
-返回的 `ChoiceResult.Changed()` 在值变化的那一帧返回 true。不允许空选时点击唯一按下项不产生事件。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+不允许空选时点击唯一按下项不产生事件。
 
 ## 键盘操作
 

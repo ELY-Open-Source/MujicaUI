@@ -18,11 +18,25 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func RiskMeter(level func() int, opts RiskMeterOptions) ui.Element
+
+type RiskMeterOptions struct {
+	// Levels rise in risk; nil uses five built-in levels.
+	Levels []RiskLevel
+	// Label names the meter; empty uses the built-in "Risk level".
+	Label string
+}
+```
+
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `level` | `int` | 必填 | 从 1 开始，超出范围 panic。 |
 | `Levels` | `[]RiskLevel` | 内置五级 | 各级名称与说明，至少两级。 |
 | `Label` | `string` | 内置“Risk level” | 名称。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 

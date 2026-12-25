@@ -19,16 +19,32 @@ view := func() {
 
 ## 参数
 
-`func CronEditor(c *ui.Context, expr *string, opts CronEditorOptions) ChoiceResult`
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func CronEditor(expr *ui.Signal[string], opts CronEditorOptions) ui.Element
+
+type CronEditorOptions struct {
+	// Location is the zone runs are computed in; required.
+	Location *time.Location
+	// Now follows and starts the preview; nil is the window's clock.
+	Now func() time.Time
+	// Runs is how many next runs show; zero means 5.
+	Runs   int
+	Hour12 bool
+	Label  string
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
 | `Location` | `*time.Location` | 必填 | 切分日期与显示时间所用的时区；为 nil 时 panic，不做隐式 UTC 转换。 |
-| `Now` | `time.Time` | 零值（系统时钟） | 预览的起点。 |
+| `Now` | `func() time.Time` | 零值（系统时钟） | 预览的起点。 |
 | `Runs` | `int` | 0（即 5） | 预览的次数。 |
 | `Hour12` | `bool` | false | 12 小时制显示时间。 |
-| `Disabled` | `bool` | false | 禁用：不响应点击、拖动与快捷键，弹层随之关闭。 |
 | `Label` | `string` | 内置文案 | 辅助技术读出的名称。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -36,7 +52,7 @@ view := func() {
 
 ## 事件
 
-`Changed()` 报告表达式文本变化；`ParseCron` 可单独校验并计算 `Next`。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

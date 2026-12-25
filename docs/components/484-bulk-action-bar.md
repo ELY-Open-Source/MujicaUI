@@ -19,15 +19,15 @@ view := func() {
 }
 ```
 
-签名：`func BulkActionBar(c *ui.Context, selected int, opts BulkActionBarOptions, actions func()) ChoiceResult`
-
 ## 参数
 
-| 字段 | 类型 | 默认值 | 含义 |
-| --- | --- | --- | --- |
-| `selected` | `int` | 必填 | 选中数；0 时不显示（`Element` 为 nil），负数 panic。 |
-| `actions` | `func()` | `nil` | 批量操作按钮插槽。 |
-| `Disabled` | `bool` | `false` | 整条不可用。 |
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func BulkActionBar(selected func() int, actions func()) ui.Element
+```
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -35,7 +35,7 @@ view := func() {
 
 ## 事件
 
-`Changed()`：用户清除选择（按钮或 Escape）。
+无。
 
 ## 键盘操作
 

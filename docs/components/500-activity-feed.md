@@ -15,15 +15,27 @@ view := func() {
 }
 ```
 
-签名：`func ActivityFeed(c *ui.Context, items []Activity, opts ActivityFeedOptions) ui.Element`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ActivityFeed[V ui.ListValue[Activity]](items V, opts ActivityFeedOptions) ui.Element
+
+type ActivityFeedOptions struct {
+	// Location decides which day an event falls on; nil is time.Local.
+	Location *time.Location
+	// Today fixes the day called Today; zero uses the clock.
+	Today core.Date
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `items` | `[]Activity` | 必填 | ID、Actor、Action、Object、Time；缺 ID、Actor、Action 或 Time panic。 |
 | `Location` | `*time.Location` | `time.Local` | 按哪个时区划分日期。 |
-| `Today` | `Date` | 时钟 | 固定“今天”。 |
+| `Today` | `core.Date` | 时钟 | 固定“今天”。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 

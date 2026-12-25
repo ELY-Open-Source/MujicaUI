@@ -13,17 +13,29 @@ view := func() {
 }
 ```
 
-签名：`func PasswordInput(c *ui.Context, value *string, opts PasswordInputOptions) InputResult`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func PasswordInput(value *ui.Signal[string], opts PasswordInputOptions) (root, in ui.Element)
+
+type PasswordInputOptions struct {
+	Placeholder string
+	// Label names the field for assistive technology.
+	Label string
+	// Error follows, marks the value invalid and shows the message below.
+	Error func() string
+	// OnSubmit runs on Enter.
+	OnSubmit func()
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `value` | `*string` | 必填 | 密码。 |
 | `Placeholder` | `string` | `""` | 占位文字。 |
 | `Label` | `string` | `""` | 无障碍名称。 |
-| `Disabled` | `bool` | `false` | 禁用（切换按钮同时禁用）。 |
-| `Error` | `string` | `""` | 错误文字。 |
+| `Error` | `func() string` | `""` | 错误文字。 |
 
 ## 状态
 
@@ -31,7 +43,11 @@ view := func() {
 
 ## 事件
 
-`Changed()`：内容改变。`Submitted()`：Enter。日志只写切换事件（`mujica: password_input reveal`，含是否显示），不写内容。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnSubmit`。
+
+日志只写切换事件（`mujica: password_input reveal`，含是否显示），不写内容。
 
 ## 键盘操作
 
@@ -39,5 +55,4 @@ Tab 依次到输入框、切换按钮；切换按钮上 Space 或 Enter 切换�
 
 ## 限制
 
-- MyGo 的 `Password()` 一旦设置无法撤销（`editor.go:791`），因此遮蔽与显示两种模式各用一个编辑器，切换时撤销历史和光标位置不保留，焦点留在切换按钮上。
 - 显示模式下内容是普通文本，可复制，辅助技术可朗读——这是用户主动选择的结果。

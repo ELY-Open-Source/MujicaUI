@@ -24,7 +24,20 @@ ui.Render(view, 400, 300, 1)
 
 ## 参数
 
-`selected *string` 保存频道 ID；`groups []ChannelGroup` 提供分组。分组 ID、频道 ID 必须唯一，名称必填，`Unread` ≥ 0。`Direct`、`Presence`、`Muted`、`Pinned` 控制展示。`Height` 默认 360 DIP；`Disabled` 默认 false；`Revision` 默认 0，原地修改分组或频道数据后递增以刷新缓存。替换分组切片也会刷新。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ChannelList[V ui.ListValue[ChannelGroup]](selected *ui.Signal[string], groups V, opts ChannelListOptions) ui.Element
+
+type ChannelListOptions struct {
+	// Height defaults to 360 DIP.
+	Height float32
+}
+```
+
+分组 ID、频道 ID 必须唯一，名称必填，`Unread` ≥ 0。`Direct`、`Presence`、`Muted`、`Pinned` 控制展示。替换分组切片也会刷新。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -32,7 +45,7 @@ ui.Render(view, 400, 300, 1)
 
 ## 事件
 
-`Changed()` 表示选择 ID 发生变化；分组展开状态在组件内保存。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

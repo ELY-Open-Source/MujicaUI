@@ -30,14 +30,27 @@ func CheckboxGroup(c *ui.Context, label string, items []CheckboxItem, opts Check
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Checkbox[L ui.StringValue](value *ui.Signal[bool], label L, opts CheckboxOptions) ui.Element
+
+type CheckboxOptions struct {
+	// Indeterminate follows and shows the mixed mark; nil is false.
+	Indeterminate func() bool
+}
+```
+
 `CheckboxOptions`
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `Indeterminate` | `bool` | `false` | 显示半选横线；此时点击总是变为选中。是否半选由调用方决定。 |
-| `Disabled` | `bool` | `false` | 禁用。 |
+| `Indeterminate` | `func() bool` | `false` | 显示半选横线；此时点击总是变为选中。是否半选由调用方决定。 |
+| `Disabled` | `func() bool` | `false` | 禁用。 |
 
-`CheckboxItem`：`Label string`、`Value *bool`（必填）、`Disabled bool`。`CheckboxGroupOptions`：`Disabled bool`。`items` 为空时 panic。
+`CheckboxGroupOptions`：`Disabled bool`。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -47,13 +60,8 @@ func CheckboxGroup(c *ui.Context, label string, items []CheckboxItem, opts Check
 
 ## 事件
 
-- `Checkbox(...).Changed()`：用户切换了值。
-- `CheckboxGroup(...).Changed()`：全选或任一项被切换。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 
 Tab 聚焦（每个复选框一个停靠点）；Space 切换。
-
-## 限制
-
-- MyGo 只有内部字段能把复选框报告为“mixed”（`access.go:307`，`checked` 未导出）。半选时组件在无障碍描述中加入“部分选中”，但角色状态仍报告为未选中。

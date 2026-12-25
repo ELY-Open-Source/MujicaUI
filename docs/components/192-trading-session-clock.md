@@ -17,7 +17,20 @@ ui.Render(func() { core.Use(nil, view) }, 960, 440, 1)
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func TradingSessionClock[V ui.ListValue[SessionMarket]](markets V, opts TradingSessionClockOptions) ui.Element
+
+type TradingSessionClockOptions struct {
+	// Now is the instant shown; nil or zero uses the window clock.
+	Now func() time.Time
+}
+```
+
 `markets` 每项包含 Name、Location 与有序时段；Start/End 是本地午夜后的分钟；`Holiday` 默认 false；`Now` 零值使用窗口时间。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 

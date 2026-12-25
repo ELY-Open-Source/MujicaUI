@@ -15,9 +15,18 @@ view := func() {
 ui.Render(view, 400, 300, 1)
 ```
 
-签名：`func GitStatusBadge(c *ui.Context, status GitStatus, opts GitStatusBadgeOptions) ui.Element`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func GitStatusBadge(status GitStatus, opts GitStatusBadgeOptions) ui.Element
+
+type GitStatusBadgeOptions struct {
+	// ShowLabel writes the status name beside the letter.
+	ShowLabel bool
+}
+```
 
 `GitStatusBadgeOptions`
 
@@ -25,7 +34,9 @@ ui.Render(view, 400, 300, 1)
 | --- | --- | --- | --- |
 | ShowLabel | bool | false | 在字母旁写出状态名称；否则作为提示。 |
 
-`GitStatus`：GitModified、GitAdded、GitDeleted、GitUntracked、GitRenamed、GitCopied；`Letter()` 返回字母。未知值 panic。
+未知值 panic。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 

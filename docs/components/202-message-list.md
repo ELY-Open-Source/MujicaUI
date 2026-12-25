@@ -16,16 +16,27 @@ view := func() {
 }
 ```
 
-签名：`func MessageList(c *ui.Context, s *MessageListState, n int, opts MessageListOptions, row func(i int)) MessageListResult`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func MessageList[T any, K comparable, V ui.ListValue[T]](st *MessageListState, items V, key func(item T) K, opts MessageListOptions[T], row func(item T)) ui.Element
+
+type MessageListOptions[T any] struct {
+	// Date returns a message's time; set, a separator heads each new day.
+	Date func(item T) time.Time
+	// Label returns a message's text for assistive technology and typing to find.
+	Label func(item T) string
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `ID` | `func(i int) string` | 必填 | 消息的稳定 ID；在上方插入旧消息时视野中的消息保持不动。ID 须唯一。 |
-| `Date` | `func(i int) time.Time` | nil | 设置后在每个新日期的第一条消息前显示“今天 / 昨天 / 日期”分隔。 |
-| `Label` | `func(i int) string` | nil | 消息的无障碍名称，也用于键入定位。 |
-| `n` | `int` | 必填 | 消息数；负数 panic。 |
+| `Date` | `func(item T) time.Time` | nil | 设置后在每个新日期的第一条消息前显示“今天 / 昨天 / 日期”分隔。 |
+| `Label` | `func(item T) string` | nil | 消息的无障碍名称，也用于键入定位。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -33,7 +44,7 @@ view := func() {
 
 ## 事件
 
-`Unread()`：离开底部后新增的消息数。`MessageListState.ScrollToEnd()` 与 `AtEnd()` 供调用方控制。
+无。
 
 ## 键盘操作
 

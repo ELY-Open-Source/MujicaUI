@@ -15,23 +15,37 @@ view := func() {
 }
 ```
 
-签名：`func Pagination(c *ui.Context, page, pageSize *int, opts PaginationOptions) ChoiceResult`
-
 ## 参数
 
-`page`：当前页，从 1 开始；每帧被限制在 `[1, 总页数]`。`pageSize`：每页条数，必须为正，否则 panic。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Pagination(page, pageSize *ui.Signal[int], opts PaginationOptions) ui.Element
+
+type PaginationOptions struct {
+	// Total is the number of records and follows; nil is none, and it must not be negative.
+	Total func() int
+	// PageSizes lists the page sizes offered; nil hides the choice.
+	PageSizes []int
+	// Jump shows a field going to a typed page.
+	Jump bool
+	// Siblings is how many pages show each side of the current; zero means 1.
+	Siblings int
+}
+```
+
+`pageSize`：每页条数，必须为正，否则 panic。
 
 `PaginationOptions`
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `Total` | `int` | 0 | 记录总数；为负 panic。为 0 时仍显示 1 页。 |
-| `PageSizes` | `[]int` | nil | 可选的页容量；nil 隐藏选择器。非 nil 时须包含 `*pageSize`，否则 panic。 |
+| `Total` | `func() int` | 0 | 记录总数；为负 panic。为 0 时仍显示 1 页。 |
 | `Jump` | `bool` | false | 显示跳页输入框。 |
 | `Siblings` | `int` | 0（即 1） | 当前页两侧显示的页码数；为负 panic。 |
 | `Disabled` | `bool` | false | 整体禁用。 |
 
-返回 `ChoiceResult`，`Element` 字段是组件元素。
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -43,7 +57,7 @@ view := func() {
 
 ## 事件
 
-- `Changed()`：本帧页码或页容量改变（用户操作或总数变化导致的修正）。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

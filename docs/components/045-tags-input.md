@@ -17,16 +17,36 @@ view := func() {
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func TagsInput(tags *ui.Signal[[]string], opts TagsInputOptions) (root, in ui.Element)
+
+type TagsInputOptions struct {
+	// Max caps the number of tags; zero allows any number.
+	Max int
+	// Separators split typed and pasted text into tags; empty uses ",;，；" and line breaks.
+	Separators string
+	// Validate checks a tag before it is added and returns an error message, or "".
+	Validate    func(tag string) string
+	Placeholder string
+	// Label names the input when it is not inside a FormField.
+	Label string
+	// Invalid follows and draws the border in the danger color.
+	Invalid func() bool
+	// Query optionally holds the current editor text.
+	Query *ui.Signal[string]
+}
+```
+
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `tags` | `*[]string` | 必填 | 标签列表。 |
 | `Max` | `int` | 0（不限） | 最多标签数；负数 panic。 |
 | `Separators` | `string` | ",;，；" 与换行、制表符 | 输入或粘贴时用于拆分的字符。 |
-| `Validate` | `func(string) string` | nil | 添加前校验，返回错误文字或 ""。 |
+| `Validate` | `func(tag string) string` | nil | 添加前校验，返回错误文字或 ""。 |
 | `Placeholder` | `string` | "" | 占位文字。 |
 | `Label` | `string` | "" | 不在 FormField 内时为输入框命名。 |
-| `Disabled` | `bool` | false | 禁用。 |
-| `Invalid` | `bool` | false | 边框显示危险色。 |
+| `Invalid` | `func() bool` | false | 边框显示危险色。 |
 
 ## 状态
 
@@ -34,7 +54,7 @@ view := func() {
 
 ## 事件
 
-`TagsInputParts.Changed()` 添加或移除了标签；`Input` 为输入框元素。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

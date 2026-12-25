@@ -118,10 +118,18 @@ func NewsFeed[V ui.ListValue[NewsItem]](read *ui.Signal[map[string]bool], items 
 	return root.Children(func() {
 		ui.Row().Style(s.Gap(u*2), s.Align(s.Center)).Children(func() {
 			ui.Text(func() string { return fmt.Sprintf(countText, unread()) }).Style(s.TextColor(k.TextMuted), s.Grow(1)).Role(ui.RoleStatus)
-			input.Button(markAll, func() {
+			button := input.Button(markAll, func() {
+				if unread() == 0 {
+					return
+				}
 				slog.Debug("mujica: news_feed mark_all", "count", unread())
 				mark(ids.Peek())
-			}, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Ghost }}).Disabled(func() bool { return unread() == 0 })
+			}, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Ghost }})
+			// A focused button only looks off: Disabled drops focus.
+			off := func() bool { return unread() == 0 }
+			held := func() bool { return off() && button.Focused() }
+			button.Disabled(func() bool { return off() && !button.Focused() }).AccessDisabled(off).
+				Style(s.When(held, s.Opacity(0.5), s.Hover(s.Background(s.Transparent)), s.Pressed(s.Background(s.Transparent))))
 		})
 		ui.Show(func() bool { return len(all.Get()) == 0 }, func() {
 			data.DataPlaceholder(opts.Status, opts.Error, func() string { return empty }, empty, opts.OnRetry)

@@ -21,7 +21,24 @@ view := func() {
 
 ## 参数
 
-`func Cascader(c *ui.Context, path *[]string, opts CascaderOptions) ChoiceResult`。`*path` 是各级 `Value` 组成的路径。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Cascader(path *ui.Signal[[]string], opts CascaderOptions) ui.Element
+
+type CascaderOptions struct {
+	// Level returns the children under path and follows the signals it reads; the empty path is the roots.
+	Level func(path []string) CascaderLevel
+	// Load fetches the children under path while Idle and on retry; it marks the level Loading.
+	Load func(path []string)
+	// AnyLevel lets branches be chosen too; by default only leaves are.
+	AnyLevel bool
+	// Placeholder shows while nothing is chosen; empty uses "Select…".
+	Placeholder string
+	// Label names the field for assistive technology.
+	Label string
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
@@ -34,7 +51,7 @@ view := func() {
 
 `CascaderLevel`：`Nodes []CascaderNode`、`Status CascaderStatus`（零值 `CascaderLoaded`；另有 `CascaderIdle`、`CascaderLoading`、`CascaderFailed`）、`Err error`（失败原因，显示在重试按钮旁）。
 
-`CascaderNode`：`Value`、`Label`、`Leaf`（无子级）、`Disabled`。
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -42,7 +59,9 @@ view := func() {
 
 ## 事件
 
-`Changed()` 在路径变化的那一帧返回 true。叶节点选择后弹层关闭。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+叶节点选择后弹层关闭。
 
 ## 键盘操作
 

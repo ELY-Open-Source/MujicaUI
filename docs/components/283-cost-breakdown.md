@@ -18,9 +18,30 @@ view := func() {
 ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
-签名：`func CostBreakdown(c *ui.Context, s *CostBreakdownState, items []CostItem, opts CostBreakdownOptions) DataTableView`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func CostBreakdown[V ui.ListValue[CostItem]](selected *ui.Signal[string], items V, opts CostBreakdownOptions) ui.Element
+
+type CostBreakdownOptions struct {
+	// GroupBy follows; nil is CostByModel.
+	GroupBy func() CostGroup
+	// Version follows and changes when items are edited in place.
+	Version func() int
+	// Currency precedes amounts; empty means "$".
+	Currency string
+	// Decimals of amounts; zero means 2.
+	Decimals int
+	// Sort is the table's order; nil is the table's own.
+	Sort *ui.Signal[ui.SortOrder]
+	// OnSubmit runs on Enter or a double click on a group.
+	OnSubmit func(name string)
+	// OnSort runs as a header click or menu choice changes Sort.
+	OnSort func(order ui.SortOrder)
+}
+```
 
 `CostItem`
 
@@ -39,7 +60,9 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 | Decimals | int | 0（即 2） | 金额小数位；为负 panic。 |
 | Version | int | 0 | 原地修改数据时递增；新切片或长度变化自动刷新。 |
 
-`CostBreakdownState.Table` 保存排序与选择。汇总只在 items 或分组方式变化时计算。给返回的 `Element` 一个高度。
+汇总只在 items 或分组方式变化时计算。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -48,7 +71,9 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-- 同 DataTable：`Changed()`、`SortChanged()`。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnSubmit`、`OnSort`。
 
 ## 键盘操作
 

@@ -18,14 +18,34 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
-`func ConversationItem(c *ui.Context, conv *ChatConversation, opts ConversationItemOptions) ConversationItemView`。`conv` 不能为 nil，`ID` 不能为空。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ConversationItem(conv *ui.Signal[ChatConversation], opts ConversationItemOptions) ui.Element
+
+type ConversationItemOptions struct {
+	// Today decides the time stamp; zero uses the clock.
+	Today core.Date
+	// Selected follows; nil is not selected.
+	Selected func() bool
+	// Draggable lets the row be dropped on a ProjectList.
+	Draggable bool
+	// OnOpen, OnDelete, OnExport and OnPin are requests for the caller.
+	OnOpen, OnDelete, OnExport, OnPin func()
+	// OnRename reports a confirmed new title, already in conv.
+	OnRename func(title string)
+}
+```
+
+`conv` 不能为 nil，`ID` 不能为空。
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `Today` | `Date` | 零值（窗口时钟） | 决定时间显示为时刻、“昨天”或日期。 |
-| `Selected` | `bool` | false | 显示为当前会话。 |
-| `Disabled` | `bool` | false | 禁用全部操作。 |
+| `Today` | `core.Date` | 零值（窗口时钟） | 决定时间显示为时刻、“昨天”或日期。 |
+| `Selected` | `func() bool` | false | 显示为当前会话。 |
 | `Draggable` | `bool` | false | 允许拖到 `ProjectList` 的项目上，携带 `ConversationDrag`。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -33,7 +53,9 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-`ConversationItemView`：`Opened`（点击或 Enter）、`Renamed`（新标题已写入 `conv.Title`）、`PinToggled`、`Exported`、`Deleted`。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnOpen`、`OnDelete`、`OnExport`、`OnPin`、`OnRename`。
 
 ## 键盘操作
 

@@ -13,9 +13,19 @@ view := func() {
 }
 ```
 
-签名：`func ButtonGroup(c *ui.Context, items []ButtonGroupItem, opts ButtonGroupOptions) ButtonGroupResult`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ButtonGroup[V ui.ListValue[ButtonGroupItem]](items V, onClick func(id string), opts ButtonGroupOptions) ui.Element
+
+type ButtonGroupOptions struct {
+	Vertical bool
+	// Label names the group for assistive technology.
+	Label string
+}
+```
 
 `ButtonGroupItem`
 
@@ -36,13 +46,15 @@ view := func() {
 
 `items` 为空时 panic。
 
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
+
 ## 状态
 
 每项有悬停、按下、聚焦、禁用；相邻项共用一条 1 DIP 分隔边。
 
 ## 事件
 
-`ClickedItem()` 返回本帧被点击项的下标，无点击时为 -1。
+无。
 
 ## 键盘操作
 

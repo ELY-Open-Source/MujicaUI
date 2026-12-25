@@ -17,15 +17,25 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
-`func BreakpointList(c *ui.Context, bps *[]Breakpoint, opts BreakpointListOptions) BreakpointListResult`。组件直接修改 `*bps` 中的 `Enabled` 与 `Condition`；ID 为空或重复时 panic。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func BreakpointList(bps *ui.Signal[[]Breakpoint], opts BreakpointListOptions) ui.Element
+
+type BreakpointListOptions struct {
+	// OnToggle, OnEdit and OnOpen get the breakpoint's ID.
+	OnToggle, OnEdit, OnOpen func(id string)
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
 | `Breakpoint.ID` | `string` | 必填 | 稳定标识。 |
-| `Breakpoint.File`, `Line` | `string`, `int` | — | 位置。 |
+| `Breakpoint.File`, `Line` | `int` | — | 位置。 |
 | `Breakpoint.Enabled` | `bool` | false | 是否启用。 |
 | `Breakpoint.Condition` | `string` | "" | 条件表达式，非空时显示“当 …”。 |
-| `Disabled` | `bool` | false | 不能修改与跳转。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -33,7 +43,9 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-`Toggled`、`Edited`、`Opened`：本帧被切换、改条件、要打开的断点 ID。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnToggle`、`OnEdit`、`OnOpen`。
 
 ## 键盘操作
 
@@ -42,4 +54,4 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 限制
 
-- 不提供删除与新增；由调用方修改 `*bps`。
+- 不提供删除与新增；由调用方修改 `bps`。

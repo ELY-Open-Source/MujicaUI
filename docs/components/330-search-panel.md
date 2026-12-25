@@ -19,16 +19,34 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
-`func SearchPanel(c *ui.Context, results []SearchFileResult, s *SearchPanelState, opts SearchPanelOptions) SearchPanelResult`。搜索由调用方执行：查询或模式变化时 `Changed` 为 true，完成后传入新的 `results`。行列表虚拟化。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func SearchPanel[V ui.ListValue[SearchFileResult]](results V, state *ui.Signal[SearchPanelState], opts SearchPanelOptions) ui.Element
+
+type SearchPanelOptions struct {
+	// Status follows and shows a search in progress or failed; nil is DataReady.
+	Status func() data.DataStatus
+	// Error follows and describes a failed search.
+	Error func() string
+	// OnSearch asks the caller to search again.
+	OnSearch func()
+	// OnOpen runs on a hit the user opened.
+	OnOpen func(SearchOpen)
+}
+```
+
+行列表虚拟化。
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
 | `SearchFileResult.Path` | `string` | 必填 | 文件路径，也是折叠键。 |
-| `SearchMatch.Line`, `Text` | `int`, `string` | — | 行号与行文字。 |
+| `SearchMatch.Line`, `Text` | `string` | — | 行号与行文字。 |
 | `SearchMatch.Start`, `End` | `int` | — | 匹配在 `Text` 中的字节范围；越界 panic。 |
 | `SearchPanelState.Query`, `Include`, `Exclude` | `string` | "" | 查询与包含、排除模式（格式由调用方解释）。 |
-| `Status`, `Error` | `DataStatus`, `string` | `DataReady` | 搜索中或失败。 |
-| `Disabled` | `bool` | false | 不能输入、折叠与打开。 |
+| `Status`, `Error` | `func() data.DataStatus, func() string` | `DataReady` | 搜索中或失败。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -36,7 +54,9 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-`Changed`：查询或模式变化，或点击重试；`Opened`：用户打开的匹配（路径与行号）。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnSearch`、`OnOpen`。
 
 ## 键盘操作
 

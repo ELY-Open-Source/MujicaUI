@@ -17,9 +17,33 @@ view := func() {
 ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
-签名：`func EvalResultTable(c *ui.Context, s *DataTableState[string], cases []EvalCase, opts EvalResultTableOptions) EvalResultTableResult`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func EvalResultTable[V ui.ListValue[EvalCase]](selected *ui.Signal[string], cases V, opts EvalResultTableOptions) ui.Element
+
+type EvalResultTableOptions struct {
+	// Decimals of scores; zero means 2.
+	Decimals int
+	// Status and Error follow, as a DataTable's.
+	Status func() data.DataStatus
+	Error  func() string
+	// OnRetry runs on a click on a failed load's retry.
+	OnRetry func()
+	// Version follows and changes when cases are edited in place.
+	Version func() int
+	// Sort is the table's order; nil is the table's own.
+	Sort *ui.Signal[ui.SortOrder]
+	// OnDiff runs with the case to show differences for.
+	OnDiff func(id string)
+	// OnSubmit runs on Enter or a double click on a row.
+	OnSubmit func(r EvalCase)
+	// OnSort runs as a header click or menu choice changes Sort.
+	OnSort func(order ui.SortOrder)
+}
+```
 
 `EvalCase`
 
@@ -39,7 +63,9 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 | Error | string | "" | 失败说明。 |
 | Version | int | 0 | 原地修改数据时递增；新切片或长度变化自动刷新。 |
 
-返回 `EvalResultTableResult`，含命名字段 `Element` 与 `Table`（DataTableView）。给 `Element` 一个高度。通过数与数据校验按数据版本缓存。
+通过数与数据校验按数据版本缓存。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -48,8 +74,9 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-- `Diff()`：要查看差异的用例 ID。
-- `Table` 的 `Changed()`、`SortChanged()`。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnRetry`、`OnDiff`、`OnSubmit`、`OnSort`。
 
 ## 键盘操作
 

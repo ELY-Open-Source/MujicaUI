@@ -17,21 +17,37 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
-`func ProcessList(c *ui.Context, procs []Process, s *ProcessListState, opts ProcessListOptions) ProcessListResult`。排序只在切片或排序方式变化时进行；刷新数据请传入新切片。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ProcessList[V ui.ListValue[Process]](procs V, sort *ui.Signal[ui.SortOrder], opts ProcessListOptions) ui.Element
+
+type ProcessListOptions struct {
+	// OnEnd gets the process whose end the user confirmed.
+	OnEnd func(Process)
+}
+```
+
+排序只在切片或排序方式变化时进行；刷新数据请传入新切片。
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `Process.PID`, `Name` | `int`, `string` | — | 进程号与名称；PID 是行的稳定键。 |
+| `Process.PID`, `Name` | `string` | — | 进程号与名称；PID 是行的稳定键。 |
 | `Process.CPU` | `float64` | 0 | 占用百分比。 |
 | `Process.Memory` | `uint64` | 0 | 常驻内存字节数，显示为 KB/MB/GB。 |
 | `ProcessListState.Sort` | `ui.SortOrder` | CPU 降序 | 列为 `name`、`pid`、`cpu`、`memory`，其他值 panic。 |
-| `Disabled` | `bool` | false | 不能排序与结束进程。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
 选中行（Selection 背景与菱形）、排序列箭头、确认对话框（默认聚焦“取消”）、无进程、禁用。
 
 ## 事件
+
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnEnd`。
 
 `End`：用户确认要结束的进程，没有则为 nil。
 

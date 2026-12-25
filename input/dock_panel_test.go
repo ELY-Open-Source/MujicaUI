@@ -147,3 +147,26 @@ func TestDockPanelSnapshot(t *testing.T) {
 		ui.Column().Style(s.Padding(12)).Children(func() { DockPanel(l, dockItems()).Style(s.Size(616, 336)) })
 	})
 }
+
+func TestDockPanelTabsReorderedInPlace(t *testing.T) {
+	l, n := dockLayout(DockLayout{Zones: [4][]string{{"files", "editor", "terminal"}}}), 0
+	tt := dockTester(t, l, ui.NewSignal(false), &n)
+	x := func(label string) float32 {
+		t.Helper()
+		r, ok := tt.Find(label)
+		if !ok {
+			t.Fatalf("no tab %q", label)
+		}
+		return r.X
+	}
+	if x("Panel files") >= x("Panel editor") {
+		t.Fatal("tabs do not start in the order given")
+	}
+	ids := l.Peek().Zones[DockCenter]
+	ids[0], ids[1] = ids[1], ids[0]
+	l.Notify()
+	tt.Frame()
+	if x("Panel editor") >= x("Panel files") || n != 0 {
+		t.Fatalf("editor at %v, files at %v, changes %d", x("Panel editor"), x("Panel files"), n)
+	}
+}

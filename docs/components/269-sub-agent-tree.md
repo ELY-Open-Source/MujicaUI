@@ -16,14 +16,23 @@ view := func() {
 ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
-签名：`func SubAgentTree(c *ui.Context, roots []SubAgent, opts SubAgentTreeOptions) ChoiceResult`。`ID` 为空或重复、`Name` 为空时 panic。
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func SubAgentTree[V ui.ListValue[SubAgent]](roots V, opts SubAgentTreeOptions) ui.Element
+
+type SubAgentTreeOptions struct {
+	Still bool
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `Disabled` | `bool` | `false` | 禁止展开与折叠。 |
 | `Still` | `bool` | `false` | 停止执行中动画；系统减少动画时也自动静止。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -33,7 +42,7 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-- `Changed()`：用户展开或折叠了某个 Agent。
+无。
 
 ## 键盘操作
 

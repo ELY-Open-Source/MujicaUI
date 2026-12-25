@@ -20,7 +20,22 @@ view := func() {
 
 ## 参数
 
-`func Select[T comparable](c *ui.Context, value *T, options []SelectOption[T], opts SelectOptions) ChoiceResult`。`*value` 不等于任何选项时显示占位；清空把值设为 `T` 的零值。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Select[T comparable, V ui.ListValue[SelectOption[T]]](value *ui.Signal[T], options V, opts SelectOptions) ui.Element
+
+type SelectOptions struct {
+	// Placeholder shows while nothing is chosen; empty uses "Select…".
+	Placeholder string
+	// Clearable adds a button and Backspace/Delete for the zero value.
+	Clearable bool
+	// Empty shows when options are none; empty uses "No options".
+	Empty string
+	// Label names the select for assistive technology.
+	Label string
+}
+```
 
 `SelectOption[T]`：`Value T`（稳定值）、`Label string`、`Disabled bool`（显示但不可选，方向键跳过）。
 
@@ -32,13 +47,15 @@ view := func() {
 | `Empty` | `string` | 内置“暂无选项” | `options` 为空时弹层中的说明。 |
 | `Label` | `string` | "" | 无障碍名称。 |
 
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
+
 ## 状态
 
 默认、悬停（边框加深）、展开（酒红边框、箭头朝上）、聚焦、禁用；弹层中高亮项（浅底）、已选项（玫瑰底 + 勾号 + 酒红文字）、键盘高亮项另有左侧竖条、禁用项、空状态。
 
 ## 事件
 
-`Changed()` 在值变化（选择或清空）的那一帧返回 true。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

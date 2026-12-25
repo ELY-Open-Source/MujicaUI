@@ -18,7 +18,18 @@ ui.Render(view, 300, 100, 1)
 
 ## 参数
 
-PermissionView 为零值；Label 默认权限；Disabled 默认 false。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func PermissionSelect(value *ui.Signal[Permission], opts PermissionSelectOptions) ui.Element
+
+type PermissionSelectOptions struct {
+	// Label names the select, as the person it is for.
+	Label string
+}
+```
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -26,7 +37,7 @@ PermissionView 为零值；Label 默认权限；Disabled 默认 false。
 
 ## 事件
 
-ChoiceResult.Changed() 表示值已变化。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

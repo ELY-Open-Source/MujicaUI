@@ -16,15 +16,31 @@ view := func() {
 ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
-签名：`func ArtifactPanel(c *ui.Context, art Artifact, opts ArtifactPanelOptions) ArtifactPanelResult`。`Title` 为空、`Kind` 越界、文档或网页缺少 `Preview`、`Height` 为负时 panic。
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ArtifactPanel(art func() Artifact, opts ArtifactPanelOptions) ui.Element
+
+type ArtifactPanelOptions struct {
+	// Preview renders documents and web pages; the caller supplies it.
+	Preview func()
+	// Height of the body; 320 DIPs when zero.
+	Height float32
+	// OnCopy hears that the content went to the clipboard.
+	OnCopy func()
+	// OnExport asks the caller to export the artifact.
+	OnExport func()
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
 | `Preview` | `func()` | `nil` | 预览插槽；文档与网页必填。 |
 | `Height` | `float32` | 320 | 内容区高度。 |
-| `Disabled` | `bool` | `false` | 禁止复制、导出与切换。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -33,6 +49,8 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 - 复制后两秒内按钮显示“已复制”。
 
 ## 事件
+
+交互动作由选项中的回调处理：`OnCopy`、`OnExport`。
 
 - `Copied`：内容已写入剪贴板。
 - `Exported`：请求调用方导出。

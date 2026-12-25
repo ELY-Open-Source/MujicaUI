@@ -16,7 +16,29 @@ ui.Render(func() { core.Use(nil, view) }, 400, 160, 1)
 
 ## 参数
 
-`value *[2]float64` 为域内严格递增区间；`Label` 必填；有限 `Min < Max`。`Step` 默认跨度的 1/100，负值 panic。`Values` 为预览折线。`Height` 默认 48 DIP，显式高度至少 28 DIP。`Format` 自定义值文本。`Disabled` 默认 false。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ChartBrush(value *ui.Signal[[2]float64], opts ChartBrushOptions) ui.Element
+
+type ChartBrushOptions struct {
+	// Label names the brush for assistive technology; required.
+	Label string
+	// Min and Max span the track; Min < Max.
+	Min, Max float64
+	// Step defaults to one hundredth of the span.
+	Step float64
+	// Values draws a preview line across the track.
+	Values []float64
+	// Height is the track height; 0 means 48 DIPs.
+	Height float32
+	Format func(v float64) string
+}
+```
+
+`value *[2]float64` 为域内严格递增区间；`Label` 必填；有限 `Min < Max`。`Step` 默认跨度的 1/100，负值 panic。`Values` 为预览折线。`Height` 默认 48 DIP，显式高度至少 28 DIP。`Format` 自定义值文本。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -24,7 +46,7 @@ ui.Render(func() { core.Use(nil, view) }, 400, 160, 1)
 
 ## 事件
 
-返回 `ChoiceResult`；`Changed()` 表示区间变化；新范围会被朗读，调用方据此调整图表范围。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

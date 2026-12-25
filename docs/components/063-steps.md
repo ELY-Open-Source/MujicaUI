@@ -17,9 +17,19 @@ view := func() {
 }
 ```
 
-签名：`func Steps(c *ui.Context, current *int, steps []Step, opts StepsOptions) ChoiceResult`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Steps[V ui.ListValue[Step]](current *ui.Signal[int], steps V, opts StepsOptions) ui.Element
+
+type StepsOptions struct {
+	Vertical bool
+	// Label names the steps for assistive technology.
+	Label string
+}
+```
 
 `current`：进行中的步骤下标；之前的步骤视为已完成。等于 `len(steps)` 表示全部完成；超出范围 panic。`steps` 为空时 panic。
 
@@ -39,7 +49,7 @@ view := func() {
 | `Vertical` | `bool` | false | 纵向排列，连接线在标记下方。 |
 | `Label` | `string` | "" | 整组的无障碍名称。 |
 
-返回 `ChoiceResult`，`Element` 字段是组件元素。
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -51,7 +61,7 @@ view := func() {
 
 ## 事件
 
-- `Changed()`：本帧用户点击了可点击的步骤，`*current` 已更新。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

@@ -17,7 +17,20 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
-`func FindWidget(c *ui.Context, text *string, s *FindState, opts FindWidgetOptions) FindWidgetResult`。匹配在文本、查询或选项变化时重算；`s.Matches()` 返回各匹配的字节范围。替换直接修改 `*text`。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func FindWidget(text *ui.Signal[string], state *ui.Signal[FindState], opts FindWidgetOptions) ui.Element
+
+type FindWidgetOptions struct {
+	// ReadOnly follows and hides replacing.
+	ReadOnly func() bool
+	// OnMove runs after the user searched or went to another match.
+	OnMove func()
+	// OnReplace runs after the user replaced n matches.
+	OnReplace func(n int)
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
@@ -25,8 +38,9 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 | `MatchCase`, `WholeWord`, `Regex` | `bool` | false | 区分大小写、整词、正则。 |
 | `ShowReplace` | `bool` | false | 展开替换行。 |
 | `Current` | `int` | 0 | 当前匹配。 |
-| `ReadOnly` | `bool` | false | 隐藏替换。 |
-| `Disabled` | `bool` | false | 不能输入与替换。 |
+| `ReadOnly` | `func() bool` | false | 隐藏替换。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -34,7 +48,9 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-`Moved`：查询、选项或当前匹配变化；`Replaced`：本帧替换的数量。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnMove`、`OnReplace`。
 
 ## 键盘操作
 

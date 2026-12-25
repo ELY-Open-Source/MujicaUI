@@ -12,14 +12,15 @@ view := func() {
 }
 ```
 
-签名：`func QuoteReply(c *ui.Context, author, excerpt string) ui.Element`
-
 ## 参数
 
-| 字段 | 类型 | 默认值 | 含义 |
-| --- | --- | --- | --- |
-| `author` | `string` | 必填 | 原消息作者；为空 panic。 |
-| `excerpt` | `string` | "" | 原消息摘要；换行与连续空白合并为一个空格。 |
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func QuoteReply(author, excerpt string, onJump func()) ui.Element
+```
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -27,7 +28,7 @@ view := func() {
 
 ## 事件
 
-`Clicked()`：点击或 Enter、Space；跳转由调用方完成（如 MessageList 的 ScrollTo）。
+无。
 
 ## 键盘操作
 

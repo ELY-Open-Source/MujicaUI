@@ -15,19 +15,33 @@ view := func() {
 }
 ```
 
-签名：`func CurrencyInput(c *ui.Context, value *int64, opts CurrencyInputOptions) InputResult`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func CurrencyInput(value *ui.Signal[int64], opts CurrencyInputOptions) (root, in ui.Element)
+
+type CurrencyInputOptions struct {
+	// Symbol goes before the amount, as "$" or "¥"; empty shows none.
+	Symbol string
+	// Decimals is the minor unit digits; zero is 2. NoFraction makes it 0, as for JPY.
+	Decimals   int
+	NoFraction bool
+	// Label names the field for assistive technology.
+	Label string
+	// Error follows, marks the value invalid and shows the message below.
+	Error func() string
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `value` | `*int64` | 必填 | 金额的最小单位数。 |
 | `Symbol` | `string` | `""` | 前缀符号，如 `$`、`¥`。 |
 | `Decimals` | `int` | 2 | 小数位，0–6，越界 panic。 |
 | `NoFraction` | `bool` | `false` | 无小数（如日元）；与 `Decimals` 同设 panic。 |
 | `Label` | `string` | `""` | 无障碍名称。 |
-| `Disabled` | `bool` | `false` | 不可编辑。 |
-| `Error` | `string` | `""` | 调用方错误信息。 |
+| `Error` | `func() string` | `""` | 调用方错误信息。 |
 
 ## 状态
 
@@ -35,7 +49,7 @@ view := func() {
 
 ## 事件
 
-`Changed()`：合法输入改变了值。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

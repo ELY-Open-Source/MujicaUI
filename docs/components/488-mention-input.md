@@ -25,19 +25,31 @@ view := func() {
 }
 ```
 
-签名：`func MentionInput(c *ui.Context, value *string, mentions *[]Mention, opts MentionInputOptions) InputResult`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func MentionInput(value *ui.Signal[string], mentions *ui.Signal[[]Mention], opts MentionInputOptions) (root, in ui.Element)
+
+type MentionInputOptions struct {
+	// Candidates is required: it returns matches for the text after "@", called when that text changes.
+	Candidates  func(query string) []MentionCandidate
+	Placeholder string
+	Label       string
+	// Error follows, marks the value invalid and shows the message below.
+	Error func() string
+	// OnSubmit runs on Enter while no candidates show.
+	OnSubmit func()
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `value` | `*string` | 必填 | 全文。 |
-| `mentions` | `*[]Mention` | 必填 | 提及（ID、Name、Start、End，按 rune 计）；与文本不符 panic。 |
-| `Candidates` | `func(string) []MentionCandidate` | 必填 | 按 @ 后文字返回候选，仅在该文字变化时调用。 |
+| `Candidates` | `func(query string) []MentionCandidate` | 必填 | 按 @ 后文字返回候选，仅在该文字变化时调用。 |
 | `Placeholder` | `string` | `""` | 占位文字。 |
 | `Label` | `string` | `""` | 无障碍名称。 |
-| `Disabled` | `bool` | `false` | 不可编辑。 |
-| `Error` | `string` | `""` | 错误信息。 |
+| `Error` | `func() string` | `""` | 错误信息。 |
 
 ## 状态
 
@@ -45,7 +57,9 @@ view := func() {
 
 ## 事件
 
-`Changed()`：文本或提及变化；`Submitted()`：候选关闭时按 Enter。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnSubmit`。
 
 ## 键盘操作
 

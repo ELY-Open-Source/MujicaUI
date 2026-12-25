@@ -18,7 +18,24 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
-`pins []ChatEntry` 的 ID 与 Author 必填。`Height` 默认 320 DIP，必须 ≥ 0；`Disabled` 默认 false。返回 `PinnedMessagesResult`，包含命名字段 `Element`、`Jump`、`Unpinned`。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func PinnedMessages[V ui.ListValue[ChatEntry]](pins V, opts PinnedMessagesOptions) ui.Element
+
+type PinnedMessagesOptions struct {
+	// Height caps the list; zero means 320.
+	Height float32
+	// OnJump requests navigation to a pin.
+	OnJump func(id string)
+	// OnUnpin requests removing a pin.
+	OnUnpin func(id string)
+}
+```
+
+`pins []ChatEntry` 的 ID 与 Author 必填。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -26,7 +43,7 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-`Jump` 和 `Unpinned` 返回本帧操作的消息 ID；调用方更新消息定位和置顶数据。
+交互动作由选项中的回调处理：`OnJump`、`OnUnpin`。
 
 ## 键盘操作
 

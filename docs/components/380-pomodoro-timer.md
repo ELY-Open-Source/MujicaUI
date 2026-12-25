@@ -22,7 +22,25 @@ ui.Render(view, 1000, 700, 1)
 
 ## 参数
 
-`state *PomodoroState`；`Focus/Break/LongBreak` 默认 25/5/15 分钟；`LongEvery` 默认 4；`Now` 固定时钟；`Disabled`、`Label` 控制交互与名称。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func PomodoroTimer(state *ui.Signal[PomodoroState], opts PomodoroTimerOptions) ui.Element
+
+type PomodoroTimerOptions struct {
+	// Focus/Break/LongBreak default to 25/5/15 minutes.
+	Focus, Break, LongBreak time.Duration
+	// LongEvery counts sessions per long break; zero means four.
+	LongEvery int
+	// Now follows and fixes the clock; nil or zero uses the window's clock.
+	Now   func() time.Time
+	Label string
+	// OnFinish runs as a phase runs out.
+	OnFinish func(phase PomodoroPhase)
+}
+```
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -30,7 +48,9 @@ ui.Render(view, 1000, 700, 1)
 
 ## 事件
 
-`Changed()` 返回操作事件；`Finished()` 返回自然完成的阶段，调用方可播放提示。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnFinish`。
 
 ## 键盘操作
 

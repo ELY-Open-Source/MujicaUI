@@ -19,7 +19,19 @@ view := func() {
 
 ## 参数
 
-`func Icon(c *ui.Context, name string, opts IconOptions) ui.Element`
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Icon(name string, opts IconOptions) ui.Element
+
+type IconOptions struct {
+	// Size is width and height in DIPs; zero means 16.
+	Size float32
+	Tone IconTone
+	// Label names the icon for assistive technology; empty hides it.
+	Label string
+}
+```
 
 `name` 必填，空字符串 panic。可用名称见 `icons.Names()`。
 
@@ -28,6 +40,8 @@ view := func() {
 | `Size` | `float32` | `0`（即 16） | 宽高（DIP），建议 16、20、24。负数 panic。 |
 | `Tone` | `IconTone` | `IconInherit` | `IconInherit` 沿用文字颜色；另有 `IconMuted`、`IconAccent`、`IconSuccess`、`IconWarning`、`IconDanger`、`IconInfo`。未知值 panic。 |
 | `Label` | `string` | `""` | 有含义的图标的无障碍名称；为空时图标视为装饰，不进入无障碍树。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 

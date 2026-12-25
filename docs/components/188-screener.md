@@ -18,7 +18,33 @@ ui.Render(func() { core.Use(nil, view) }, 960, 440, 1)
 
 ## 参数
 
-`s.Conditions` 保存条件；`fields` 至少一项，ID 唯一；`rows.Values` 为字段值。`Version` 原地更新递增；`Status/Error/Disabled` 默认零值。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Screener[V ui.ListValue[ScreenerRow]](conditions *ui.Signal[[]ScreenerCondition], fields []ScreenerField, rows V, opts ScreenerOptions) ui.Element
+
+type ScreenerOptions struct {
+	// Version must change when rows change in place.
+	Version func() int
+	Status  func() data.DataStatus
+	Error   func() string
+	// OnRetry runs on a click on a failed load's retry.
+	OnRetry func()
+	// OnSubmit runs on Enter or a double click on a row.
+	OnSubmit func(r ScreenerRow)
+	// OnSort runs as a header click or menu choice changes Sort.
+	OnSort func(order ui.SortOrder)
+	// Selected, Sort, Hidden and Layout are the table's state; nil keeps it inside.
+	Selected *ui.Signal[string]
+	Sort     *ui.Signal[ui.SortOrder]
+	Hidden   *ui.Set[string]
+	Layout   *ui.Signal[ui.TableLayout]
+	// OnSave runs as the user saves the conditions.
+	OnSave func()
+}
+```
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -26,7 +52,9 @@ ui.Render(func() { core.Use(nil, view) }, 960, 440, 1)
 
 ## 事件
 
-if r.Changed || r.Save || r.Table.Changed() || r.Table.Submitted() || r.Table.SortChanged() || r.Table.Retried() { 调用方回调(state.Conditions) }
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnRetry`、`OnSubmit`、`OnSort`、`OnSave`。
 
 ## 键盘操作
 

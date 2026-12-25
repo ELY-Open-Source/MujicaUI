@@ -63,15 +63,18 @@ func ProfileEditor(p *ui.Signal[Profile], opts ProfileEditorOptions) ui.Element 
 		return strings.TrimSpace(p.Get().Name) != "" && utf8.RuneCountInString(p.Get().Bio) <= limit
 	}
 	name, bio := ui.NewSignal(p.Peek().Name), ui.NewSignal(p.Peek().Bio)
-	ui.Watch(p.Get, func(v, _ Profile) {
+	follow := func(v Profile) {
 		name.Set(v.Name)
 		bio.Set(v.Bio)
-	})
+	}
+	ui.Watch(p.Get, func(v, _ Profile) { follow(v) })
 	k, d := core.Tokens(), core.Density()
 	root := ui.Column().Style(s.Gap(d.Unit()*4), s.Width(420), s.Align(s.Stretch))
 	edited := func() {
 		p.Set(Profile{Name: name.Peek(), Bio: bio.Peek()})
 		root.SetChanged()
+		// The Watch misses an OnChange that restores the profile.
+		follow(p.Peek())
 	}
 	run := func(action string, fn func()) {
 		slog.Debug("mujica: profile_editor action", "action", action)

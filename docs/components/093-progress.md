@@ -19,18 +19,31 @@ ui.Column().Style(s.Padding(16), s.Gap(16)).Children(func() {
 
 签名：
 
-- `func Progress(c *ui.Context, value float64, opts ProgressOptions) ui.Element`
-- `func Meter(c *ui.Context, value float64, opts MeterOptions) ui.Element`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Progress[V ui.FloatValue](value V, opts ProgressOptions) ui.Element
+
+type ProgressOptions struct {
+	Shape ProgressShape
+	// Indeterminate follows and shows work of unknown length; the value is ignored.
+	Indeterminate func() bool
+	// Label names the indicator and shows beside it; empty reads "Loading".
+	Label     string
+	ShowValue bool
+	// Size is the ring diameter (48 DIP when zero) or the bar width (fills when zero).
+	Size float32
+}
+```
 
 `ProgressOptions`：
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `value` | `float64` | 必填 | 0 到 1；超出或 NaN 时 panic（不确定模式忽略）。 |
 | `Shape` | `ProgressShape` | `ProgressLinear` | `ProgressLinear` 或 `ProgressRing`；其他值 panic。 |
-| `Indeterminate` | `bool` | `false` | 未知长度的进度。 |
+| `Indeterminate` | `func() bool` | `false` | 未知长度的进度。 |
 | `Label` | `string` | `""` | 显示在旁边并作为无障碍名称；为空时名称为“Loading”。 |
 | `ShowValue` | `bool` | `false` | 显示百分比。 |
 | `Size` | `float32` | 环形 48、线形填满 | 环形直径或线形宽度；负数、NaN 或无穷 panic。 |
@@ -39,12 +52,13 @@ ui.Column().Style(s.Padding(16), s.Gap(16)).Children(func() {
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `value` | `float64` | 必填 | 须在范围内，否则 panic。 |
 | `Min`, `Max` | `float64` | 0, 1（两者都为 0 时） | 范围；非有限值或 `Max <= Min` panic。 |
 | `Levels` | `*ui.MeterLevels` | `nil` | 阈值：达到 `Warning` 为偏高、达到 `Critical` 为严重；`Critical < Warning` 时低值为坏（如电量）。须在范围内。 |
 | `Label` | `string` | `""` | 名称。 |
 | `ShowValue` | `bool` | `false` | 显示“值 / 最大值”。 |
 | `Width` | `float32` | 填满 | 宽度；负数、NaN 或无穷 panic。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 

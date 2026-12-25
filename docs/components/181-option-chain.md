@@ -20,7 +20,23 @@ ui.Render(view, 960, 440, 1)
 
 ## 参数
 
-`s` 保存到期日和合约；`expiries` 至少一个；`strikes` 升序。`Spot` 默认 0 隐藏现价；`Decimals` 默认 2；`Disabled` 默认 false。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func OptionChain[E ui.ListValue[string], V ui.ListValue[OptionStrike]](state *ui.Signal[OptionChainState], expiries E, strikes V, opts OptionChainOptions) ui.Element
+
+type OptionChainOptions struct {
+	// Spot follows; zero marks none.
+	Spot     func() float64
+	Decimals int
+	// OnExpiry asks the caller for the strikes of the chosen expiry.
+	OnExpiry func(expiry string)
+	// OnSubmit runs on Enter or a double click on a contract.
+	OnSubmit func()
+}
+```
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -28,7 +44,9 @@ ui.Render(view, 960, 440, 1)
 
 ## 事件
 
-if r.Changed || r.Submitted || r.ExpiryChanged { 调用方回调(state.Expiry, state.Strike, state.Side) }
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnExpiry`、`OnSubmit`。
 
 ## 键盘操作
 

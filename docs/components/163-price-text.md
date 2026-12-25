@@ -21,14 +21,35 @@ ui.Render(view, 400, 300, 1)
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func PriceText[V ui.FloatValue](value V, opts PriceTextOptions) ui.Element
+
+type PriceTextOptions struct {
+	// Decimals shown; zero means 2.
+	Decimals int
+	// NoGrouping drops the thousands separators.
+	NoGrouping bool
+	// Compare marks the price's move from Reference.
+	Compare   bool
+	Reference float64
+	// NoFlash keeps the price still when it changes.
+	NoFlash bool
+	// Size is the font size; zero is the body size.
+	Size float32
+}
+```
+
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `value` | `float64` | 必填 | 价格。 |
 | `Decimals` | `int` | 2 | 小数位，0 表示 2，负数 panic。 |
 | `NoGrouping` | `bool` | false | 不显示千分位。 |
 | `Compare / Reference` | `bool / float64` | false / 0 | 按相对 Reference 的方向着色并加箭头。 |
 | `NoFlash` | `bool` | false | 变化时不闪烁。 |
 | `Size` | `float32` | 正文字号 | 字号（DIP），随系统文字缩放。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 

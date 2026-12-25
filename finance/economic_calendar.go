@@ -33,6 +33,10 @@ type EconomicCalendarOptions struct {
 	Error   func() string
 	// OnRetry runs on a click on a failed load's retry.
 	OnRetry func()
+	// OnSubmit runs on Enter or a double click on a row.
+	OnSubmit func(r EconomicEvent)
+	// OnSort runs as a header click or menu choice changes Sort.
+	OnSort func(order ui.SortOrder)
 }
 
 // EconomicCalendar lists releases filtered by countries and importance; minImportance zero shows all.
@@ -122,7 +126,7 @@ func EconomicCalendar[V ui.ListValue[EconomicEvent]](countries *ui.Signal[[]stri
 			input.RadioGroup(minImportance, imp, input.RadioGroupOptions{Horizontal: true, Label: core.Msg("economic_calendar.importance")}).OnChange(forward)
 		})
 		data.DataTable(selected, rows, data.DataTableOptions[EconomicEvent, string]{Columns: cols, Key: func(e EconomicEvent) string { return e.ID },
-			Version: opts.Version, Status: opts.Status, Error: opts.Error, OnRetry: opts.OnRetry, Empty: func() string { return core.Msg("economic_calendar.empty") }}).
+			Version: opts.Version, Status: opts.Status, Error: opts.Error, OnRetry: opts.OnRetry, OnSubmit: opts.OnSubmit, OnSort: opts.OnSort, Empty: func() string { return core.Msg("economic_calendar.empty") }}).
 			Style(s.Grow(1)).OnChange(forward)
 	})
 }

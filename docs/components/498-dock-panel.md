@@ -16,15 +16,15 @@ view := func() {
 }
 ```
 
-签名：`func DockPanel(c *ui.Context, layout *DockLayout, items []DockItem, opts DockPanelOptions) ChoiceResult`
-
 ## 参数
 
-| 字段 | 类型 | 默认值 | 含义 |
-| --- | --- | --- | --- |
-| `layout` | `*DockLayout` | 全部在中央 | 各区面板 ID 与当前标签；未知或重复 ID panic。 |
-| `items` | `[]DockItem` | 必填 | ID、Title、Build；ID 重复 panic。 |
-| `Disabled` | `bool` | `false` | 不可切换与停靠。 |
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func DockPanel[V ui.ListValue[DockItem]](layout *ui.Signal[DockLayout], items V) ui.Element
+```
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -32,7 +32,7 @@ view := func() {
 
 ## 事件
 
-`Changed()`：布局变化（停靠或切换标签），用于保存。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

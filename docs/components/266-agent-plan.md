@@ -18,15 +18,26 @@ view := func() {
 ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
-签名：`func AgentPlan(c *ui.Context, items *[]PlanItem, opts AgentPlanOptions) ChoiceResult`。`items` 为 nil、项 `ID` 重复或状态不是待办、进行中、完成、跳过之一时 panic。
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func AgentPlan(items *ui.Signal[[]PlanItem], opts AgentPlanOptions) ui.Element
+
+type AgentPlanOptions struct {
+	// Title heads the checklist; empty uses "Plan".
+	Title string
+	Still bool
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
 | `Title` | `string` | “计划” | 标题。 |
-| `Disabled` | `bool` | `false` | 只读显示，隐藏跳过与新增。 |
 | `Still` | `bool` | `false` | 停止执行中动画；系统减少动画时也自动静止。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -37,7 +48,7 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-- `Changed()`：用户勾选、跳过、恢复或新增了项，`*items` 已更新。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

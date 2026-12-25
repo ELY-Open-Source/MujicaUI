@@ -100,7 +100,16 @@ func NotificationCenter(items *ui.Signal[[]Notification], opts NotificationCente
 		report(opts.OnRemove, id)
 	}
 	header := func(text string, off func() bool, click func()) {
-		input.Button(text, click, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Ghost }}).Disabled(off)
+		var b ui.Element
+		b = input.Button(text, func() {
+			if !off() {
+				click()
+			}
+		}, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Ghost }})
+		// A focused button only looks off: Disabled drops focus.
+		held := func() bool { return off() && b.Focused() }
+		b.Disabled(func() bool { return off() && !b.Focused() }).AccessDisabled(off).
+			Style(s.When(held, s.Opacity(0.5), s.Hover(s.Background(s.Transparent)), s.Pressed(s.Background(s.Transparent))))
 	}
 	return panel.Children(func() {
 		// Wraps so title and actions stay whole when text is enlarged.

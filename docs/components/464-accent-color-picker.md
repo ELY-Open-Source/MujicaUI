@@ -15,11 +15,22 @@ render(func() { account.AccentColorPicker(accent, account.AccentColorPickerOptio
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func AccentColorPicker(color *ui.Signal[s.Color], opts AccentColorPickerOptions) ui.Element
+
+type AccentColorPickerOptions struct {
+	// Candidates defaults to the built-in court palette; read once.
+	Candidates []s.Color
+}
+```
+
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `color` | `*ui.Color` | 必填 | 当前主色。 |
-| `Candidates` | `[]ui.Color` | 内置 8 色 | 候选色。 |
-| `Disabled` | `bool` | false | 禁用。 |
+| `Candidates` | `[]s.Color` | 内置 8 色 | 候选色。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -27,7 +38,7 @@ render(func() { account.AccentColorPicker(accent, account.AccentColorPickerOptio
 
 ## 事件
 
-`ChoiceResult.Changed()`。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

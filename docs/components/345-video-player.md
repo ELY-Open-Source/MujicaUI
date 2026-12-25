@@ -22,7 +22,22 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
-`func VideoPlayer(c *ui.Context, st VideoState, opts VideoPlayerOptions) ui.Element`
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func VideoPlayer(state func() VideoState, opts VideoPlayerOptions) ui.Element
+
+type VideoPlayerOptions struct {
+	OnPlay, OnPause func()
+	OnSeek          func(time.Duration)
+	OnRate          func(float64)
+	OnSubtitles     func(on bool)
+	OnFullscreen    func(on bool)
+	OnPiP           func(on bool)
+	// Label names the video for assistive technology.
+	Label string
+}
+```
 
 `VideoState`：`Frame`（当前画面，nil 显示“暂无视频”）、`Position`、`Duration`、`Buffered`、`Playing`、`Rate`、`Subtitle`、`SubtitlesOn`、`Fullscreen`、`PiP`。
 
@@ -31,8 +46,9 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 | `OnPlay / OnPause / OnSeek` | `func` | 必填 | 播放、暂停、跳转。 |
 | `OnRate` | `func(float64)` | nil | 倍速；nil 时不显示倍速选择。 |
 | `OnSubtitles / OnFullscreen / OnPiP` | `func(bool)` | nil | 开关回调；nil 时隐藏对应按钮。 |
-| `Disabled` | `bool` | false | 禁用全部控件。 |
 | `Label` | `string` | "Video" | 无障碍名称。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -41,7 +57,7 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-全部通过回调报告；组件不改动 `st`。
+交互动作由选项中的回调处理：`OnPlay`、`OnPause`、`OnSeek`、`OnRate`、`OnSubtitles`、`OnFullscreen`、`OnPiP`。
 
 ## 键盘操作
 

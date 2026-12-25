@@ -24,7 +24,25 @@ ui.Render(view, 1000, 700, 1)
 
 ## 参数
 
-`task *Task` 为受控任务；`Statuses`、`Members`、`Labels` 为关联数据；`Activity func()` 构建活动记录；`Today`、`Disabled` 控制日期与交互；`Version` 用于外部原地修改任务、成员或子任务。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func TaskDetailPanel(task *ui.Signal[Task], opts TaskDetailPanelOptions) ui.Element
+
+type TaskDetailPanelOptions struct {
+	Statuses []WorkflowStatus
+	Members  []ProjectMember
+	Labels   []TaskLabel
+	// Activity builds the caller's activity log below the fields.
+	Activity func()
+	// Today anchors the due date; zero uses the system clock.
+	Today core.Date
+	// OnClose runs on Close or Escape.
+	OnClose func()
+}
+```
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -32,7 +50,11 @@ ui.Render(view, 1000, 700, 1)
 
 ## 事件
 
-`Changed()` 表示字段更改；`Closed()` 表示关闭按钮或 Escape。由调用方控制侧栏显隐。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnClose`。
+
+由调用方控制侧栏显隐。
 
 ## 键盘操作
 

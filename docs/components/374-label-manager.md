@@ -21,7 +21,17 @@ ui.Render(view, 1000, 700, 1)
 
 ## 参数
 
-`labels *[]TaskLabel`、`selected *[]string`；ID 非空唯一；`Color` 为六种 EventColor；`Disabled`、`Label` 控制交互与名称；`Version` 用于外部原地修改。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func LabelManager(labels *ui.Signal[[]TaskLabel], selected *ui.Signal[[]string], opts LabelManagerOptions) ui.Element
+
+type LabelManagerOptions struct {
+	Label string
+}
+```
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -29,7 +39,9 @@ ui.Render(view, 1000, 700, 1)
 
 ## 事件
 
-`Changed()` 表示选择、创建、重命名、颜色或删除变更。删除同步移除已选 ID。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+删除同步移除已选 ID。
 
 ## 键盘操作
 

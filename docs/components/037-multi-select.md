@@ -20,7 +20,24 @@ view := func() {
 
 ## 参数
 
-`func MultiSelect[T comparable](c *ui.Context, values *[]T, options []SelectOption[T], opts MultiSelectOptions) ChoiceResult`。`*values` 按选择顺序保存；组件每次修改都会生成新切片。`Max` 或 `MaxTags` 为负数时 panic。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func MultiSelect[T comparable, V ui.ListValue[SelectOption[T]]](values *ui.Signal[[]T], options V, opts MultiSelectOptions) ui.Element
+
+type MultiSelectOptions struct {
+	// Placeholder shows while nothing is chosen; empty uses "Select…".
+	Placeholder string
+	// Max limits how many values may be chosen; zero is no limit. It is read once.
+	Max int
+	// MaxTags is how many chosen values show as tags before "+N"; zero is 3. It is read once.
+	MaxTags int
+	// Label names the field for assistive technology.
+	Label string
+}
+```
+
+`Max` 或 `MaxTags` 为负数时 panic。
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
@@ -30,13 +47,15 @@ view := func() {
 | `Disabled` | `bool` | false | 禁用（标签不可移除）。 |
 | `Label` | `string` | "" | 无障碍名称。 |
 
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
+
 ## 状态
 
 字段：占位、标签、折叠、展开、悬停、聚焦、禁用。弹层：搜索框、全选（全选/半选/未选）、选中项（酒红方框 + 白勾）、禁用项、达到上限、无结果。
 
 ## 事件
 
-`Changed()` 在勾选、取消、全选或移除标签的那一帧返回 true。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

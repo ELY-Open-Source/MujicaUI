@@ -22,20 +22,31 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
-`func ScreenRecorderControls(c *ui.Context, st RecorderState, opts ScreenRecorderControlsOptions) ui.Element`
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ScreenRecorderControls(state func() RecorderState, opts ScreenRecorderControlsOptions) ui.Element
+
+type ScreenRecorderControlsOptions struct {
+	OnStart, OnPause, OnResume, OnStop func()
+}
+```
 
 `RecorderState`：`Status`（`RecorderIdle`、`RecorderRecording`、`RecorderPaused`）、`Elapsed`。
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
 | `OnStart / OnPause / OnResume / OnStop` | `func()` | 必填 | 缺少任一回调时 panic。 |
-| `Disabled` | `bool` | false | 禁用。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
 就绪、录制中（红点）、已暂停；状态同时用文字表示，不只靠圆点颜色。录制中的圆点不闪烁。
 
 ## 事件
+
+交互动作由选项中的回调处理：`OnStart`、`OnPause`、`OnResume`、`OnStop`。
 
 全部通过回调报告。
 

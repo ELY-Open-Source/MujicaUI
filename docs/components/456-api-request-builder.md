@@ -18,7 +18,22 @@ ui.Render(func() { core.Use(nil, view) }, 720, 480, 1)
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ApiRequestBuilder(req *ui.Signal[ApiRequest], opts ApiRequestBuilderOptions) ui.Element
+
+type ApiRequestBuilderOptions struct {
+	// Sending follows: it shows the request in flight and blocks another send.
+	Sending func() bool
+	// OnSend asks the caller to send the request.
+	OnSend func()
+}
+```
+
 Sending 防止重复发送；Disabled 禁用；Method 默认为 GET；URL 须为 HTTP 或 HTTPS；启用且键非空的参数进入预览。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -26,7 +41,9 @@ Sending 防止重复发送；Disabled 禁用；Method 默认为 GET；URL 须为
 
 ## 事件
 
-Send 表示请求发送；Changed 为编辑变化。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnSend`。
 
 ## 键盘操作
 

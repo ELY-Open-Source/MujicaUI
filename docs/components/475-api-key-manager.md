@@ -21,11 +21,13 @@ render(func() {
 
 ## 参数
 
-| 字段 | 类型 | 默认值 | 含义 |
-| --- | --- | --- | --- |
-| `s` | `*ApiKeyManagerState` | 必填 | 对话框与一次性明文。 |
-| `keys` | `[]APIKey` | 必填 | ID、Name、Prefix 必填；不含明文。 |
-| `Disabled` | `bool` | false | 禁用。 |
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ApiKeyManager[V ui.ListValue[APIKey]](st *ApiKeyManagerState, keys V, onCreate func(name string), onRevoke func(id string)) ui.Element
+```
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -33,7 +35,7 @@ render(func() {
 
 ## 事件
 
-`Create()` 返回新密钥名称：调用方生成后调用 `s.Reveal(secret)` 或 `s.Fail(msg)`；`Revoked()` 返回确认撤销的 ID。
+无。
 
 ## 键盘操作
 

@@ -92,7 +92,11 @@ func LeverageSlider(value *ui.Signal[float64], opts LeverageSliderOptions) ui.El
 					slog.Debug("mujica: leverage_slider applied", "leverage", v)
 				}
 			}, input.ButtonOptions{})
-			apply.Disabled(func() bool { return draft.Get() == value.Get() })
+			// A focused button only looks off: Disabled drops focus.
+			off := func() bool { return draft.Get() == value.Get() }
+			held := func() bool { return off() && apply.Focused() }
+			apply.Disabled(func() bool { return off() && !apply.Focused() }).AccessDisabled(off).
+				Style(s.When(held, s.Opacity(0.5), s.Hover(s.Background(k.Accent)), s.Pressed(s.Background(k.Accent))))
 		})
 	})
 }

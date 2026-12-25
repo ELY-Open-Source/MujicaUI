@@ -18,20 +18,22 @@ feedback.Toaster(feedback.ToasterOptions{OnAction: func(id string) {
 }})
 ```
 
-接口：
-
-- `func ShowToast(c *ui.Context, m ToastMessage)`：加入队列，须在界面线程调用（后台任务经 `Window.Update` 回到界面线程）。
-- `func DismissToast(c *ui.Context, id string)`：关闭显示中或排队中的消息。
-- `func Toaster(c *ui.Context) ToasterResult`：每帧在视图末尾调用一次，绘制消息并报告事件。
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ShowToast(m ToastMessage)
+func DismissToast(id string)
+func Toaster(opts ToasterOptions)
+```
 
 `ToastMessage`：
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
 | `ID` | `string` | `Message` | 去重键。相同 ID 再次显示时替换内容并重新计时，不新增一条。 |
-| `Severity` | `Severity` | `SeverityInfo` | 图标、色条与颜色。 |
+| `Severity` | `core.Severity` | `SeverityInfo` | 图标、色条与颜色。 |
 | `Message` | `string` | 必填 | 文字；为空时 panic。 |
 | `Action` | `string` | `""` | 操作按钮文字。 |
 | `Duration` | `time.Duration` | `ToastDuration`（5 秒） | 显示时长；负数 panic。错误消息在为 0 时一直保留到用户关闭。 |
@@ -46,7 +48,7 @@ feedback.Toaster(feedback.ToasterOptions{OnAction: func(id string) {
 
 ## 事件
 
-`ToasterResult{Action, Closed}`：本帧被点击操作或被关闭的消息 ID；两者都会移除该消息。到时自动消失不报告。
+到时自动消失不报告。
 
 ## 键盘操作
 

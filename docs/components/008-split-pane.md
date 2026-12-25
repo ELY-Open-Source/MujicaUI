@@ -18,15 +18,27 @@ view := func() {
 }
 ```
 
-签名：`func SplitPane(c *ui.Context, state *SplitPaneState, opts SplitPaneOptions, first, second func()) SplitPaneResult`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func SplitPane(state *ui.Signal[SplitPaneState], opts SplitPaneOptions, first, second func()) ui.Element
+
+type SplitPaneOptions struct {
+	// Vertical puts the first pane above the second.
+	Vertical bool
+	// MinFirst and MinSecond bound the panes in DIPs; zero is 10 spacing units.
+	MinFirst, MinSecond float32
+	// Collapsible names the pane that may collapse.
+	Collapsible SplitPaneSide
+}
+```
 
 `SplitPaneState`（应用持有，nil 时 panic）
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `Size` | `float32` | 0（首次布局后取一半） | 第一栏宽度（纵向时为高度），DIP。每帧被限制在最小尺寸之间。 |
 | `Collapsed` | `bool` | false | 可折叠栏是否折叠；折叠时保留 `Size` 以便恢复。未设置 `Collapsible` 却为 true 时 panic。 |
 
 `SplitPaneOptions`
@@ -37,7 +49,7 @@ view := func() {
 | `MinFirst`, `MinSecond` | `float32` | 10 单位（默认 40 DIP） | 两栏最小尺寸；负数 panic。 |
 | `Collapsible` | `SplitPaneSide` | `SplitPaneNeither` | 可折叠的栏：`SplitPaneFirst` 或 `SplitPaneSecond`。 |
 
-返回 `SplitPaneResult`，`Element` 字段是组件元素。
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -47,8 +59,7 @@ view := func() {
 
 ## 事件
 
-- `Resized`：本帧尺寸改变（拖动或键盘）。
-- `Toggled`：本帧折叠或展开。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

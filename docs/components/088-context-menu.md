@@ -19,15 +19,26 @@ view := func() {
 ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
-签名：`func ContextMenu(c *ui.Context, target ui.Element, opts ContextMenuOptions, build func(m *PopupMenu)) ui.Element`，返回 `target`。`target` 或 `build` 为 nil 时 panic。
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ContextMenu(target ui.Element, opts ContextMenuOptions, build func(m *PopupMenu)) ui.Element
+
+type ContextMenuOptions struct {
+	// Disabled follows; it turns off the menu, not the target.
+	Disabled func() bool
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `Disabled` | `bool` | `false` | 不响应右键与菜单键，并关闭已打开的菜单。 |
+| `Disabled` | `func() bool` | `false` | 不响应右键与菜单键，并关闭已打开的菜单。 |
 
 `PopupMenu` 的方法与选项见 [087 DropdownMenu](087-dropdown-menu.md)。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -35,7 +46,7 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-`Item` / `Check` 的返回值；每次选择只报告一次。
+无。
 
 ## 键盘操作
 

@@ -19,7 +19,24 @@ ui.Render(view, 960, 440, 1)
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func PayoffDiagram[V ui.ListValue[OptionLeg]](legs V, opts PayoffDiagramOptions) ui.Element
+
+type PayoffDiagramOptions struct {
+	Frame chart.ChartFrame
+	// Spot follows; zero marks none.
+	Spot      func() float64
+	Low, High float64
+	Points    int
+	Format    func(v float64) string
+}
+```
+
 `legs` 为认购、认沽或标的组合；负数量表示卖出。`Frame.Label` 必填，`Height` 默认 240；`Spot` 默认 0；`Low/High` 默认行权价上下 30%；`Points` 默认 101；`Format` 可覆盖读数。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -27,7 +44,7 @@ ui.Render(view, 960, 440, 1)
 
 ## 事件
 
-if r.Changed() || r.Retried() { 调用方回调(r.Point) }
+无。
 
 ## 键盘操作
 

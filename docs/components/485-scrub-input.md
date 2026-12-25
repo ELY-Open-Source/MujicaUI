@@ -13,17 +13,25 @@ view := func() {
 }
 ```
 
-签名：`func ScrubInput(c *ui.Context, label string, value *float64, opts ScrubInputOptions) InputResult`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ScrubInput(label string, value *ui.Signal[float64], opts ScrubInputOptions) (root, in ui.Element)
+
+type ScrubInputOptions struct {
+	Min, Max  float64
+	Step      float64
+	Precision int
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `label` | `string` | 必填 | 可拖动的标签，也是字段名称。 |
 | `Min`, `Max` | `float64` | 无界 | 相等表示无界。 |
 | `Step` | `float64` | 1 | 每一步的增量。 |
 | `Precision` | `int` | 取自 Step | 保留小数位。 |
-| `Disabled` | `bool` | `false` | 不可拖动也不可输入。 |
 
 ## 状态
 
@@ -31,7 +39,7 @@ view := func() {
 
 ## 事件
 
-`Changed()`：拖动或输入改变了值；`Submitted()` 同 NumberInput。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

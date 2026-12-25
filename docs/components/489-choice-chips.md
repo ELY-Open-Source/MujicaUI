@@ -17,17 +17,28 @@ view := func() {
 }
 ```
 
-签名：`func ChoiceChips[T comparable](c *ui.Context, value *[]T, items []ToggleItem[T], opts ChoiceChipsOptions) ChoiceResult`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ChoiceChips[T comparable, V ui.ListValue[ToggleItem[T]]](value *ui.Signal[[]T], items V, opts ChoiceChipsOptions) ui.Element
+
+type ChoiceChipsOptions struct {
+	// Multiple lets several chips be on; otherwise one or none. It is read once.
+	Multiple bool
+	// Label names the chip set for assistive technology.
+	Label string
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `value` | `*[]T` | 必填 | 选中的值；单选时多于一个 panic。 |
-| `items` | `[]ToggleItem[T]` | 必填 | 芯片（Value、Label、Icon、Name、Disabled）。 |
 | `Multiple` | `bool` | `false` | 允许多选；单选时可再次点击取消。 |
 | `Disabled` | `bool` | `false` | 整组禁用。 |
 | `Label` | `string` | `""` | 组名称。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -35,7 +46,7 @@ view := func() {
 
 ## 事件
 
-`Changed()`：选择变化。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

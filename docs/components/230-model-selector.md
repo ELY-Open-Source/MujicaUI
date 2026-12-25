@@ -19,7 +19,20 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ModelSelector[V ui.ListValue[ModelOption]](value *ui.Signal[string], models V, opts ModelSelectorOptions) ui.Element
+
+type ModelSelectorOptions struct {
+	// Label names the selector; empty uses the built-in "Model".
+	Label string
+}
+```
+
 `value` 为模型 ID 指针；`models` 每项 `ID`、`Name` 必填，`Capabilities` 为能力标签，`ContextTokens=0` 隐藏容量；`Unavailable` 提供不可用原因。`Label` 默认“模型”，`Disabled=false`。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -27,7 +40,7 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-ChoiceResult.Changed() 表示模型 ID 已改变。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

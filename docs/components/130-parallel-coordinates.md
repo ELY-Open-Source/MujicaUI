@@ -20,7 +20,22 @@ ui.Render(view, 400, 300, 1)
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ParallelCoordinates[R ui.ListValue[[]float64]](filters *ui.Signal[map[string][2]float64], axes []string, rows R, opts ParallelCoordinatesOptions) ui.Element
+
+type ParallelCoordinatesOptions struct {
+	Frame ChartFrame
+	// Names follows and labels rows; nil uses row numbers.
+	Names  func() []string
+	Format func(v float64) string
+}
+```
+
 `filters *map[string][2]float64` 必填，键为轴名，值为有限递增范围。`axes []string` 至少两个唯一非空名称；每行长度与轴数一致。NaN 为缺值。`Names` 为逐行名称，nil 显示序号。`Frame` 与 `Format` 同其他图表。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -28,7 +43,7 @@ ui.Render(view, 400, 300, 1)
 
 ## 事件
 
-`Changed()` 表示读数行变化；`ValueChanged()` 表示刷选范围变化；`Retried()` 表示重试。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

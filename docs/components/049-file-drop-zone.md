@@ -19,14 +19,31 @@ view := func() {
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func FileDropZone(files *ui.Signal[[]DroppedFile], opts FileDropZoneOptions) ui.Element
+
+type FileDropZoneOptions struct {
+	// Extensions lists the accepted extensions without the dot, matched case-insensitively.
+	Extensions []string
+	// MaxFiles caps how many files the list holds.
+	MaxFiles int
+	// MaxSize caps each file's size in bytes.
+	MaxSize int64
+	// Hint replaces the built-in "Drop files here".
+	Hint string
+}
+```
+
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `files` | `*[]DroppedFile` | 必填 | 已接受的文件（Path、Size）。 |
 | `Extensions` | `[]string` | nil（不限） | 允许的扩展名，不带点，不区分大小写。 |
 | `MaxFiles` | `int` | 0（不限） | 列表最多文件数。 |
 | `MaxSize` | `int64` | 0（不限） | 单个文件的最大字节数。 |
 | `Hint` | `string` | 内置“Drop files here/将文件拖到此处” | 提示文字。 |
-| `Disabled` | `bool` | false | 禁用拖放、浏览与移除。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -34,7 +51,9 @@ view := func() {
 
 ## 事件
 
-`ChoiceResult.Changed()` 添加或移除了文件。被拒绝的条目只显示在组件内，可单独关闭。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+被拒绝的条目只显示在组件内，可单独关闭。
 
 ## 键盘操作
 

@@ -79,6 +79,7 @@ func UserMenu(status *ui.Signal[UserStatus], opts UserMenuOptions) ui.Element {
 		m.Group(head, func() {
 			for v := UserStatusOnline; v <= UserStatusInvisible; v++ {
 				on := ui.NewSignal(v == status.Peek())
+				ui.Watch(shown.Get, func(now, _ UserStatus) { on.Set(v == now) })
 				m.Check(words[v], on, overlay.PopupMenuItemOptions{}).OnChange(func() {
 					if v != status.Peek() {
 						status.Set(v)

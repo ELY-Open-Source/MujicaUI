@@ -16,7 +16,15 @@ K 线、美国线、折线、面积、平均 K 线切换。
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ChartTypeSwitcher(value *ui.Signal[ChartType]) ui.Element
+```
+
 ChartType 默认 ChartCandles；支持 ChartOHLC、ChartLine、ChartArea、ChartHeikinAshi；Disabled 禁用操作。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -24,7 +32,7 @@ ChartType 默认 ChartCandles；支持 ChartOHLC、ChartLine、ChartArea、Chart
 
 ## 事件
 
-ChoiceResult.Changed() 表示选择变化。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

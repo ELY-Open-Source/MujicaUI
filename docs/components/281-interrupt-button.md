@@ -16,9 +16,22 @@ view := func() {
 ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
-签名：`func InterruptButton(c *ui.Context, running bool, opts InterruptButtonOptions) ChoiceResult`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func InterruptButton[V ui.BoolValue](running V, onInterrupt func(), opts InterruptButtonOptions) ui.Element
+
+type InterruptButtonOptions struct {
+	// Confirm asks before interrupting.
+	Confirm bool
+	// Interrupting follows and shows the stop in progress until the run ends.
+	Interrupting func() bool
+	// Label replaces the built-in "Stop".
+	Label string
+}
+```
 
 `InterruptButtonOptions`
 
@@ -30,6 +43,8 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 `running` 为 false 时按钮禁用。
 
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
+
 ## 状态
 
 - 危险按钮外观：DangerFill 底与 OnDanger 文字，图标为叉号。
@@ -38,7 +53,7 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-- `Changed()`：用户要求中断（需要确认时在确认后）。
+无。
 
 ## 键盘操作
 

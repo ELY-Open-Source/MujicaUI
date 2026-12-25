@@ -16,9 +16,20 @@ view := func() {
 }
 ```
 
-签名：`func SegmentedControl(c *ui.Context, selected *int, segments []Segment, opts SegmentedControlOptions) ui.Element`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func SegmentedControl[V ui.ListValue[Segment]](selected *ui.Signal[string], segments V, opts SegmentedControlOptions) ui.Element
+
+type SegmentedControlOptions struct {
+	// Equal gives every segment the width of the widest.
+	Equal bool
+	// Label names the group for assistive technology.
+	Label string
+}
+```
 
 `selected`：当前分段下标；越界时 panic。`segments` 为空时 panic。
 
@@ -38,6 +49,8 @@ view := func() {
 | `Label` | `string` | "" | 单选组的无障碍名称。 |
 | `Disabled` | `bool` | false | 整组禁用。 |
 
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
+
 ## 状态
 
 - 选中：Accent 填充、OnAccent 文字、600 字重。
@@ -46,7 +59,7 @@ view := func() {
 
 ## 事件
 
-- 返回元素的 `Changed()`：本帧用户选择了新分段。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

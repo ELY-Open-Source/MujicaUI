@@ -12,15 +12,27 @@ layout.TitleBar("Court Records", layout.TitleBarOptions{
 })
 ```
 
-签名：`func TitleBar(c *ui.Context, title string, opts TitleBarOptions) ui.Element`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func TitleBar[L ui.StringValue](title L, opts TitleBarOptions) ui.Element
+
+type TitleBarOptions struct {
+	// Leading holds tools before the title, such as a sidebar toggle.
+	Leading func()
+	// Trailing holds tools after the title.
+	Trailing func()
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `title` | `string` | 必填 | 标题文字，过长时单行省略。 |
 | `Leading` | `func()` | nil | 标题前的工具，如侧栏开关。 |
 | `Trailing` | `func()` | nil | 标题后的工具。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -30,7 +42,7 @@ layout.TitleBar("Court Records", layout.TitleBarOptions{
 
 ## 事件
 
-TitleBar 本身无事件；插槽中控件照常报告 `Clicked` 等事件。
+无。
 
 ## 键盘操作
 

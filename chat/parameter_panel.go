@@ -55,12 +55,13 @@ func ParameterPanel(params []ModelParam) ui.Element {
 			}
 		})
 	}
-	set := func(p ModelParam, v float64) {
-		if p.Value.Peek() != v {
-			p.Value.Set(v)
-			slog.Debug("mujica: parameter_panel set", "param", p.Label, "value", v)
-			root.SetChanged()
+	set := func(p ModelParam, v float64) bool {
+		if p.Value.Peek() == v {
+			return false
 		}
+		p.Value.Set(v)
+		slog.Debug("mujica: parameter_panel set", "param", p.Label, "value", v)
+		return true
 	}
 	return root.Children(func() {
 		for _, p := range params {
@@ -68,8 +69,12 @@ func ParameterPanel(params []ModelParam) ui.Element {
 		}
 		ui.Row().Style(s.Justify(s.End)).Children(func() {
 			input.Button(core.Msg("parameter_panel.reset_all"), func() {
+				changed := false
 				for _, p := range params {
-					set(p, p.Default)
+					changed = set(p, p.Default) || changed
+				}
+				if changed {
+					root.SetChanged()
 				}
 			}, input.ButtonOptions{Variant: func() input.ButtonVariant { return input.Ghost }, Icon: func() *ui.SVG { return icons.Must("rotate-ccw") }})
 		})
@@ -83,7 +88,7 @@ func parameterFinite(v float64) {
 }
 
 // parameterRow is a parameter's name, value, reset, slider and bounds.
-func parameterRow(root ui.Element, p ModelParam, set func(ModelParam, float64)) {
+func parameterRow(root ui.Element, p ModelParam, set func(ModelParam, float64) bool) {
 	k := core.Tokens()
 	u := core.Density().Unit()
 	small := core.FontSize(theme.CaptionSize)
@@ -95,9 +100,17 @@ func parameterRow(root ui.Element, p ModelParam, set func(ModelParam, float64)) 
 		ui.Row().Style(s.Gap(u*2), s.Align(s.Center)).Children(func() {
 			ui.Text(p.Label).Style(s.FontWeight(600), s.Grow(1), s.SingleLine(true))
 			ui.Text(func() string { return format(p.Value.Get()) }).Style(s.FontFeatures("tnum"), s.TextColor(k.AccentText), s.SingleLine(true))
-			ui.Row().Disabled(func() bool { return p.Value.Get() == p.Default }).Children(func() {
-				core.IconAction(icons.Must("rotate-ccw"), fmt.Sprintf(core.Msg("parameter_panel.reset"), p.Label), func() { set(p, p.Default) }).Tooltip(def)
-			})
+			reset := core.IconAction(icons.Must("rotate-ccw"), fmt.Sprintf(core.Msg("parameter_panel.reset"), p.Label), func() {
+				if set(p, p.Default) {
+					root.SetChanged()
+				}
+			}).Tooltip(def)
+			atDefault := func() bool { return p.Value.Get() == p.Default }
+			// Turning off the focused button would drop the focus.
+			off := func() bool { return atDefault() && reset.Focused() }
+			clear := s.Background(s.Palette.Surface.Alpha(0))
+			reset.Disabled(func() bool { return atDefault() && !reset.Focused() }).AccessDisabled(atDefault).
+				Style(s.When(off, s.Opacity(0.5), s.Hover(clear, s.TextColor(s.Palette.TextMuted)), s.Pressed(clear, s.TextColor(s.Palette.TextMuted))))
 		})
 		input.Slider(p.Value, input.SliderOptions{Min: p.Min, Max: p.Max, Step: p.Step, Label: p.Label}).OnChange(func() { root.SetChanged() })
 		ui.Row().Children(func() {

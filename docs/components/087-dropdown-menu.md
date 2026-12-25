@@ -24,14 +24,25 @@ view := func() {
 ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
-签名：`func DropdownMenu(c *ui.Context, label string, opts DropdownMenuOptions, build func(m *PopupMenu)) ui.Element`，返回触发按钮。`build` 为 nil、或 `label` 与 `opts.Label` 都为空时 panic。
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func DropdownMenu[L ui.StringValue](label L, opts DropdownMenuOptions, build func(m *PopupMenu)) ui.Element
+
+type DropdownMenuOptions struct {
+	// Icon goes before the label.
+	Icon *ui.SVG
+	// Label names an icon-only trigger for assistive technology.
+	Label string
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
 | `Icon` | `*ui.SVG` | `nil` | 标签前的图标。 |
-| `Disabled` | `bool` | `false` | 禁用触发按钮并关闭已打开的菜单。 |
+| `Disabled` | `func() bool` | `false` | 禁用触发按钮并关闭已打开的菜单。 |
 | `Label` | `string` | `""` | 仅图标按钮的无障碍名称。 |
 
 `PopupMenu` 方法：
@@ -46,6 +57,8 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 `PopupMenuItemOptions`：`Disabled bool`（不可选、不进入方向键序列），`KeepOpen bool`（选择后不关闭菜单）。
 
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
+
 ## 状态
 
 - 触发按钮：次按钮外观加下拉箭头，打开时保持按下底色。
@@ -54,7 +67,7 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-`Item` / `Check` 的返回值；每次选择只报告一次。
+无。
 
 ## 键盘操作
 

@@ -19,16 +19,32 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
-`func Flamegraph(c *ui.Context, root *FlameNode, s *FlamegraphState, opts FlamegraphOptions) ChoiceResult`。帧宽按耗时占比；放大的帧占满宽度，祖先以淡色整宽显示。子帧耗时之和大于父帧或出现负值时 panic。帧颜色按名称取自主题调色板（AccentText、Info、Success、Warning、加深的 Ornament、TextMuted，均对 Surface 至少 3:1）。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Flamegraph(root func() *FlameNode, state *ui.Signal[FlamegraphState], opts FlamegraphOptions) ui.Element
+
+type FlamegraphOptions struct {
+	// Unit follows values in the readout, as "ms".
+	Unit string
+	// Status follows and shows loading or failure in place of the graph.
+	Status func() data.DataStatus
+	// Error follows and is the failure's text.
+	Error func() string
+}
+```
+
+帧宽按耗时占比；放大的帧占满宽度，祖先以淡色整宽显示。子帧耗时之和大于父帧或出现负值时 panic。帧颜色按名称取自主题调色板（AccentText、Info、Success、Warning、加深的 Ornament、TextMuted，均对 Surface 至少 3:1）。
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `FlameNode.Name`, `Value`, `Children` | `string`, `float64`, `[]FlameNode` | — | 帧名、含子帧的总耗时与子帧。 |
+| `FlameNode.Name`, `Value`, `Children` | `float64, []FlameNode` | — | 帧名、含子帧的总耗时与子帧。 |
 | `FlamegraphState.Zoom`, `Focus` | `[]int` | nil（根） | 放大与键盘焦点所在帧的子序号路径。 |
 | `FlamegraphState.Query` | `string` | "" | 搜索高亮。 |
 | `Unit` | `string` | "" | 读数中的单位。 |
-| `Status`, `Error` | `DataStatus`, `string` | `DataReady` | 加载中或失败，与图同高显示。 |
-| `Disabled` | `bool` | false | 不能放大与移动。 |
+| `Status`, `Error` | `func() data.DataStatus, func() string` | `DataReady` | 加载中或失败，与图同高显示。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -36,7 +52,7 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-`Changed()`：放大或焦点变化（失败状态下点击“重试”也为 true）。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

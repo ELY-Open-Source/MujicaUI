@@ -20,14 +20,27 @@ view := func() {
 ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
-签名：`func AgentStepList(c *ui.Context, steps []AgentStep, opts AgentStepListOptions) AgentStepListResult`。步骤 `ID` 为空或重复、`Title` 为空时 panic。
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func AgentStepList[V ui.ListValue[AgentStep]](steps V, opts AgentStepListOptions) ui.Element
+
+type AgentStepListOptions struct {
+	Still bool
+	// OnRetry hears the failed step to retry.
+	OnRetry func(id string)
+	// OnToggle hears the step whose detail toggled.
+	OnToggle func(id string)
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `Disabled` | `bool` | `false` | 禁止展开与重试。 |
 | `Still` | `bool` | `false` | 停止执行中动画；系统减少动画时也自动静止。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -38,8 +51,7 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-- `Toggled`：本帧展开或折叠的步骤 ID。
-- `Retry`：本帧请求重试的步骤 ID。
+交互动作由选项中的回调处理：`OnRetry`、`OnToggle`。
 
 ## 键盘操作
 

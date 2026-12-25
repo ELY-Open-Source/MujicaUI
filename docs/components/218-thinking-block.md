@@ -2,7 +2,7 @@
 
 ## 用途
 
-可折叠的思考过程：思考中显示加载标记与实时秒数，结束后显示“思考了 n 秒”。默认折叠或展开由调用方传入的 `*open` 初值决定。基于 Collapsible。
+可折叠的思考过程：思考中显示加载标记与实时秒数，结束后显示“思考了 n 秒”。默认折叠或展开由调用方传入的 `open` 初值决定。基于 Collapsible。
 
 ## 最小示例
 
@@ -15,16 +15,29 @@ view := func() {
 }
 ```
 
-签名：`func ThinkingBlock(c *ui.Context, open *bool, opts ThinkingBlockOptions, content func()) ChoiceResult`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ThinkingBlock(open *ui.Signal[bool], opts ThinkingBlockOptions, content func()) ui.Element
+
+type ThinkingBlockOptions struct {
+	// Thinking shows the spinner and a running timer from Started.
+	Thinking func() bool
+	Started  func() time.Time
+	// Elapsed is the final thinking time, shown once Thinking is false.
+	Elapsed func() time.Duration
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `open` | `*bool` | 必填 | 是否展开；其初值即默认状态。 |
-| `Thinking` | `bool` | false | 思考中：显示加载标记与从 Started 起的秒数。 |
-| `Started` | `time.Time` | 零值 | 思考开始时间；Thinking 时必填，否则 panic。 |
-| `Elapsed` | `time.Duration` | 0 | 思考结束后的总耗时；负数 panic。 |
+| `Thinking` | `func() bool` | false | 思考中：显示加载标记与从 Started 起的秒数。 |
+| `Started` | `func() time.Time` | 零值 | 思考开始时间；Thinking 时必填，否则 panic。 |
+| `Elapsed` | `func() time.Duration` | 0 | 思考结束后的总耗时；负数 panic。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -32,7 +45,7 @@ view := func() {
 
 ## 事件
 
-`Changed()`：展开状态改变。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

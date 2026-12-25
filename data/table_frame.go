@@ -1,6 +1,9 @@
 package data
 
 import (
+	"maps"
+	"slices"
+
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -31,6 +34,11 @@ func tableSignals(sort *ui.Signal[ui.SortOrder], layout *ui.Signal[ui.TableLayou
 func dataRowUnit() float32 {
 	// MyGo rows and the header are 8 units high with 1.5 units of padding above and below.
 	return max(core.Density().ControlHeight()/8, core.FontSize(theme.BodySize)*theme.LineHeight/5)
+}
+
+// tableLayoutCopy shares nothing with l, so in-place edits show as changes.
+func tableLayoutCopy(l ui.TableLayout) ui.TableLayout {
+	return ui.TableLayout{Order: slices.Clone(l.Order), Widths: maps.Clone(l.Widths)}
 }
 
 // around shows what make returns, a table and its rows, in the theme's colors at the table's own spacing.
@@ -64,9 +72,9 @@ func (f *tableFrame) around(make func(unit float32) (table, rows ui.Element)) {
 // wire gives t the sort, the layout and the row look, and reports what the user changes.
 func (f *tableFrame) wire[T any, K comparable](t *ui.TableElement[T, K]) (table, rows ui.Element) {
 	// The table writes these, so that a difference tells a header click from a new choice.
-	order, layout := ui.NewSignal(f.sort.Peek()), ui.NewSignalFunc(f.layout.Peek(), ui.TableLayout.Equal)
+	order, layout := ui.NewSignal(f.sort.Peek()), ui.NewSignalFunc(tableLayoutCopy(f.layout.Peek()), ui.TableLayout.Equal)
 	ui.Watch(f.sort.Get, func(now, _ ui.SortOrder) { order.Set(now) })
-	ui.WatchFunc(f.layout.Get, func(now, _ ui.TableLayout) { layout.Set(now) }, ui.TableLayout.Equal)
+	ui.WatchFunc(f.layout.Get, func(now, _ ui.TableLayout) { layout.Set(tableLayoutCopy(now)) }, nil)
 	t.Rows.SelectionColor(core.Tokens().Selection)
 	t.Sort(order).Columns(layout).RowHeight(0)
 	t.Element.OnChange(func() {
@@ -76,7 +84,7 @@ func (f *tableFrame) wire[T any, K comparable](t *ui.TableElement[T, K]) (table,
 			return
 		}
 		if now := layout.Peek(); !now.Equal(f.layout.Peek()) {
-			f.layout.Set(now)
+			f.layout.Set(tableLayoutCopy(now))
 			return
 		}
 		f.onChoice()

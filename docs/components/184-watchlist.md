@@ -23,7 +23,26 @@ ui.Render(func() { core.Use(nil, view) }, 960, 440, 1)
 
 ## 参数
 
-`s` 保存分组、代码和隐藏列；`groups` 至少一个；`Decimals` 默认 2；`Disabled` 默认 false。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Watchlist[V ui.ListValue[WatchGroup]](selected *ui.Signal[string], groups V, opts WatchlistOptions) ui.Element
+
+type WatchlistOptions struct {
+	// Decimals of prices; zero means 2.
+	Decimals int
+	// Group is the shown group's ID, empty for the first; nil keeps it inside.
+	Group *ui.Signal[string]
+	// Hidden names the columns not shown; nil keeps it inside.
+	Hidden *ui.Set[WatchColumn]
+	// OnSubmit runs on Enter or a double click on an item.
+	OnSubmit func(item WatchItem)
+	// OnMove asks to move the items at rows before index to.
+	OnMove func(rows []int, to int)
+}
+```
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -31,7 +50,9 @@ ui.Render(func() { core.Use(nil, view) }, 960, 440, 1)
 
 ## 事件
 
-if r.Changed || r.Submitted || r.Moved { 调用方回调(state.Selected, r.Rows, r.To) }
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnSubmit`、`OnMove`。
 
 ## 键盘操作
 

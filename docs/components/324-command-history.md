@@ -17,7 +17,13 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
-`func CommandHistory(c *ui.Context, entries []HistoryEntry, s *CommandHistoryState, opts CommandHistoryOptions) CommandHistoryResult`。列表虚拟化，筛选只在条目数或查询变化时重算。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func CommandHistory[V ui.ListValue[HistoryEntry]](entries V, query *ui.Signal[string], onReplay func(HistoryEntry)) ui.Element
+```
+
+列表虚拟化，筛选只在条目数或查询变化时重算。
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
@@ -25,13 +31,16 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 | `HistoryEntry.Time` | `time.Time` | 零值不显示 | 执行时间。 |
 | `HistoryEntry.ExitCode` | `int` | 0 | 非零时显示“退出码 n”。 |
 | `CommandHistoryState.Query` | `string` | "" | 搜索文字，不区分大小写。 |
-| `Disabled` | `bool` | false | 不能搜索与重放。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
 默认、选中（Selection 背景与菱形标记）、失败命令（Danger 退出码）、无历史、无匹配、禁用。
 
 ## 事件
+
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 `Replayed`：要重新运行的条目，没有则为 nil。
 

@@ -20,12 +20,25 @@ render(func() {
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func FeedbackWidget(st *FeedbackWidgetState, onSubmit func(f Feedback), opts FeedbackWidgetOptions) ui.Element
+
+type FeedbackWidgetOptions struct {
+	// Attachments builds the caller-provided screenshot or file slot.
+	Attachments func()
+	// MinLength is the fewest characters accepted; zero means 10.
+	MinLength int
+}
+```
+
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `s` | `*FeedbackWidgetState` | 必填 | Draft 与 Form。 |
 | `Attachments` | `func()` | nil | 截图或文件插槽。 |
 | `MinLength` | `int` | 10 | 最少字数。 |
-| `Disabled` | `bool` | false | 禁用。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -33,7 +46,7 @@ render(func() {
 
 ## 事件
 
-`Submitted()` 返回反馈；完成后调用 `s.EndSubmit(err)`，成功时清空内容。
+无。
 
 ## 键盘操作
 

@@ -19,14 +19,30 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func QuickTradeButtons(quantity *ui.Signal[float64], onTrade func(side OrderSide, quantity float64), opts QuickTradeButtonsOptions) ui.Element
+
+type QuickTradeButtonsOptions struct {
+	Symbol string
+	// Presets are the quantities offered; nil means 1, 10, 100.
+	Presets []float64
+	// Decimals of the quantities shown.
+	Decimals int
+	// Confirm asks before sending, by the button pressed.
+	Confirm bool
+}
+```
+
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `quantity` | `*float64` | 必填 | 当前数量，须为 Presets 之一，0 取第一项。 |
 | `Symbol` | `string` | 必填 | 代码。 |
 | `Presets` | `[]float64` | 1, 10, 100 | 数量预设。 |
 | `Decimals` | `int` | 0 | 数量小数位。 |
 | `Confirm` | `bool` | false | 发送前弹出确认，默认聚焦取消。 |
-| `Disabled` | `bool` | false | 禁用。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -34,7 +50,7 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-`QuickTradeResult.Traded()` 返回方向与数量。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

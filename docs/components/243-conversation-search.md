@@ -21,17 +21,32 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
-`func ConversationSearch(c *ui.Context, query *string, hits []ConversationSearchHit, opts ConversationSearchOptions) ConversationSearchView`。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ConversationSearch[V ui.ListValue[ConversationSearchHit]](query *ui.Signal[string], hits V, onChoose func(id string), opts ConversationSearchOptions) ui.Element
+
+type ConversationSearchOptions struct {
+	// Loading follows the caller's search under way.
+	Loading func() bool
+	// Error follows and describes a failed search, shown with a retry button.
+	Error       func() string
+	Placeholder string
+	Label       string
+	OnRetry     func()
+}
+```
 
 `ConversationSearchHit`：`ID`、`Title`、`Snippet`（匹配的消息片段）。
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `Loading` | `bool` | false | 调用方正在搜索。 |
-| `Error` | `string` | "" | 搜索失败的说明，附重试按钮。 |
+| `Loading` | `func() bool` | false | 调用方正在搜索。 |
+| `Error` | `func() string` | "" | 搜索失败的说明，附重试按钮。 |
 | `Placeholder` | `string` | 内置“搜索” | 输入框占位。 |
 | `Label` | `string` | "" | 无障碍名称。 |
-| `Disabled` | `bool` | false | 禁用输入与选择。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -39,7 +54,11 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-`QueryChanged`：查询变化，调用方据此发起搜索，结果到达后传入新的 `hits` 并调用 `c.Invalidate()`。`Chosen`：点击或 Enter 打开的会话 ID。`Retry`：点击重试。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnRetry`。
+
+`Chosen`：点击或 Enter 打开的会话 ID。`Retry`：点击重试。
 
 ## 键盘操作
 

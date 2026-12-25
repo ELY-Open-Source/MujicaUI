@@ -18,14 +18,31 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
-`func FeedbackForm(c *ui.Context, value *FeedbackValue, opts FeedbackFormOptions) FeedbackFormView`。`FeedbackValue`：`Reasons`、`Comment`。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func FeedbackForm(value *ui.Signal[FeedbackValue], onSubmit func(), opts FeedbackFormOptions) ui.Element
+
+type FeedbackFormOptions struct {
+	// Rating follows; nil is FeedbackUp.
+	Rating func() FeedbackRating
+	// Reasons replaces the built-in reasons for the rating.
+	Reasons []string
+	// Submitting follows the caller sending; it blocks the form.
+	Submitting func() bool
+	OnCancel   func()
+}
+```
+
+`FeedbackValue`：`Reasons`、`Comment`。
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `Rating` | `FeedbackRating` | `FeedbackUp` | 赞（`FeedbackUp`）或踩（`FeedbackDown`），决定标题与内置原因。 |
+| `Rating` | `func() FeedbackRating` | `FeedbackUp` | 赞（`FeedbackUp`）或踩（`FeedbackDown`），决定标题与内置原因。 |
 | `Reasons` | `[]string` | nil（内置） | 替换内置原因。 |
-| `Submitting` | `bool` | false | 调用方正在提交：提交按钮显示加载，表单不可编辑。 |
-| `Disabled` | `bool` | false | 禁用。 |
+| `Submitting` | `func() bool` | false | 调用方正在提交：提交按钮显示加载，表单不可编辑。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -33,7 +50,9 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-`Submitted`：提交；`Cancelled`：取消或 Escape。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnCancel`。
 
 ## 键盘操作
 

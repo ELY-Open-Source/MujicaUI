@@ -18,19 +18,42 @@ view := func() {
 
 ## 参数
 
-`func DateRangePicker(c *ui.Context, value *DateRange, opts DateRangePickerOptions) DateTimeResult`，返回值的 `Element` 字段是组件元素。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func DateRangePicker(value *ui.Signal[DateRange], opts DateRangePickerOptions) ui.Element
+
+type DateRangePickerOptions struct {
+	// Layout follows: the Go time layout shown; nil or empty uses 2006-01-02.
+	Layout func() string
+	// Min and Max follow and bound both ends; nil or zero leaves a side open.
+	Min, Max func() core.Date
+	// DisableDate marks days that neither end nor the span may include; it may read signals.
+	DisableDate func(core.Date) bool
+	WeekStart   WeekStart
+	// Today is marked in the calendar; zero uses the window's clock.
+	Today core.Date
+	// ReadOnly follows and keeps the field focusable and copyable but blocks the popup.
+	ReadOnly func() bool
+	// Label names the field for assistive technology.
+	Label string
+	// OnCancel runs as the popup closes without Confirm or Clear.
+	OnCancel func()
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `Layout` | `string` | `2006-01-02` | 触发器与摘要中的日期格式。 |
-| `Min` | `Date` | 零值 | 两端最早日期。 |
-| `Max` | `Date` | 零值 | 两端最晚日期。 |
-| `DisableDate` | `func(Date) bool` | nil | 不可选日期；范围内包含此类日期时拒绝并提示。 |
+| `Layout` | `func() string` | `2006-01-02` | 触发器与摘要中的日期格式。 |
+| `Min` | `func() core.Date` | 零值 | 两端最早日期。 |
+| `Max` | `func() core.Date` | 零值 | 两端最晚日期。 |
+| `DisableDate` | `func(core.Date) bool` | nil | 不可选日期；范围内包含此类日期时拒绝并提示。 |
 | `WeekStart` | `WeekStart` | `WeekStartLocale` | 周起始日。 |
-| `Today` | `Date` | 零值（系统时钟） | 今日标记与空值时的起始月份。 |
-| `ReadOnly` | `bool` | false | 只读：可聚焦、可复制（Cmd/Ctrl+C），不能修改，不打开弹层。 |
-| `Disabled` | `bool` | false | 禁用。 |
+| `Today` | `core.Date` | 零值（系统时钟） | 今日标记与空值时的起始月份。 |
+| `ReadOnly` | `func() bool` | false | 只读：可聚焦、可复制（Cmd/Ctrl+C），不能修改，不打开弹层。 |
 | `Label` | `string` | 内置“日期范围” | 辅助技术名称。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -38,7 +61,9 @@ view := func() {
 
 ## 事件
 
-`Changed()`：点击“确定”或“清空”使值改变时为 true。`Canceled()`：按 Escape、点击“取消”或点击弹层外关闭、草稿被丢弃时为 true。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnCancel`。
 
 ## 键盘操作
 
@@ -54,4 +79,3 @@ view := func() {
 - `DateRange` 为闭区间，`Days()` 计入两端。
 - 日期与时间值不带时区：`Date`、`YearMonth`、`TimeOfDay` 只保存日历字段，组件内部计算不做 UTC 转换。
 - `Today` 为零值时读取 `c.Now()`（系统本地时区）；需要固定“今天”（测试、跨时区应用）时显式传入。
-- 无障碍：MyGo v0.2.10 没有公开设置弹出按钮展开状态（`expanded`）、数值范围（`hasRange`/`accRange`）与值（`accValue`）的接口，这些字段只在 MyGo 内部组件中赋值（ui/element.go:286-295，例如 ui/base.go:297、ui/indicators.go:61）。因此触发器只能声明为 `RolePopUpButton` 而无法报告展开状态；时间段以 `Description` 读出当前值与范围，错误通过 `Error()` 关联。

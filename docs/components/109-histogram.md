@@ -18,7 +18,21 @@ ui.Render(view, 400, 300, 1)
 
 ## 参数
 
-`func Histogram(c *ui.Context, values []float64, opts HistogramOptions) ChartResult`；NaN 与无穷值被忽略。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Histogram[V ui.ListValue[float64]](values V, opts HistogramOptions) ui.Element
+
+type HistogramOptions struct {
+	Frame ChartFrame
+	// Bins follows and is the bin count; nil or 0 uses Sturges' rule.
+	Bins     func() int
+	BinWidth float64
+	// Cumulative counts every value up to each bin's upper edge.
+	Cumulative bool
+	Format     func(v float64) string
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
@@ -27,10 +41,12 @@ ui.Render(view, 400, 300, 1)
 | `Frame.Status` | `DataStatus` | `DataReady` | `DataLoading` 显示加载标记，`DataFailed` 显示错误与“重试”；占位与图表同尺寸。 |
 | `Frame.Error` | `string` | 内置“加载失败” | 失败时的具体说明。 |
 | `Frame.Empty` | `string` | 内置“暂无数据” | 无数据时的说明。 |
-| `Bins` | `int` | Sturges 规则 | 箱数；负数 panic。 |
+| `Bins` | `func() int` | Sturges 规则 | 箱数；负数 panic。 |
 | `BinWidth` | `float64` | 0 | 箱宽；设定时优先于 `Bins`，箱边取箱宽的整数倍。超过 10000 箱 panic。 |
 | `Cumulative` | `bool` | false | 每箱计入不超过其上界的全部值。 |
-| `Format` | `func(float64) string` | 按箱宽取精度 | 箱边格式。 |
+| `Format` | `func(v float64) string` | 按箱宽取精度 | 箱边格式。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -38,7 +54,7 @@ ui.Render(view, 400, 300, 1)
 
 ## 事件
 
-返回 `ChartResult`：`Point` 为当前读数点（无则 -1）；`Changed()` 读数点变化；`Retried()` 点击了重试。
+无。
 
 ## 键盘操作
 

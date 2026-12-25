@@ -18,9 +18,22 @@ view := func() {
 ui.Render(view, 400, 300, 1)
 ```
 
-签名：`func CommitInput(c *ui.Context, m *CommitMessage, opts CommitInputOptions) CommitInputResult`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func CommitInput(m *ui.Signal[CommitMessage], onCommit func(), opts CommitInputOptions) ui.Element
+
+type CommitInputOptions struct {
+	// TitleLimit warns past this many title characters; zero means 50.
+	TitleLimit int
+	// Busy follows, shows a commit in progress and blocks another.
+	Busy func() bool
+	// OnAmend runs on Amend.
+	OnAmend func()
+}
+```
 
 `CommitMessage`
 
@@ -37,7 +50,7 @@ ui.Render(view, 400, 300, 1)
 | Busy | bool | false | 提交进行中：提交按钮显示加载，输入只读。 |
 | Disabled | bool | false | 整体禁用。 |
 
-返回 `CommitInputResult`，含 `Element`。
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -47,8 +60,9 @@ ui.Render(view, 400, 300, 1)
 
 ## 事件
 
-- `Committed()`：点击提交、标题内 Enter 或正文内 Cmd+Enter。
-- `Amended()`：点击修订。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnAmend`。
 
 ## 键盘操作
 

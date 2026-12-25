@@ -10,16 +10,30 @@
 core.Spinner(core.SpinnerOptions{Size: 20, Label: func() string { return "Syncing" }, ShowLabel: true})
 ```
 
-签名：`func Spinner(opts SpinnerOptions) ui.Element`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Spinner(opts SpinnerOptions) ui.Element
+
+type SpinnerOptions struct {
+	Size float32
+	// Label is read out and shown beside the mark, and followed; nil or empty uses "Loading".
+	Label     func() string
+	ShowLabel bool
+	// Color paints the mark; unset or transparent uses AccentText.
+	Color s.Color
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
 | `Size` | `float32` | 16 | 标记边长（DIP）；负数、NaN 或无穷 panic。 |
-| `Label` | `func() string` | 内置“Loading / 加载中” | 无障碍名称；`ShowLabel` 时也显示在旁边；内容随返回值更新，`nil` 或空字符串用内置文案。 |
 | `ShowLabel` | `bool` | `false` | 在标记旁显示说明。 |
 | `Color` | `s.Color` | `AccentText` | 标记颜色。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -36,4 +50,4 @@ core.Spinner(core.SpinnerOptions{Size: 20, Label: func() string { return "Syncin
 
 ## 限制
 
-- 每帧重绘，而非 MyGo 自带 spinner 的分步重绘；只在显示时产生开销。
+- 标记在显示期间持续重绘，隐藏后没有开销。

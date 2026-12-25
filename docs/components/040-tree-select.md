@@ -21,9 +21,24 @@ view := func() {
 
 ## 参数
 
-`func TreeSelect(c *ui.Context, selected *[]string, nodes []TreeSelectNode, opts TreeSelectOptions) ChoiceResult`。单选模式下 `*selected` 最多一个 ID，否则 panic。节点 ID 在整棵树中必须唯一。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
 
-`TreeSelectNode`：`ID`、`Label`、`Children []TreeSelectNode`、`Disabled`。
+```go
+func TreeSelect[V ui.ListValue[TreeSelectNode]](selected *ui.Signal[[]string], nodes V, opts TreeSelectOptions) ui.Element
+
+type TreeSelectOptions struct {
+	Multiple bool
+	Rule     TreeSelectRule
+	// Placeholder shows while nothing is chosen; empty uses "Select…".
+	Placeholder string
+	// MaxTags is how many chosen nodes show as tags before "+N"; zero is 3.
+	MaxTags int
+	// Label names the field for assistive technology.
+	Label string
+}
+```
+
+节点 ID 在整棵树中必须唯一。
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
@@ -34,13 +49,15 @@ view := func() {
 | `Disabled` | `bool` | false | 禁用。 |
 | `Label` | `string` | "" | 无障碍名称。 |
 
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
+
 ## 状态
 
 字段：占位、单值文字、多值标签与折叠、展开、聚焦、禁用。弹层：搜索框、展开/折叠箭头、未选/选中/半选方框（单选为玫瑰底高亮）、禁用节点（联动时被跳过）、无结果。搜索时显示匹配节点及其祖先并自动展开。
 
 ## 事件
 
-`Changed()` 在选择变化的那一帧返回 true。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

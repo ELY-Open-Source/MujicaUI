@@ -20,7 +20,20 @@ ui.Render(view, 400, 300, 1)
 
 ## 参数
 
-`EmojiPickerOptions.Recent *[]string` 保存最近选择，选择时去重并保留最新 24 个；`Tone *int` 可选，范围 0–5；`Disabled` 默认 false。返回 `EmojiResult` 的命名字段 `Element` 与 `Picked`。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func EmojiPicker(onPick func(emoji string), opts EmojiPickerOptions) ui.Element
+
+type EmojiPickerOptions struct {
+	// Recent stores up to 24 emoji, newest first.
+	Recent *ui.Signal[[]string]
+	// Tone stores the selected skin tone, from 0 through 5.
+	Tone *ui.Signal[int]
+}
+```
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -28,7 +41,7 @@ ui.Render(view, 400, 300, 1)
 
 ## 事件
 
-`Picked` 是本帧选择的表情；选择时同时更新 Recent，肤色按钮更新 Tone。
+无。
 
 ## 键盘操作
 

@@ -19,7 +19,23 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func VoiceInputButton(onPress func(), opts VoiceInputOptions) ui.Element
+
+type VoiceInputOptions struct {
+	// Recording shows the stop state and the time since Started.
+	Recording func() bool
+	Started   func() time.Time
+	// Denied shows that microphone access failed; the button then retries.
+	Denied func() bool
+}
+```
+
 `Recording=false`；录音时 `Started` 必填；`Denied=false`，表示权限失败；`Disabled=false`。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -27,7 +43,7 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-ChoiceResult.Changed() 表示开始、停止或重试录音请求。
+无。
 
 ## 键盘操作
 

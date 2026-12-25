@@ -14,22 +14,41 @@ view := func() {
 }
 ```
 
-签名：`func TextInput(c *ui.Context, value *string, opts TextInputOptions) InputResult`
-
 `InputResult` 的 `Element` 字段是外层元素，`Input` 字段是内部编辑元素，`Changed()`、`Submitted()` 报告事件。
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func TextInput(value *ui.Signal[string], opts TextInputOptions) (root, in ui.Element)
+
+type TextInputOptions struct {
+	Placeholder string
+	// Label names the field for assistive technology.
+	Label string
+	// Leading and Trailing build content inside the field's edges.
+	Leading  func()
+	Trailing func()
+	// Clearable shows a clear button while there is text; Escape clears too.
+	Clearable bool
+	// ReadOnly follows and keeps the text selectable and copyable but not editable.
+	ReadOnly func() bool
+	// Error follows, marks the value invalid and shows the message below.
+	Error func() string
+	// OnSubmit runs on Enter.
+	OnSubmit func()
+}
+```
+
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `value` | `*string` | 必填 | 编辑的字符串；nil 时 panic。 |
 | `Placeholder` | `string` | `""` | 空值时的占位文字（TextMuted 色）。 |
 | `Label` | `string` | `""` | 无障碍名称，也供测试查找。 |
 | `Leading` / `Trailing` | `func()` | `nil` | 在框内左侧、右侧构建内容，如图标或单位。 |
 | `Clearable` | `bool` | `false` | 有内容时显示清空按钮；Escape 也会清空。 |
-| `Disabled` | `bool` | `false` | 禁用，不可聚焦。 |
-| `ReadOnly` | `bool` | `false` | 可聚焦、选择、复制，不可修改。 |
-| `Error` | `string` | `""` | 非空时边框变为 Danger，并在下方显示该文字；辅助技术同时朗读。 |
+| `ReadOnly` | `func() bool` | `false` | 可聚焦、选择、复制，不可修改。 |
+| `Error` | `func() string` | `""` | 非空时边框变为 Danger，并在下方显示该文字；辅助技术同时朗读。 |
 
 ## 状态
 
@@ -37,8 +56,9 @@ view := func() {
 
 ## 事件
 
-- `Changed()`：输入、粘贴、撤销或清空改变了值。只读时不会报告。
-- `Submitted()`：在框内按 Enter。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnSubmit`。
 
 ## 键盘操作
 

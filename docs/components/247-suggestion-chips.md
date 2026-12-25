@@ -17,13 +17,28 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
-`func SuggestionChips(c *ui.Context, input *string, suggestions []string, opts SuggestionChipsOptions) SuggestionChipsView`。建议不能为空字符串。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func SuggestionChips[V ui.ListValue[Suggestion]](input *ui.Signal[string], suggestions V, opts SuggestionChipsOptions) ui.Element
+
+type SuggestionChipsOptions struct {
+	// Send makes a click send instead of filling the input.
+	Send bool
+	// OnSend sends the chosen text; required with Send.
+	OnSend func(text string)
+	// Label names the group, such as "Follow-up questions".
+	Label string
+}
+```
+
+建议不能为空字符串。
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `Send` | `bool` | false | 点击即请求发送；默认把建议填入 `*input`。 |
 | `Label` | `string` | "" | 组名称，如“追问建议”。 |
-| `Disabled` | `bool` | false | 禁用。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -31,7 +46,11 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-`Chosen`：点击的建议。`Sent` 为 true 时调用方应立即发送 `Chosen`；否则建议已写入 `*input`。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnSend`。
+
+`Chosen`：点击的建议。
 
 ## 键盘操作
 

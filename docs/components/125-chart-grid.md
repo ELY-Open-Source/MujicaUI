@@ -23,6 +23,19 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ChartGrid(opts ChartGridOptions) ChartGridPart
+
+type ChartGridOptions struct {
+	// X and Y provide grid ticks; either may be nil.
+	X, Y *ChartAxisPart
+	// Minor subdivides major intervals with fainter lines.
+	Minor int
+}
+```
+
 `X, Y *ChartAxisPart` 至少一条轴；`Minor` 默认 0，正整数表示每个主刻度间隔的等分数。类别轴的 Minor 必须为 0。负值 panic。
 
 ## 状态
@@ -31,7 +44,7 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-返回 `ChartGridPart`，由 `Draw(p, plot)` 绘制。
+无。
 
 ## 键盘操作
 

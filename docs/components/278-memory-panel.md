@@ -16,14 +16,26 @@ view := func() {
 ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
-签名：`func MemoryPanel(c *ui.Context, entries *[]MemoryEntry, opts MemoryPanelOptions) MemoryPanelResult`。`entries` 为 nil、条目 `ID` 为空或 `MaxHeight` 为负时 panic。
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func MemoryPanel(entries *ui.Signal[[]MemoryEntry], opts MemoryPanelOptions) ui.Element
+
+type MemoryPanelOptions struct {
+	// MaxHeight caps the scrolling list; zero means 360.
+	MaxHeight float32
+	// OnEdit and OnDelete hear the ID the user changed.
+	OnEdit, OnDelete func(id string)
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
 | `MaxHeight` | `float32` | 360 | 列表最大高度。 |
-| `Disabled` | `bool` | `false` | 只读，禁止搜索、编辑与删除。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -34,8 +46,9 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-- `Edited`：本帧保存的条目 ID，`*entries` 已更新。
-- `Deleted`：本帧删除的条目 ID，已从 `*entries` 移除。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnEdit`、`OnDelete`。
 
 ## 键盘操作
 

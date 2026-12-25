@@ -16,9 +16,23 @@ view := func() {
 ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
-签名：`func HoverCard(c *ui.Context, anchor ui.Element, opts HoverCardOptions, content func()) ui.Element`，返回卡片，未显示时为 nil。
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func HoverCard(anchor ui.Element, opts HoverCardOptions, content func())
+
+type HoverCardOptions struct {
+	// OpenDelay is 500 ms and CloseDelay 300 ms when zero.
+	OpenDelay  time.Duration
+	CloseDelay time.Duration
+	// Width is 280 DIPs when zero.
+	Width float32
+	// Label names the card for assistive technology.
+	Label string
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
@@ -35,7 +49,7 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-返回值由 nil 变为非 nil 即打开；卡片内控件自行报告事件。
+无。
 
 ## 键盘操作
 

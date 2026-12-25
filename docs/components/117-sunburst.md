@@ -24,7 +24,18 @@ ui.Render(view, 400, 300, 1)
 
 ## 参数
 
-`func Sunburst(c *ui.Context, path *[]string, root ChartNode, opts SunburstOptions) ChartResult`；数据结构同 Treemap。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Sunburst(path *ui.Signal[[]string], root func() ChartNode, opts SunburstOptions) ui.Element
+
+type SunburstOptions struct {
+	Frame ChartFrame
+	// Depth follows the number of rings; nil and 0 mean 3.
+	Depth  func() int
+	Format func(v float64) string
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
@@ -33,8 +44,10 @@ ui.Render(view, 400, 300, 1)
 | `Frame.Status` | `DataStatus` | `DataReady` | `DataLoading` 显示加载标记，`DataFailed` 显示错误与“重试”；占位与图表同尺寸。 |
 | `Frame.Error` | `string` | 内置“加载失败” | 失败时的具体说明。 |
 | `Frame.Empty` | `string` | 内置“暂无数据” | 无数据时的说明。 |
-| `Depth` | `int` | `3` | 显示的层数；负数 panic。 |
-| `Format` | `func(float64) string` | 6 位有效数字 | 数值格式。 |
+| `Depth` | `func() int` | `3` | 显示的层数；负数 panic。 |
+| `Format` | `func(v float64) string` | 6 位有效数字 | 数值格式。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -42,7 +55,7 @@ ui.Render(view, 400, 300, 1)
 
 ## 事件
 
-返回 `ChartResult`：`Point` 为当前读数点（无则 -1）；`Changed()` 读数点变化；`Retried()` 点击了重试；`ValueChanged()` 表示 `*path` 改变。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

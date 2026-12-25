@@ -16,11 +16,13 @@ render(func() { account.WorkspaceSwitcher(current, spaces) })
 
 ## 参数
 
-| 字段 | 类型 | 默认值 | 含义 |
-| --- | --- | --- | --- |
-| `current` | `*string` | 必填 | 当前工作区 ID。 |
-| `spaces` | `[]Workspace` | 必填 | ID、Name 必填，Detail 可选。 |
-| `Disabled` | `bool` | false | 禁用。 |
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func WorkspaceSwitcher[V ui.ListValue[Workspace]](current *ui.Signal[string], spaces V) ui.Element
+```
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -28,7 +30,7 @@ render(func() { account.WorkspaceSwitcher(current, spaces) })
 
 ## 事件
 
-`ChoiceResult.Changed()`。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

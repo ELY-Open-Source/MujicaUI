@@ -15,18 +15,30 @@ view := func() {
 ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
-签名：`func SplitButton(c *ui.Context, label string, opts SplitButtonOptions, build func(m *PopupMenu)) ChoiceResult`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func SplitButton[L ui.StringValue](label L, onClick func(), opts SplitButtonOptions, build func(m *PopupMenu)) ui.Element
+
+type SplitButtonOptions struct {
+	// Variant is Primary (the zero value) or Secondary.
+	Variant input.ButtonVariant
+	Icon    *ui.SVG
+	// MenuLabel names the menu half; empty uses "More options".
+	MenuLabel string
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `label` | `string` | 必填 | 主操作文字。 |
-| `build` | `func(*PopupMenu)` | 必填 | 填充菜单项，`Item` 报告选择。 |
-| `Variant` | `ButtonVariant` | `Primary` | 只接受 `Primary` 或 `Secondary`，其余 panic。 |
+| `Variant` | `input.ButtonVariant` | `Primary` | 只接受 `Primary` 或 `Secondary`，其余 panic。 |
 | `Icon` | `*ui.SVG` | `nil` | 主操作图标。 |
 | `MenuLabel` | `string` | “More options” | 菜单半的无障碍名称。 |
-| `Disabled` | `bool` | `false` | 两半都不可用，打开的菜单关闭。 |
+| `Disabled` | `func() bool` | `false` | 两半都不可用，打开的菜单关闭。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -34,7 +46,7 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-`Changed()`：主操作被触发。菜单项通过 `m.Item` 的返回值报告。
+无。
 
 ## 键盘操作
 

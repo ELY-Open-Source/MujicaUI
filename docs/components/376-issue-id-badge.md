@@ -21,7 +21,20 @@ ui.Render(view, 1000, 700, 1)
 
 ## 参数
 
-`id string`；`Copyable` 默认 false；`Disabled` 禁用复制。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func IssueIdBadge(id string, opts IssueIdBadgeOptions) ui.Element
+
+type IssueIdBadgeOptions struct {
+	// Copyable makes a click or Enter copy the key.
+	Copyable bool
+	// OnCopy runs after the key is copied.
+	OnCopy func()
+}
+```
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -29,7 +42,7 @@ ui.Render(view, 1000, 700, 1)
 
 ## 事件
 
-`Changed()` 表示复制，剪贴板由组件写入；同时朗读复制结果。
+交互动作由选项中的回调处理：`OnCopy`。
 
 ## 键盘操作
 

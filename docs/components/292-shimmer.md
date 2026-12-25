@@ -16,9 +16,22 @@ view := func() {
 ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
-签名：`func Shimmer(c *ui.Context, loading bool, opts ShimmerOptions, content func()) ui.Element`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Shimmer[V ui.BoolValue](loading V, opts ShimmerOptions, content func()) ui.Element
+
+type ShimmerOptions struct {
+	// Width fills the parent when zero.
+	Width float32
+	// Height is ControlHeight when zero.
+	Height float32
+	// Label is read out while loading; empty means "Loading".
+	Label string
+}
+```
 
 `ShimmerOptions`
 
@@ -29,6 +42,8 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 | Label | string | 内置“加载中” | 加载时朗读的文字。 |
 
 `loading` 为 false 时只构建 content。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 

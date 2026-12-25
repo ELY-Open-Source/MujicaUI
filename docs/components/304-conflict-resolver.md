@@ -19,9 +19,13 @@ view := func() {
 ui.Render(view, 400, 300, 1)
 ```
 
-签名：`func ConflictResolver(c *ui.Context, s *ConflictResolverState, text string, opts ConflictResolverOptions) ChoiceResult`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ConflictResolver[T ui.StringValue](state *ConflictResolverState, text T) ui.Element
+```
 
 `ConflictResolverOptions`
 
@@ -30,6 +34,8 @@ ui.Render(view, 400, 300, 1)
 | Disabled | bool | false | 禁用采纳。 |
 
 `ConflictResolverState.Result()` 返回替换后的文本，未解决的块保留原标记；`Resolved()` 返回已解决与总数。只在文本改变时重新解析。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -40,7 +46,7 @@ ui.Render(view, 400, 300, 1)
 
 ## 事件
 
-- `Changed()`：某块的选择改变。
+无。
 
 ## 键盘操作
 

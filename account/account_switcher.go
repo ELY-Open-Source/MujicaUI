@@ -88,6 +88,7 @@ func AccountSwitcher[V ui.ListValue[Account]](current *ui.Signal[string], accoun
 					label += " · " + a.Email
 				}
 				on := ui.NewSignal(a.ID == current.Peek())
+				ui.Watch(current.Get, func(v, _ string) { on.Set(a.ID == v) })
 				m.Check(label, on, overlay.PopupMenuItemOptions{}).OnChange(func() { pick(a.ID) })
 			})
 		})

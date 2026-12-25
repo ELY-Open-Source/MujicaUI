@@ -22,18 +22,35 @@ view := func() {
 
 ## 参数
 
-`func Combobox(c *ui.Context, value *string, options []string, opts ComboboxOptions) ComboboxResult`。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Combobox[V ui.ListValue[string]](value *ui.Signal[string], options V, opts ComboboxOptions) ui.Element
+
+type ComboboxOptions struct {
+	Placeholder string
+	// AllowCustom lets typed text that matches no option become the value.
+	AllowCustom bool
+	// ExternalFilter shows options as given: the caller already filtered them for the query.
+	ExternalFilter bool
+	// Loading follows and shows that the caller is fetching options for the query.
+	Loading func() bool
+	// OnQuery hears the text in the field as the user types: fetch new options then.
+	OnQuery func(query string)
+	// Label names the field for assistive technology.
+	Label string
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
 | `Placeholder` | `string` | "" | 空输入时的提示。 |
 | `AllowCustom` | `bool` | false | 允许不在选项中的文字成为值：列表首项为“使用“xxx””，Enter 或离开字段时保留输入。 |
 | `ExternalFilter` | `bool` | false | 选项已由调用方按 `Query` 过滤，组件不再筛选。 |
-| `Loading` | `bool` | false | 调用方正在获取选项：字段内显示旋转标记，无选项时弹层显示“加载中…”。 |
-| `Disabled` | `bool` | false | 禁用。 |
+| `Loading` | `func() bool` | false | 调用方正在获取选项：字段内显示旋转标记，无选项时弹层显示“加载中…”。 |
 | `Label` | `string` | "" | 无障碍名称。 |
 
-`ComboboxResult` 嵌入 `ChoiceResult`，另有 `Query() string`（当前输入）与 `QueryChanged() bool`（用户本帧输入了文字，此时发起请求）。
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -41,8 +58,9 @@ view := func() {
 
 ## 事件
 
-- `Changed()`：值变化（选择、自定义提交）。
-- `QueryChanged()`：输入变化。异步流程：在此发起请求，结果到达后（经 `Window.Update`）通过 `options` 传入并清除 `Loading`。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnQuery`。
 
 ## 键盘操作
 

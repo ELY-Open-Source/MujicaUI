@@ -38,6 +38,10 @@ type EvalResultTableOptions struct {
 	Sort *ui.Signal[ui.SortOrder]
 	// OnDiff runs with the case to show differences for.
 	OnDiff func(id string)
+	// OnSubmit runs on Enter or a double click on a row.
+	OnSubmit func(r EvalCase)
+	// OnSort runs as a header click or menu choice changes Sort.
+	OnSort func(order ui.SortOrder)
 }
 
 // EvalResultTable lists scored cases with a pass summary; selected is the chosen case.
@@ -134,7 +138,7 @@ func EvalResultTable[V ui.ListValue[EvalCase]](selected *ui.Signal[string], case
 		})
 		t := data.DataTable(selected, func() []EvalCase { return sum.Get().all }, data.DataTableOptions[EvalCase, string]{Columns: cols,
 			Key: func(e EvalCase) string { return e.ID }, Empty: func() string { return empty }, Status: opts.Status, Error: opts.Error, OnRetry: opts.OnRetry,
-			Version: opts.Version, Sort: opts.Sort})
+			Version: opts.Version, Sort: opts.Sort, OnSubmit: opts.OnSubmit, OnSort: opts.OnSort})
 		t.Style(s.Grow(1))
 		t.OnChange(func() { col.SetChanged() })
 	})

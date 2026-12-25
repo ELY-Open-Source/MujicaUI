@@ -16,18 +16,34 @@ view := func() {
 }
 ```
 
-签名：`func ChatContainer(c *ui.Context, s *MessageListState, n int, opts ChatContainerOptions, row func(i int)) MessageListResult`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ChatContainer[T any, K comparable, V ui.ListValue[T]](st *MessageListState, items V, key func(item T) K, opts ChatContainerOptions[T], row func(item T)) ui.Element
+
+type ChatContainerOptions[T any] struct {
+	// List configures the message area.
+	List MessageListOptions[T]
+	// Input builds the input area under the messages.
+	Input func()
+	// Sidebar builds a side column, as a session list; nil shows none.
+	Sidebar func()
+	// SidebarWidth is the side column's width in DIPs; zero means 260.
+	SidebarWidth float32
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `s` | `*MessageListState` | 必填 | 消息区的位置与已读状态，由调用方持有。 |
 | `n / row` | `int / func(i int)` | 必填 | 消息数量与第 i 条消息的构建函数；只构建可见消息。 |
-| `List` | `MessageListOptions` | `ID` 必填 | 传给消息列表的选项，见 202。 |
+| `List` | `MessageListOptions[T]` | `ID` 必填 | 传给消息列表的选项，见 202。 |
 | `Input` | `func()` | nil | 输入区插槽，位于消息区下方，带上边线。 |
 | `Sidebar` | `func()` | nil | 侧栏插槽；nil 时不显示侧栏。 |
 | `SidebarWidth` | `float32` | 260 | 侧栏宽度 DIP；负数 panic。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -35,7 +51,7 @@ view := func() {
 
 ## 事件
 
-返回的 `MessageListResult.Unread()` 给出离开底部后新到的消息数。
+无。
 
 ## 键盘操作
 

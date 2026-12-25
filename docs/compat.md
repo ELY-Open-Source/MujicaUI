@@ -4,10 +4,10 @@
 
 | 项 | 值 |
 | --- | --- |
-| Go | 1.27.3 及以上（MyGo v0.8.3 的 go.mod 要求） |
-| MyGo | v0.8.3，commit 5add381，固定在 go.mod 与 go.sum |
+| Go | 1.27.3 及以上（MyGo v1.0.0-beta.15 的 go.mod 要求） |
+| MyGo | v1.0.0-beta.15，固定在 go.mod 与 go.sum（MyGo 1.0 尚无正式版） |
 | pele-go | v0.2.0（Pele 1.10.0 的 Go 移植，MIT），固定在 go.mod 与 go.sum；只有 `diagram` 包导入，纯 Go，无 JS 运行时 |
-| 运行时依赖 | macOS：系统框架。Windows：无需 WebView2。Linux：GTK 3（MyGo 通过 GtkGLArea 绘制） |
+| 运行时依赖 | macOS：系统框架。Windows：无需 WebView2。Linux：GTK 4（4.14 及以上）。 |
 
 ## 已实测环境
 
@@ -19,7 +19,7 @@
 
 ## 快照基准
 
-快照按系统分目录：`testdata/snapshots/<GOOS>/`。目前只有 `darwin` 基准。其他平台须在该平台运行 `go test -update .` 生成并人工检查后提交；在此之前用 `go test -skip Snapshot ./...` 运行其余测试。
+快照按系统分目录：`testdata/snapshots/<GOOS>/`。1.0 的 `windows` 基准已更新；`darwin` 基准仍是 v0.8.3 的画面，尚未在 macOS 上刷新。没有基准的平台须在该平台运行 `go test -update .` 生成并人工检查；在此之前用 `go test -skip Snapshot ./...` 运行其余测试。
 
 ## 离线
 

@@ -17,17 +17,30 @@ view := func() {
 }
 ```
 
-签名：`func ColorPalette(c *ui.Context, value *ui.Color, swatches []ColorSwatch, opts ColorPaletteOptions) ChoiceResult`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ColorPalette[V ui.ListValue[ColorSwatch]](value *ui.Signal[s.Color], swatches V, opts ColorPaletteOptions) ui.Element
+
+type ColorPaletteOptions struct {
+	// Columns is the grid width in swatches; zero is 8.
+	Columns int
+	// Custom adds a ColorPicker after the swatches for any other color.
+	Custom bool
+	// Label names the palette for assistive technology.
+	Label string
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `swatches` | `[]ColorSwatch` | 必填 | 颜色与名称；缺名称 panic。 |
 | `Columns` | `int` | 8 | 每行色块数；负数 panic。 |
 | `Custom` | `bool` | `false` | 显示自定义颜色入口。 |
-| `Disabled` | `bool` | `false` | 不可选。 |
 | `Label` | `string` | `""` | 组名称。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -35,7 +48,7 @@ view := func() {
 
 ## 事件
 
-`Changed()`：颜色变化（含自定义）。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

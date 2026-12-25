@@ -16,14 +16,32 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
-`func CostEstimator(c *ui.Context, opts CostEstimatorOptions) ui.Element`。另有 `EstimateCost(inputTokens, outputTokens, inputPrice, outputPrice) CostEstimate`。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func CostEstimator(opts CostEstimatorOptions) ui.Element
+
+type CostEstimatorOptions struct {
+	// InputTokens and OutputTokens follow; nil is zero.
+	InputTokens, OutputTokens func() int
+	InputPrice, OutputPrice   float64
+	// Currency prefixes amounts; empty is "$".
+	Currency string
+	// Digits is the decimals shown for amounts; zero is 4.
+	Digits int
+}
+```
+
+另有 `EstimateCost(inputTokens, outputTokens, inputPrice, outputPrice) CostEstimate`。
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `InputTokens`, `OutputTokens` | `int` | 0 | token 数，不能为负。 |
+| `InputTokens`, `OutputTokens` | `func() int` | 0 | token 数，不能为负。 |
 | `InputPrice`, `OutputPrice` | `float64` | 0 | 每百万 tokens 单价，须有限且不为负。 |
 | `Currency` | `string` | "$" | 金额前缀。 |
 | `Digits` | `int` | 0 → 4 | 金额小数位；负数 panic。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 

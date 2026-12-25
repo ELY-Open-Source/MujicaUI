@@ -18,13 +18,28 @@ view := func() {
 
 ## 参数
 
-`func Card(c *ui.Context, opts CardOptions, body func()) ui.Element`，`body` 构建内容插槽。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Card(opts CardOptions, body func()) ui.Element
+
+type CardOptions struct {
+	// Title heads the card in the serif face; empty shows no header.
+	Title string
+	// Footer builds the bottom slot, below a divider; nil shows none.
+	Footer func()
+	// Decorated draws a double border and corner ornaments in Ornament.
+	Decorated bool
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
 | `Title` | `string` | 空 | 衬线标题；为空时不显示标题区。同时作为分组的无障碍名称。 |
 | `Footer` | `func()` | nil | 页脚插槽，位于分隔线下方并右对齐，常放操作按钮。 |
 | `Decorated` | `bool` | false | 外框与内框双线、四角菱形与标题下菱形分隔线，均使用 Ornament 色。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 

@@ -21,14 +21,24 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
-`func AudioPlayer(c *ui.Context, st AudioState, opts AudioPlayerOptions) ui.Element`
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func AudioPlayer(state func() AudioState, opts AudioPlayerOptions) ui.Element
+
+type AudioPlayerOptions struct {
+	OnPlay, OnPause func()
+	OnSeek          func(time.Duration)
+}
+```
 
 `AudioState`：`Title`、`Position`、`Duration`、`Playing`。
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
 | `OnPlay / OnPause / OnSeek` | `func` | 必填 | 缺少任一回调时 panic。 |
-| `Disabled` | `bool` | false | 禁用。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -36,7 +46,7 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-通过回调报告，组件不改动 `st`。
+交互动作由选项中的回调处理：`OnPlay`、`OnPause`、`OnSeek`。
 
 ## 键盘操作
 

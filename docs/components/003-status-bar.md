@@ -27,22 +27,32 @@ view := func() {
 }
 ```
 
-签名：`func StatusBar(c *ui.Context, opts StatusBarOptions) StatusBarResult`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func StatusBar(opts StatusBarOptions) ui.Element
+
+type StatusBarOptions struct {
+	// Left and Right follow; nil shows none.
+	Left, Right func() []StatusItem
+	// OnAction runs as the user takes the action item id.
+	OnAction func(id string)
+}
+```
 
 `StatusBarOptions`
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `Left` | `[]StatusItem` | nil | 左侧条目，从左到右。 |
-| `Right` | `[]StatusItem` | nil | 右侧条目，从左到右。 |
+| `Left` | `func() []StatusItem` | nil | 左侧条目，从左到右。 |
+| `Right` | `func() []StatusItem` | nil | 右侧条目，从左到右。 |
 
 `StatusItem`
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `ID` | `string` | 必填 | 稳定键，也是 `Clicked` 的值；为空或重复 panic。 |
 | `Text` | `string` | "" | 状态文字（12 DIP，随系统文本缩放）。 |
 | `Icon` | `*ui.SVG` | nil | 前置图标（16 DIP）。 |
 | `Tone` | `StatusItemTone` | `StatusItemNeutral` | 语义色：Neutral、Success、Warning、Danger、Info。 |
@@ -51,6 +61,8 @@ view := func() {
 | `Action` | `bool` | false | 条目成为按钮。 |
 | `Label` | `string` | "" | 无文字条目的无障碍名称；`Text` 与 `Label` 都为空时 panic。 |
 | `Secondary` | `bool` | false | 空间不足时优先隐藏。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -63,7 +75,7 @@ view := func() {
 
 ## 事件
 
-- `Clicked`：本帧被点击的操作条目 ID，没有则为空。一次点击只报告一次。
+交互动作由选项中的回调处理：`OnAction`。
 
 ## 键盘操作
 

@@ -24,14 +24,24 @@ render(func() {
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func SettingsLayout(page *ui.Signal[string], pages []SettingsPage, opts SettingsLayoutOptions, content func(id string)) ui.Element
+
+type SettingsLayoutOptions struct {
+	// Title heads the navigation; empty uses the built-in "Settings".
+	Title string
+}
+```
+
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `page` | `*string` | 必填 | 当前分区 ID；空值取第一个，未知 ID panic。 |
-| `pages` | `[]SettingsPage` | 必填 | ID、Label、Icon。 |
 | `Title` | `string` | 内置“Settings” | 导航标题。 |
-| `content` | `func(id string)` | 必填 | 构建分区内容。 |
 | `SettingsRow control` | `func() ui.Element` | 必填 | 返回控件；行标签与说明关联到它。 |
 | `SettingsRowOptions.ID` | `string` | "" | 供 SettingsSearch 跳转定位。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -39,7 +49,7 @@ render(func() {
 
 ## 事件
 
-`ChoiceResult.Changed()` 在切换分区时为 true。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

@@ -20,13 +20,26 @@ view := func() {
 
 ## 参数
 
-`func AttendeeList(c *ui.Context, attendees []Attendee, opts AttendeeListOptions) AttendeeListResult`
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func AttendeeList[V ui.ListValue[Attendee]](attendees V, opts AttendeeListOptions) ui.Element
+
+type AttendeeListOptions struct {
+	// Removable shows a remove button on everyone but the organizer.
+	Removable bool
+	// OnRemove gets the ID of the attendee whose remove button the user clicks; the caller removes it.
+	OnRemove func(id string)
+	Label    string
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
 | `Removable` | `bool` | false | 除组织者外显示移除按钮。 |
-| `Disabled` | `bool` | false | 禁用：不响应点击、拖动与快捷键，弹层随之关闭。 |
 | `Label` | `string` | 内置文案 | 辅助技术读出的名称。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -34,7 +47,7 @@ view := func() {
 
 ## 事件
 
-`Removed()` 返回被移除者的下标，由调用方从切片中删除。
+交互动作由选项中的回调处理：`OnRemove`。
 
 ## 键盘操作
 

@@ -18,7 +18,22 @@ ui.Render(view, 960, 440, 1)
 
 ## 参数
 
-`q.Name` 必填；Price、Change、ChangePercent 和 Series 来自调用方。`Decimals` 默认 2；`Clickable/Disabled` 默认 false。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func IndexCard(q func() IndexQuote, opts IndexCardOptions) ui.Element
+
+type IndexCardOptions struct {
+	// Decimals of the level and change; zero means 2.
+	Decimals int
+	// OnClick makes the card a button.
+	OnClick func()
+}
+```
+
+`q.Name` 必填；Price、Change、ChangePercent 和 Series 来自调用方。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -26,7 +41,7 @@ ui.Render(view, 960, 440, 1)
 
 ## 事件
 
-if r.Changed() { 调用方回调(quote.Name) }
+交互动作由选项中的回调处理：`OnClick`。
 
 ## 键盘操作
 

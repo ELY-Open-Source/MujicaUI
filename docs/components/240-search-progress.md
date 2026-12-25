@@ -21,7 +21,25 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func SearchProgress(opts SearchProgressOptions) ui.Element
+
+type SearchProgressOptions struct {
+	// Query is the keyword searched; required.
+	Query func() string
+	// Read and Total count read and discovered sources.
+	Read, Total func() int
+	Stages      func() []SearchStage
+	// Done folds progress into a summary users can reopen.
+	Done func() bool
+}
+```
+
 `Query` 必填；`Read`、`Total` 满足 0 ≤ Read ≤ Total；`Stages` 每项提供 `Label` 与 `Done`；`Done=false`，完成时自动折叠一次。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -29,7 +47,7 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-ChoiceResult.Changed() 表示用户展开或折叠。
+无。
 
 ## 键盘操作
 

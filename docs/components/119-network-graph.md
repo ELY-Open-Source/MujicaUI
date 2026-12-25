@@ -20,7 +20,17 @@ ui.Render(view, 400, 300, 1)
 
 ## 参数
 
-`func NetworkGraph(c *ui.Context, s *NetworkGraphState, nodes []GraphNode, edges []GraphEdge, opts NetworkGraphOptions) ChartResult`；`GraphNode{ID, Label, X, Y}`，`GraphEdge{From, To}`。`NetworkGraphState` 保存拖动后的位置与视图：`Position(id)`、`Zoom()`、`ResetView()`。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func NetworkGraph[N ui.ListValue[GraphNode], E ui.ListValue[GraphEdge]](s *NetworkGraphState, nodes N, edges E, opts NetworkGraphOptions) ui.Element
+
+type NetworkGraphOptions struct {
+	Frame ChartFrame
+	// Force lays nodes out by a simple force simulation.
+	Force bool
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
@@ -31,13 +41,15 @@ ui.Render(view, 400, 300, 1)
 | `Frame.Empty` | `string` | 内置“暂无数据” | 无数据时的说明。 |
 | `Force` | `bool` | false | 用力导模拟布局（固定 300 步，结果确定）；最多 500 个节点。 |
 
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
+
 ## 状态
 
 默认、悬停读数、键盘读数（焦点环 + 当前点加粗或描边）、加载、失败（可重试）、无数据。图表区始终保持同样尺寸。 当前节点外加圆环，相连的边加粗。
 
 ## 事件
 
-返回 `ChartResult`：`Point` 为当前读数点（无则 -1）；`Changed()` 读数点变化；`Retried()` 点击了重试。
+无。
 
 ## 键盘操作
 

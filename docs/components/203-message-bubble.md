@@ -14,17 +14,30 @@ view := func() {
 }
 ```
 
-签名：`func MessageBubble(c *ui.Context, role MessageRole, opts MessageBubbleOptions, content func()) ui.Element`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func MessageBubble(role MessageRole, opts MessageBubbleOptions, content func()) ui.Element
+
+type MessageBubbleOptions struct {
+	// Name shows above the bubble; empty shows none.
+	Name string
+	// Avatar builds the picture beside the bubble.
+	Avatar func()
+	// MaxWidth caps the bubble in DIPs; zero means 560.
+	MaxWidth float32
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `role` | `MessageRole` | 必填 | `MessageUser`、`MessageAssistant`、`MessageSystem`、`MessageError`。 |
 | `Name` | `string` | "" | 显示在气泡上方的名称。 |
 | `Avatar` | `func()` | nil | 头像插槽，用户在右侧、其他角色在左侧；系统消息不显示。 |
 | `MaxWidth` | `float32` | 560 | 气泡最大宽度 DIP；负数 panic。 |
-| `content` | `func()` | 必填 | 气泡内容，如 MarkdownView 或 StreamingText。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 

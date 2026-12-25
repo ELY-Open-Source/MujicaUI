@@ -17,7 +17,15 @@
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func IndicatorSelector(overlays *ui.Signal[[]IndicatorOverlay], panes *ui.Signal[IndicatorPanes]) ui.Element
+```
+
 overlays 与 panes 均由调用方持有；添加默认参数，可搜索、移除和编辑。Disabled 关闭面板并阻止编辑。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -25,7 +33,7 @@ overlays 与 panes 均由调用方持有；添加默认参数，可搜索、移�
 
 ## 事件
 
-ChoiceResult.Changed() 表示选择变化。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

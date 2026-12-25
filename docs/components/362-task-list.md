@@ -25,7 +25,30 @@ ui.Render(view, 1000, 700, 1)
 
 ## 参数
 
-`tasks []Task`、`filter *TaskFilter`；`GroupBy` 为无分组、状态或优先级。按状态分组必传 `Statuses`。`Members` 解析负责人；`Today` 为逾期基准；`Version`、`Disabled`、`Label` 控制数据刷新与交互。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func TaskList(tasks *ui.Signal[[]Task], filter *ui.Signal[TaskFilter], opts TaskListOptions) ui.Element
+
+type TaskListOptions struct {
+	// GroupBy follows; nil is TaskGroupNone.
+	GroupBy func() TaskGrouping
+	// Statuses order the status groups; required with TaskGroupStatus.
+	Statuses []WorkflowStatus
+	Members  []ProjectMember
+	// Today anchors overdue marks; zero uses the system clock.
+	Today core.Date
+	Label string
+	// OnEdit runs after the user edits a task.
+	OnEdit func(id string)
+	// OnOpen runs as the user activates a task.
+	OnOpen func(id string)
+}
+```
+
+`tasks []Task`、`filter *TaskFilter`；`GroupBy` 为无分组、状态或优先级。按状态分组必传 `Statuses`。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -33,7 +56,11 @@ ui.Render(view, 1000, 700, 1)
 
 ## 事件
 
-`Changed()` 返回编辑任务 ID；`Opened()` 返回打开任务 ID。筛选值直接写入 `filter`。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnEdit`、`OnOpen`。
+
+筛选值直接写入 `filter`。
 
 ## 键盘操作
 

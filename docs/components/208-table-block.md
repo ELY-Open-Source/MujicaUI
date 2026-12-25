@@ -14,15 +14,26 @@ view := func() {
 }
 ```
 
-签名：`func TableBlock(c *ui.Context, header []string, rows [][]string, opts TableBlockOptions) CopyResult`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func TableBlock(header []string, rows [][]string, opts TableBlockOptions) ui.Element
+
+type TableBlockOptions struct {
+	// Align sets each column's alignment: s.Start, s.Center or s.End; missing columns start.
+	Align []s.Alignment
+	// OnCopy runs after the table is written to the clipboard.
+	OnCopy func()
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `header` | `[]string` | 必填 | 表头；为空 panic。 |
-| `rows` | `[][]string` | nil | 数据行；每行列数必须与表头相同，否则 panic。 |
-| `Align` | `[]ui.Align` | 全部 `ui.Start` | 各列对齐：`ui.Start`、`ui.Center`、`ui.End`；多于列数 panic。 |
+| `Align` | `[]s.Alignment` | 全部 `ui.Start` | 各列对齐：`ui.Start`、`ui.Center`、`ui.End`；多于列数 panic。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -30,7 +41,7 @@ view := func() {
 
 ## 事件
 
-`Copied()`：本帧写入了 TSV（制表符分列、换行分行；单元格内的制表符与换行替换为空格）。
+交互动作由选项中的回调处理：`OnCopy`。
 
 ## 键盘操作
 

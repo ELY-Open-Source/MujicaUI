@@ -16,15 +16,29 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
-`func ArtifactCard(c *ui.Context, opts ArtifactCardOptions) ChoiceResult`。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ArtifactCard(onOpen func(), opts ArtifactCardOptions) ui.Element
+
+type ArtifactCardOptions struct {
+	Kind  agent.ArtifactKind
+	Title string
+	// Detail is a short fact, such as "Go, 120 lines".
+	Detail func() string
+	// Streaming shows the artifact is still being written.
+	Streaming func() bool
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `Kind` | `ArtifactKind` | `ArtifactCode` | `ArtifactCode`、`ArtifactDocument`、`ArtifactWeb`；越界 panic。 |
+| `Kind` | `agent.ArtifactKind` | `ArtifactCode` | `ArtifactCode`、`ArtifactDocument`、`ArtifactWeb`；越界 panic。 |
 | `Title` | `string` | 必填 | 产物标题。 |
-| `Detail` | `string` | "" | 简短说明，如“Go · 120 行”。 |
-| `Streaming` | `bool` | false | 仍在生成，显示旋转标记。 |
-| `Disabled` | `bool` | false | 禁用。 |
+| `Detail` | `func() string` | "" | 简短说明，如“Go · 120 行”。 |
+| `Streaming` | `func() bool` | false | 仍在生成，显示旋转标记。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -32,7 +46,7 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-`Changed()`：请求打开产物面板。
+无。
 
 ## 键盘操作
 

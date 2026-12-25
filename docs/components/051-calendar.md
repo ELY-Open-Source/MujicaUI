@@ -16,17 +16,34 @@ view := func() {
 
 ## 参数
 
-`func Calendar(c *ui.Context, value *Date, opts CalendarOptions) DateTimeResult`，返回值的 `Element` 字段是组件元素。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Calendar(value *ui.Signal[core.Date], opts CalendarOptions) ui.Element
+
+type CalendarOptions struct {
+	// Min and Max follow and bound choosable days; nil or zero is open.
+	Min, Max func() core.Date
+	// DisableDate follows and marks single days that cannot be chosen.
+	DisableDate func(core.Date) bool
+	WeekStart   WeekStart
+	// Today is marked; zero uses the system clock.
+	Today core.Date
+	// Label names the calendar for assistive technology.
+	Label string
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `Min` | `Date` | 零值 | 最早可选日期；零值不限制。 |
-| `Max` | `Date` | 零值 | 最晚可选日期；零值不限制。 |
-| `DisableDate` | `func(Date) bool` | nil | 返回 true 的日期不可选，显示删除线。 |
+| `Min` | `func() core.Date` | 零值 | 最早可选日期；零值不限制。 |
+| `Max` | `func() core.Date` | 零值 | 最晚可选日期；零值不限制。 |
+| `DisableDate` | `func(core.Date) bool` | nil | 返回 true 的日期不可选，显示删除线。 |
 | `WeekStart` | `WeekStart` | `WeekStartLocale` | 首列星期：跟随语言（zh-CN 周一、en-US 周日），或 `WeekStartSunday`/`WeekStartMonday`/`WeekStartSaturday`。 |
-| `Today` | `Date` | 零值（系统时钟） | 标记为今天的日期：加粗并在下方绘制菱形。 |
-| `Disabled` | `bool` | false | 禁用整个日历：不能翻页、不能选择，退出 Tab 序列。 |
+| `Today` | `core.Date` | 零值（系统时钟） | 标记为今天的日期：加粗并在下方绘制菱形。 |
 | `Label` | `string` | 内置“日历” | 辅助技术读出的名称。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -34,7 +51,9 @@ view := func() {
 
 ## 事件
 
-`Calendar(...).Changed()` 在用户选择了与原值不同的日期的那一帧返回 true，`*value` 已更新。翻月不触发事件。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+翻月不触发事件。
 
 ## 键盘操作
 
@@ -47,7 +66,5 @@ view := func() {
 ## 限制
 
 - 不可选日期不能获得焦点；若方向键 31 天内找不到可选日期，视图会翻页但焦点停在原处。
-- MyGo 的 `ui.Calendar` 固定周一起始、只有英文且不支持禁用日期（ui/date.go:85-160），因此本组件基于 `RadioBase` 自绘网格，不复用 `ui.Calendar`。
 - 日期与时间值不带时区：`Date`、`YearMonth`、`TimeOfDay` 只保存日历字段，组件内部计算不做 UTC 转换。
 - `Today` 为零值时读取 `c.Now()`（系统本地时区）；需要固定“今天”（测试、跨时区应用）时显式传入。
-- 无障碍：MyGo v0.2.10 没有公开设置弹出按钮展开状态（`expanded`）、数值范围（`hasRange`/`accRange`）与值（`accValue`）的接口，这些字段只在 MyGo 内部组件中赋值（ui/element.go:286-295，例如 ui/base.go:297、ui/indicators.go:61）。因此触发器只能声明为 `RolePopUpButton` 而无法报告展开状态；时间段以 `Description` 读出当前值与范围，错误通过 `Error()` 关联。

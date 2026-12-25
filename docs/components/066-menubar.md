@@ -28,9 +28,18 @@ view := func() {
 }
 ```
 
-签名：`func Menubar(c *ui.Context, menus []MenubarMenu, opts MenubarOptions) MenubarResult`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Menubar[V ui.ListValue[MenubarMenu]](menus V, onChoose func(id string), opts MenubarOptions) ui.Element
+
+type MenubarOptions struct {
+	// Label names the bar; empty uses the built-in name.
+	Label string
+}
+```
 
 `menus` 为空或标题为空时 panic。
 
@@ -52,7 +61,7 @@ view := func() {
 | --- | --- | --- | --- |
 | `Label` | `string` | 内置“菜单栏” | 菜单栏的无障碍名称。 |
 
-返回 `MenubarResult`，`Element` 字段是菜单栏元素。
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -63,7 +72,7 @@ view := func() {
 
 ## 事件
 
-- `Chosen() (string, bool)`：本帧被选择的项 ID。选择后菜单关闭；勾选与单选由调用方更新 `Checked`。
+无。
 
 ## 键盘操作
 

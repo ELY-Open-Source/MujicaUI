@@ -20,6 +20,31 @@ ui.Render(view, 600, 400, 1)
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ShareDialog(open *ui.Signal[bool], members *ui.Signal[[]ShareMember], opts ShareDialogOptions)
+
+type ShareDialogOptions struct {
+	// Title names what is shared.
+	Title string
+	// Link is the item's address; empty hides the link row.
+	Link string
+	// Disabled follows and keeps the dialog closed.
+	Disabled func() bool
+	// OnCopy handles copying the link; nil uses the clipboard.
+	OnCopy func(link string)
+	// OnCopied runs after the link was copied.
+	OnCopied func()
+	// OnInvite requests membership.
+	OnInvite func(i ShareInvite)
+	// OnPermission and OnRemove identify changes already made to members.
+	OnPermission, OnRemove func(id string)
+	// OnClose runs as the user closes the dialog.
+	OnClose func()
+}
+```
+
 Title 必填；Link 为空隐藏复制；OnCopy 可覆盖剪贴板动作；Disabled 或祖先禁用关闭弹层。
 
 ## 状态
@@ -28,7 +53,7 @@ Title 必填；Link 为空隐藏复制；OnCopy 可覆盖剪贴板动作；Disab
 
 ## 事件
 
-Invited 为邀请请求；Changed、Removed 已应用成员变化；Copied 为复制请求完成。
+交互动作由选项中的回调处理：`OnCopy`、`OnCopied`、`OnInvite`、`OnPermission`、`OnRemove`、`OnClose`。
 
 ## 键盘操作
 

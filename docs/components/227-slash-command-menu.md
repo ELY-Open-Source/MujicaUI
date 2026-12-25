@@ -18,7 +18,11 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
-`composer` 为本帧构建的 PromptComposer 结果；`value` 为同一文本指针；`commands` 每项 `Name` 为必填单词，`Description` 为调用方说明。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func SlashCommandMenu[V ui.ListValue[SlashCommand]](composer, in ui.Element, value *ui.Signal[string], commands V, onChoose func(command SlashCommand))
+```
 
 ## 状态
 

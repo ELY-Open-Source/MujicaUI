@@ -20,7 +20,20 @@ view := func() {
 
 ## 参数
 
-`func AvatarGroup(c *ui.Context, items []AvatarItem, opts AvatarGroupOptions) AvatarGroupView`
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func AvatarGroup[V ui.ListValue[AvatarItem]](items V, opts AvatarGroupOptions) ui.Element
+
+type AvatarGroupOptions struct {
+	// Max avatars show before the "+N" button; zero means 4. It is read once.
+	Max int
+	// Size is each avatar's diameter; zero means 32. It is read once.
+	Size float32
+	// OnToggle hears the full list open and close.
+	OnToggle func(open bool)
+}
+```
 
 `AvatarItem`：`Name string`、`Image *ui.Bitmap`。
 
@@ -29,7 +42,7 @@ view := func() {
 | `Max` | `int` | `0`（即 4） | 最多直接显示的头像数。负数 panic。 |
 | `Size` | `float32` | `0`（即 32） | 每个头像的直径。负数 panic。 |
 
-返回值 `AvatarGroupView`：`Element`；`Open` 表示完整名单正在显示；`Toggled` 表示本帧打开或关闭了名单。
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -39,7 +52,7 @@ view := func() {
 
 ## 事件
 
-- `AvatarGroupView.Toggled` / `Open`：名单展开或关闭（点击按钮、Enter、Space、Escape、点击外部）。同时记录 `slog.Debug("mujica: avatargroup toggle")`。
+交互动作由选项中的回调处理：`OnToggle`。
 
 ## 键盘操作
 

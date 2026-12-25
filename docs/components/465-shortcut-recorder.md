@@ -21,12 +21,25 @@ render(func() {
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ShortcutRecorder(value *ui.Signal[Shortcut], opts ShortcutRecorderOptions) ui.Element
+
+type ShortcutRecorderOptions struct {
+	// Taken follows: occupied shortcuts; conflicts preserve the previous value.
+	Taken func() []ShortcutBinding
+	// Label names the recorder, as the action it sets.
+	Label string
+}
+```
+
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `value` | `*Shortcut` | 必填 | Mods 与 Key；零值表示未设置。 |
 | `Label` | `string` | 必填 | 动作名称。 |
-| `Taken` | `[]ShortcutBinding` | nil | 已占用的快捷键。 |
-| `Disabled` | `bool` | false | 禁用。 |
+| `Taken` | `func() []ShortcutBinding` | nil | 已占用的快捷键。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -34,7 +47,7 @@ render(func() {
 
 ## 事件
 
-`ChoiceResult.Changed()` 在录到新快捷键时为 true。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

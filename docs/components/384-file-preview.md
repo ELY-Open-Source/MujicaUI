@@ -18,7 +18,23 @@ ui.Render(view, 500, 300, 1)
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func FilePreview(file func() PreviewFile, opts FilePreviewOptions) ui.Element
+
+type FilePreviewOptions struct {
+	// Status follows and shows the caller's read in progress or failed.
+	Status func() data.DataStatus
+	Error  func() string
+	// OnClose, OnOpen and OnRetry run as the user asks for them.
+	OnClose, OnOpen, OnRetry func()
+}
+```
+
 Name 必填；Image、Text、Language、Size 为调用方数据；Status、Error 描述加载状态。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -26,7 +42,7 @@ Name 必填；Image、Text、Language、Size 为调用方数据；Status、Error
 
 ## 事件
 
-Closed、Opened、Retried 返回关闭、打开和重试请求。
+交互动作由选项中的回调处理：`OnClose`、`OnOpen`、`OnRetry`。
 
 ## 键盘操作
 

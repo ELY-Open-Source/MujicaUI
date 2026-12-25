@@ -17,13 +17,26 @@ view := func() {
 ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
-签名：`func Popover(c *ui.Context, anchor ui.Element, open *bool, opts PopoverOptions, content func()) ui.Element`。`anchor` 必须是本帧已构建的元素，nil 时 panic。
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Popover(anchor ui.Element, open *ui.Signal[bool], opts PopoverOptions, content func())
+
+type PopoverOptions struct {
+	// Title follows, shows in serif at the top and names the panel.
+	Title func() string
+	// Width fixes the panel width; zero fits the content, at least the anchor's width.
+	Width float32
+	// Label names an untitled panel for assistive technology.
+	Label string
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `Title` | `string` | `""` | 面板顶部的衬线标题，同时命名面板。 |
+| `Title` | `func() string` | `""` | 面板顶部的衬线标题，同时命名面板。 |
 | `Width` | `float32` | 0 | 固定宽度；0 时随内容，至少与锚点同宽，最多 360。 |
 | `Label` | `string` | `""` | 无标题时的无障碍名称。 |
 
@@ -35,7 +48,7 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-外部点击与 Escape 把 `*open` 设为 false；内容内控件自行报告事件。
+无。
 
 ## 键盘操作
 

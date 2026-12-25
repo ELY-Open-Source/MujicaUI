@@ -16,14 +16,27 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
-`func RegenerateMenu(c *ui.Context, opts RegenerateMenuOptions) RegenerateMenuView`。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func RegenerateMenu(onChoose func(choice RegenerateChoice), opts RegenerateMenuOptions) ui.Element
+
+type RegenerateMenuOptions struct {
+	// Models lists models to retry with; Current is left out.
+	Models  []string
+	Current string
+	// Variants replaces the built-in Longer, Shorter, Simpler and More detailed.
+	Variants []string
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
 | `Models` | `[]string` | nil | 可换用的模型；为空或只有当前模型时子菜单禁用。 |
 | `Current` | `string` | "" | 当前模型，不出现在子菜单中。 |
 | `Variants` | `[]string` | nil（内置） | 替换内置的更长、更短、更简单、更详细。 |
-| `Disabled` | `bool` | false | 禁用。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 

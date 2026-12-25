@@ -18,7 +18,22 @@ ui.Render(view, 400, 300, 1)
 
 ## 参数
 
-`func Gauge(c *ui.Context, value float64, opts GaugeOptions) ChartResult`；值须在 `Min`–`Max` 之间。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Gauge[N ui.FloatValue](value N, opts GaugeOptions) ui.Element
+
+type GaugeOptions struct {
+	Frame    ChartFrame
+	Min, Max float64
+	// Segments split Min..Max ascending; the last ends at Max.
+	Segments []GaugeSegment
+	Unit     string
+	// Full draws a whole circle instead of a half.
+	Full   bool
+	Format func(v float64) string
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
@@ -31,7 +46,9 @@ ui.Render(view, 400, 300, 1)
 | `Segments` | `[]GaugeSegment` | nil | 分段 `{To, Label, Tone}`，上界递增且最后一段止于 `Max`；`Tone` 为 `GaugeNeutral`、`GaugeGood`、`GaugeWarning`、`GaugeDanger`。 |
 | `Unit` | `string` | 空 | 数值后的单位。 |
 | `Full` | `bool` | false | 整圆表盘，从底部顺时针一周。 |
-| `Format` | `func(float64) string` | 6 位有效数字 | 数值格式。 |
+| `Format` | `func(v float64) string` | 6 位有效数字 | 数值格式。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -39,7 +56,7 @@ ui.Render(view, 400, 300, 1)
 
 ## 事件
 
-返回 `ChartResult`：`Point` 为当前读数点（无则 -1）；`Changed()` 读数点变化；`Retried()` 点击了重试。
+无。
 
 ## 键盘操作
 

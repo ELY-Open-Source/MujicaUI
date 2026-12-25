@@ -18,7 +18,20 @@ ui.Render(view, 720, 480, 1)
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func TraceWaterfall[V ui.ListValue[WaterfallSpan]](spans V, opts TraceWaterfallOptions) ui.Element
+
+type TraceWaterfallOptions struct {
+	// Height of the span list; zero means 320.
+	Height float32
+}
+```
+
 Height 默认 320 DIP；WaterfallSpan.ID 唯一，Name 必填；Parent 关联父跨度；Start、Duration 为非负时间；Error 标记失败。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -26,7 +39,7 @@ Height 默认 320 DIP；WaterfallSpan.ID 唯一，Name 必填；Parent 关联父
 
 ## 事件
 
-Changed() 表示选择了跨度。
+无。
 
 ## 键盘操作
 

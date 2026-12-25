@@ -18,13 +18,26 @@ view := func() {
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Transfer[V ui.ListValue[TransferItem]](target *ui.Signal[[]string], items V, opts TransferOptions) ui.Element
+
+type TransferOptions struct {
+	// SourceTitle and TargetTitle replace the built-in "Available" and "Chosen".
+	SourceTitle, TargetTitle string
+	// Height of each list in DIPs; 240 when zero.
+	Height float32
+}
+```
+
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `target` | `*[]string` | 必填 | 右侧已选条目的 ID，按加入顺序；含未知 ID 时 panic。 |
-| `items` | `[]TransferItem` | 必填 | 全部条目：ID（唯一、非空）、Label、Disabled。 |
 | `SourceTitle / TargetTitle` | `string` | 内置“Available/可选”“Chosen/已选” | 两侧标题。 |
 | `Height` | `float32` | 240 | 列表高度（DIP）。 |
 | `Disabled` | `bool` | false | 禁用整个组件。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -32,7 +45,7 @@ view := func() {
 
 ## 事件
 
-`ChoiceResult.Changed()` 有条目移动。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

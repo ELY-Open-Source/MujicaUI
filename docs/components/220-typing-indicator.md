@@ -12,13 +12,15 @@ view := func() {
 }
 ```
 
-签名：`func TypingIndicator(c *ui.Context, name string) ui.Element`
-
 ## 参数
 
-| 字段 | 类型 | 默认值 | 含义 |
-| --- | --- | --- | --- |
-| `name` | `string` | 必填 | 正在输入的一方；为空 panic。 |
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func TypingIndicator[N ui.StringValue](name N) ui.Element
+```
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 

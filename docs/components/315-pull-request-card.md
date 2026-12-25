@@ -19,9 +19,18 @@ view := func() {
 ui.Render(view, 400, 300, 1)
 ```
 
-签名：`func PullRequestCard(c *ui.Context, pr PullRequest, opts PullRequestCardOptions) ChoiceResult`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func PullRequestCard(pr func() PullRequest, opts PullRequestCardOptions) ui.Element
+
+type PullRequestCardOptions struct {
+	// OnOpen runs on a click on the title.
+	OnOpen func()
+}
+```
 
 `PullRequest`
 
@@ -42,7 +51,7 @@ ui.Render(view, 400, 300, 1)
 | --- | --- | --- | --- |
 | Disabled | bool | false | 禁用打开。 |
 
-返回 `ChoiceResult`。
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -52,7 +61,7 @@ ui.Render(view, 400, 300, 1)
 
 ## 事件
 
-- `Changed()`：点击标题或在标题上按 Enter，表示打开。
+交互动作由选项中的回调处理：`OnOpen`。
 
 ## 键盘操作
 

@@ -15,15 +15,28 @@ view := func() {
 ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
-签名：`func ToolCallCard(c *ui.Context, call ToolCall, opts ToolCallCardOptions) ChoiceResult`。`call.Name` 为空时 panic。
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ToolCallCard(call func() ToolCall, opts ToolCallCardOptions) ui.Element
+
+type ToolCallCardOptions struct {
+	// OpenArgs and OpenResult start the sections expanded.
+	OpenArgs, OpenResult bool
+	// Still stops the running animation.
+	Still bool
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
 | `OpenArgs` | `bool` | `false` | 参数区初始展开。 |
 | `OpenResult` | `bool` | `false` | 结果区初始展开。 |
 | `Still` | `bool` | `false` | 停止执行中动画；系统减少动画时也自动静止。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -34,7 +47,7 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-- `Changed()`：用户展开或折叠参数、结果。
+无。
 
 ## 键盘操作
 

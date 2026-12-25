@@ -22,14 +22,27 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
-`func ProjectList(c *ui.Context, s *ProjectListState, projects []ChatProject, conversations func(projectID string) []ChatConversation, opts ProjectListOptions) ProjectListView`。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ProjectList[V ui.ListValue[ChatProject]](st *ProjectListState, projects V, conversations func(projectID string) []ChatConversation, opts ProjectListOptions) ui.Element
+
+type ProjectListOptions struct {
+	Label string
+	// OnOpen takes a conversation the user opened.
+	OnOpen func(conversationID string)
+	// OnMove asks the caller to move a conversation into a project.
+	OnMove func(conversationID, projectID string)
+}
+```
 
 `ChatProject`：`ID`、`Name`、`Folder`（文件夹名，空表示不在文件夹中）。
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
 | `Label` | `string` | "" | 树的无障碍名称。 |
-| `Disabled` | `bool` | false | 禁用选择、展开与移动。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -37,7 +50,7 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-`ProjectListView`：`Changed`（选中项目，ID 在 `State.Selected`）、`Opened`（打开的会话 ID）、`Moved` 与 `MoveID`/`MoveTo`（把会话移入项目，由调用方更新数据）。
+交互动作由选项中的回调处理：`OnOpen`、`OnMove`。
 
 ## 键盘操作
 

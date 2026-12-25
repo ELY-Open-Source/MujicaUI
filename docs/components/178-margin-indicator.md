@@ -19,11 +19,25 @@ ui.Render(view, 960, 440, 1)
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func MarginIndicator[V ui.FloatValue](ratio V, opts MarginIndicatorOptions) ui.Element
+
+type MarginIndicatorOptions struct {
+	// Warning and Liquidation are margin ratios, Warning below Liquidation.
+	Warning, Liquidation float64
+	// Label names the indicator; empty uses the built-in "Margin ratio".
+	Label string
+}
+```
+
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `ratio` | `float64` | 必填 | 保证金率，0 以上。 |
 | `Warning / Liquidation` | `float64` | 0.8 / 1 | 警戒与强平线；须 0 < Warning < Liquidation。 |
 | `Label` | `string` | 内置“Margin ratio” | 名称。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 

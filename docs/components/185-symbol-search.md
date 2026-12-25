@@ -19,7 +19,26 @@ ui.Render(func() { core.Use(nil, view) }, 960, 440, 1)
 
 ## 参数
 
-`s.Query/Market` 为调用方搜索条件；`results` 是调用方异步结果。`Markets` nil 隐藏过滤；`Recent` 为空查询时显示；`Loading/Error/Disabled` 默认零值。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func SymbolSearch[V ui.ListValue[MarketSymbol]](query *ui.Signal[string], results V, onPick func(MarketSymbol), opts SymbolSearchOptions) ui.Element
+
+type SymbolSearchOptions struct {
+	// Markets are the filter choices; nil hides the filter.
+	Markets []string
+	// Market is the chosen filter, empty for all; nil keeps it inside.
+	Market *ui.Signal[string]
+	// Recent shows while the query is empty.
+	Recent func() []MarketSymbol
+	// Loading and Error are the caller's search for the query.
+	Loading func() bool
+	Error   func() string
+	OnRetry func()
+}
+```
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -27,7 +46,9 @@ ui.Render(func() { core.Use(nil, view) }, 960, 440, 1)
 
 ## 事件
 
-if r.Changed || r.Picked || r.Retry { 调用方回调(state.Query, state.Market, r.Chosen.Code) }
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnRetry`。
 
 ## 键盘操作
 

@@ -20,7 +20,20 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
-`open *bool` 控制显示；`root ChatEntry` 提供原消息，`replies []ChatEntry` 提供回复。`Width` 默认 360 DIP并受窗口宽度约束；`Disabled` 默认 false，禁用时关闭面板。回复 ID 必须稳定唯一。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ThreadPanel[V ui.ListValue[ChatEntry]](open *ui.Signal[bool], root ChatEntry, replies V, onSend func(text string), opts ThreadPanelOptions) ui.Element
+
+type ThreadPanelOptions struct {
+	// Width is the panel's width; zero means 360.
+	Width float32
+}
+```
+
+回复 ID 必须稳定唯一。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -28,7 +41,7 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-`Sent` 返回本帧发送的非空回复，发送后清空输入；关闭时设置 `*open=false`。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
-	"slices"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -81,7 +80,7 @@ func Combobox[V ui.ListValue[string]](value *ui.Signal[string], options V, opts 
 		all := list()
 		core.Unique(all, func(o string) string { return o }, title)
 		return comboboxShown(all, b.query.Get(), b.Filtering() && !opts.ExternalFilter)
-	}, slices.Equal)
+	}, nil)
 	b.custom = ui.NewMemo(func() string {
 		if q := strings.TrimSpace(b.query.Get()); opts.AllowCustom && b.Filtering() && !comboboxHas(b.shown.Get(), q) {
 			return q

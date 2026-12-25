@@ -23,22 +23,31 @@ view := func() {
 
 ## 参数
 
-`func Text(c *ui.Context, s string, opts TextOptions) ui.Element`
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Text[S ui.StringValue](text S, opts TextOptions) ui.Element
+
+type TextOptions struct {
+	// MaxLines cuts with an ellipsis after n lines; zero never.
+	MaxLines int
+	// Selectable lets the user select and copy the text.
+	Selectable bool
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
 | `MaxLines` | `int` | `0` | 超过该行数时以省略号截断；`0` 不截断；`1` 为单行。负数 panic。 |
 | `Selectable` | `bool` | `false` | 允许用指针或键盘选择并复制文本。 |
 
-`func EditableText(c *ui.Context, value *string, opts EditableTextOptions) EditableTextView`
-
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `Saving` | `bool` | `false` | 调用方正在保存：显示加载标记，并禁止再次编辑。 |
-| `Error` | `string` | `""` | 调用方保存失败的说明，显示在文本下方并报告给辅助技术。 |
+| `Saving` | `func() bool` | `false` | 调用方正在保存：显示加载标记，并禁止再次编辑。 |
+| `Error` | `func() string` | `""` | 调用方保存失败的说明，显示在文本下方并报告给辅助技术。 |
 | `Label` | `string` | `""` | 辅助技术读出的名称；同时用在显示状态和编辑输入框上。 |
 
-返回值 `EditableTextView`：`Element`；`Changed()` 表示本帧确认了新值；`Canceled` 表示本帧按 Escape 放弃了编辑。
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -51,8 +60,7 @@ view := func() {
 
 ## 事件
 
-- `EditableTextView.Changed()`：用户确认了新值，`*value` 已更新。调用方在此保存，并通过 `Saving` 与 `Error` 回传结果。
-- `EditableTextView.Canceled`：用户按 Escape 放弃编辑，`*value` 不变。
+无。
 
 ## 键盘操作
 

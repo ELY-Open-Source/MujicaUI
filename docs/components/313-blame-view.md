@@ -19,9 +19,20 @@ view := func() {
 ui.Render(view, 400, 300, 1)
 ```
 
-签名：`func BlameView(c *ui.Context, s *BlameViewState, lines []BlameLine, opts BlameViewOptions) ui.Element`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func BlameView[V ui.ListValue[BlameLine]](lines V, opts BlameViewOptions) ui.Element
+
+type BlameViewOptions struct {
+	// Language picks syntax colors, as "go"; empty is plain.
+	Language string
+	// TimeFormat lays out commit dates; empty means "2006-01-02".
+	TimeFormat string
+}
+```
 
 `BlameLine`
 
@@ -40,7 +51,9 @@ ui.Render(view, 400, 300, 1)
 | Language | string | "" | 语法高亮语言，如 go；空为纯文本。 |
 | TimeFormat | string | "2006-01-02" | 日期格式。 |
 
-`BlameViewState` 由调用方持有；块注释状态在数据或语言变化时计算一次。给返回元素一个高度。
+给返回元素一个高度。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 

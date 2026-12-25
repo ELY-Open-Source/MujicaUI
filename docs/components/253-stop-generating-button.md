@@ -16,12 +16,22 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
-`func StopGeneratingButton(c *ui.Context, opts StopGeneratingButtonOptions) ChoiceResult`。不显示时返回的 `Element` 为 nil。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func StopGeneratingButton(onStop func(), opts StopGeneratingButtonOptions) ui.Element
+
+type StopGeneratingButtonOptions struct {
+	// Generating shows the button; it hides once generation ends. Nil is not generating.
+	Generating func() bool
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `Generating` | `bool` | false | 正在生成时显示。 |
-| `Disabled` | `bool` | false | 禁用按钮与快捷键。 |
+| `Generating` | `func() bool` | false | 正在生成时显示。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -29,7 +39,7 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-`Changed()`：请求停止。
+无。
 
 ## 键盘操作
 

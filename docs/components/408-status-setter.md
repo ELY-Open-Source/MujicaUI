@@ -18,7 +18,20 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
-`CustomStatus` 保存 `Emoji`、`Text`、`Until`；零 `Until` 表示持续保留。`Location` 默认 `time.Local`；`Disabled` 默认 false。清除选项为持续保留、30 分钟、1 小时、4 小时、当天结束、本周结束。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func StatusSetter(st *ui.Signal[CustomStatus], opts StatusSetterOptions) ui.Element
+
+type StatusSetterOptions struct {
+	// Location defines day boundaries; nil uses local time.
+	Location *time.Location
+}
+```
+
+`CustomStatus` 保存 `Emoji`、`Text`、`Until`；零 `Until` 表示持续保留。清除选项为持续保留、30 分钟、1 小时、4 小时、当天结束、本周结束。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -26,7 +39,9 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-`Changed()` 表示表情、文字或清除期限改变。调用方载入已有期限时显示实际时间，选择持续保留可清除期限。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+调用方载入已有期限时显示实际时间，选择持续保留可清除期限。
 
 ## 键盘操作
 

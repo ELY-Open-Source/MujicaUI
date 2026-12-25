@@ -20,19 +20,40 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
-`func AudioWaveform(c *ui.Context, samples []float32, opts AudioWaveformOptions) ChoiceResult`
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func AudioWaveform[V ui.ListValue[float32]](samples V, opts AudioWaveformOptions) ui.Element
+
+type AudioWaveformOptions struct {
+	// Duration is the audio's length, followed; required when data is ready.
+	Duration func() time.Duration
+	// Position draws the played part; OnSeek reports clicks and arrows.
+	Position func() time.Duration
+	OnSeek   func(time.Duration)
+	// Selection, when set, is chosen by dragging or Shift+arrows.
+	Selection *ui.Signal[MediaRange]
+	// Height is the chart's height; zero means 96.
+	Height float32
+	Status func() data.DataStatus
+	Error  func() string
+	Label  string
+}
+```
 
 `samples` 取值 -1 到 1。数据就绪时 `Duration` 须大于 0，`OnSeek` 必填。
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `Duration` | `time.Duration` | — | 音频长度。 |
-| `Position` | `time.Duration` | 0 | 已播放部分。 |
+| `Duration` | `func() time.Duration` | — | 音频长度。 |
+| `Position` | `func() time.Duration` | 0 | 已播放部分。 |
 | `OnSeek` | `func(time.Duration)` | — | 点击或方向键跳转。 |
-| `Selection` | `*MediaRange` | nil | 非 nil 时可拖动或 Shift+方向键选择区间。 |
+| `Selection` | `*ui.Signal[MediaRange]` | nil | 非 nil 时可拖动或 Shift+方向键选择区间。 |
 | `Height` | `float32` | 0（即 96） | 高度。 |
 | `Status / Error` | `DataStatus / string` | DataReady | 加载中、失败（须给 Error）与无数据时显示同尺寸占位。 |
 | `Label` | `string` | "Waveform" | 无障碍名称。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -41,7 +62,7 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-`Changed()` 在选区变化后为 true；跳转通过 `OnSeek` 报告。
+交互动作由选项中的回调处理：`OnSeek`。
 
 ## 键盘操作
 

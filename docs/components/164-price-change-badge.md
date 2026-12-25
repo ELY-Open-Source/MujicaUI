@@ -19,12 +19,25 @@ ui.Render(view, 400, 300, 1)
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func PriceChangeBadge[V, W ui.FloatValue](change V, percent W, opts PriceChangeBadgeOptions) ui.Element
+
+type PriceChangeBadgeOptions struct {
+	// Decimals of the amount, zero meaning 2; percents show 2.
+	Decimals int
+	// HidePercent shows only the amount.
+	HidePercent bool
+}
+```
+
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `change` | `float64` | 必填 | 涨跌额。 |
-| `percent` | `float64` | 必填 | 涨跌幅（%），固定 2 位小数。 |
 | `Decimals` | `int` | 2 | 涨跌额小数位。 |
 | `HidePercent` | `bool` | false | 只显示涨跌额。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 

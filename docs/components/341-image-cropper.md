@@ -18,7 +18,19 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
-`func ImageCropper(c *ui.Context, src image.Image, crop *ImageCrop, opts ImageCropperOptions) ChoiceResult`
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ImageCropper(src image.Image, crop *ui.Signal[ImageCrop], opts ImageCropperOptions) ui.Element
+
+type ImageCropperOptions struct {
+	// Aspect locks width over height; zero is free.
+	Aspect float64
+	// Height is the stage's height; zero means 320.
+	Height float32
+	Label  string
+}
+```
 
 `src` 必填，是标准库 `image.Image`（组件要自己转动像素）。`ImageCrop.Rect` 是旋转 `Rotation` 度之后那张图上的像素矩形；`Rotation` 只能是 0、90、180、270。`Rect` 为空时自动设为最大的居中框。
 
@@ -26,8 +38,9 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 | --- | --- | --- | --- |
 | `Aspect` | `float64` | 0 | 锁定宽除以高；0 为自由比例。`Rect` 不符合比例时 panic。 |
 | `Height` | `float32` | 0（即 320） | 舞台高度。 |
-| `Disabled` | `bool` | false | 禁用拖动、按键与旋转。 |
 | `Label` | `string` | "Crop area" | 舞台的无障碍名称。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -37,7 +50,7 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-`Changed()` 在框移动、缩放或旋转后为 true。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

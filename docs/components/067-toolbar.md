@@ -22,20 +22,24 @@ view := func() {
 
 签名：
 
-- `func Toolbar(c *ui.Context, opts ToolbarOptions, fn func()) ui.Element`
-- `func ToolbarButton(c *ui.Context, label string, opts ToolbarButtonOptions) ui.Element`
-- `func ToolbarGroup(c *ui.Context, fn func()) ui.Element`
-- `func ToolbarSeparator(c *ui.Context)`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Toolbar(opts ToolbarOptions, fn func()) ui.Element
+
+type ToolbarOptions struct {
+	// Label names the toolbar for assistive technology.
+	Label string
+}
+```
 
 `ToolbarOptions`
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
 | `Label` | `string` | "" | 工具栏的无障碍名称。 |
-
-`ToolbarButton` 的 `label` 必填（为空时 panic）：它是按钮名称、仅图标时的提示文字和溢出菜单中的文字。
 
 `ToolbarButtonOptions`
 
@@ -44,6 +48,8 @@ view := func() {
 | `Icon` | `*ui.SVG` | nil | 16 DIP 图标。 |
 | `ShowLabel` | `bool` | false | 图标旁显示文字；没有图标时总是显示。 |
 | `Disabled` | `bool` | false | 禁用；溢出菜单中同样禁用。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -54,7 +60,7 @@ view := func() {
 
 ## 事件
 
-- `ToolbarButton(...).Clicked()`：点击、Enter / Space，或在溢出菜单中选择。
+无。
 
 ## 键盘操作
 

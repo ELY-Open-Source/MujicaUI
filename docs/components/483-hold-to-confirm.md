@@ -14,15 +14,24 @@ view := func() {
 }
 ```
 
-签名：`func HoldToConfirm(c *ui.Context, label string, opts HoldToConfirmOptions) ChoiceResult`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func HoldToConfirm(label string, onConfirm func(), opts HoldToConfirmOptions) ui.Element
+
+type HoldToConfirmOptions struct {
+	// Duration follows and is how long to hold; nil or zero is 1.5 s.
+	Duration func() time.Duration
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `label` | `string` | 必填 | 按钮文字。 |
-| `Duration` | `time.Duration` | 1.5 秒 | 需按住的时长；负数 panic。 |
-| `Disabled` | `bool` | `false` | 不响应。 |
+| `Duration` | `func() time.Duration` | 1.5 秒 | 需按住的时长；负数 panic。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -30,7 +39,7 @@ view := func() {
 
 ## 事件
 
-`Changed()`：按满时长后报告一次；同一次按住不会重复报告。
+无。
 
 ## 键盘操作
 

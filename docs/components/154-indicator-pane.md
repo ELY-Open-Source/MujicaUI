@@ -23,7 +23,31 @@
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func IndicatorPane[V ui.ListValue[Candle]](candles V, view *ui.Signal[MarketView], panes *ui.Signal[IndicatorPanes], opts IndicatorPaneOptions) ui.Element
+
+type IndicatorPaneOptions struct {
+	// Height defaults to 140 per pane.
+	Height float32
+	// Label prefixes each pane's accessible name, as the symbol.
+	Label  string
+	Status func() data.DataStatus
+	Error  func() string
+	Empty  func() string
+	// OnRemove runs after a pane was closed, with its index.
+	OnRemove func(i int)
+	// OnResize runs on finished height changes, for saving.
+	OnResize func()
+	// OnPoint runs as a pane's readout moves to another mark; -1 is none.
+	OnPoint func(pane, i int)
+}
+```
+
 Panes 为 MACD、RSI、KDJ、OBV 配置；Sizes 保存高度比例；Height 默认每副图 140 DIP，最小高度覆盖标题、图例、读数和 40 DIP 绘图区；Label 为无障碍名称前缀；Status、Error、Empty 设置等尺寸占位。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -31,7 +55,9 @@ Panes 为 MACD、RSI、KDJ、OBV 配置；Sizes 保存高度比例；Height 默�
 
 ## 事件
 
-IndicatorPaneResult.Removed 为移除索引，默认 -1；Resized 表示高度调整完成；Point、Pane 为活跃读数和副图索引，PointChanged 表示读数变化。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnRemove`、`OnResize`、`OnPoint`。
 
 ## 键盘操作
 

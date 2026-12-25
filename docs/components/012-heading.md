@@ -20,13 +20,28 @@ view := func() {
 
 ## 参数
 
-`func Heading(c *ui.Context, title string, opts HeadingOptions) ui.Element`
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Heading[T ui.StringValue](title T, opts HeadingOptions) ui.Element
+
+type HeadingOptions struct {
+	// Level is 1, 2 or 3; zero means 1. It is read once.
+	Level int
+	// Subtitle follows and shows below the title in muted text; nil or empty shows none.
+	Subtitle func() string
+	// Divider draws an ornament rule with a center diamond below. It is read once.
+	Divider bool
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
 | `Level` | `int` | `0`（即 1） | 1、2、3 级，对应 28、22、18 DIP。其他值 panic。 |
-| `Subtitle` | `string` | `""` | 标题下方的说明文字，使用 `TextMuted`。 |
+| `Subtitle` | `func() string` | `""` | 标题下方的说明文字，使用 `TextMuted`。 |
 | `Divider` | `bool` | `false` | 在下方绘制装饰分隔线，颜色为 `Ornament`。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 

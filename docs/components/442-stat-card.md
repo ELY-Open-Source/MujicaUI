@@ -23,7 +23,30 @@ ui.Render(view, 720, 480, 1)
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func StatCard[V ui.StringValue](value V, opts StatCardOptions) ui.Element
+
+type StatCardOptions struct {
+	Label string
+	// Change follows and is relative; 0.12 means +12%, shown with HasChange.
+	Change    func() float64
+	HasChange func() bool
+	// LowerIsBetter colors a fall as good, as for latency.
+	LowerIsBetter bool
+	// Trend follows and draws a sparkline; nil hides it.
+	Trend  func() []float64
+	Status func() data.DataStatus
+	Error  func() string
+	// OnRetry runs on a click on a failed load's retry.
+	OnRetry func()
+}
+```
+
 Label 必填；Change 是相对变化；HasChange 开启变化说明；LowerIsBetter 反转好坏；Trend 为趋势值；Status、Error 控制加载与错误。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -31,7 +54,7 @@ Label 必填；Change 是相对变化；HasChange 开启变化说明；LowerIsBe
 
 ## 事件
 
-Changed() 表示重试。
+交互动作由选项中的回调处理：`OnRetry`。
 
 ## 键盘操作
 

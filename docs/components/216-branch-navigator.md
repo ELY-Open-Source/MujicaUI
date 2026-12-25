@@ -15,14 +15,15 @@ view := func() {
 }
 ```
 
-签名：`func BranchNavigator(c *ui.Context, index *int, count int) ChoiceResult`
-
 ## 参数
 
-| 字段 | 类型 | 默认值 | 含义 |
-| --- | --- | --- | --- |
-| `index` | `*int` | 必填 | 当前分支，0 起；不在 0 到 count−1 之间时 panic。 |
-| `count` | `int` | 必填 | 分支数，至少 1。 |
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func BranchNavigator(index *ui.Signal[int], count func() int) ui.Element
+```
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -30,7 +31,7 @@ view := func() {
 
 ## 事件
 
-`Changed()`：分支改变。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

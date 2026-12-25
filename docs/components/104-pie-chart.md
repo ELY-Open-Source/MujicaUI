@@ -18,7 +18,20 @@ ui.Render(view, 400, 300, 1)
 
 ## 参数
 
-`func PieChart(c *ui.Context, slices []ChartSlice, opts PieChartOptions) ChartResult`；`ChartSlice{Label, Value}`，值须为有限且 ≥ 0。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func PieChart[V ui.ListValue[ChartSlice]](slices V, opts PieChartOptions) ui.Element
+
+type PieChartOptions struct {
+	Frame ChartFrame
+	// Donut cuts out the middle and writes the total there.
+	Donut bool
+	// MinAngle follows and merges two or more narrower slices into Other; nil is 0.
+	MinAngle func() float64
+	Format   func(v float64) string
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
@@ -28,8 +41,10 @@ ui.Render(view, 400, 300, 1)
 | `Frame.Error` | `string` | 内置“加载失败” | 失败时的具体说明。 |
 | `Frame.Empty` | `string` | 内置“暂无数据” | 无数据时的说明。 |
 | `Donut` | `bool` | false | 环形图，中心写总计。 |
-| `MinAngle` | `float64` | `0` | 小于该角度（度）的扇区达到两个及以上时合并为“其他”；须在 [0, 360)。 |
-| `Format` | `func(float64) string` | 6 位有效数字 | 数值格式。 |
+| `MinAngle` | `func() float64` | `0` | 小于该角度（度）的扇区达到两个及以上时合并为“其他”；须在 [0, 360)。 |
+| `Format` | `func(v float64) string` | 6 位有效数字 | 数值格式。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -37,7 +52,7 @@ ui.Render(view, 400, 300, 1)
 
 ## 事件
 
-返回 `ChartResult`：`Point` 为当前读数点（无则 -1）；`Changed()` 读数点变化；`Retried()` 点击了重试。
+无。
 
 ## 键盘操作
 

@@ -14,14 +14,28 @@ view := func() {
 ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
-签名：`func MessageEditor(c *ui.Context, draft *string, opts MessageEditorOptions) MessageEditorResult`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func MessageEditor(draft *ui.Signal[string], opts MessageEditorOptions) ui.Element
+
+type MessageEditorOptions struct {
+	// Original is the sent text; saving it unchanged is not allowed.
+	Original string
+	// OnSave runs on a save; the caller makes a new branch from the draft.
+	OnSave func()
+	// OnCancel runs on Cancel or Escape.
+	OnCancel func()
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `draft` | `*string` | 必填 | 正在编辑的文本。 |
 | `Original` | `string` | "" | 原文；草稿与原文相同或只有空白时不能保存。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -29,7 +43,9 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-`Saved()`：点击保存或 Cmd/Ctrl+Enter。`Canceled()`：点击取消或在文本框中按 Escape。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnSave`、`OnCancel`。
 
 ## 键盘操作
 

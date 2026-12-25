@@ -19,7 +19,24 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
-`func AreaChart(c *ui.Context, series []ChartSeries, opts AreaChartOptions) ChartResult`。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func AreaChart[V ui.ListValue[ChartSeries]](series V, opts AreaChartOptions) ui.Element
+
+type AreaChartOptions struct {
+	Frame ChartFrame
+	// X places point i at ascending X[i]; nil means i.
+	X func() []float64
+	// Times follows and makes a time axis; set X or Times.
+	Times func() []time.Time
+	// Stacked piles visible series on each other.
+	Stacked bool
+	// Baseline is where areas start; zero by default.
+	Baseline float64
+	Format   func(v float64) string
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
@@ -28,10 +45,12 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 | `Frame.Status` | `DataStatus` | `DataReady` | `DataLoading` 显示加载标记，`DataFailed` 显示错误与“重试”；占位与图表同尺寸。 |
 | `Frame.Error` | `string` | 内置“加载失败” | 失败时的具体说明。 |
 | `Frame.Empty` | `string` | 内置“暂无数据” | 无数据时的说明。 |
-| `X`, `Times` | | nil | 同 LineChart。 |
+| `X`, `Times` | `func() []float64, func() []time.Time` | 同 LineChart。 |
 | `Stacked` | `bool` | false | 可见序列依次堆叠；隐藏序列不参与堆叠。 |
 | `Baseline` | `float64` | `0` | 面积的起始值；坐标轴总包含基线。 |
-| `Format` | `func(float64) string` | 6 位有效数字 | 读数格式。 |
+| `Format` | `func(v float64) string` | 6 位有效数字 | 读数格式。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -39,7 +58,7 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-返回 `ChartResult`：`Point` 为当前读数点（无则 -1）；`Changed()` 读数点变化；`Retried()` 点击了重试；`Toggled()` 同 LineChart。
+无。
 
 ## 键盘操作
 

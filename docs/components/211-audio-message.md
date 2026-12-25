@@ -15,16 +15,32 @@ view := func() {
 }
 ```
 
-签名：`func AudioMessage(c *ui.Context, opts AudioMessageOptions) AudioMessageResult`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func AudioMessage(position *ui.Signal[time.Duration], opts AudioMessageOptions) ui.Element
+
+type AudioMessageOptions struct {
+	// Duration is the length; required.
+	Duration time.Duration
+	// Playing follows; nil is paused.
+	Playing func() bool
+	// Waveform holds loudness samples from 0 to 1; empty draws a flat line.
+	Waveform []float32
+	// OnToggle runs on a press of play or pause.
+	OnToggle func()
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
 | `Duration` | `time.Duration` | 必填 | 时长，必须大于 0。 |
-| `Position` | `time.Duration` | 0 | 当前进度，0 到 Duration 之间，否则 panic。 |
-| `Playing` | `bool` | false | 按钮显示暂停（播放中）或播放。 |
+| `Playing` | `func() bool` | false | 按钮显示暂停（播放中）或播放。 |
 | `Waveform` | `[]float32` | nil | 0 到 1 的响度采样，按宽度重采样为竖条；为空画平线；越界 panic。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -32,7 +48,9 @@ view := func() {
 
 ## 事件
 
-`Toggled()`：按下播放或暂停。`Seek()`：点击、拖动或按键请求的新位置。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnToggle`。
 
 ## 键盘操作
 

@@ -14,9 +14,22 @@ view := func() {
 ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
-签名：`func TokenUsageChart(c *ui.Context, usage []TokenUsage, opts TokenUsageChartOptions) ChartResult`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func TokenUsageChart[V ui.ListValue[TokenUsage]](usage V, opts TokenUsageChartOptions) ui.Element
+
+type TokenUsageChartOptions struct {
+	// Frame names, sizes and states the chart.
+	Frame chart.ChartFrame
+	// Line draws lines instead of stacked bars.
+	Line bool
+	// Version follows and changes when usage is edited in place.
+	Version func() int
+}
+```
 
 `TokenUsage`
 
@@ -33,7 +46,9 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 | Line | bool | false | 折线代替堆叠柱。 |
 | Version | int | 0 | 原地修改数据时递增；新切片或长度变化自动刷新。 |
 
-返回 `ChartResult`。序列在 usage 切片、长度或 Version 变化时重建。超过 256 项时，相邻项目汇总为最多 256 组，保留输入输出总数；柱类别显示首尾名称。
+序列在 usage 切片、长度或 Version 变化时重建。超过 256 项时，相邻项目汇总为最多 256 组，保留输入输出总数；柱类别显示首尾名称。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -42,7 +57,7 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-- `Changed()`：读数移到另一个标记；`Toggled()`：图例开关某个序列。
+无。
 
 ## 键盘操作
 

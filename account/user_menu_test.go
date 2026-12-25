@@ -70,3 +70,21 @@ func TestUserMenuDisabledAndInvalidStatus(t *testing.T) {
 	bad := ui.NewSignal(UserStatus(99))
 	accountPanics(t, func() { UserMenu(bad, UserMenuOptions{Name: "User"}) })
 }
+
+func TestUserMenuOpenMenuFollowsStatus(t *testing.T) {
+	status, n := ui.NewSignal(UserStatusOnline), 0
+	tt := accountTester(t, 500, 400, func() {
+		UserMenu(status, UserMenuOptions{Name: "Uika"}).OnChange(func() { n++ })
+	})
+	if err := tt.Click("Uika, Online"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.Checked("Online") || tt.Checked("Away") {
+		t.Fatal("current status is not the checked one")
+	}
+	status.Set(UserStatusAway)
+	tt.Frame()
+	if tt.Checked("Online") || !tt.Checked("Away") || n != 0 {
+		t.Fatalf("open menu did not follow: %v %v changes %d", tt.Checked("Online"), tt.Checked("Away"), n)
+	}
+}

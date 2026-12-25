@@ -16,7 +16,23 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
-`func AudioSpectrum(c *ui.Context, bands []float32, opts AudioSpectrumOptions) ui.Element`
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func AudioSpectrum[V ui.ListValue[float32]](bands V, opts AudioSpectrumOptions) ui.Element
+
+type AudioSpectrumOptions struct {
+	// Height is the chart's height; zero means 120.
+	Height float32
+	// BandLabel names band i in the readout; nil numbers them.
+	BandLabel func(i int) string
+	// Status and Error follow and show loading and failure at one size.
+	Status func() data.DataStatus
+	Error  func() string
+	// Label names the chart for assistive technology.
+	Label string
+}
+```
 
 每个频带取 0 到 1，超出范围 panic。
 
@@ -26,6 +42,8 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 | `BandLabel` | `func(i int) string` | nil | 读数中频带的名称，如“1 kHz”；nil 时编号。 |
 | `Status / Error` | `DataStatus / string` | DataReady | 加载、失败与无数据占位，尺寸相同。 |
 | `Label` | `string` | "Spectrum" | 无障碍名称。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 

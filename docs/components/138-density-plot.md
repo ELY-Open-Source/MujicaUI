@@ -18,7 +18,24 @@ ui.Render(view, 400, 300, 1)
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func DensityPlot[V ui.ListValue[BoxGroup]](groups V, opts DensityPlotOptions) ui.Element
+
+type DensityPlotOptions struct {
+	Frame ChartFrame
+	// Bandwidth follows; nil or 0 is the per-group Gaussian estimate.
+	Bandwidth func() float64
+	// Points defaults to 128 samples per curve.
+	Points int
+	Format func(v float64) string
+}
+```
+
 `groups []BoxGroup` 为唯一非空组名和样本；NaN 为缺值。有限 `Bandwidth` 默认 0，按组自动估计；负值 panic。`Points` 默认 128，显式值须至少 2。`Frame` 和 `Format` 控制图表与密度读数。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -26,7 +43,7 @@ ui.Render(view, 400, 300, 1)
 
 ## 事件
 
-`Changed()` 表示采样位置变化；`Toggled()` 表示序列显隐；`Retried()` 表示重试。
+无。
 
 ## 键盘操作
 

@@ -17,7 +17,20 @@ ui.Render(func() { core.Use(nil, view) }, 720, 480, 1)
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func LogStream[V ui.ListValue[code.LogLine]](lines V, state *ui.Signal[LogStreamState], opts LogStreamOptions) ui.Element
+
+type LogStreamOptions struct {
+	// Height of the line well; zero means 320.
+	Height float32
+}
+```
+
 Height 默认 320 DIP；Disabled 禁用；LogStreamState.Paused 控制暂停，MinLevel 指定最低级别。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -25,7 +38,7 @@ Height 默认 320 DIP；Disabled 禁用；LogStreamState.Paused 控制暂停，M
 
 ## 事件
 
-Changed() 报告暂停或过滤变化。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

@@ -15,16 +15,26 @@ view := func() {
 }
 ```
 
-签名：`func ImageGrid(c *ui.Context, images []GridImage) ImageGridResult`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ImageGrid[V ui.ListValue[GridImage]](images V, opts ImageGridOptions) ui.Element
+
+type ImageGridOptions struct {
+	// OnRetry runs as the user retries the failed picture with this ID.
+	OnRetry func(id string)
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `images` | `[]GridImage` | 必填 | 1 至 9 张，否则 panic。 |
 | `Source` | `ui.ImageSource` | nil | 已加载的位图或 SVG。 |
 | `Alt` | `string` | "" | 替代说明，也是按钮名称与查看器标题。 |
 | `Loading / Err` | `bool / error` | false / nil | 调用方的加载中与失败状态。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -32,7 +42,9 @@ view := func() {
 
 ## 事件
 
-`Retried()` 返回本帧点击了重试的图片下标。查看器在组件内部打开与关闭。
+交互动作由选项中的回调处理：`OnRetry`。
+
+查看器在组件内部打开与关闭。
 
 ## 键盘操作
 

@@ -16,13 +16,20 @@ view := func() {
 
 ## 参数
 
-`func ImageViewer(c *ui.Context, open *bool, index *int, images []ViewerImage) ChoiceResult`。`ViewerImage` 字段：`Source`（`*ui.Bitmap` 或 `*ui.SVG`，必填）、`Alt`（说明文字与无障碍名称）。关闭时返回的 `Element` 为 nil。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
 
-| 字段 | 类型 | 默认值 | 含义 |
-| --- | --- | --- | --- |
-| `open` | `*bool` | 必填 | 为 true 时显示；Escape、点击遮罩或关闭按钮设为 false。 |
-| `index` | `*int` | 必填 | 当前图片下标；越界 panic。 |
-| `images` | `[]ViewerImage` | 必填 | 至少一张。 |
+```go
+func ImageViewer[V ui.ListValue[ViewerImage]](open *ui.Signal[bool], index *ui.Signal[int], images V, opts ImageViewerOptions)
+
+type ImageViewerOptions struct {
+	// OnChange runs as the user moves to the picture at index.
+	OnChange func(index int)
+	// OnClose runs as the user closes the viewer; setting open again keeps it.
+	OnClose func()
+}
+```
+
+`ViewerImage` 字段：`Source`（`*ui.Bitmap` 或 `*ui.SVG`，必填）、`Alt`（说明文字与无障碍名称）。
 
 ## 状态
 
@@ -30,7 +37,7 @@ view := func() {
 
 ## 事件
 
-`ChoiceResult.Changed()`：切换了图片，`*index` 已更新。关闭通过 `*open` 变为 false 观察。
+交互动作由选项中的回调处理：`OnChange`、`OnClose`。
 
 ## 键盘操作
 

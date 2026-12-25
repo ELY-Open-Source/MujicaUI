@@ -18,12 +18,25 @@ view := func() {
 
 ## 参数
 
-`func Accordion(c *ui.Context, open *[]string, items []AccordionItem, opts AccordionOptions) ChoiceResult`。`*open` 是展开区段的 ID 列表；`AccordionItem` 字段：`ID`（必填、唯一）、`Title`、`Content`（必填）、`Disabled`。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Accordion[V ui.ListValue[AccordionItem]](open *ui.Signal[[]string], items V, opts AccordionOptions) ui.Element
+
+type AccordionOptions struct {
+	// Multiple lets several sections stay open; otherwise opening one closes the rest.
+	Multiple bool
+	// KeepOne stops the last open section from closing.
+	KeepOne bool
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
 | `Multiple` | `bool` | false | 允许同时展开多项；否则展开一项会关闭其他项。 |
 | `KeepOne` | `bool` | false | 最后一个展开项不能被关闭。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -31,7 +44,7 @@ view := func() {
 
 ## 事件
 
-`ChoiceResult.Changed()`：某区段因用户操作而展开或关闭，`*open` 已更新。外部直接修改 `*open` 不触发事件。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 
@@ -41,5 +54,4 @@ view := func() {
 
 ## 限制
 
-- 基于 MyGo `ui.CollapsibleBase`；MyGo 的 `ui.Accordion` 外观固定且用内部状态移动焦点（ui/collapsible.go `accordionKeys`），因此键盘移动在组件内重新实现：向上移动时焦点在下一帧到达。
 - 关闭动画进行的 120 ms 内内容仍在界面树中，但已禁用：不接收点击，也不进入 Tab 序列。

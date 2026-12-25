@@ -18,9 +18,27 @@ feedback.NotificationCenter(items, feedback.NotificationCenterOptions{OnAction: 
 }})
 ```
 
-签名：`func NotificationCenter(c *ui.Context, items *[]Notification, opts NotificationCenterOptions) NotificationCenterResult`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func NotificationCenter(items *ui.Signal[[]Notification], opts NotificationCenterOptions) ui.Element
+
+type NotificationCenterOptions struct {
+	// Title uses the built-in "Notifications" when empty.
+	Title string
+	// OnAction runs as a notification's action button is clicked.
+	OnAction func(id string)
+	// OnToggle runs as a Read state is switched; OnOpen as an unread one is clicked, now read.
+	OnToggle func(id string)
+	OnOpen   func(id string)
+	OnRemove func(id string)
+	// OnMarkAllRead and OnClearAll report the header buttons.
+	OnMarkAllRead func()
+	OnClearAll    func()
+}
+```
 
 `Notification`：
 
@@ -35,6 +53,8 @@ feedback.NotificationCenter(items, feedback.NotificationCenterOptions{OnAction: 
 
 `NotificationCenterOptions.Title`：面板标题，默认“Notifications / 通知”。`items` 为 nil 时 panic。
 
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
+
 ## 状态
 
 - 未读：左侧酒红菱形、粗体标题、无障碍名称前缀“Unread”。
@@ -44,7 +64,9 @@ feedback.NotificationCenter(items, feedback.NotificationCenterOptions{OnAction: 
 
 ## 事件
 
-`NotificationCenterResult`：`Action`、`Toggled`（已读状态切换）、`Opened`（点击正文后标为已读）、`Removed` 为对应 ID；`MarkedAllRead`、`ClearedAll` 为布尔值。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnAction`、`OnToggle`、`OnOpen`、`OnRemove`、`OnMarkAllRead`、`OnClearAll`。
 
 ## 键盘操作
 

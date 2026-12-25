@@ -19,7 +19,19 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
-`func ConversationExport(c *ui.Context, s *ConversationExportState, messages []SessionMessage, opts ConversationExportOptions) ConversationExportView`。另有纯函数 `ExportConversation(title, messages, format) string`。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ConversationExport[V ui.ListValue[SessionMessage]](st *ConversationExportState, messages V, onExport func(content string, format ExportFormat), opts ConversationExportOptions) ui.Element
+
+type ConversationExportOptions struct {
+	Title string
+	// Selected are message indices for ExportSelected.
+	Selected []int
+}
+```
+
+另有纯函数 `ExportConversation(title, messages, format) string`。
 
 `ConversationExportState`：`Format`（`ExportMarkdown`、`ExportJSON`、`ExportText`）、`Range`（`ExportAll`、`ExportLast`、`ExportSelected`）、`Last`（0 → 10）。
 
@@ -27,7 +39,8 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 | --- | --- | --- | --- |
 | `Title` | `string` | 必填 | 会话标题，写入导出内容。 |
 | `Selected` | `[]int` | nil | `ExportSelected` 使用的消息下标；越界 panic。 |
-| `Disabled` | `bool` | false | 禁用。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 

@@ -21,14 +21,41 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func TradeHistoryTable[V ui.ListValue[FillRow]](dates *ui.Signal[datetime.DateRange], rows V, opts TradeHistoryTableOptions) ui.Element
+
+type TradeHistoryTableOptions struct {
+	// Decimals of prices and quantities; zero means 2 and 0.
+	Decimals, QuantityDecimals int
+	// Version must change when rows change in place.
+	Version func() int
+	Status  func() data.DataStatus
+	Error   func() string
+	// OnRetry runs on a click on a failed load's retry.
+	OnRetry func()
+	// OnSubmit runs on Enter or a double click on a row.
+	OnSubmit func(r FillRow)
+	// OnSort runs as a header click or menu choice changes Sort.
+	OnSort func(order ui.SortOrder)
+	// Selected, Sort, Hidden and Layout are the table's state; nil keeps it inside.
+	Selected *ui.Signal[string]
+	Sort     *ui.Signal[ui.SortOrder]
+	Hidden   *ui.Set[string]
+	Layout   *ui.Signal[ui.TableLayout]
+	// OnExport takes the range's fills.
+	OnExport func(rows []FillRow)
+}
+```
+
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `s` | `*TradeHistoryTableState` | 必填 | Range 为日期范围，零值不筛选。 |
-| `rows` | `[]FillRow` | 必填 | 成交记录。 |
 | `Decimals / QuantityDecimals` | `int` | 2 / 0 | 小数位。 |
-| `Version` | `int` | 0 | 原地修改行时递增。 |
+| `Version` | `func() int` | 0 | 原地修改行时递增。 |
 | `Status / Error` | `DataStatus / string` | Ready | 加载与失败状态。 |
-| `Disabled` | `bool` | false | 禁用。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -36,7 +63,9 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-`TradeHistoryResult.Exported()` 返回导出请求时当前范围内的记录。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnRetry`、`OnSubmit`、`OnSort`、`OnExport`。
 
 ## 键盘操作
 

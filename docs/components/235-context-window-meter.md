@@ -16,7 +16,20 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ContextWindowMeter[V ui.ListValue[ContextSegment]](segments V, limit int, opts ContextWindowMeterOptions) ui.Element
+
+type ContextWindowMeterOptions struct {
+	// Warn sets the warning threshold; zero means 0.8.
+	Warn float64
+}
+```
+
 `segments` 每项 `Label` 必填、`Tokens` 非负；`limit` 为正数；`Warn=0` 默认阈值 0.8，允许配置 0–1。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 

@@ -18,7 +18,27 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
-`func ImageThumbnail(c *ui.Context, src ui.ImageSource, opts ImageThumbnailOptions) ChoiceResult`
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ImageThumbnail(src ui.ImageSource, opts ImageThumbnailOptions) ui.Element
+
+type ImageThumbnailOptions struct {
+	// Width is the thumbnail's width; zero means 96.
+	Width float32
+	// Aspect is width over height, cropped; zero is 1.
+	Aspect float32
+	// Selected follows; nil is not selected.
+	Selected func() bool
+	// Loading and Err follow and show the load state at one size.
+	Loading func() bool
+	Err     func() error
+	// Alt names the picture; required.
+	Alt string
+	// OnClick runs as the thumbnail is activated.
+	OnClick func()
+}
+```
 
 `src` 为 nil 时显示占位图标。
 
@@ -26,11 +46,12 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 | --- | --- | --- | --- |
 | `Width` | `float32` | 0（即 96） | 宽度。 |
 | `Aspect` | `float32` | 0（即 1） | 宽除以高，图片按 Cover 裁切填满。 |
-| `Selected` | `bool` | false | 选中：2 DIP 强调边框加右上角菱形。 |
-| `Loading` | `bool` | false | 显示加载标记，尺寸不变。 |
-| `Err` | `error` | nil | 显示失败图标；错误文字作为提示与描述。 |
+| `Selected` | `func() bool` | false | 选中：2 DIP 强调边框加右上角菱形。 |
+| `Loading` | `func() bool` | false | 显示加载标记，尺寸不变。 |
+| `Err` | `func() error` | nil | 显示失败图标；错误文字作为提示与描述。 |
 | `Alt` | `string` | 必填 | 替代说明，为空时 panic。 |
-| `Disabled` | `bool` | false | 禁用点击。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -38,7 +59,7 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-`Changed()` 表示本帧被点击，或聚焦时按了 Enter / Space。
+交互动作由选项中的回调处理：`OnClick`。
 
 ## 键盘操作
 

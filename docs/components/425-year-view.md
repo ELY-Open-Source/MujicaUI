@@ -17,16 +17,34 @@ view := func() {
 
 ## 参数
 
-`func YearView(c *ui.Context, year *int, events []CalendarEvent, opts YearViewOptions) CalendarViewResult`
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func YearView[V ui.ListValue[CalendarEvent]](year *ui.Signal[int], events V, opts YearViewOptions) ui.Element
+
+type YearViewOptions struct {
+	// Location is the zone days are cut in; required.
+	Location *time.Location
+	// Version follows and must change when events change in place.
+	Version   func() int
+	WeekStart WeekStart
+	// Today is marked; zero uses the system clock.
+	Today core.Date
+	Label string
+	// OnDay gets the day the user activates.
+	OnDay func(core.Date)
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
 | `Location` | `*time.Location` | 必填 | 切分日期与显示时间所用的时区；为 nil 时 panic，不做隐式 UTC 转换。 |
-| `Version` | `int` | 0 | 事件在原切片内被修改时须改变；换新切片会被自动发现。 |
+| `Version` | `func() int` | 0 | 事件在原切片内被修改时须改变；换新切片会被自动发现。 |
 | `WeekStart` | `WeekStart` | `WeekStartLocale` | 周起始日：跟随语言或周日、周一、周六。 |
-| `Today` | `Date` | 零值（系统时钟） | 标记为今天的日期。 |
-| `Disabled` | `bool` | false | 禁用：不响应点击、拖动与快捷键，弹层随之关闭。 |
+| `Today` | `core.Date` | 零值（系统时钟） | 标记为今天的日期。 |
 | `Label` | `string` | 内置文案 | 辅助技术读出的名称。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -34,7 +52,9 @@ view := func() {
 
 ## 事件
 
-`DayChosen()` 返回被激活的日期；上一年/下一年及跨年移动修改 `*year`。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnDay`。
 
 ## 键盘操作
 
@@ -45,4 +65,3 @@ view := func() {
 
 - 密度不只靠颜色：用点数区分，并写入标签。
 - 时间按调用方给定的 `Location` 计算与显示；夏令时跳过或重复的墙上时间会报告，不自动移动。
-- 事件由调用方持有：视图只报告移动、调整与新建（`Changed()`），由调用方写回数据。

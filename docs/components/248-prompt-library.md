@@ -17,7 +17,17 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
-`func PromptLibrary(c *ui.Context, s *PromptLibraryState, templates []PromptTemplate, opts PromptLibraryOptions) PromptLibraryView`。另有 `PromptLibraryVariables(body)` 与 `PromptLibraryFill(body, values)`。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func PromptLibrary[V ui.ListValue[PromptTemplate]](st *PromptLibraryState, templates V, onInsert func(text string), opts PromptLibraryOptions) ui.Element
+
+type PromptLibraryOptions struct {
+	Label string
+}
+```
+
+另有 `PromptLibraryVariables(body)` 与 `PromptLibraryFill(body, values)`。
 
 `PromptTemplate`：`ID`、`Category`、`Title`（ID 与 Title 必填）、`Body`（`{{name}}` 为变量，名称可含字母、数字、`_.-`）。
 
@@ -26,7 +36,8 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
 | `Label` | `string` | "" | 无障碍名称。 |
-| `Disabled` | `bool` | false | 禁用全部操作。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 

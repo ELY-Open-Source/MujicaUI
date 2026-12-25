@@ -17,7 +17,20 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ToolToggleMenu[V ui.ListValue[ToolItem]](tools V, opts ToolToggleMenuOptions) ui.Element
+
+type ToolToggleMenuOptions struct {
+	// OnAuthorize takes the ID of a tool requesting authorization.
+	OnAuthorize func(id string)
+}
+```
+
 `tools` 每项 `ID`、`On` 必填；`Label`、`Description` 由调用方提供；`NeedsAuth=false`；需要授权时由 `Authorized` 控制开关可用性。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -25,7 +38,7 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-Changed() 返回切换工具 ID；Authorize() 返回授权请求 ID。
+交互动作由选项中的回调处理：`OnAuthorize`。
 
 ## 键盘操作
 

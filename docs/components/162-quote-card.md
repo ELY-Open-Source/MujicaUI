@@ -18,11 +18,25 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func QuoteCard(quote func() Quote, opts QuoteCardOptions) ui.Element
+
+type QuoteCardOptions struct {
+	// Decimals of the price and change; zero means 2.
+	Decimals int
+	// Chart builds the mini chart slot; nil leaves it out.
+	Chart func()
+}
+```
+
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `q` | `Quote` | 必填 | Symbol 必填，空值 panic；Name、Price、Change、ChangePercent。 |
 | `Decimals` | `int` | 2 | 价格与涨跌额小数位。 |
 | `Chart` | `func()` | nil | 迷你图插槽，高 40 DIP，例如 Sparkline。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 

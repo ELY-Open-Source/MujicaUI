@@ -18,7 +18,26 @@ ui.Render(view, 720, 480, 1)
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ResourceGauge[V ui.ListValue[ResourceReading]](readings V, opts ResourceGaugeOptions) ui.Element
+
+type ResourceGaugeOptions struct {
+	// Warn and Critical default to 0.7 and 0.9.
+	Warn, Critical float64
+	// Height of each dial; zero means 150.
+	Height float32
+	Status func() data.DataStatus
+	Error  func() string
+	// OnRetry runs on a click on a failed load's retry.
+	OnRetry func()
+}
+```
+
 Warn 默认 0.7，Critical 默认 0.9，须 0 < Warn < Critical < 1；Height 默认 150 DIP；Status、Error 控制加载与失败；Name 必填，Total 为有限正数，Used 在 0 到 Total 内。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -26,7 +45,7 @@ Warn 默认 0.7，Critical 默认 0.9，须 0 < Warn < Critical < 1；Height 默
 
 ## 事件
 
-Changed() 表示请求重试；调用方更新 readings。
+交互动作由选项中的回调处理：`OnRetry`。
 
 ## 键盘操作
 

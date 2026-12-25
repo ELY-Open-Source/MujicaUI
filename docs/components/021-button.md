@@ -13,18 +13,33 @@ view := func() {
 }
 ```
 
-签名：`func Button(c *ui.Context, label string, opts ButtonOptions) ui.Element`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Button[L ui.StringValue](label L, onClick func(), opts ButtonOptions) ui.Element
+
+type ButtonOptions struct {
+	// Variant follows; nil is Primary.
+	Variant func() ButtonVariant
+	// Icon follows and goes before the label; nil shows none.
+	Icon func() *ui.SVG
+	// Loading follows: it shows a spinner, keeps the size and blocks clicks.
+	Loading func() bool
+	// Label names an icon-only button for assistive technology; required without a label.
+	Label string
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `label` | `string` | 必填（仅图标时可为空） | 按钮文字；为空时必须提供 `Label`，否则 panic。 |
-| `Variant` | `ButtonVariant` | `Primary` | `Primary`、`Secondary`、`Outline`、`Ghost`、`Danger`。 |
-| `Icon` | `*ui.SVG` | `nil` | 文字前的 16 DIP 图标。 |
-| `Loading` | `bool` | `false` | 加载标记出现在前置 16 DIP 图标位置，文字保持可见；有图标时替换图标，纯文字时从左右内边距中让出该位置，宽度不变；阻止点击。 |
-| `Disabled` | `bool` | `false` | 不可点击、不进入 Tab 序列。 |
+| `Variant` | `func() ButtonVariant` | `Primary` | `Primary`、`Secondary`、`Outline`、`Ghost`、`Danger`。 |
+| `Icon` | `func() *ui.SVG` | `nil` | 文字前的 16 DIP 图标。 |
+| `Loading` | `func() bool` | `false` | 加载标记出现在前置 16 DIP 图标位置，文字保持可见；有图标时替换图标，纯文字时从左右内边距中让出该位置，宽度不变；阻止点击。 |
 | `Label` | `string` | `""` | 无障碍名称；`label` 为空时必填。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -32,7 +47,7 @@ view := func() {
 
 ## 事件
 
-`Clicked()`：鼠标在按钮内释放、Enter 或 Space 时为真，一次操作只报告一次。加载与禁用时始终为假。
+加载与禁用时始终为假。
 
 ## 键盘操作
 

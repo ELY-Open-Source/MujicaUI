@@ -18,9 +18,20 @@ view := func() {
 }
 ```
 
-签名：`func Sidebar(c *ui.Context, selected *string, sections []SidebarSection, opts SidebarOptions) ChoiceResult`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Sidebar[V ui.ListValue[SidebarSection]](selected *ui.Signal[string], sections V, opts SidebarOptions) ui.Element
+
+type SidebarOptions struct {
+	// Compact shows only icons, labels as tooltips; every item needs an Icon.
+	Compact bool
+	// Width is 240 DIPs when zero, 56 when Compact.
+	Width float32
+}
+```
 
 `selected`：选中项的 ID。
 
@@ -35,7 +46,6 @@ view := func() {
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `ID` | `string` | 叶子项必填 | 选择时写入 `*selected`；叶子项为空时 panic。 |
 | `Label` | `string` | 必填 | 名称；为空时 panic。 |
 | `Icon` | `*ui.SVG` | nil | 名称前图标；紧凑模式下必填。 |
 | `Count` | `int` | 0 | 大于 0 时在右侧显示计数，超过 999 显示 “999+”。 |
@@ -48,7 +58,9 @@ view := func() {
 | `Compact` | `bool` | false | 图标栏：隐藏文字与组标题，组之间以旧金细线分隔，名称作为悬停提示。 |
 | `Width` | `float32` | 0（240，紧凑时 56） | 宽度，DIP。高度填满父容器。 |
 
-返回 `ChoiceResult`，`Element` 字段是组件元素。展开折叠状态由组件保存。
+展开折叠状态由组件保存。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -59,7 +71,7 @@ view := func() {
 
 ## 事件
 
-- `Changed()`：本帧用户选择了新项。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

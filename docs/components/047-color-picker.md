@@ -17,12 +17,25 @@ view := func() {
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ColorPicker(color *ui.Signal[s.Color], opts ColorPickerOptions) ui.Element
+
+type ColorPickerOptions struct {
+	// Presets are offered as swatches and read once; nil uses the built-in court palette.
+	Presets []s.Color
+	// Label names the trigger; empty uses the built-in "Color".
+	Label string
+}
+```
+
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `color` | `*ui.Color` | 必填 | 当前颜色。 |
-| `Presets` | `[]ui.Color` | 内置 12 色宫廷色板 | 预设色。 |
+| `Presets` | `[]s.Color` | 内置 12 色宫廷色板 | 预设色。 |
 | `Label` | `string` | 内置“Color/颜色” | 按钮的无障碍名称。 |
-| `Disabled` | `bool` | false | 禁用。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -30,7 +43,7 @@ view := func() {
 
 ## 事件
 
-`ColorPickerParts.Changed()` 用户选择了新颜色；`Trigger` 为按钮元素。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 

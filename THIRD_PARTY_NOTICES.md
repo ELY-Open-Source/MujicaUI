@@ -86,9 +86,12 @@ Linked, not copied. Licenses ship with each module.
 
 | Module | Version | License |
 | --- | --- | --- |
-| github.com/egoist/mygo | v0.8.3 | MIT |
+| github.com/egoist/mygo | v1.0.0-beta.15 | MIT |
 | github.com/Broderick-Westrope/pele-go | v0.2.0 | MIT |
 | github.com/ebitengine/purego | v0.11.1 | Apache-2.0 |
 | github.com/go-text/typesetting | v0.3.5 | BSD-3-Clause OR Unlicense |
+| github.com/cloudflare/circl | v1.6.2 | BSD-3-Clause |
+| golang.org/x/crypto | v0.57.0 | BSD-3-Clause |
 | golang.org/x/image | v0.46.0 | BSD-3-Clause |
+| golang.org/x/sys | v0.50.0 | BSD-3-Clause |
 | golang.org/x/text | v0.43.0 | BSD-3-Clause |

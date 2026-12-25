@@ -18,18 +18,38 @@ view := func() {
 
 ## 参数
 
-`func Statistic(c *ui.Context, value float64, opts StatisticOptions) ui.Element`。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Statistic[V ui.FloatValue](value V, opts StatisticOptions) ui.Element
+
+type StatisticOptions struct {
+	Title string
+	// Precision is the number of decimals, 0 or more.
+	Precision int
+	// Prefix and Suffix wrap the number, as "$" or "×"; Unit follows it, smaller.
+	Prefix, Suffix, Unit string
+	// Format replaces the built-in grouped decimal formatting.
+	Format func(v float64) string
+	// Change follows, and shows the caller's change with a sign and an arrow; nil shows none.
+	Change     func() float64
+	ChangeUnit string
+	// ChangeNote explains the change, as "vs last week".
+	ChangeNote string
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
 | `Title` | `string` | 空 | 数值上方的标题。 |
 | `Precision` | `int` | 0 | 小数位数；负数 panic。 |
-| `Prefix`, `Suffix` | `string` | 空 | 紧贴数字的前后缀，如 `£`、`k`。 |
 | `Unit` | `string` | 空 | 数字后的较小单位文字。 |
-| `Format` | `func(float64) string` | 千分位分组 | 自定义数字格式。 |
-| `Change` | `*float64` | nil | 变化值：正数显示上箭头与 Success 色，负数下箭头与 Danger 色，零为持平；同时带正负号。 |
+| `Format` | `func(v float64) string` | 千分位分组 | 自定义数字格式。 |
+| `Change` | `func() float64` | nil | 变化值：正数显示上箭头与 Success 色，负数下箭头与 Danger 色，零为持平；同时带正负号。 |
 | `ChangeUnit` | `string` | 空 | 变化值单位，如 `%`。 |
 | `ChangeNote` | `string` | 空 | 变化值说明，如“较上次”。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 

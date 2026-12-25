@@ -16,19 +16,40 @@ feedback.EmptyState(feedback.EmptyStateOptions{
 })
 ```
 
-签名：`func EmptyState(c *ui.Context, opts EmptyStateOptions) EmptyStateResult`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func EmptyState(opts EmptyStateOptions) ui.Element
+
+type EmptyStateOptions struct {
+	Kind        EmptyKind
+	Title       string
+	Description string
+	// Query follows; EmptyNoResults names it in the default description.
+	Query func() string
+	// Icon replaces the kind's icon (inbox or search); NoIcon shows none.
+	Icon   *ui.SVG
+	NoIcon bool
+	// Action labels a button, such as "Clear search"; empty shows none.
+	Action string
+	// OnAction runs as the user clicks the Action button.
+	OnAction func()
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
 | `Kind` | `EmptyKind` | `EmptyNoData` | `EmptyNoData` 或 `EmptyNoResults`。 |
 | `Title` | `string` | 按类型的内置文案 | 衬线标题。 |
 | `Description` | `string` | 按类型的内置文案 | 说明。 |
-| `Query` | `string` | `""` | 仅 `EmptyNoResults`：默认说明写出该关键词。用于 `EmptyNoData` 时 panic。 |
+| `Query` | `func() string` | `""` | 仅 `EmptyNoResults`：默认说明写出该关键词。用于 `EmptyNoData` 时 panic。 |
 | `Icon` | `*ui.SVG` | inbox / search | 替换图标。 |
 | `NoIcon` | `bool` | `false` | 不显示图标；与 `Icon` 同时设置时 panic。 |
 | `Action` | `string` | `""` | 次按钮文字。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -36,7 +57,7 @@ feedback.EmptyState(feedback.EmptyStateOptions{
 
 ## 事件
 
-`EmptyStateResult.Action`：操作按钮被触发。
+交互动作由选项中的回调处理：`OnAction`。
 
 ## 键盘操作
 

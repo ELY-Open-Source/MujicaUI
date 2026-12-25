@@ -16,17 +16,30 @@ layout.Grid(layout.GridOptions{Columns: []s.Track{s.Fixed(96), s.Fr(1)}}, func()
 
 签名：
 
-- `func Grid(c *ui.Context, opts GridOptions, children func()) ui.Element`
-- `func GridCell(c *ui.Context, opts GridCellOptions, build func()) ui.Element`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Grid(opts GridOptions, children func()) ui.Element
+
+type GridOptions struct {
+	// Columns size each column with s.Fixed, s.Fr or s.FitContent; nil is one Fr(1) column.
+	Columns []s.Track
+	// Rows size the first rows; rows added after fit their content.
+	Rows []s.Track
+	// Gap defaults to SpaceM.
+	Gap Space
+	// RowGap defaults to Gap.
+	RowGap Space
+}
+```
 
 `GridOptions`
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `Columns` | `[]ui.Track` | 一列 `Fr(1)` | 各列尺寸：`ui.Fixed(dip)`、`ui.Fr(n)`（分配剩余空间）、`ui.FitContent()`。 |
-| `Rows` | `[]ui.Track` | nil | 前几行尺寸；之后自动添加的行按内容高度。 |
+| `Rows` | `[]s.Track` | nil | 前几行尺寸；之后自动添加的行按内容高度。 |
 | `Gap` | `Space` | `SpaceM`（3 单位） | 列间距，也是默认行间距。 |
 | `RowGap` | `Space` | 同 `Gap` | 行间距。 |
 
@@ -38,6 +51,8 @@ layout.Grid(layout.GridOptions{Columns: []s.Track{s.Fixed(96), s.Fr(1)}}, func()
 | `ColumnSpan`, `RowSpan` | `int` | 1 | 跨越轨道数；-1 跨到最后一条；小于 -1 panic。 |
 
 `GridCell` 内的单个子元素会拉伸铺满整个单元格，与网格直接子项一致。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 

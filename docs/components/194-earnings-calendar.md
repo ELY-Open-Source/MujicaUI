@@ -21,7 +21,25 @@ ui.Render(view, 960, 440, 1)
 
 ## 参数
 
-`s` 保存表格状态；`events` 使用稳定 ID、Date 和盘前盘后时段；EPSActual 的 NaN 表示待公布。`Version` 原地更新递增；`Status/Error/Disabled` 默认零值。
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func EarningsCalendar[V ui.ListValue[EarningsEvent]](selected *ui.Signal[string], events V, opts EarningsCalendarOptions) ui.Element
+
+type EarningsCalendarOptions struct {
+	Version func() int
+	Status  func() data.DataStatus
+	Error   func() string
+	// OnRetry runs on a click on a failed load's retry.
+	OnRetry func()
+	// OnSubmit runs on Enter or a double click on a row.
+	OnSubmit func(r EarningsEvent)
+	// OnSort runs as a header click or menu choice changes Sort.
+	OnSort func(order ui.SortOrder)
+}
+```
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -29,7 +47,9 @@ ui.Render(view, 960, 440, 1)
 
 ## 事件
 
-if r.Changed() || r.Submitted() || r.SortChanged() || r.Retried() { 调用方回调(state.Selected()) }
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnRetry`、`OnSubmit`、`OnSort`。
 
 ## 键盘操作
 

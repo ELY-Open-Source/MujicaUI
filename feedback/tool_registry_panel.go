@@ -35,6 +35,8 @@ type ToolRegistryPanelOptions struct {
 	Version func() int
 	// OnToggle runs as a tool is switched; the caller applies it.
 	OnToggle func(name string, on bool)
+	// OnSubmit runs on Enter or a double click on an item.
+	OnSubmit func(item AgentTool)
 }
 
 // ToolRegistryPanel lists tools with switches and a schema preview; selected is the chosen tool's name.
@@ -70,7 +72,7 @@ func ToolRegistryPanel[V ui.ListValue[AgentTool]](selected *ui.Signal[string], t
 	return row.Children(func() {
 		ui.Column().Style(s.Width(300), s.Shrink(0), s.Align(s.Stretch)).Children(func() {
 			list := data.List(selected, func() []AgentTool { return index.Get().all }, data.ListOptions[AgentTool, string]{
-				Key: name, Label: name, Empty: func() string { return empty },
+				Key: name, Label: name, Empty: func() string { return empty }, OnSubmit: opts.OnSubmit,
 			}, func(first AgentTool) {
 				now := func() AgentTool {
 					if t, ok := index.Get().byName[first.Name]; ok {

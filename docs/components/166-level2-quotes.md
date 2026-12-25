@@ -20,11 +20,25 @@ ui.Render(view, 960, 440, 1)
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Level2Quotes(levels func() Level2Data, opts Level2QuotesOptions) ui.Element
+
+type Level2QuotesOptions struct {
+	// Decimals of prices and sizes; zero means 2 and 0.
+	Decimals, SizeDecimals int
+	// Levels shown each side; zero means 5.
+	Levels int
+}
+```
+
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `data` | `Level2Data` | 必填 | Bids、Asks，最优价在前。 |
 | `Decimals / SizeDecimals` | `int` | 2 / 0 | 价格与数量小数位。 |
 | `Levels` | `int` | 5 | 每侧档数；不足的档位显示“—”。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 

@@ -18,9 +18,24 @@ ui.Render(view, 960, 440, 1)
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func AssetAllocationChart[V ui.ListValue[AllocationItem]](items V, opts AssetAllocationChartOptions) ui.Element
+
+type AssetAllocationChartOptions struct {
+	Frame     chart.ChartFrame
+	Version   func() int
+	Tolerance float64
+	Format    func(v float64) string
+}
+```
+
 `Version` 在原地修改数据时递增。环形图合并小于 1 度的多个扇区；列表虚拟化保留每项的占比、目标与偏离。
 
 `items` 包含 Name、Value、Target；目标总和为 100 或全部 0。`Frame.Label` 必填；`Tolerance` 默认 5 个百分点；`Format` 可覆盖数值。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -28,7 +43,7 @@ ui.Render(view, 960, 440, 1)
 
 ## 事件
 
-if r.Changed() || r.Retried() { 调用方回调(r.Point) }
+无。
 
 ## 键盘操作
 

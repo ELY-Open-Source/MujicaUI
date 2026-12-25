@@ -19,9 +19,31 @@ view := func() {
 ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
-签名：`func TraceViewer(c *ui.Context, s *TraceViewerState, spans []TraceSpan, opts TraceViewerOptions) DataTableView`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func TraceViewer[V ui.ListValue[TraceSpan]](selected *ui.Signal[string], spans V, opts TraceViewerOptions) ui.Element
+
+type TraceViewerOptions struct {
+	// Status and Error follow, as a TreeTable's.
+	Status func() data.DataStatus
+	Error  func() string
+	// OnRetry runs on a click on a failed load's retry.
+	OnRetry func()
+	// Version follows and changes when spans are edited in place.
+	Version func() int
+	// Open holds the spans that show their children; nil is the viewer's own. New roots open.
+	Open *ui.Set[string]
+	// Sort orders siblings; nil is the viewer's own.
+	Sort *ui.Signal[ui.SortOrder]
+	// OnSubmit runs on Enter or a double click on an item.
+	OnSubmit func(item string)
+	// OnSort runs as a header click or menu choice changes Sort.
+	OnSort func(order ui.SortOrder)
+}
+```
 
 `TraceSpan`
 
@@ -42,7 +64,9 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 | Error | string | "" | 失败说明。 |
 | Version | int | 0 | 原地修改数据时递增；新切片或长度变化自动刷新。 |
 
-`TraceViewerState.Tree` 保存展开、排序与选择。索引只在 spans 变化时重建；父链成环时 panic。给返回的 `Element` 一个高度。
+索引只在 spans 变化时重建；父链成环时 panic。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -52,7 +76,9 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 
 ## 事件
 
-- 同 TreeTable：`Changed()` 选择变化。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnRetry`、`OnSubmit`、`OnSort`。
 
 ## 键盘操作
 

@@ -19,7 +19,22 @@ ui.Render(view, 720, 480, 1)
 
 ## 参数
 
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func RefreshIntervalSelector(interval *ui.Signal[time.Duration], onRefresh func(), opts RefreshIntervalSelectorOptions) ui.Element
+
+type RefreshIntervalSelectorOptions struct {
+	// Intervals defaults to 5s, 10s, 30s, 1m and 5m.
+	Intervals []time.Duration
+	// Refreshing follows: it shows the refresh in progress and holds the timer.
+	Refreshing func() bool
+}
+```
+
 Intervals 默认提供 5、10、30 秒、1、5 分钟；0 表示关闭；选项须为正整数秒；Refreshing 暂停计时，Disabled 禁用。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
@@ -27,7 +42,7 @@ Intervals 默认提供 5、10、30 秒、1、5 分钟；0 表示关闭；选项�
 
 ## 事件
 
-Refresh 表示请求刷新；Changed 报告间隔变化。
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 
 ## 键盘操作
 
