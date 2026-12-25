@@ -25,8 +25,8 @@ func TestBuildFixture(t *testing.T) {
 		"- 一项，见 [兼容](../compat.md)\n- 二项\n\n```go\nx := a < b\n```\n")
 	writeFixture(t, root, "examples/gallery/pages_fixture.go", "package main\n\nconst fixCategory = \"Fixtures\"\n\n"+
 		"var fixPages = []page{\n\t{ID: \"001\", Name: \"OAuthButtons\", ZhName: \"第三方登录按钮\", Category: fixCategory, Code: fixCode[\"x\"]},\n}\n")
-	writeFixture(t, root, "pkg/auth/testdata/snapshots/darwin/oauth_buttons-light.png", "png")
-	writeFixture(t, root, "pkg/auth/testdata/snapshots/darwin/oauth_buttons-dark.png", "png")
+	writeFixture(t, root, "pkg/auth/testdata/snapshots/windows/oauth_buttons-light.png", "png")
+	writeFixture(t, root, "pkg/auth/testdata/snapshots/windows/oauth_buttons-dark.png", "png")
 	writeFixture(t, root, "README.md", "# MujicaUI\n\n[![Listed](https://example.com/b.svg)](https://example.com/ui)\n\n见 [兼容](docs/compat.md)。\n")
 	writeFixture(t, root, "docs/compat.md", "# 兼容\n")
 	writeFixture(t, root, "docs/upstream.md", "# 上游\n")

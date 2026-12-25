@@ -181,7 +181,7 @@ func loadGallery(root string) (map[string]entry, error) {
 	return out, nil
 }
 
-// findSnapshots indexes every PNG under any testdata/snapshots/darwin directory by normalized base name.
+// findSnapshots indexes every PNG under any testdata/snapshots/windows directory by normalized base name.
 func findSnapshots(root string) (map[string]string, error) {
 	out := map[string]string{}
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
@@ -195,7 +195,7 @@ func findSnapshots(root string) (map[string]string, error) {
 		if p != root && (strings.HasPrefix(name, ".") || name == "node_modules" || name == "dist") {
 			return filepath.SkipDir
 		}
-		if filepath.ToSlash(p) != "testdata/snapshots/darwin" && !strings.HasSuffix(filepath.ToSlash(p), "/testdata/snapshots/darwin") {
+		if filepath.ToSlash(p) != "testdata/snapshots/windows" && !strings.HasSuffix(filepath.ToSlash(p), "/testdata/snapshots/windows") {
 			return nil
 		}
 		pngs, err := filepath.Glob(filepath.Join(p, "*.png"))
