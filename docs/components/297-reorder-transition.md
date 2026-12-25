@@ -16,9 +16,20 @@ view := func() {
 ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
-签名：`func ReorderTransition[K comparable](c *ui.Context, keys []K, opts ReorderTransitionOptions, item func(key K)) ui.Element`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ReorderTransition[K comparable, V ui.ListValue[K]](keys V, opts ReorderTransitionOptions, item func(key K)) ui.Element
+
+type ReorderTransitionOptions struct {
+	// Duration of a move; zero means StateDuration.
+	Duration time.Duration
+	// Gap between items in DIPs.
+	Gap float32
+}
+```
 
 `ReorderTransitionOptions`
 
@@ -28,6 +39,8 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 | Gap | float32 | 0 | 子项间距。 |
 
 键重复时 panic。基于 MyGo `Transition` 的 Position、Enter 与 Exit。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 

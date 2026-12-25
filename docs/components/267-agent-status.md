@@ -14,14 +14,29 @@ view := func() {
 ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
-签名：`func AgentStatus(c *ui.Context, state AgentState, opts AgentStatusOptions) ui.Element`。未知状态 panic。
+未知状态 panic。
 
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func AgentStatus(state func() AgentState, opts AgentStatusOptions) ui.Element
+
+type AgentStatusOptions struct {
+	// Label replaces the built-in word, as "Writing the report".
+	Label string
+	// Still stops the running animation.
+	Still bool
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
 | `Label` | `string` | 内置状态词 | 替换显示的文字。 |
 | `Still` | `bool` | `false` | 停止执行中动画；系统减少动画时也自动静止。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 

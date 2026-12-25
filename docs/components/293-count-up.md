@@ -13,9 +13,22 @@ view := func() {
 ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
-签名：`func CountUp(c *ui.Context, value float64, opts CountUpOptions) ui.Element`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func CountUp[V ui.FloatValue](value V, opts CountUpOptions) ui.Element
+
+type CountUpOptions struct {
+	// Duration of a change; zero means StateDuration.
+	Duration time.Duration
+	// Decimals shown; Format overrides it.
+	Decimals int
+	// Format writes the shown value; nil uses Decimals.
+	Format func(v float64) string
+}
+```
 
 `CountUpOptions`
 
@@ -26,6 +39,8 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 | Format | func(float64) string | nil | 自定义显示，优先于 Decimals。 |
 
 value 须为有限值。首次显示直接为目标值。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 

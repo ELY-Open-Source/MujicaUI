@@ -19,19 +19,35 @@ view := func() {
 }
 ```
 
-签名：
-
-- `func Stack(c *ui.Context, opts StackOptions, children func()) ui.Element`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Stack(opts StackOptions, children func()) ui.Element
+
+type StackOptions struct {
+	// Horizontal lays children left to right; otherwise top to bottom.
+	Horizontal bool
+	// Gap defaults to SpaceS.
+	Gap   Space
+	Align StackAlign
+	// Justify places children along the direction; zero is s.Start.
+	Justify s.Alignment
+	// Wrap moves children of a horizontal stack onto more lines.
+	Wrap bool
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
 | `Horizontal` | `bool` | false | 横向排列；否则纵向。 |
 | `Gap` | `Space` | `SpaceS`（2 单位） | 子项间距，随密度缩放。 |
 | `Align` | `StackAlign` | `StackAlignAuto` | 交叉轴对齐：Auto（纵向拉伸、横向居中）、Start、Center、End、Stretch；非法值 panic。 |
-| `Justify` | `ui.Align` | `ui.Start` | 主轴分布：Start、Center、End、SpaceBetween、SpaceAround、SpaceEvenly。 |
+| `Justify` | `s.Alignment` | `ui.Start` | 主轴分布：Start、Center、End、SpaceBetween、SpaceAround、SpaceEvenly。 |
 | `Wrap` | `bool` | false | 横向换行；纵向时设置会 panic。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 

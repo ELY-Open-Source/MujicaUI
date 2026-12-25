@@ -13,15 +13,28 @@ view := func() {
 }
 ```
 
-签名：`func MessageHeader(c *ui.Context, opts MessageHeaderOptions) ui.Element`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func MessageHeader(opts MessageHeaderOptions) ui.Element
+
+type MessageHeaderOptions struct {
+	Model string
+	Time  time.Time
+	// Status follows; nil is MessageNoStatus.
+	Status func() MessageStatus
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
 | `Model` | `string` | "" | 模型名，加粗；空则不显示。 |
 | `Time` | `time.Time` | 零值 | 时间，按 `15:04` 显示；零值不显示。 |
-| `Status` | `MessageStatus` | `MessageNoStatus` | `MessageSending`、`MessageStreaming`、`MessageSent`、`MessageFailed`；未知值 panic。 |
+| `Status` | `func() MessageStatus` | `MessageNoStatus` | `MessageSending`、`MessageStreaming`、`MessageSent`、`MessageFailed`；未知值 panic。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 

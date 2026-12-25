@@ -15,9 +15,18 @@ view := func() {
 ui.Render(view, 400, 300, 1)
 ```
 
-签名：`func DiffStat(c *ui.Context, added, deleted int, opts DiffStatOptions) ui.Element`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func DiffStat(added, deleted func() int, opts DiffStatOptions) ui.Element
+
+type DiffStatOptions struct {
+	// Blocks is the ratio bar length; zero means 5.
+	Blocks int
+}
+```
 
 `DiffStatOptions`
 
@@ -26,6 +35,8 @@ ui.Render(view, 400, 300, 1)
 | Blocks | int | 0（即 5） | 比例条方块数；为负 panic。 |
 
 added、deleted 为负时 panic。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 

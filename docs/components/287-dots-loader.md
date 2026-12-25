@@ -13,9 +13,23 @@ view := func() {
 ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
-签名：`func DotsLoader(c *ui.Context, opts LoaderOptions) ui.Element`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func DotsLoader(opts LoaderOptions) ui.Element
+
+type LoaderOptions struct {
+	// Size is the mark's height in DIPs; zero means 16.
+	Size float32
+	// Label is read out; empty means "Loading".
+	Label     string
+	ShowLabel bool
+	// Color paints the mark; zero uses AccentText.
+	Color s.Color
+}
+```
 
 `LoaderOptions`
 
@@ -27,6 +41,8 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 | Color | ui.Color | AccentText | 标记颜色。 |
 
 五个加载器共用 `LoaderOptions`。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 

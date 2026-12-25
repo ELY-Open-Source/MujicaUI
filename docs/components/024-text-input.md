@@ -14,8 +14,6 @@ view := func() {
 }
 ```
 
-`InputResult` 的 `Element` 字段是外层元素，`Input` 字段是内部编辑元素，`Changed()`、`Submitted()` 报告事件。
-
 ## 参数
 
 以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
@@ -55,6 +53,10 @@ type TextInputOptions struct {
 默认（Surface 底、ControlBorder 边）、悬停（边框加深）、聚焦（边框 Focus 色；键盘聚焦另加焦点环）、只读（Background 底、Border 边）、错误、禁用。禁用来自自身或任一祖先容器；聚焦时被禁用会放弃焦点，已排队的按键不再修改值、不触发事件。颜色变化 120 毫秒过渡，减少动画时直接切换。
 
 ## 事件
+
+用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
+
+交互动作由选项中的回调处理：`OnSubmit`。
 
 用户的编辑由返回元素的 `.OnChange` 报告，程序直接设置 signal 不触发。
 

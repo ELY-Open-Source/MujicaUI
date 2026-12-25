@@ -15,9 +15,18 @@ view := func() {
 ui.Render(view, 400, 300, 1)
 ```
 
-签名：`func InlineDiff(c *ui.Context, from, to string, opts InlineDiffOptions) ui.Element`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func InlineDiff[F, T ui.StringValue](from F, to T, opts InlineDiffOptions) ui.Element
+
+type InlineDiffOptions struct {
+	// Mono sets the lines in the code font.
+	Mono bool
+}
+```
 
 `InlineDiffOptions`
 
@@ -26,6 +35,8 @@ ui.Render(view, 400, 300, 1)
 | Mono | bool | false | 使用等宽字体，适合代码。 |
 
 词按字母数字、空白与单个标点切分；差异只在 from 或 to 改变时重新计算。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 

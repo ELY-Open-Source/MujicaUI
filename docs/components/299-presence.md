@@ -16,9 +16,19 @@ view := func() {
 ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
-签名：`func Presence(c *ui.Context, show bool, opts PresenceOptions, content func()) ui.Element`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Presence[V ui.BoolValue](show V, opts PresenceOptions, content func()) ui.Element
+
+type PresenceOptions struct {
+	Kind PresenceKind
+	// Duration is PopupDuration when zero.
+	Duration time.Duration
+}
+```
 
 `PresenceOptions`
 
@@ -28,6 +38,8 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 | Duration | time.Duration | 0（即 PopupDuration） | 时长；为负 panic。 |
 
 基于 MyGo `Transition` 的 Enter 与 Exit：退出时保留上一帧的副本直到动画结束，不占布局、不接收指针与焦点。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 

@@ -16,9 +16,22 @@ view := func() {
 ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
-签名：`func Stagger(c *ui.Context, n int, opts StaggerOptions, item func(i int)) ui.Element`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Stagger[T any, K comparable, V ui.ListValue[T]](items V, key func(T) K, opts StaggerOptions, item func(item T)) ui.Element
+
+type StaggerOptions struct {
+	// Interval between items; zero means 60 ms.
+	Interval time.Duration
+	// Duration of each item's entry; zero means PopupDuration.
+	Duration time.Duration
+	// Horizontal lays items in a row.
+	Horizontal bool
+}
+```
 
 `StaggerOptions`
 
@@ -29,6 +42,8 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 | Horizontal | bool | false | 横向排列。 |
 
 n、Interval、Duration 为负时 panic。基于 MyGo `Transition` 的 Enter。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 

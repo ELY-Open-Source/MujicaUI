@@ -14,9 +14,20 @@ view := func() {
 ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
-签名：`func BlinkHighlight(c *ui.Context, value float64, opts BlinkHighlightOptions) ui.Element`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func BlinkHighlight[V ui.FloatValue](value V, opts BlinkHighlightOptions) ui.Element
+
+type BlinkHighlightOptions struct {
+	// Format writes the value; nil uses two decimals.
+	Format func(v float64) string
+	// Duration of the fade; zero means StateDuration.
+	Duration time.Duration
+}
+```
 
 `BlinkHighlightOptions`
 
@@ -26,6 +37,8 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 | Duration | time.Duration | 0（即 120 ms） | 高亮淡出时长；为负 panic。 |
 
 value 须为有限值；首次显示不高亮。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 

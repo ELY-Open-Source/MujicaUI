@@ -16,16 +16,34 @@ view := func() {
 ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
-签名：`func AgentProgress(c *ui.Context, value float64, opts AgentProgressOptions) ui.Element`。确定模式下 `value` 不在 0 到 1 时 panic。
+确定模式下 `value` 不在 0 到 1 时 panic。
 
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func AgentProgress[V ui.FloatValue](value V, opts AgentProgressOptions) ui.Element
+
+type AgentProgressOptions struct {
+	// Label names the work; empty uses "Progress".
+	Label string
+	// Action follows and is what the agent does now.
+	Action func() string
+	// Indeterminate follows and shows work of unknown length; the value is ignored.
+	Indeterminate func() bool
+	Still         bool
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
 | `Label` | `string` | “进度” | 进度名称。 |
-| `Action` | `string` | `""` | 当前动作，如“正在读取 ledger.md”。 |
-| `Indeterminate` | `bool` | `false` | 不确定模式，忽略 value。 |
+| `Action` | `func() string` | `""` | 当前动作，如“正在读取 ledger.md”。 |
+| `Indeterminate` | `func() bool` | `false` | 不确定模式，忽略 value。 |
 | `Still` | `bool` | `false` | 停止执行中动画；系统减少动画时也自动静止。 |
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 

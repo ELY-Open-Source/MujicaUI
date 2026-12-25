@@ -14,9 +14,18 @@ view := func() {
 ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
-签名：`func ShimmerText(c *ui.Context, text string, opts ShimmerTextOptions) ui.Element`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func ShimmerText[V ui.StringValue](text V, opts ShimmerTextOptions) ui.Element
+
+type ShimmerTextOptions struct {
+	// Active follows: it sweeps the light; false shows plain muted text.
+	Active func() bool
+}
+```
 
 `ShimmerTextOptions`
 
@@ -25,6 +34,8 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 | Active | bool | false | 扫光；否则为静态 TextMuted 文字。 |
 
 text 为空时 panic。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 

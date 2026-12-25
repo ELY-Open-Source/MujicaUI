@@ -15,9 +15,23 @@ ui.Row().Style(s.Padding(16), s.Gap(12)).Children(func() {
 })
 ```
 
-签名：`func Skeleton(c *ui.Context, opts SkeletonOptions) ui.Element`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func Skeleton(opts SkeletonOptions) ui.Element
+
+type SkeletonOptions struct {
+	Shape SkeletonShape
+	// Width fills the parent when zero; a circle uses it as its diameter (40 DIP when zero).
+	Width float32
+	// Height is the rect height (ControlHeight when zero); text derives it from Lines.
+	Height float32
+	// Lines is the text line count, 1 when zero; the last of several is shorter.
+	Lines int
+}
+```
 
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
@@ -27,6 +41,8 @@ ui.Row().Style(s.Padding(16), s.Gap(12)).Children(func() {
 | `Lines` | `int` | 1 | 文字行数，多行时最后一行为 60% 宽。 |
 
 负值、NaN、无穷或未知形状 panic。文字行高随系统文本缩放。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 

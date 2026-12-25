@@ -15,9 +15,18 @@ view := func() {
 ui.Render(view, 400, 300, 1)
 ```
 
-签名：`func AnsiText(c *ui.Context, text string, opts AnsiTextOptions) ui.Element`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func AnsiText[T ui.StringValue](text T, opts AnsiTextOptions) ui.Element
+
+type AnsiTextOptions struct {
+	// Wrap breaks long lines at the width.
+	Wrap bool
+}
+```
 
 `AnsiTextOptions`
 
@@ -26,6 +35,8 @@ ui.Render(view, 400, 300, 1)
 | Wrap | bool | false | 按宽度换行；否则每行保持完整。 |
 
 样式跨行延续。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 

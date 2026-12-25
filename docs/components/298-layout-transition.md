@@ -19,9 +19,22 @@ view := func() {
 ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 ```
 
-签名：`func LayoutTransition(c *ui.Context, opts LayoutTransitionOptions, content func()) ui.Element`
-
 ## 参数
+
+以下为源码中的签名与选项结构体；函数类型的选项为 nil 时取零值。
+
+```go
+func LayoutTransition(opts LayoutTransitionOptions, content func()) ui.Element
+
+type LayoutTransitionOptions struct {
+	// Duration of a change; zero means StateDuration.
+	Duration time.Duration
+	// Row lays the content in a row.
+	Row bool
+	// Clip hides content outside the box while it resizes.
+	Clip bool
+}
+```
 
 `LayoutTransitionOptions`
 
@@ -32,6 +45,8 @@ ui.Render(func() { core.Use(nil, view) }, 400, 300, 1)
 | Clip | bool | false | 尺寸变化时裁剪溢出内容。 |
 
 基于 MyGo `Transition` 的 Position 与 Size。
+
+禁用整个组件：对返回的元素调用 `.Disabled(v)`。
 
 ## 状态
 
